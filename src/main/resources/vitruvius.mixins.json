@@ -4,6 +4,7 @@
   "package": "dev.vitruvius.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
+    "ChunkRendererSchematicVboMixin",
     "GuiBaseAccessor",
     "GuiBaseMenuMixin",
     "GuiListBaseAccessor",
