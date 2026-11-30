@@ -123,9 +123,21 @@ public final class WorldOverlay {
         }
     }
 
+    private static WorldBoxes cachedBoxes;
+    private static List<dev.vitruvius.api.ObjectTypes.Placed> cachedPlaced = List.of();
+
+    private static List<dev.vitruvius.api.ObjectTypes.Placed> placedExternals(EditorSession s) {
+        WorldBoxes wb = s.boxes();
+        if (wb != cachedBoxes) {
+            cachedBoxes = wb;
+            cachedPlaced = dev.vitruvius.api.ObjectTypes.placedIn(s.scene(), null, s.boundsEnv());
+        }
+        return cachedPlaced;
+    }
+
     private static void drawExternals(EditorSession s) {
         Drawer d = new Drawer();
-        for (var p : dev.vitruvius.api.ObjectTypes.placedIn(s.scene(), null, s.boundsEnv())) {
+        for (var p : placedExternals(s)) {
             if (p.hidden()) continue;
             var type = dev.vitruvius.api.ObjectTypes.get(p.typeId());
             if (type == null) {                                     // the mod is not installed: a grey dashed box, the data stays
