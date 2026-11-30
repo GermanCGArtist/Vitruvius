@@ -22,13 +22,25 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The exports of the editor (DESIGN: Export menus). Everything is written to {@code schematics/exports/} under a name
  * that is not taken yet, and a toast says where. Planning reads the model on the render thread; the file work runs
- * on a daemon worker so a big bake or zip does not stall the game, and its toast is posted back to the client thread.
+ * sequentially through a daemon export queue so big bakes or zips do not stall the game or compete for memory, and
+ * its toast is posted back to the client thread.
  */
 public final class EditorExports {
+    private static final int MAX_CLIPBOARD_CHARS = 2_000_000;
+    private static final ExecutorService EXPORT_QUEUE = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "vitruvius-export");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final AtomicInteger QUEUED = new AtomicInteger();
+
     private final EditorSession s;
 
     EditorExports(EditorSession s) {
@@ -120,7 +132,7 @@ public final class EditorExports {
     private void zip(String name, ZipExport.Plan plan) {
         Path out = dir().resolve(ZipExport.uniqueName(dir(), name, ".zip"));
         List<String> warnings = plan.warnings();
-        async(() -> {
+        async("zip " + name, () -> {
             ZipExport.write(plan, out);
             return "Exported to " + shown(out) + (warnings.isEmpty() ? "" : " (" + warnings.size() + " warning" + (warnings.size() == 1 ? "" : "s") + ": " + warnings.get(0) + ")");
         }, warnings.isEmpty() ? ToastQueue.Level.INFO : ToastQueue.Level.WARN);
@@ -152,7 +164,7 @@ public final class EditorExports {
                     s.toast(ToastQueue.Level.ERROR, "Export failed: " + (b.error() == null ? "no file" : b.error()));
                     return;
                 }
-                async(() -> {
+                async("litematic " + o.name(), () -> {
                     Files.createDirectories(out.getParent());
                     Files.copy(b.file(), out);
                     return "Exported to " + shown(out) + " (with trims and Booleans applied)";
@@ -160,7 +172,7 @@ public final class EditorExports {
             });
             return;
         }
-        async(() -> {
+        async("litematic " + o.name(), () -> {
             Files.createDirectories(out.getParent());
             Files.copy(src, out);
             return "Exported to " + shown(out);
@@ -190,7 +202,7 @@ public final class EditorExports {
             Path d = dev.vitruvius.editor.mc.DerivedFiles.shared().readyFile(p.object().id());
             if (d != null) derivedOf.put(p.object().id(), d);
         }
-        async(() -> {
+        async("bake " + stem, () -> {
             Files.createDirectories(out);
             Bake.Result r = Bake.bake(parts, p -> {
                 Path d = p.base() == null && p.cell().isEmpty() ? derivedOf.get(p.object().id()) : null;
@@ -268,7 +280,7 @@ public final class EditorExports {
         }
         Path file = dir().resolve(safe(label) + ".manhattan.txt");
         int skipped = notPlaced;
-        async(() -> {
+        async("build job " + label, () -> {
             java.util.Map<Path, java.util.Map<String, Long>> counts = new java.util.HashMap<>();
             List<dev.vitruvius.editor.io.BuildJobText.Entry> entries = new ArrayList<>();
             for (Pending p : todo) {
@@ -279,16 +291,18 @@ public final class EditorExports {
                         dev.vitruvius.editor.mc.LitematicaAdapter.toMc(p.st().mirror()).name(), p.st().enabled(), p.world(), blocks));
             }
             String text = dev.vitruvius.editor.io.BuildJobText.build(label, entries);
-            Minecraft.getInstance().execute(() -> Minecraft.getInstance().keyboardHandler.setClipboard(text));
+            boolean copied = text.length() <= MAX_CLIPBOARD_CHARS;
+            if (copied) Minecraft.getInstance().execute(() -> Minecraft.getInstance().keyboardHandler.setClipboard(text));
             String where;
             try {
                 Files.createDirectories(file.getParent());
                 Files.writeString(file, text, java.nio.charset.StandardCharsets.UTF_8);
-                where = ", saved to " + shown(file);
+                where = (copied ? ", saved to " : "Saved to ") + shown(file) + (copied ? "" : " (too large for clipboard)");
             } catch (IOException e) {
                 where = "; saving failed: " + e.getMessage();
             }
-            return "Copied the build job for Manhattan / LLM (" + entries.size() + " placements" + (skipped > 0 ? ", " + skipped + " not placed yet" : "") + ")" + where;
+            return (copied ? "Copied the build job for Manhattan / LLM (" : "Build job for Manhattan / LLM (")
+                    + entries.size() + " placements" + (skipped > 0 ? ", " + skipped + " not placed yet" : "") + ")" + where;
         }, ToastQueue.Level.INFO);
     }
 
@@ -302,8 +316,12 @@ public final class EditorExports {
         return t.isBlank() ? "build-job" : t;
     }
 
-    private void async(Callable<String> job, ToastQueue.Level okLevel) {
-        Thread t = new Thread(() -> {
+    private void async(String label, Callable<String> job, ToastQueue.Level okLevel) {
+        int pos = QUEUED.getAndIncrement();
+        if (pos > 0) {
+            s.toast(ToastQueue.Level.INFO, "Queued export: " + label + " (" + pos + " in queue)");
+        }
+        EXPORT_QUEUE.submit(() -> {
             String msg;
             ToastQueue.Level level = okLevel;
             try {
@@ -311,12 +329,12 @@ public final class EditorExports {
             } catch (Exception | LinkageError e) {
                 msg = "Export failed: " + e.getMessage();
                 level = ToastQueue.Level.ERROR;
+            } finally {
+                QUEUED.decrementAndGet();
             }
             String text = msg;
             ToastQueue.Level lv = level;
             Minecraft.getInstance().execute(() -> s.toast(lv, text));
-        }, "vitruvius-export");
-        t.setDaemon(true);
-        t.start();
+        });
     }
 }

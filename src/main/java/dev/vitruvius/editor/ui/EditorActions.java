@@ -272,7 +272,6 @@ public final class EditorActions {
         };
     }
 
-private static boolean hasArray(Node n) {        List<dev.vitruvius.editor.core.Modifier> mods = n instanceof ObjectNode o ? o.mods() : n instanceof AssemblyNode a ? a.mods() : n instanceof dev.vitruvius.editor.core.ExternalNode x ? x.mods() : List.of();        for (dev.vitruvius.editor.core.Modifier m : mods) if (m instanceof ArrayModifier) return true;        return false;    }
     /** A menu entry another mod registered ({@code ext.sel:<index>}): hands it the visible copies of its objects in the selection. */
     private boolean runSelectionAction(String id, List<Node> nodes) {
         var actions = dev.vitruvius.api.VitruviusApi.selectionActions();
@@ -550,10 +549,6 @@ private static boolean hasArray(Node n) {        List<dev.vitruvius.editor.core.
             case "mod.array": {
                 List<Command> cs = new ArrayList<>();
                 for (Node n : nodes) {
-                    if (hasArray(n)) {
-                        host.toast(ToastQueue.Level.WARN, "\"" + n.name() + "\" has an array already", null, null);
-                        return false;
-                    }
                     cs.add(new ModifierEdits.AddModifier(n.id(), new ArrayModifier(), -1));
                 }
                 return runEach("Add Array", cs);

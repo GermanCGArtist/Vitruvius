@@ -20,6 +20,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
 /**
@@ -94,11 +99,10 @@ public final class Bake {
         LitematicaSchematic out = LitematicaSchematic.createEmptySchematic(area, author);
         if (out == null) return new Result(null, 0, 0, skipped, "Could not create the schematic");
 
-        long blocks = 0;
-        for (BakeLayout.Region r : plan.regions()) {
-            Src s = srcs.get(r.source());
-            blocks += fill(s, out, r, plan.origin());
-        }
+        long blocks = fillAll(srcs, out, plan);
+        // release source schematics before NBT serialization allocates CompoundData
+        loaded.clear();
+        srcs.clear();
         long now = System.currentTimeMillis();
         out.getMetadata().setTotalBlocks((int) Math.min(Integer.MAX_VALUE, blocks));
         out.getMetadata().setTimeCreated(now);
@@ -110,6 +114,31 @@ public final class Bake {
             return new Result(null, plan.regions().size(), blocks, skipped, "Writing the file failed: " + e.getMessage());
         }
         return new Result(ShapeSaver.fileFor(outDir, stem), plan.regions().size(), blocks, skipped, null);
+    }
+
+    private static final int BAKE_THREADS = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors() - 1));
+    private static final AtomicInteger THREAD_NUM = new AtomicInteger(1);
+    private static final ExecutorService BAKE_POOL = Executors.newFixedThreadPool(BAKE_THREADS, r -> {
+        Thread t = new Thread(r, "vitruvius-bake-" + THREAD_NUM.getAndIncrement());
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static long fillAll(List<Src> srcs, LitematicaSchematic out, BakeLayout.Plan plan) {
+        List<BakeLayout.Region> regions = plan.regions();
+        if (regions.size() <= 1) {
+            long blocks = 0;
+            for (BakeLayout.Region r : regions) blocks += fill(srcs.get(r.source()), out, r, plan.origin());
+            return blocks;
+        }
+        AtomicLong blocks = new AtomicLong();
+        List<CompletableFuture<Void>> futures = new ArrayList<>(regions.size());
+        for (BakeLayout.Region r : regions) {
+            Src s = srcs.get(r.source());
+            futures.add(CompletableFuture.runAsync(() -> blocks.addAndGet(fill(s, out, r, plan.origin())), BAKE_POOL));
+        }
+        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+        return blocks.get();
     }
 
     private static long fill(Src s, LitematicaSchematic out, BakeLayout.Region r, Vec3i origin) {

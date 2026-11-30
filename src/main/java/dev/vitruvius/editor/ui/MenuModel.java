@@ -304,7 +304,7 @@ public final class MenuModel {
         m.add(sub("Transform", "move", transform(single)));
         if (!area) {
             List<Item> mods = new ArrayList<>();
-            mods.add(item("mod.array", "Add Array", "", "array", !hasArray, "It has an array already"));
+            mods.add(item("mod.array", "Add Array", "", "array"));
             mods.add(item("mod.boolean", "Add Boolean", "", "cutter", !cutter, "A cutter cannot have a Boolean"));
             if (single && hasArray) {
                 mods.add(sep());
@@ -316,7 +316,7 @@ public final class MenuModel {
             }
             m.add(sub("Modifiers", "array", mods));
         } else {
-            m.add(sub("Modifiers", "array", List.of(item("mod.array", "Add Array", "", "array", !hasArray, "It has an array already"))));
+            m.add(sub("Modifiers", "array", List.of(item("mod.array", "Add Array", "", "array"))));
         }
         if (!area && !cutter) m.addAll(frontOrder(first, !single));
         m.add(item("assembly.create", "Create assembly from selection", "Ctrl G", "group"));
@@ -349,7 +349,7 @@ public final class MenuModel {
         m.add(sep());
         m.add(sub("Transform", "move", transform(true)));
         List<Item> amods = new ArrayList<>();
-        amods.add(item("mod.array", "Add Array", "", "array", !hasMod(a, ArrayModifier.class), "It has an array already"));
+        amods.add(item("mod.array", "Add Array", "", "array"));
         amods.add(item("mod.boolean", "Add Boolean", "", "cutter"));
         if (hasMod(a, ArrayModifier.class)) {
             amods.add(sep());

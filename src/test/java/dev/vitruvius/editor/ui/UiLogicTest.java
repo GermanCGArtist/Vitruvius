@@ -206,7 +206,7 @@ class UiLogicTest {
 
         o.setMods(List.of(new ArrayModifier()));
         menu = MenuModel.forSelection(fx.menuCtx(o));
-        assertFalse(find(menu, "mod.array").enabled(), "one array only");
+        assertTrue(find(menu, "mod.array").enabled(), "stackable arrays");
         assertTrue(find(menu, "mod.realise").enabled());
 
         o.setWire(true);
@@ -334,9 +334,8 @@ class UiLogicTest {
         assertEquals(3, fx.metro.children().size());
 
         assertTrue(fx.actions.run("mod.array"));
-        assertFalse(fx.actions.run("mod.array"), "a second array is refused");
-        assertTrue(fx.toasts.stream().anyMatch(t -> t.startsWith("WARN:")));
-        assertTrue(fx.toasts.stream().anyMatch(t -> t.contains("array already")));
+        assertTrue(fx.actions.run("mod.array"), "a second array can be stacked");
+        assertEquals(2, ((ObjectNode) fx.scene.byId(fx.sel.active())).mods().size());
 
         fx.sel.set(b.id());
         assertTrue(fx.actions.run("delete"));

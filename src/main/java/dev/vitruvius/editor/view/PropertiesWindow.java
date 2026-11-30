@@ -930,8 +930,7 @@ public final class PropertiesWindow {
             ImGui.dummy(0, 2 * sc);
             ImGui.popID();
         }
-        boolean hasArray = mods.stream().anyMatch(m -> m instanceof ArrayModifier);
-        if (allowArray && Ui.button("+ Array", false, !hasArray, 0, "It has an array already")) s.actions.run("mod.array");
+        if (allowArray && ImGui.button("+ Array")) s.actions.run("mod.array");
         if (allowArray && allowBoolean) ImGui.sameLine();
         if (allowBoolean && ImGui.button("+ Boolean")) s.actions.run("mod.boolean");
         if (!allowArray && !allowBoolean) Ui.dim("None");
@@ -989,8 +988,8 @@ public final class PropertiesWindow {
             }
             if (ImGui.menuItem("Move up", "", false, idx > 0)) s.actions.execute(new ModifierEdits.ReorderModifier(n.id(), idx, idx - 1));
             if (ImGui.menuItem("Move down", "", false, idx < mods.size() - 1)) s.actions.execute(new ModifierEdits.ReorderModifier(n.id(), idx, idx + 1));
-            if (ImGui.menuItem("Duplicate", "", false, !isArray)) {
-                s.actions.execute(new ModifierEdits.AddModifier(n.id(), ((BooleanModifier) m).copy(), idx + 1));
+            if (ImGui.menuItem("Duplicate")) {
+                s.actions.execute(new ModifierEdits.AddModifier(n.id(), m.copy(), idx + 1));
             }
             ImGui.separator();
             ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(MubTheme.ERR));
@@ -1004,7 +1003,7 @@ public final class PropertiesWindow {
         if (!collapsed) {
             ImGui.indent(10 * sc);
             ImGui.dummy(0, 2 * sc);
-            if (isArray) arrayBody(s, n, idx, (ArrayModifier) m);
+            if (isArray) arrayBody(s, n, mods, idx, (ArrayModifier) m);
             else booleanBody(s, n, idx, (BooleanModifier) m);
             ImGui.unindent(10 * sc);
             ImGui.dummy(0, 4 * sc);
@@ -1039,7 +1038,7 @@ public final class PropertiesWindow {
         return t == null ? "no object" : t.name();
     }
 
-    private static void arrayBody(EditorSession s, Node n, int idx, ArrayModifier a) {
+    private static void arrayBody(EditorSession s, Node n, List<Modifier> mods, int idx, ArrayModifier a) {
         float sc = Ui.s();
         // count
         int[] cnt = {a.count};
@@ -1118,16 +1117,42 @@ public final class PropertiesWindow {
             if (ImGui.isItemDeactivated()) s.undoStack().breakMerge();
             ImGui.popID();
         }
-        // result line
+        // result line (cumulative across the modifier stack up to this modifier, Blender-style)
         Vec3i size = sizeOfNode(s, n);
-        if (size != null) {
-            List<Vec3i> steps = ArrayCells.steps(List.of(a), size);
-            Vec3i st = steps.isEmpty() ? Vec3i.ZERO : steps.get(0);
-            int[] tot = new int[3];
-            for (int i = 0; i < 3; i++) tot[i] = size.get(i) + Math.abs(st.get(i)) * (Math.max(1, a.count) - 1);
-            Ui.smallDim("= " + st.x() + ", " + st.y() + ", " + st.z() + " blocks per copy · " + tot[0] + " × " + tot[1] + " × " + tot[2] + " total");
+        List<ArrayModifier> prefix = new java.util.ArrayList<>();
+        List<ArrayModifier> allArrays = new java.util.ArrayList<>();
+        for (int i = 0; i < mods.size(); i++) {
+            if (mods.get(i) instanceof ArrayModifier am) {
+                allArrays.add(am);
+                if (i <= idx && am.enabled) prefix.add(am);
+            }
         }
-        if (ImGui.button("Realise into " + a.count + " objects")) s.actions.run("mod.realise");
+        if (size != null) {
+            List<Vec3i> steps = a.enabled ? ArrayCells.steps(prefix, size) : ArrayCells.steps(List.of(a), size);
+            Vec3i st = steps.isEmpty() ? Vec3i.ZERO : steps.get(steps.size() - 1);
+            long[] min = {0, 0, 0}, max = {size.x() - 1L, size.y() - 1L, size.z() - 1L};
+            if (a.enabled) {
+                for (int i = 0; i < prefix.size(); i++) {
+                    ArrayModifier pm = prefix.get(i);
+                    Vec3i ps = steps.get(i);
+                    for (int ax = 0; ax < 3; ax++) {
+                        long last = (long) (Math.max(1, pm.count) - 1) * ps.get(ax);
+                        min[ax] = Math.min(min[ax], min[ax] + last);
+                        max[ax] = Math.max(max[ax], max[ax] + last);
+                    }
+                }
+            } else {
+                for (int ax = 0; ax < 3; ax++) {
+                    long last = (long) (Math.max(1, a.count) - 1) * st.get(ax);
+                    min[ax] = Math.min(min[ax], min[ax] + last);
+                    max[ax] = Math.max(max[ax], max[ax] + last);
+                }
+            }
+            Ui.smallDim("= " + st.x() + ", " + st.y() + ", " + st.z() + " blocks per copy · "
+                    + (max[0] - min[0] + 1) + " × " + (max[1] - min[1] + 1) + " × " + (max[2] - min[2] + 1) + " total");
+        }
+        long totalObjects = ArrayCells.copyCountOf(allArrays) + 1;
+        if (totalObjects > 1 && ImGui.button("Realise into " + totalObjects + " objects")) s.actions.run("mod.realise");
     }
 
     private static Vec3i sizeOfNode(EditorSession s, Node n) {
