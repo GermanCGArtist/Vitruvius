@@ -63,6 +63,10 @@ Vitruvius runs on [Liskov](../../Liskov/README.md), a separate mod the player in
   checking the placements Litematica ends up with. It prints `VITEDIT <step> ok`, then `VITEDIT PASS` or
   `VITEDIT FAIL <step>: <why>`. Deming spec: `tmp/deming/editor.json` (game dir `tmp/deming/editor-gd` with
   `pauseOnLostFocus:false`, so the unfocused game keeps running).
+  The game folder keeps data between runs: before a run delete `saves/vit-editor-test`,
+  `liskov/local/schematics/{Projects,Captures,Exports,.vitruvius-thumbs}`, `liskov/.liskov-vcs` and
+  `config/litematica/area_selections_per_world/vit-editor-test`, and old Vitruvius jars in `mods/` (Deming adds the
+  jar of the spec but never removes the last one). The online steps need the network and log why they skip without it.
 
 ## Source layout
 

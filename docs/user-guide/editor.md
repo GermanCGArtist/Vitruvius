@@ -61,7 +61,15 @@ The tree of everything in the editor, open projects first (the active one has an
 - **Drag** a row to reorder it (a teal line shows where), onto a folder to move it in, or onto another project to move
   the object there. A red row means the drop is not allowed, and the reason is shown.
 - The **eye** icon hides an object. Hidden objects have their placements removed from the world.
-- The filter field (**Ctrl F**) narrows the tree. Chips restrict it to schematics, assemblies or areas.
+- With two or more projects open, **tabs** above the filter show one project at a time (**All** shows every project
+  and Loose). The active project's tab has a dot; double-click a tab to make that project active.
+- The filter field (**Ctrl F**) narrows the tree. Chips restrict it to schematics, assemblies or areas. Tags narrow it
+  further: `t:instance`, `t:empty`, `t:capture`, `t:array`, `t:folder`, `t:cutter`, `t:hidden`, `t:locked` (several
+  tags: any of them) and `p:<part of a project name>`; the rest of the text is searched in the names.
+- **View** (under the chips): everything, the active project only, the selection only, or what is visible only; and
+  **Collapse all** / **Expand all**.
+- The **padlock** next to the eye locks an object against moving and turning (the same as `Alt L`); hover a row to see
+  it when it is not locked.
 - **Issues (n)** appears when objects overlap or a placement is missing, and lists them.
 - Badges: `xN` an array of N copies, a blade icon a Boolean, `P1`/`P2` overlap priorities, `!` a placement that
   Litematica no longer has (the row is greyed out; it is never deleted automatically).

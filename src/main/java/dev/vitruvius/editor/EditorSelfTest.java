@@ -444,6 +444,25 @@ public final class EditorSelfTest {
             log("exported " + exported.toAbsolutePath());
         }, () -> exported != null && Files.exists(exported)));
 
+        // ---- Phase 7: outliner tabs, views and tags, drawn for a moment
+        steps.add(new Step("outliner views", () -> {
+            s().showScene = true;
+            s().tree.setScope(project.id());
+            s().tree.setView(dev.vitruvius.editor.ui.TreeModel.View.VISIBLE);
+            s().tree.setSearch("t:empty t:instance");
+            s().actions.execute(new SetLocks(List.of(rig.id()), Node.LOCK_TRANSFORM, true));
+        }, () -> {
+            if (stepTicks < 40) return false;                          // let the Scene window draw it
+            var rows = s().tree.rows(s().scene(), java.util.Set.of(), java.util.Set.of());
+            boolean onlyProject = rows.stream().allMatch(r -> s().scene().projectOf(r.node()) == project);
+            boolean onlyTypes = rows.stream().filter(r -> !r.ancestorOnly()).allMatch(r -> r.node() instanceof EmptyNode
+                    || r.node() instanceof dev.vitruvius.editor.core.InstanceNode);
+            s().tree.setScope(null);
+            s().tree.setView(dev.vitruvius.editor.ui.TreeModel.View.ALL);
+            s().tree.setSearch("");
+            return !rows.isEmpty() && onlyProject && onlyTypes;
+        }));
+
         // ---- the project file keeps it all
         steps.add(new Step("save", () -> s().projectsForTest().saveAll(), () -> {
             try {

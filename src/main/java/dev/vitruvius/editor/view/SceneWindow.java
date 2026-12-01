@@ -111,6 +111,9 @@ public final class SceneWindow {
         TreeModel tree = s.tree;
         Set<UUID> issues = s.issues();
 
+        // ---- project tabs: All, then one per open project (the active one marked)
+        drawProjectTabs(s, tree);
+
         // ---- search
         float clearW = SEARCH.isEmpty() ? 0 : 25 * sc;
         ImGui.setNextItemWidth(-1);
@@ -139,12 +142,13 @@ public final class SceneWindow {
             ImGui.setCursorScreenPos(sx, sy + fh + ImGui.getStyle().getItemSpacingY());
         }
 
-        // ---- chips
+        // ---- chips, then the view menu
         drawChips(s, issues);
+        drawViewMenu(s, tree);
 
         // ---- tree
         float footerH = 25 * sc + 18 * sc;
-        List<Row> rows = tree.rows(s.scene(), issues);
+        List<Row> rows = tree.rows(s.scene(), issues, new java.util.HashSet<>(s.selection.ids()));
         ImGui.beginChild("##tree", 0, -footerH, false, ImGuiWindowFlags.NoNavInputs | ImGuiWindowFlags.NoNavFocus);
         boolean treeHovered = ImGui.isWindowHovered(imgui.flag.ImGuiHoveredFlags.ChildWindows);
         float childTop = ImGui.getWindowPosY(), childBottom = childTop + ImGui.getWindowHeight();
@@ -277,6 +281,80 @@ public final class SceneWindow {
             cx += w + gap;
         }
         ImGui.setCursorScreenPos(x, y + h + 4 * sc);
+    }
+
+    /** Rows that can carry a transform lock: objects, assemblies, empties, instances, areas (not inside a linked assembly). */
+    private static boolean lockable(Row r) {
+        if (r.locked()) return false;
+        return switch (r.kind()) {
+            case OBJECT, CUTTER, ASSEMBLY, LINKED_ASSEMBLY, AREA, EMPTY, INSTANCE -> true;
+            default -> false;
+        };
+    }
+
+    /** All, then a tab per open project; a click shows only that project (Loose with All). The active one has a dot. */
+    private static void drawProjectTabs(EditorSession s, TreeModel tree) {
+        var projects = s.scene().projects();
+        if (projects.size() < 2 && tree.scope() == null) return;            // one project: nothing to choose
+        float sc = Ui.s();
+        ImDrawList dl = ImGui.getWindowDrawList();
+        float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY(), h = 22 * sc, gap = 2 * sc;
+        float maxX = x + ImGui.getContentRegionAvailX();
+        float cx = x;
+        List<ProjectNode> all = new ArrayList<>(projects);
+        for (int i = -1; i < all.size(); i++) {
+            ProjectNode p = i < 0 ? null : all.get(i);
+            String label = p == null ? "All" : (p.active() ? "• " : "") + shorten(p.name(), 16);
+            float w = ImGui.calcTextSizeX(label) + 16 * sc;
+            if (cx + w > maxX && cx > x) {                                  // no room: the rest in a menu
+                ImGui.setCursorScreenPos(cx, y);
+                if (ImGui.smallButton("…##moretabs")) ImGui.openPopup("##tabsmore");
+                if (ImGui.beginPopup("##tabsmore")) {
+                    for (int k = i; k < all.size(); k++) {
+                        ProjectNode q = all.get(k);
+                        if (ImGui.selectable(q.name(), q.id().equals(tree.scope()))) tree.setScope(q.id());
+                    }
+                    ImGui.endPopup();
+                }
+                break;
+            }
+            ImGui.setCursorScreenPos(cx, y);
+            boolean hit = ImGui.invisibleButton("##ptab" + i, w, h);
+            boolean on = p == null ? tree.scope() == null : p.id().equals(tree.scope()), hot = ImGui.isItemHovered();
+            dl.addRectFilled(cx, y, cx + w, y + h, Ui.c(on ? MubTheme.SEL : hot ? MubTheme.SURFACE : MubTheme.BG), 0f);
+            if (on) dl.addRectFilled(cx, y + h - 2 * sc, cx + w, y + h, Ui.c(MubTheme.ACCENT), 0f);
+            dl.addText(cx + 8 * sc, y + (h - ImGui.getFontSize()) * 0.5f, Ui.c(on ? MubTheme.ACCENT : hot ? MubTheme.FG : MubTheme.DIM), label);
+            if (hot && p != null) Ui.tooltip(p.name() + (p.active() ? " (active)" : "") + "\nDouble-click: make it the active project");
+            if (hit) tree.setScope(p == null ? null : p.id());
+            if (hot && p != null && ImGui.isMouseDoubleClicked(0)) {
+                s.selection.set(p.id());
+                s.actions.run("proj.active");
+            }
+            cx += w + gap;
+        }
+        ImGui.setCursorScreenPos(x, y + h + 4 * sc);
+    }
+
+    private static String shorten(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max - 1) + "…";
+    }
+
+    /** The view menu: everything, the active project, the selection or what is visible; collapse or expand all. */
+    private static void drawViewMenu(EditorSession s, TreeModel tree) {
+        float sc = Ui.s();
+        ImGui.setNextItemWidth(-1);
+        String label = "View: " + tree.view().label;
+        if (ImGui.beginCombo("##treeview", label)) {
+            for (TreeModel.View v : TreeModel.View.values()) if (ImGui.selectable(v.label, v == tree.view())) tree.setView(v);
+            ImGui.separator();
+            if (ImGui.selectable("Collapse all")) tree.setAllOpen(s.scene(), false);
+            if (ImGui.selectable("Expand all")) tree.setAllOpen(s.scene(), true);
+            ImGui.separator();
+            ImGui.textDisabled("Filter tags: t:instance t:empty t:capture");
+            ImGui.textDisabled("t:array t:hidden t:locked p:<project>");
+            ImGui.endCombo();
+        }
+        ImGui.dummy(0, 2 * sc);
     }
 
     private static String chipName(Chip c, int issues) {
@@ -504,6 +582,9 @@ public final class SceneWindow {
         float eyeX = x0 + w - 4 * sc - 20 * sc;
         boolean hasEye = r.kind() != Kind.LOOSE;
         boolean inTwisty = mx >= tx && mx < tx + 18 * sc, inEye = hasEye && mx >= eyeX && mx < eyeX + 20 * sc;
+        boolean hasLock = hasEye && lockable(r);
+        float lockX = eyeX - 20 * sc;
+        boolean inLock = hasLock && mx >= lockX && mx < lockX + 20 * sc;
         boolean inIcon = mx >= tx + 18 * sc && mx < nameX - 4 * sc;
 
         // ---- background
@@ -517,8 +598,11 @@ public final class SceneWindow {
         }
 
         // ---- input: press
-        if (hovered && ImGui.isMouseClicked(0) && renaming == null) onPress(s, tree, r, order, inTwisty, inEye);
-        if (hovered && ImGui.isMouseDoubleClicked(0) && !inTwisty && !inEye && renaming == null) {
+        if (hovered && ImGui.isMouseClicked(0) && renaming == null) {
+            if (inLock) s.actions.execute(new dev.vitruvius.editor.ops.SetLocks(List.of(n.id()), Node.LOCK_TRANSFORM, !n.locked(Node.LOCK_TRANSFORM)));
+            else onPress(s, tree, r, order, inTwisty, inEye);
+        }
+        if (hovered && ImGui.isMouseDoubleClicked(0) && !inTwisty && !inEye && !inLock && renaming == null) {
             if (inIcon) s.actions.run("frame");
             else if (r.kind() != Kind.LOOSE && !r.locked()) beginRename(s, n);
         }
@@ -552,6 +636,14 @@ public final class SceneWindow {
                 if (hot) Ui.tooltip(n.hidden() ? "Show" : "Hide");
             }
             right = eyeX - 4 * sc;
+        }
+        if (hasLock) {                                                       // the padlock: moving and turning locked
+            boolean on = n.locked(Node.LOCK_TRANSFORM), hot = hovered && inLock;
+            if (on || hot) {
+                EditorIcons.draw(dl, "lock", lockX + 10 * sc, y0 + rowH * 0.5f, 6.5f * sc, Ui.c(on ? (hot ? MubTheme.FG : MubTheme.ACCENT) : MubTheme.DIM));
+            }
+            if (hot) Ui.tooltip(on ? "Locked against moving and turning (click to unlock)" : "Lock against moving and turning (Alt+L)");
+            right = lockX - 4 * sc;
         }
         List<Badge> badges = badgesOf(s, r);
         float totalW = 0;
