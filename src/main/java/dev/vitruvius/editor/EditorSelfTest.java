@@ -57,7 +57,9 @@ public final class EditorSelfTest {
     private static FolderNode folder;
     private static EmptyNode rig;
     private static UUID instanceId, cursorEmptyId, captureId, captureObject;
-    private static Vec3i captureOrigin;
+    private static Vec3i captureOrigin, dropAt;
+    private static UUID droppedId;
+    private static dev.vitruvius.editor.assets.ThumbnailCache.Entry thumb;
     private static Vec3i base;
 
     private EditorSelfTest() {}
@@ -341,6 +343,31 @@ public final class EditorSelfTest {
             var b = sel.getAllSubRegionBoxes().get(0);
             return b.getPos1() != null && Math.min(b.getPos1().getY(), b.getPos2().getY()) == captureOrigin.y();
         }));
+
+        // ---- Phase 5: asset browser (thumbnail made, cached and uploaded; a drop places the file)
+        steps.add(new Step("asset thumbnail", () -> {
+            s().showAssets = true;
+            thumb = dev.vitruvius.editor.assets.AssetBrowserWindow.cache(s()).get(s().schematicsDir().resolve("VitTest/vt_box.litematic"));
+            check(thumb != null, "no thumbnail entry");
+        }, () -> {
+            if (thumb.failed()) throw new IllegalStateException("the thumbnail could not be made");
+            if (!thumb.ready()) return false;
+            var info = thumb.info();
+            long tex = dev.vitruvius.editor.assets.AssetBrowserWindow.cache(s()).texture(thumb);
+            boolean cached = false;
+            try (var st = Files.list(s().schematicsDir().resolve(".vitruvius-thumbs"))) {
+                cached = st.anyMatch(f -> f.getFileName().toString().endsWith(".vthumb"));
+            } catch (Exception ignored) {
+                // not yet
+            }
+            return tex != 0 && cached && info.sizeX() == 4 && info.sizeY() == 3 && info.sizeZ() == 2 && info.blocks() == 24;
+        }));
+
+        steps.add(new Step("asset drop", () -> {
+            dropAt = base.add(new Vec3i(0, 0, -15));
+            droppedId = dev.vitruvius.editor.assets.AssetBrowserWindow.dropAt(s(), "VitTest/vt_cube.litematic", dropAt);
+            check(droppedId != null, "the drop was refused");
+        }, () -> s().scene().byId(droppedId) instanceof ObjectNode o && placedAt(o, dropAt)));
 
         // ---- the project file keeps it all
         steps.add(new Step("save", () -> s().projectsForTest().saveAll(), () -> {

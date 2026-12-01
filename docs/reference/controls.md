@@ -13,6 +13,7 @@ Shortcuts window (tab *Vitruvius*); with an older Liskov they are fixed.
 | `Tab` | Hide or show all editor windows. |
 | `T` / `/` | Open the in-editor Chat window (typing `/` starts a command). Press `Esc` inside Chat to close it and return to editor shortcuts. |
 | `Esc` | Closes Chat window or cancels a running gesture (never opens the pause menu in editor mode). |
+| `Ctrl` `Shift` `A` | Show or hide the asset browser (drag a tile into the view to place it). |
 | `F3` | Search every editor command (type, `Up`/`Down`, `Enter`). In editor mode F3 no longer opens the debug screen; leave the editor (F6) for that. |
 | `N` | Show or hide the Properties window (Blender's sidebar). |
 | `Ctrl` `Space` | Show only the window under the pointer; again for all. Over the 3D view it hides every window. |

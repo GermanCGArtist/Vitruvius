@@ -108,6 +108,21 @@ groups move into a **...** menu. The status bar shows context hints, the derived
 
 A right click without moving the mouse (under about 4 px) opens the context menu instead of flying.
 
+### Asset browser
+
+**Ctrl Shift A** (or *Windows ▸ Asset browser*) opens the asset browser at the bottom of the screen; dock it wherever
+you like. The left side lists the folders of the schematics folder, the right side shows a thumbnail of every
+schematic in the folder. Type in the search field to look through the folder and the folders below it, and use the
+slider to make the tiles bigger or smaller.
+
+- Hover a tile for its size, block count and author.
+- **Drag a tile into the 3D view** to place it where you let go: a green dashed box shows where it lands. It goes
+  into the active project (or Loose), like *Add ▸ Schematic*.
+- **Double-click** a tile for a 3D preview you can turn and zoom, with a button to place it at the 3D cursor.
+
+Thumbnails are drawn in the background (blocks as shaded cubes in their colour) and kept in `.vitruvius-thumbs` in
+the schematics folder; an edited schematic gets a new one by itself.
+
 ### Capturing (saving schematics)
 
 **Add ▸ Capture area** places Litematica's area selection as an object in the scene: one or more boxes, drawn in light
