@@ -123,6 +123,12 @@ slider to make the tiles bigger or smaller.
 Thumbnails are drawn in the background (blocks as shaded cubes in their colour) and kept in `.vitruvius-thumbs` in
 the schematics folder; an edited schematic gets a new one by itself.
 
+**Online** searches [minemev.com](https://www.minemev.com), which also lists the schematics of redenmc.com,
+choculaterie.com and MCodex: type and press Enter, choose the order, and page through the results with their
+pictures, authors and download counts. Minemev's download API does not work at the moment, so a click opens the
+schematic's page in your web browser; save the file into the schematics folder and it shows up under **Local**. Only
+what you type is sent; pictures in WebP format show a placeholder.
+
 ### Capturing (saving schematics)
 
 **Add ▸ Capture area** places Litematica's area selection as an object in the scene: one or more boxes, drawn in light

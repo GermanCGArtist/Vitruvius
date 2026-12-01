@@ -59,6 +59,7 @@ public final class EditorSelfTest {
     private static UUID instanceId, cursorEmptyId, captureId, captureObject;
     private static Vec3i captureOrigin, dropAt;
     private static UUID droppedId;
+    private static int onlineHits;
     private static dev.vitruvius.editor.assets.ThumbnailCache.Entry thumb;
     private static Vec3i base;
 
@@ -95,7 +96,9 @@ public final class EditorSelfTest {
                 fail(s.name(), "condition not met after 30 s; " + describe());
             }
         } catch (Throwable t) {
-            fail(index < 0 ? "setup" : steps.get(index).name(), t.toString());
+            Throwable root = t;
+            while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+            fail(index < 0 ? "setup" : steps.get(index).name(), t + (root != t ? " caused by " + root : ""));
             t.printStackTrace();
         }
     }
@@ -368,6 +371,33 @@ public final class EditorSelfTest {
             droppedId = dev.vitruvius.editor.assets.AssetBrowserWindow.dropAt(s(), "VitTest/vt_cube.litematic", dropAt);
             check(droppedId != null, "the drop was refused");
         }, () -> s().scene().byId(droppedId) instanceof ObjectNode o && placedAt(o, dropAt)));
+
+        // ---- Phase 5: the Online tab (needs the network: without it the step logs why and goes on)
+        steps.add(new Step("online search", () -> dev.vitruvius.editor.assets.OnlineTab.search("farm", dev.vitruvius.editor.assets.online.MinemevApi.Sort.POPULAR, 1), () -> {
+            var page = dev.vitruvius.editor.assets.OnlineTab.shown();
+            String err = dev.vitruvius.editor.assets.OnlineTab.error();
+            if (err != null) {
+                log("online skipped: " + err);
+                return true;
+            }
+            if (page == null || page.results().isEmpty()) return false;
+            onlineHits = page.results().size();
+            return true;
+        }));
+
+        steps.add(new Step("online thumbnail", () -> { }, () -> {
+            var page = dev.vitruvius.editor.assets.OnlineTab.shown();
+            if (page == null) return true;                                   // skipped above
+            var c = dev.vitruvius.editor.assets.AssetBrowserWindow.cache(s());
+            for (var r : page.results()) {
+                if (!r.thumbUrl().endsWith(".png") && !r.thumbUrl().endsWith(".jpg")) continue;
+                var e = dev.vitruvius.editor.assets.OnlineTab.thumbnailForTest(c, r);
+                if (e == null) continue;
+                if (e.failed()) throw new IllegalStateException("the picture " + r.thumbUrl() + " could not be read");
+                return e.ready() && c.texture(e) != 0;
+            }
+            return true;                                                      // no PNG or JPEG on the page
+        }));
 
         // ---- the project file keeps it all
         steps.add(new Step("save", () -> s().projectsForTest().saveAll(), () -> {

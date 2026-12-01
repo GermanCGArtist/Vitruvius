@@ -91,6 +91,27 @@ public final class ThumbnailCache {
         return n;
     }
 
+    /**
+     * The entry of a picture that is not a schematic file (an online result's image), made by {@code make} in the
+     * background and kept for this game only (no cache file). It shares the texture budget with the schematics.
+     */
+    public synchronized Entry remote(String url, java.util.concurrent.Callable<ThumbFile.Thumb> make) {
+        String key = "url:" + url;
+        Entry e = entries.get(key);
+        if (e != null) return e;
+        Entry n = new Entry(null, key);
+        entries.put(key, n);
+        pool.submit(() -> {
+            try {
+                n.thumb = make.call();
+            } catch (Throwable ex) {
+                LOG.debug("[vitruvius] no image for {}: {}", url, ex.toString());
+                n.failed = true;
+            }
+        });
+        return n;
+    }
+
     private void load(Entry e) {
         Path cached = cacheDir.resolve(e.key + ".vthumb");
         ThumbFile.Thumb t = ThumbFile.read(cached);

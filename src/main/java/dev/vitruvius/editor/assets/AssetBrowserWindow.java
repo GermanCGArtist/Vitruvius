@@ -53,6 +53,7 @@ public final class AssetBrowserWindow {
     private static final ImBoolean PREVIEW_OPEN = new ImBoolean(false);
 
     private static ThumbnailCache cache;
+    private static boolean online;
 
     public static ThumbnailCache cache(EditorSession s) {
         if (cache == null) cache = new ThumbnailCache(s.schematicsDir().resolve(".vitruvius-thumbs"));
@@ -83,6 +84,19 @@ public final class AssetBrowserWindow {
             s.showAssets = false;
         }
         if (visible) {
+            // ---- source: the schematics folder, or online (minemev.com and the sites it lists)
+            if (ImGui.radioButton("Local", !online)) online = false;
+            ImGui.sameLine();
+            if (ImGui.radioButton("Online (minemev.com)", online)) online = true;
+            if (online) {
+                ImGui.sameLine();
+                OnlineTab.draw(s, sc, TILE[0] * sc);
+                Ui.endWindow();
+                endDrag(s);
+                drawPreview(s, sc);
+                return;
+            }
+            ImGui.sameLine();
             refresh(s);
             // ---- top: path, search, size
             ImGui.alignTextToFramePadding();
