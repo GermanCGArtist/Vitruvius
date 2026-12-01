@@ -36,6 +36,8 @@ import org.slf4j.LoggerFactory;
  */
 public final class EditorInputLayer implements UiLayer {
     private static final Logger LOG = LoggerFactory.getLogger("vitruvius-editor");
+    /** {@code -Dvitruvius.debugInput=true}: logs every left press and release, who took it and the selection change. */
+    private static final boolean DEBUG_INPUT = Boolean.getBoolean("vitruvius.debugInput");
 
     private int frame;
     private boolean uiFailed;
@@ -171,19 +173,34 @@ public final class EditorInputLayer implements UiLayer {
             // no session: plain navigation only
         }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            Object before = DEBUG_INPUT && s != null ? s.selection.ids() : null;
+            String route;
             if (action == GLFW.GLFW_PRESS) {
-                if (!overUi && !EditorCamera.get().isNavigating()) {
+                route = overUi ? "imgui" : EditorCamera.get().isNavigating() ? "camera" : null;
+                if (route == null) {
                     if (s != null && s.boxEdit.onLeftPress(mc)) {
-                        // edit mode grabbed a side of a box
+                        route = "boxEdit";                                  // edit mode grabbed a side of a box
                     } else if (s == null || s.boxEdit.active() || !s.gizmo.onLeftPress(mc)) {           // the gizmo, the ring and box select come first
                         Picking.onLeftPress(mc);
                         if (s != null) s.gizmo.onEmptyPress(mc);
-                    }
+                        route = "picking";
+                    } else route = "gizmo";
                 }
             } else if (action == GLFW.GLFW_RELEASE) {
-                if (s != null && s.boxEdit.onLeftRelease()) Picking.cancelPress();
-                else if (s != null && s.gizmo.onLeftRelease(mc, mods)) Picking.cancelPress();
-                else Picking.onLeftRelease(mc, mods);
+                if (s != null && s.boxEdit.onLeftRelease()) {
+                    Picking.cancelPress();
+                    route = "boxEdit";
+                } else if (s != null && s.gizmo.onLeftRelease(mc, mods)) {
+                    Picking.cancelPress();
+                    route = "gizmo";
+                } else {
+                    Picking.onLeftRelease(mc, mods);
+                    route = "picking";
+                }
+            } else route = "other";
+            if (DEBUG_INPUT && s != null) {
+                LOG.info("[vitruvius] LMB {} overUi={} route={} selection {} -> {}", action == GLFW.GLFW_PRESS ? "press" : "release",
+                        overUi, route, before, s.selection.ids());
             }
         } else if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && action == GLFW.GLFW_PRESS && s != null && (s.boxEdit.onRightPress() || s.gizmo.onRightPress())) {
             return;                                                         // a right click cancels the gesture and never starts a fly

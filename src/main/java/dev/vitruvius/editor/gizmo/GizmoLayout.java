@@ -10,6 +10,8 @@ import dev.vitruvius.editor.pick.ViewMath;
 public final class GizmoLayout {
     public static final double SHAFT_FROM = 14, SHAFT_TO = 84, HEAD_LEN = 14, HEAD_WIDTH = 12, PLANE_FROM = 30, PLANE_TO = 48;
     public static final double HIT_RADIUS = 9, RING_RADIUS = 72, RING_HIT = 8;
+    /** How far past the arrow tip the axis letter is drawn. */
+    public static final double LETTER_GAP = 12;
     /** A block along an axis that projects to fewer pixels than this makes the arrow unusable (it points at the camera). */
     public static final double MIN_PX_PER_BLOCK = 2;
     /** The plane handle hides when its area is smaller than this (px squared at scale 1). */
@@ -89,6 +91,26 @@ public final class GizmoLayout {
         double side = PLANE_TO - PLANE_FROM;
         double area = Math.abs(x.dx() * z.dy() - x.dy() * z.dx()) * side * side;
         return area >= MIN_PLANE_AREA;
+    }
+
+    /**
+     * Whether the pointer is anywhere on the drawn move gizmo: a handle {@link #hit} finds, the centre between the
+     * shafts, a faded (unusable) arrow or an axis letter. A press there belongs to the gizmo even when no drag can
+     * start, so it never selects the object the gizmo sits on.
+     */
+    public boolean covers(double mx, double my) {
+        if (hit(mx, my, true) != Part.NONE) return true;
+        if (Math.hypot(mx - ox, my - oy) <= (SHAFT_FROM + HIT_RADIUS) * sc) return true;
+        for (int a = 0; a < 3; a++) {
+            double[] p0 = along(a, SHAFT_FROM), p1 = along(a, SHAFT_TO + LETTER_GAP);
+            if (distToSegment(mx, my, p0[0], p0[1], p1[0], p1[1]) <= HIT_RADIUS * sc) return true;
+        }
+        return false;
+    }
+
+    /** Whether the pointer is on the drawn rotate gizmo: near the ring ({@code ringDistance} px), or on its centre dot. */
+    public boolean coversRing(double ringDistance, double mx, double my) {
+        return ringDistance <= RING_HIT * sc || Math.hypot(mx - ox, my - oy) <= HIT_RADIUS * sc;
     }
 
     /** What is under the pointer: the plane handle first, else the nearest usable arrow within {@link #HIT_RADIUS}. */

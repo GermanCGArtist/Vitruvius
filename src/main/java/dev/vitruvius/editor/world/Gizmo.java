@@ -103,6 +103,10 @@ public final class Gizmo {
     // per frame results
     private Part hover = Part.NONE;
     private boolean ringHover;
+    /** The gizmo as drawn last frame (null: none drawn), so a press on any part of it never falls through to picking. */
+    private GizmoLayout drawn;
+    private boolean drawnRing;
+    private double[] drawnRingCentre;
     private Preview preview;
     private Hud hud;
 
@@ -367,7 +371,19 @@ public final class Gizmo {
                 }
             }
         }
+        if (onDrawnGizmo(mc, c)) {                          // no drag could start (locked, degenerate axis, centre): still ours
+            if (s.selectionLocked()) s.toast(ToastQueue.Level.WARN, "Cannot move the selection: " + s.selectionLockReason());
+            return true;
+        }
         return false;
+    }
+
+    /** Whether a window position is on the gizmo drawn last frame. */
+    private boolean onDrawnGizmo(Minecraft mc, double[] c) {
+        GizmoLayout g = drawn;
+        if (g == null) return false;
+        if (!drawnRing) return g.covers(c[0], c[1]);
+        return g.coversRing(ringDistance(view(mc), g, drawnRingCentre, c), c[0], c[1]);
     }
 
     /** After a press that picking handled: remember it so a drag from empty space becomes a box select. */
@@ -558,6 +574,7 @@ public final class Gizmo {
         double[] c = cursor(mc);
         hover = Part.NONE;
         ringHover = false;
+        drawn = null;
         preview = null;
         hud = null;
         LiskovUiHost.Cursor cursorWanted = null;
@@ -604,6 +621,9 @@ public final class Gizmo {
             }
             GizmoLayout g = origin == null ? null : GizmoLayout.of(v.basis(), v.cam(), v.fov(), v.w(), v.h(), centre(origin), sc);
             if (g != null) {
+                drawn = g;
+                drawnRing = tool == Tool.ROTATE;
+                drawnRingCentre = centre(pv);
                 if (tool == Tool.MOVE && mode != Mode.RING) {
                     if (mode == Mode.IDLE && !over && !locked) hover = g.hit(c[0], c[1], true);
                     cursorWanted = drawMove(dl, g, locked);
@@ -825,7 +845,7 @@ public final class Gizmo {
         dl.addLine((float) s0[0], (float) s0[1], bx, by, col, width);
         dl.addTriangleFilled((float) tip[0], (float) tip[1], bx + nx * hw, by + ny * hw, bx - nx * hw, by - ny * hw, col);
         // letter
-        double[] lp = g.along(a, GizmoLayout.SHAFT_TO + 12);
+        double[] lp = g.along(a, GizmoLayout.SHAFT_TO + GizmoLayout.LETTER_GAP);
         MubTheme.push(MubTheme.monoS());
         String letter = a == 0 ? "X" : a == 1 ? "Y" : "Z";
         float tx = (float) lp[0] - ImGui.calcTextSizeX(letter) * 0.5f, ty = (float) lp[1] - ImGui.getFontSize() * 0.5f;

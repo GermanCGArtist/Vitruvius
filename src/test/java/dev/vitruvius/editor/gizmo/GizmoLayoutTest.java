@@ -69,6 +69,31 @@ class GizmoLayoutTest {
     }
 
     @Test
+    void theCentreBetweenTheShaftsBelongsToTheGizmoButIsNoHandle() {
+        GizmoLayout g = view(30, 35, 1);
+        assertEquals(Part.NONE, g.hit(g.ox, g.oy, false), "no drag starts on the centre dot");
+        assertTrue(g.covers(g.ox, g.oy), "but a press there must not select the object behind");
+        assertTrue(g.covers(g.ox + 6, g.oy - 6));
+    }
+
+    @Test
+    void anUnusableArrowAndTheAxisLettersStillCoverThePointer() {
+        GizmoLayout g = view(0, 0, 1);                       // Z points at the camera: drawn faded, not draggable
+        double[] letter = g.along(0, GizmoLayout.SHAFT_TO + GizmoLayout.LETTER_GAP);
+        assertEquals(Part.NONE, g.hit(letter[0], letter[1], true));
+        assertTrue(g.covers(letter[0], letter[1]));
+    }
+
+    @Test
+    void farFromTheGizmoNothingIsCovered() {
+        GizmoLayout g = view(30, 35, 1);
+        assertFalse(g.covers(g.ox + 400, g.oy + 200));
+        assertFalse(g.coversRing(100, g.ox + 400, g.oy + 200));
+        assertTrue(g.coversRing(3, g.ox + 400, g.oy + 200), "near the ring polyline");
+        assertTrue(g.coversRing(100, g.ox, g.oy), "on the centre dot");
+    }
+
+    @Test
     void thePlaneHidesWhenSeenEdgeOn() {
         assertFalse(view(30, 2, 1).planeVisible());
     }
