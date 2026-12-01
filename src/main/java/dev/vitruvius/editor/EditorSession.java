@@ -861,6 +861,91 @@ public final class EditorSession {
         return dev.vitruvius.editor.ui.Keymap.textOf(id);
     }
 
+    // ------------------------------------------------------------------------------------------ Litematica layers
+
+    /** Litematica's render layers now. */
+    public dev.vitruvius.editor.ui.LayerView layers() {
+        return dev.vitruvius.editor.mc.LayerAdapter.read();
+    }
+
+    public void setLayers(dev.vitruvius.editor.ui.LayerView v) {
+        dev.vitruvius.editor.mc.LayerAdapter.write(v);
+    }
+
+    /** ] and [ (and Ctrl + wheel): moves the shown layers; from All it starts a single layer at the 3D cursor or view. */
+    public void stepLayers(int d) {
+        var v = layers();
+        if (v.mode() == dev.vitruvius.editor.ui.LayerView.Mode.ALL) {
+            Vec3i at = cursor3d != null ? cursor3d : cameraBlock();
+            setLayers(v.withMode(dev.vitruvius.editor.ui.LayerView.Mode.SINGLE).at(coordinate(at, v.axis())));
+            return;
+        }
+        setLayers(v.stepped(d));
+    }
+
+    /** The block the camera orbits. */
+    private static Vec3i cameraBlock() {
+        var t = EditorCamera.get().target();
+        return new Vec3i((int) Math.floor(t.x), (int) Math.floor(t.y), (int) Math.floor(t.z));
+    }
+
+    private static int coordinate(Vec3i p, int axis) {
+        return axis == 0 ? p.x() : axis == 1 ? p.y() : p.z();
+    }
+
+    /** Puts the current layer on the 3D cursor (a single layer when all are shown). */
+    public boolean layersToCursor() {
+        if (cursor3d == null) {
+            toast(ToastQueue.Level.INFO, "Set the 3D cursor first (Shift + right click)");
+            return false;
+        }
+        var v = layers();
+        if (v.mode() == dev.vitruvius.editor.ui.LayerView.Mode.ALL) v = v.withMode(dev.vitruvius.editor.ui.LayerView.Mode.SINGLE);
+        setLayers(v.at(coordinate(cursor3d, v.axis())));
+        return true;
+    }
+
+    /** A layer range over the selection's box along the layer axis. */
+    public boolean layersToSelection() {
+        Box b = selection.isEmpty() ? null : boxes().unionOf(scene(), selection.ids());
+        if (b == null) {
+            toast(ToastQueue.Level.INFO, "Select something to show the layers of");
+            return false;
+        }
+        var v = layers();
+        int a = v.axis();
+        int lo = coordinate(b.min(), a), hi = coordinate(b.maxExclusive(), a) - 1;
+        setLayers(v.withMode(dev.vitruvius.editor.ui.LayerView.Mode.RANGE).withRange(lo, hi));
+        return true;
+    }
+
+    /** The layer pie (Alt+Q): Litematica's layer modes, the axis, and placing the layers. */
+    private List<dev.vitruvius.editor.view.PieMenu.Slice> layerPie() {
+        var v = layers();
+        java.util.function.Function<dev.vitruvius.editor.ui.LayerView.Mode, Runnable> mode = m -> () -> {
+            var now = layers();
+            if (now.mode() == dev.vitruvius.editor.ui.LayerView.Mode.ALL && m != dev.vitruvius.editor.ui.LayerView.Mode.ALL) {
+                Vec3i at = cursor3d != null ? cursor3d : cameraBlock();
+                int c = coordinate(at, now.axis());
+                var w = now.withMode(m).at(c);
+                if (m == dev.vitruvius.editor.ui.LayerView.Mode.RANGE) w = w.withRange(c - 2, c + 2);
+                setLayers(w);
+            } else {
+                setLayers(now.withMode(m));
+            }
+        };
+        int next = (v.axis() + 1) % 3;
+        return List.of(
+                dev.vitruvius.editor.view.PieMenu.Slice.of("All below", "", mode.apply(dev.vitruvius.editor.ui.LayerView.Mode.BELOW)),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("All above", "", mode.apply(dev.vitruvius.editor.ui.LayerView.Mode.ABOVE)),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("Range", "", mode.apply(dev.vitruvius.editor.ui.LayerView.Mode.RANGE)),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("All layers", keyText("layer.all"), mode.apply(dev.vitruvius.editor.ui.LayerView.Mode.ALL)),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("Single layer", "", mode.apply(dev.vitruvius.editor.ui.LayerView.Mode.SINGLE)),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("Axis " + dev.vitruvius.editor.ui.LayerView.AXES[next], "", () -> setLayers(layers().withAxis(next))),
+                new dev.vitruvius.editor.view.PieMenu.Slice("To 3D cursor", keyText("layer.cursor"), this::layersToCursor, cursor3d != null),
+                new dev.vitruvius.editor.view.PieMenu.Slice("Range of selection", keyText("layer.selection"), this::layersToSelection, !selection.isEmpty()));
+    }
+
     /** The view pie (`): the six sides, frame selected and perspective/orthographic, in Blender's slots. */
     private List<dev.vitruvius.editor.view.PieMenu.Slice> viewPie() {
         var cam = EditorCamera.get();
@@ -948,6 +1033,16 @@ public final class EditorSession {
                 else windowsHidden = !windowsHidden;                         // over the view: the view alone
             }
             case "search" -> searchOpen = true;
+            case "layer.pie" -> dev.vitruvius.editor.view.PieMenu.open("Layers", layerPie(), GLFW.GLFW_KEY_Q);
+            case "layer.up" -> stepLayers(1);
+            case "layer.down" -> stepLayers(-1);
+            case "layer.all" -> setLayers(layers().withMode(dev.vitruvius.editor.ui.LayerView.Mode.ALL));
+            case "layer.cursor" -> {
+                if (!layersToCursor()) return false;
+            }
+            case "layer.selection" -> {
+                if (!layersToSelection()) return false;
+            }
             case "move.menu" -> {
                 if (!sel) return false;
                 dev.vitruvius.editor.view.ContextMenus.openItems(this, dev.vitruvius.editor.ui.MenuModel.moveToItems(scene(), selectedNodes()));

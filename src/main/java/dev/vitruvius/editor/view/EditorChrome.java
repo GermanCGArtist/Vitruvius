@@ -89,6 +89,7 @@ public final class EditorChrome {
         float sc = LiskovUiHost.scale();
         ImGuiViewport vp = ImGui.getMainViewport();
         float toolbarBottom = drawToolbar(s, vp, sc);
+        if (s != null) toolbarBottom = drawLayerBar(s, vp, sc, toolbarBottom);
         drawStatusBar(s, vp, sc);
         drawFlyHud(vp, sc, toolbarBottom);
     }
@@ -577,6 +578,88 @@ public final class EditorChrome {
     // ------------------------------------------------------------------ fly HUD
 
     /** Fly pill under the toolbar: a speed bar (log scale 0.2x to 8x) and the multiplier. Never takes input. */
+    // ------------------------------------------------------------------ Litematica layers
+
+    /**
+     * A slim bar under the toolbar for Litematica's render layers: the mode, and for the other modes the axis, the
+     * layer value (or the range), and buttons to put the layers on the 3D cursor or around the selection. Changes go
+     * straight to Litematica, so its own screen and hotkeys stay in step. Returns the bar's bottom edge.
+     */
+    private static float drawLayerBar(EditorSession s, ImGuiViewport vp, float sc, float top) {
+        dev.vitruvius.editor.ui.LayerView v;
+        try {
+            v = s.layers();
+        } catch (RuntimeException | LinkageError e) {
+            return top;                                         // Litematica not ready (no world): no bar
+        }
+        boolean all = v.mode() == dev.vitruvius.editor.ui.LayerView.Mode.ALL;
+        float h = 26 * sc, pad = 3 * sc;
+        float w = all ? 170 * sc : v.mode() == dev.vitruvius.editor.ui.LayerView.Mode.RANGE ? 560 * sc : 470 * sc;
+        float y = top + 4 * sc;
+        ImGui.setNextWindowPos(vp.getPosX() + (vp.getSizeX() - w) * 0.5f, y);
+        ImGui.setNextWindowSize(w, h + 2 * pad);
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, pad, pad);
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 4 * sc, 0);
+        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 6 * sc, 4 * sc);
+        ImGui.pushStyleColor(ImGuiCol.WindowBg, MubTheme.u32(MubTheme.PANEL, all ? 0.75f : 0.95f));
+        ImGui.pushStyleColor(ImGuiCol.Border, MubTheme.u32(all ? MubTheme.BORDER_HI : MubTheme.ACCENT));
+        MubTheme.push(MubTheme.ui());
+        if (ImGui.begin("##la_layers", FIXED | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav)) {
+            dev.vitruvius.editor.ui.LayerView next = v;
+            ImGui.setNextItemWidth(all ? w - 2 * pad : 130 * sc);
+            if (ImGui.beginCombo("##lmode", "Layers: " + v.mode().label)) {
+                for (var m : dev.vitruvius.editor.ui.LayerView.Mode.values()) {
+                    if (ImGui.selectable(m.label, m == v.mode())) next = all && m != v.mode() ? v.withMode(m).at(startLayer(s, v)) : v.withMode(m);
+                }
+                ImGui.endCombo();
+            }
+            Ui.tooltip("Litematica's render layers (Alt Q pie, [ and ] or Ctrl + wheel to move them)");
+            if (!all) {
+                ImGui.sameLine();
+                int hit = Ui.segmented("##laxis", dev.vitruvius.editor.ui.LayerView.AXES, v.axis(), 66 * sc, true);
+                if (hit >= 0 && hit != v.axis()) next = next.withAxis(hit);
+                ImGui.sameLine();
+                if (v.mode() == dev.vitruvius.editor.ui.LayerView.Mode.RANGE) {
+                    int[] lo = {v.min()}, hi = {v.max()};
+                    ImGui.setNextItemWidth(70 * sc);
+                    if (ImGui.dragInt("##lmin", lo, 0.2f)) next = next.withRange(lo[0], v.max());
+                    ImGui.sameLine();
+                    ImGui.text("to");
+                    ImGui.sameLine();
+                    ImGui.setNextItemWidth(70 * sc);
+                    if (ImGui.dragInt("##lmax", hi, 0.2f)) next = next.withRange(v.min(), hi[0]);
+                } else {
+                    int[] val = {v.value()};
+                    ImGui.setNextItemWidth(80 * sc);
+                    if (ImGui.dragInt("##lval", val, 0.2f)) next = next.at(val[0]);
+                }
+                ImGui.sameLine();
+                if (ImGui.button("−##ldn")) next = next.stepped(-1);
+                ImGui.sameLine();
+                if (ImGui.button("+##lup")) next = next.stepped(1);
+                ImGui.sameLine();
+                if (Ui.button("Cursor", false, s.cursor3d != null, 0, "Set the 3D cursor first (Shift + right click)")) s.layersToCursor();
+                ImGui.sameLine();
+                if (Ui.button("Selection", false, !s.selection.isEmpty(), 0, "Nothing selected")) s.layersToSelection();
+            }
+            if (!next.equals(v)) s.setLayers(next);
+        }
+        ImGui.end();
+        ImGui.popFont();
+        ImGui.popStyleColor(2);
+        ImGui.popStyleVar(4);
+        return y + h + 2 * pad;
+    }
+
+    /** Where a mode chosen from "All" starts: the 3D cursor, else the block the camera orbits. */
+    private static int startLayer(EditorSession s, dev.vitruvius.editor.ui.LayerView v) {
+        var t = EditorCamera.get().target();
+        int[] c = s.cursor3d != null ? new int[] {s.cursor3d.x(), s.cursor3d.y(), s.cursor3d.z()}
+                : new int[] {(int) Math.floor(t.x), (int) Math.floor(t.y), (int) Math.floor(t.z)};
+        return c[v.axis()];
+    }
+
     private static void drawFlyHud(ImGuiViewport vp, float s, float toolbarBottom) {
         EditorCamera cam = EditorCamera.get();
         if (!cam.isFlying()) return;

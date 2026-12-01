@@ -241,6 +241,14 @@ public final class EditorInputLayer implements UiLayer {
         if (LiskovUiHost.imguiWantsMouse()) return;                              // over a window: it scrolls
         Minecraft mc = Minecraft.getInstance();
         if (mc.gui.screen() != null) return;
+        if (dy != 0 && (LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_LEFT_CONTROL) || LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_RIGHT_CONTROL))
+                && !EditorCamera.get().isNavigating()) {
+            EditorSession s = EditorSession.get();                                // Ctrl + wheel: Litematica's layers
+            if (s != null) {
+                s.stepLayers(dy > 0 ? 1 : -1);
+                return;
+            }
+        }
         EditorCamera.get().onScroll(mc, dy);
     }
 }

@@ -14,7 +14,8 @@ class KeymapTest {
             "tool.rotate", "box", "edit.box", "add.menu", "snap.menu", "duplicate", "dup.linked", "delete", "delete.alt", "parent.set",
             "parent.clear", "lock", "unlock", "windows", "local", "frame", "frame.alt", "view.front", "view.back", "view.right", "view.left",
             "view.top", "view.bottom", "view.flip", "view.ortho", "view.orbit.left", "view.orbit.right", "view.orbit.up", "view.orbit.down",
-            "view.pie", "panel.properties", "panel.maximize", "search", "move.menu", "select.grouped");
+            "view.pie", "panel.properties", "panel.maximize", "search", "move.menu", "select.grouped", "layer.pie", "layer.up", "layer.down",
+            "layer.cursor", "layer.selection", "layer.all");
 
     @Test
     void idsAreUniqueAndNoTwoDefaultsShareAKey() {

@@ -71,8 +71,11 @@ public final class WorldOverlay {
         for (Node n : s.scene().allNodes()) {
             if (n instanceof dev.vitruvius.editor.core.EmptyNode e && !TreeModel.effectivelyHidden(e)) empties.add(e);
         }
-        if (lines.isEmpty() && preview == null && overlaps.isEmpty() && cutters.isEmpty() && !externals && !s.boxEdit.active() && empties.isEmpty() && s.cursor3d == null) return;
+        Box slab = layerSlab(mc);
+        if (lines.isEmpty() && preview == null && overlaps.isEmpty() && cutters.isEmpty() && !externals && !s.boxEdit.active() && empties.isEmpty()
+                && s.cursor3d == null && slab == null) return;
         try (var ignored = mc.levelRenderer.collectPerFrameRenderThreadGizmos()) {
+            if (slab != null) ghostBox(slab, MubTheme.ACCENT, 0.55f, 1f, 0.035f);
             if (s.cursor3d != null) drawCursor3d(s.cursor3d);
             for (var e : empties) drawEmpty(s, e);
             for (Line l : lines) {
@@ -396,6 +399,32 @@ public final class WorldOverlay {
     }
 
     private static final int Theme_LINK = 0x7fc8f0;
+
+    private static final int SLAB_REACH = 48;
+
+    /**
+     * The layers Litematica shows (when not all), as a box around the orbit target: the slab along the layer axis,
+     * {@value #SLAB_REACH} blocks out to the other sides, and open ends (all above or below) cut at the same reach.
+     */
+    private static Box layerSlab(Minecraft mc) {
+        dev.vitruvius.editor.ui.LayerView v;
+        try {
+            v = dev.vitruvius.editor.mc.LayerAdapter.read();
+        } catch (RuntimeException | LinkageError e) {
+            return null;
+        }
+        if (v.mode() == dev.vitruvius.editor.ui.LayerView.Mode.ALL || mc.level == null) return null;
+        var t = dev.vitruvius.editor.cam.EditorCamera.get().target();
+        int[] c = {(int) Math.floor(t.x), (int) Math.floor(t.y), (int) Math.floor(t.z)};
+        int a = v.axis();
+        int worldMin = a == 1 ? mc.level.getMinY() : c[a] - SLAB_REACH, worldMax = a == 1 ? mc.level.getMaxY() : c[a] + SLAB_REACH;
+        int[] s = v.slab(Math.max(worldMin, c[a] - SLAB_REACH), Math.min(worldMax, c[a] + SLAB_REACH));
+        if (s == null || s[0] > s[1]) return null;
+        int[] lo = {c[0] - SLAB_REACH, c[1] - SLAB_REACH, c[2] - SLAB_REACH}, hi = {c[0] + SLAB_REACH, c[1] + SLAB_REACH, c[2] + SLAB_REACH};
+        lo[a] = s[0];
+        hi[a] = s[1];
+        return new Box(new dev.vitruvius.editor.core.Vec3i(lo[0], lo[1], lo[2]), new dev.vitruvius.editor.core.Vec3i(hi[0] + 1, hi[1] + 1, hi[2] + 1));
+    }
 
     /** The 3D cursor: a red and white outlined block with short axis ticks, always on top. */
     private static void drawCursor3d(dev.vitruvius.editor.core.Vec3i c) {

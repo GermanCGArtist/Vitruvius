@@ -17,7 +17,7 @@ public final class Keymap {
             KEY_P = 80, KEY_R = 82, KEY_S = 83, KEY_W = 87, KEY_X = 88, KEY_Y = 89, KEY_Z = 90,
             KEY_TAB = 258, KEY_DELETE = 261, KEY_PAGE_UP = 266, KEY_PAGE_DOWN = 267, KEY_F2 = 291,
             KEY_KP_DECIMAL = 330, KEY_KP_DIVIDE = 331, KEY_SLASH = 47, KEY_N = 78, KEY_SPACE = 32, KEY_GRAVE = 96, KEY_HOME = 268,
-            KEY_F3 = 292, KEY_KP_0 = 320;
+            KEY_F3 = 292, KEY_KP_0 = 320, KEY_Q = 81, KEY_LEFT_BRACKET = 91, KEY_RIGHT_BRACKET = 93;
 
     /** One rebindable shortcut. */
     public record Binding(String id, String category, String label, int key, int mods) {}
@@ -76,6 +76,12 @@ public final class Keymap {
             new Binding("panel.properties", "View", "Show / hide Properties (sidebar)", KEY_N, 0),
             new Binding("panel.maximize", "View", "Maximise the window under the pointer", KEY_SPACE, CTRL),
             new Binding("search", "View", "Search every command", KEY_F3, 0),
+            new Binding("layer.pie", "Layers", "Layer pie (Litematica render layers)", KEY_Q, ALT),
+            new Binding("layer.up", "Layers", "Layer up / forward", KEY_RIGHT_BRACKET, 0),
+            new Binding("layer.down", "Layers", "Layer down / back", KEY_LEFT_BRACKET, 0),
+            new Binding("layer.cursor", "Layers", "Layer to the 3D cursor", KEY_RIGHT_BRACKET, SHIFT),
+            new Binding("layer.selection", "Layers", "Layer range around the selection", KEY_LEFT_BRACKET, SHIFT),
+            new Binding("layer.all", "Layers", "Show all layers", KEY_Q, ALT | SHIFT),
             new Binding("front.forward", "Front order", "Bring forward", KEY_PAGE_UP, 0),
             new Binding("front.front", "Front order", "Bring to front", KEY_PAGE_UP, SHIFT),
             new Binding("front.backward", "Front order", "Send backward", KEY_PAGE_DOWN, 0),
@@ -139,6 +145,8 @@ public final class Keymap {
             case KEY_GRAVE -> "`";
             case KEY_HOME -> "Home";
             case KEY_F3 -> "F3";
+            case KEY_LEFT_BRACKET -> "[";
+            case KEY_RIGHT_BRACKET -> "]";
             default -> "#" + key;
         };
     }

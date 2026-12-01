@@ -271,6 +271,38 @@ public final class EditorSelfTest {
             check(s().actions.run("select.same.kind"), "select.same.kind failed");
         }, () -> s().selection.ids().contains(b.id()) && s().selection.ids().contains(c.id())));
 
+        // ---- Phase 3: Litematica's render layers
+        steps.add(new Step("layer pie", () -> {
+            check(s().runShortcut("layer.pie"), "layer.pie not handled");
+            check(dev.vitruvius.editor.view.PieMenu.isOpen(), "the layer pie did not open");
+            dev.vitruvius.editor.view.PieMenu.close();
+        }, () -> true));
+
+        steps.add(new Step("single layer", () -> {
+            var v = s().layers().withAxis(1).withMode(dev.vitruvius.editor.ui.LayerView.Mode.SINGLE).at(base.y() + 2);
+            s().setLayers(v);
+        }, () -> {
+            var v = dev.vitruvius.editor.mc.LayerAdapter.read();
+            return v.mode() == dev.vitruvius.editor.ui.LayerView.Mode.SINGLE && v.single() == base.y() + 2
+                    && dev.vitruvius.editor.mc.LayerAdapter.shows(base.x(), base.y() + 2, base.z())
+                    && !dev.vitruvius.editor.mc.LayerAdapter.shows(base.x(), base.y(), base.z());
+        }));
+
+        steps.add(new Step("layer step", () -> s().runShortcut("layer.up"),
+                () -> dev.vitruvius.editor.mc.LayerAdapter.read().single() == base.y() + 3));
+
+        steps.add(new Step("layer range of selection", () -> {
+            s().selection.set(a.id());
+            check(s().runShortcut("layer.selection"), "layer.selection failed");
+        }, () -> {
+            var v = dev.vitruvius.editor.mc.LayerAdapter.read();
+            var box = s().boxes().unionOf(s().scene(), List.of(a.id()));
+            return v.mode() == dev.vitruvius.editor.ui.LayerView.Mode.RANGE && v.min() == box.min().y() && v.max() == box.maxExclusive().y() - 1;
+        }));
+
+        steps.add(new Step("all layers", () -> s().runShortcut("layer.all"),
+                () -> dev.vitruvius.editor.mc.LayerAdapter.read().mode() == dev.vitruvius.editor.ui.LayerView.Mode.ALL));
+
         // ---- the project file keeps it all
         steps.add(new Step("save", () -> s().projectsForTest().saveAll(), () -> {
             try {

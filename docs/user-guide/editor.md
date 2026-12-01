@@ -108,6 +108,15 @@ groups move into a **...** menu. The status bar shows context hints, the derived
 
 A right click without moving the mouse (under about 4 px) opens the context menu instead of flying.
 
+### Litematica's render layers
+
+Litematica can show a schematic one layer at a time, or everything above or below a layer, or a range of layers,
+along X, Y or Z. In the editor the bar under the toolbar shows the current setting and changes it: the mode, the
+axis, the layer (or the range), and **Cursor** / **Selection** to put the layers on the 3D cursor or around what is
+selected. `Alt Q` opens the same choices as a pie, `[` and `]` (or `Ctrl` + wheel) move the layers, and a dashed box
+in the view shows which slab is visible. It is Litematica's own setting, so its Render Layers screen and hotkeys show
+the same and it is saved with Litematica's settings.
+
 ### Views, pies and search
 
 As in Blender, the numpad turns the view: `1` front (looking north), `3` right (looking west), `7` top, with `Ctrl`

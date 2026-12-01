@@ -44,6 +44,17 @@ Shortcuts window (tab *Vitruvius*); with an older Liskov they are fixed.
 | `Shift` + right click | Put the 3D cursor on the surface under the pointer. |
 | `Shift` `S` | Snap pie (3D cursor and selection). |
 
+## Litematica layers
+
+| Input | Action |
+|---|---|
+| `Alt` `Q` | Layer pie: all, single layer, range, all above, all below, next axis, to the 3D cursor, range of the selection. |
+| `]` / `[` | Move the shown layers up / down (from *All*, starts a single layer at the 3D cursor or the view centre). |
+| `Ctrl` + wheel | The same, with the mouse wheel. |
+| `Shift` `]` | Put the layer on the 3D cursor. |
+| `Shift` `[` | Show the layer range of the selection. |
+| `Shift` `Alt` `Q` | Show all layers again. |
+
 ## Selection
 
 | Input | Action |
