@@ -5,6 +5,7 @@ import dev.vitruvius.editor.core.ArrayModifier;
 import dev.vitruvius.editor.core.AssemblyBounds;
 import dev.vitruvius.editor.core.AssemblyNode;
 import dev.vitruvius.editor.core.Box;
+import dev.vitruvius.editor.core.EmptyNode;
 import dev.vitruvius.editor.core.ExternalNode;
 import dev.vitruvius.editor.core.Modifier;
 import dev.vitruvius.editor.core.Node;
@@ -49,6 +50,15 @@ public final class WorldBoxes {
         Map<UUID, List<Box>> lists = new LinkedHashMap<>();
         Map<UUID, Node> nodes = new LinkedHashMap<>();
         for (Node n : scene.allNodes()) {
+            if (n instanceof EmptyNode e) {             // an empty: the block at its origin, so it can be clicked and framed
+                if (TreeModel.effectivelyHidden(e)) continue;
+                List<Box> mine = List.of(Box.ofSize(new Vec3i(1, 1, 1)).transformed(scene.worldTransform(e)));
+                objects.put(e.id(), mine);
+                Node owner = scene.ownerOf(e);
+                lists.computeIfAbsent(owner.id(), k -> new ArrayList<>()).addAll(mine);
+                nodes.put(owner.id(), owner);
+                continue;
+            }
             if (n instanceof ExternalNode x) {          // objects of other mods: boxes from their type, a block when it is missing
                 if (TreeModel.effectivelyHidden(x)) continue;
                 List<Box> mine = dev.vitruvius.api.ObjectTypes.worldBoxes(scene, x);

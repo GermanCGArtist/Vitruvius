@@ -165,6 +165,7 @@ public final class MenuModel {
             out.add(item("add.ext:" + t.id(), t.displayName(), "", "areas", canAdd, whyNot));
         }
         out.add(item("add.folder", "Folder", "", "folder", canAdd, whyNot));
+        out.add(item("add.empty", "Empty", "", "empty", canAdd, whyNot));
         return out;
     }
 
@@ -200,6 +201,7 @@ public final class MenuModel {
             if (first instanceof LooseNode) return loose(c);
             if (first instanceof FolderNode f) return folder(c, f);
             if (TreeModel.lockedPart(first)) return lockedPart(c, first);
+            if (first instanceof dev.vitruvius.editor.core.EmptyNode e) return empty(c, e);
             if (first instanceof AssemblyNode a) return assembly(c, a);
         }
         for (Node n : sel) {
@@ -323,6 +325,9 @@ public final class MenuModel {
         }
         if (!area && !cutter) m.addAll(frontOrder(first, !single));
         m.add(item("assembly.create", "Create assembly from selection", "Ctrl G", "group"));
+        m.add(sub("Parent", "empty", List.of(
+                item("parent.set", "Parent to active", "Shift P", "empty", sel.size() > 1, "Select the children, then the parent last"),
+                item("parent.clear", "Clear parent (keep place)", "Alt P", ""))));
         m.add(item("assembly.createlinked", "Create linked assembly (.lasm)", "", "link"));
         m.add(moveTo(c.scene(), sel));
         m.add(sep());
@@ -414,6 +419,25 @@ public final class MenuModel {
         m.addAll(extActions(c));
         m.add(sep());
         m.add(danger("delete", "Delete folder", "X"));
+        return clean(m);
+    }
+
+    /** An empty: a point that carries its children. */
+    private static List<Item> empty(Ctx c, dev.vitruvius.editor.core.EmptyNode e) {
+        List<Item> m = new ArrayList<>();
+        m.add(header(e.name()));
+        m.add(sub("Add", "plus", addItems(true, "")));
+        m.add(item("rename", "Rename", "F2", ""));
+        m.add(item("select.contents", "Select children", "", "", !e.children().isEmpty(), "Nothing is parented to it"));
+        m.add(item("duplicate", "Duplicate (with children)", "Shift D", "dup"));
+        m.add(sep());
+        m.add(sub("Transform", "move", transform(true)));
+        m.add(sub("Parent", "empty", List.of(item("parent.clear", "Clear parent (keep place)", "Alt P", ""))));
+        m.add(sep());
+        m.add(item("hide", e.hidden() ? "Show" : "Hide", "H", e.hidden() ? "eye" : "eyeoff"));
+        m.add(item("frame", "Frame selected", "F", "frame"));
+        m.add(sep());
+        m.add(danger("delete", "Delete empty and children", "X"));
         return clean(m);
     }
 

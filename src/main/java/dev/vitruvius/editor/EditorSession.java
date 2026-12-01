@@ -854,6 +854,10 @@ public final class EditorSession {
                 else actions.run(alt ? "select.none" : "select.all");
             }
             case GLFW.GLFW_KEY_H -> actions.run(alt ? "show.hidden" : "hide");
+            case GLFW.GLFW_KEY_P -> {
+                if (selection.isEmpty() || !(shift ^ alt)) return false;
+                actions.run(shift ? "parent.set" : "parent.clear");    // Ctrl+P is Liskov's command palette
+            }
             case GLFW.GLFW_KEY_L -> {
                 if (!alt || selection.isEmpty()) return false;
                 actions.run(shift ? "unlock" : "lock");      // Alt+L locks moving and turning, Shift+Alt+L unlocks

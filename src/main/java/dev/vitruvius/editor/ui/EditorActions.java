@@ -3,6 +3,7 @@ package dev.vitruvius.editor.ui;
 import dev.vitruvius.editor.core.ArrayModifier;
 import dev.vitruvius.editor.core.AssemblyNode;
 import dev.vitruvius.editor.core.BooleanModifier;
+import dev.vitruvius.editor.core.EmptyNode;
 import dev.vitruvius.editor.core.Box;
 import dev.vitruvius.editor.core.FolderNode;
 import dev.vitruvius.editor.core.LooseNode;
@@ -77,6 +78,12 @@ public final class EditorActions {
         /** The block the camera orbits (where new objects of other mods are put); null when unknown. */
         default Vec3i cameraTarget() {
             return null;
+        }
+
+        /** Where a new empty (or other point object) goes: the 3D cursor when placing there, else the looked-at block. */
+        default Vec3i placeBlock() {
+            Vec3i t = cameraTarget();
+            return t == null ? Vec3i.ZERO : t;
         }
 
         /** Makes a project the active one. */
@@ -174,7 +181,7 @@ public final class EditorActions {
             case "add.schematic", "add.shape", "add.folder", "select.all", "select.none", "select.contents", "frame.all", "frame",
                  "show.hidden", "undo", "redo", "duplicate", "dup.linked", "rename", "t.rot.cw", "t.rot.ccw", "t.mirror",
                  "t.mirrorz", "mod.array", "mod.boolean", "mod.realise", "mod.apply", "front.front", "front.forward", "front.backward",
-                 "front.back", "assembly.create", "hide", "lock", "unlock", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
+                 "front.back", "assembly.create", "hide", "lock", "unlock", "add.empty", "parent.set", "parent.clear", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
                  "t.move", "box", "local", "local.leave",
                  "part.makelocal", "folder.toproject", "loose.toproject", "proj.active", "proj.explorer", "proj.close",
                  "add.assembly", "add.link", "proj.link", "asm.realise", "asm.reload", "asm.open", "asm.savelasm", "assembly.createlinked",
@@ -207,9 +214,47 @@ public final class EditorActions {
         return b == null ? new Vec3i(1, 0, 0) : new Vec3i(b.size().x(), 0, 0);
     }
 
+    /** Whether children can be parented to the node (Shift+P): an empty, a folder or a local assembly. */
+    public static boolean canParent(Node n) {
+        return (n instanceof EmptyNode || n instanceof FolderNode || (n instanceof AssemblyNode a && !a.isLinked())) && !TreeModel.lockedPart(n);
+    }
+
+    /** Shift+P: the selected nodes become children of the active one, keeping their place in the world. */
+    private boolean parentToActive(List<Node> nodes) {
+        Node target = sel.active() == null ? null : scene().byId(sel.active());
+        if (target == null || nodes.size() < 2) {
+            host.toast(ToastQueue.Level.INFO, "Select the children, then the new parent last (it becomes active), then Shift+P", null, null);
+            return false;
+        }
+        if (!canParent(target)) {
+            host.toast(ToastQueue.Level.WARN, "'" + target.name() + "' cannot be a parent. Add an empty (Shift+A → Empty) and parent to it", null, null);
+            return false;
+        }
+        List<UUID> kids = new ArrayList<>();
+        for (Node n : nodes) if (n != target) kids.add(n.id());
+        return execute(new dev.vitruvius.editor.ops.Reparent(kids, target.id(), -1));
+    }
+
+    /** Alt+P: each selected node leaves its empty, folder or assembly for the parent above it, keeping its place in the world. */
+    private boolean clearParent(List<Node> nodes) {
+        java.util.Map<Node, List<UUID>> byTarget = new java.util.LinkedHashMap<>();
+        for (Node n : nodes) {
+            Node p = n.parent();
+            if (p == null || p.parent() == null || p instanceof ProjectNode || p instanceof LooseNode) continue;
+            byTarget.computeIfAbsent(p.parent(), k -> new ArrayList<>()).add(n.id());
+        }
+        if (byTarget.isEmpty()) {
+            host.toast(ToastQueue.Level.INFO, "Already at the top of the project", null, null);
+            return false;
+        }
+        List<dev.vitruvius.editor.ops.Command> cs = new ArrayList<>();
+        for (var e : byTarget.entrySet()) cs.add(new dev.vitruvius.editor.ops.Reparent(e.getValue(), e.getKey().id(), -1));
+        return cs.size() == 1 ? execute(cs.get(0)) : transaction("Clear parent", cs);
+    }
+
     private Node addParent() {
         List<Node> n = nodes();
-        if (n.size() == 1 && (n.get(0) instanceof ProjectNode || n.get(0) instanceof FolderNode) && !TreeModel.lockedPart(n.get(0))) return n.get(0);
+        if (n.size() == 1 && (n.get(0) instanceof ProjectNode || n.get(0) instanceof FolderNode || n.get(0) instanceof EmptyNode) && !TreeModel.lockedPart(n.get(0))) return n.get(0);
         if (n.size() == 1 && n.get(0) instanceof LooseNode) return n.get(0);
         ProjectNode ap = scene().activeProject();
         return ap != null ? ap : scene().loose();
@@ -396,7 +441,7 @@ public final class EditorActions {
             case "select.all": {
                 List<UUID> all = new ArrayList<>();
                 for (Node n : scene.allNodes()) {
-                    if ((n instanceof ObjectNode || n instanceof AssemblyNode) && scene.ownerOf(n) == n && !TreeModel.effectivelyHidden(n)) all.add(n.id());
+                    if ((n instanceof ObjectNode || n instanceof AssemblyNode || n instanceof EmptyNode) && scene.ownerOf(n) == n && !TreeModel.effectivelyHidden(n)) all.add(n.id());
                 }
                 sel.setAll(all);
                 return true;
@@ -406,7 +451,7 @@ public final class EditorActions {
                 return true;
             case "select.contents": {
                 List<UUID> all = new ArrayList<>();
-                for (Node n : nodes) for (Node x : n.subtree()) if (x != n && (x instanceof ObjectNode || x instanceof AssemblyNode) && scene.ownerOf(x) == x) all.add(x.id());
+                for (Node n : nodes) for (Node x : n.subtree()) if (x != n && (x instanceof ObjectNode || x instanceof AssemblyNode || x instanceof EmptyNode) && scene.ownerOf(x) == x) all.add(x.id());
                 if (!all.isEmpty()) sel.setAll(all);
                 return true;
             }
@@ -432,6 +477,16 @@ public final class EditorActions {
             case "local.leave":
                 host.toggleLocalView();
                 return true;
+            case "add.empty": {
+                dev.vitruvius.editor.ops.AddEmpty c = new dev.vitruvius.editor.ops.AddEmpty(addParent().id(), "Empty", host.placeBlock());
+                if (!execute(c)) return false;
+                sel.set(c.emptyId());
+                return true;
+            }
+            case "parent.set":
+                return parentToActive(nodes);
+            case "parent.clear":
+                return clearParent(nodes);
             case "add.assembly":
                 host.requestAddAssembly(addParent().id());
                 return true;

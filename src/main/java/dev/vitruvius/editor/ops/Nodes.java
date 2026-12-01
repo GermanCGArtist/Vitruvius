@@ -2,6 +2,7 @@ package dev.vitruvius.editor.ops;
 
 import dev.vitruvius.editor.core.AssemblyNode;
 import dev.vitruvius.editor.core.BooleanModifier;
+import dev.vitruvius.editor.core.EmptyNode;
 import dev.vitruvius.editor.core.ExternalNode;
 import dev.vitruvius.editor.core.FolderNode;
 import dev.vitruvius.editor.core.Ids;
@@ -49,13 +50,14 @@ final class Nodes {
     }
 
     static boolean hasTransform(Node n) {
-        return n instanceof ObjectNode || n instanceof AssemblyNode || n instanceof ExternalNode;
+        return n instanceof ObjectNode || n instanceof AssemblyNode || n instanceof ExternalNode || n instanceof EmptyNode;
     }
 
     static void setTransform(Node n, Transform t) {
         if (n instanceof ObjectNode o) o.setTransform(t);
         else if (n instanceof AssemblyNode a) a.setTransform(t);
         else if (n instanceof ExternalNode x) x.setTransform(t);
+        else if (n instanceof EmptyNode e) e.setTransform(t);
         else throw new IllegalArgumentException(q(n) + " has no transform");
     }
 
@@ -284,7 +286,7 @@ final class Nodes {
             c.setExtra(src.extra().deepCopy());
             if (src instanceof AssemblyNode a && !a.isLinked()) {
                 for (Node child : src.children()) c.addChild(copy(child));
-            } else if (src instanceof FolderNode) {
+            } else if (src instanceof FolderNode || src instanceof EmptyNode) {
                 for (Node child : src.children()) c.addChild(copy(child));
             }
             return c;
@@ -318,6 +320,11 @@ final class Nodes {
                         a.extra().addProperty("linkedGroup", gid.toString());
                     }
                 }
+                return n;
+            }
+            if (src instanceof EmptyNode e) {
+                EmptyNode n = new EmptyNode(id, e.name());
+                n.setTransform(e.transform());
                 return n;
             }
             if (src instanceof FolderNode f) {

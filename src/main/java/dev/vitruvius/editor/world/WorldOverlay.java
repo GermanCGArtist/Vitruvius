@@ -67,8 +67,13 @@ public final class WorldOverlay {
         for (Overlaps.Overlap ov : s.allOverlaps()) if (s.lostTo(ov.loser(), ov.winner()) != 0) overlaps.add(ov.box());
         List<Object[]> cutters = cutters(s);
         boolean externals = hasExternals(s);
-        if (lines.isEmpty() && preview == null && overlaps.isEmpty() && cutters.isEmpty() && !externals && !s.boxEdit.active()) return;
+        List<dev.vitruvius.editor.core.EmptyNode> empties = new ArrayList<>();
+        for (Node n : s.scene().allNodes()) {
+            if (n instanceof dev.vitruvius.editor.core.EmptyNode e && !TreeModel.effectivelyHidden(e)) empties.add(e);
+        }
+        if (lines.isEmpty() && preview == null && overlaps.isEmpty() && cutters.isEmpty() && !externals && !s.boxEdit.active() && empties.isEmpty()) return;
         try (var ignored = mc.levelRenderer.collectPerFrameRenderThreadGizmos()) {
+            for (var e : empties) drawEmpty(s, e);
             for (Line l : lines) {
                 var p = Gizmos.cuboid(l.box(), GizmoStyle.stroke(argb(l.rgb(), l.alpha()), l.width()));
                 if (l.xray()) p.setAlwaysOnTop();
@@ -390,6 +395,20 @@ public final class WorldOverlay {
     }
 
     private static final int Theme_LINK = 0x7fc8f0;
+
+    /** An empty as Blender's "plain axes": three lines through the centre of its origin block, in the empty's own axes. */
+    private static void drawEmpty(EditorSession s, dev.vitruvius.editor.core.EmptyNode e) {
+        var w = s.scene().worldTransform(e);
+        boolean sel = s.selection.isSelected(e.id());
+        boolean hot = e.id().equals(Picking.hover());
+        int col = argb(sel ? MubTheme.ACCENT : MubTheme.FG, sel ? 1f : hot ? 0.9f : 0.6f);
+        double cx = w.pos().x() + 0.5, cy = w.pos().y() + 0.5, cz = w.pos().z() + 0.5, r = 1.5;
+        for (int a = 0; a < 3; a++) {
+            var d = w.applyVector(new dev.vitruvius.editor.core.Vec3i(a == 0 ? 1 : 0, a == 1 ? 1 : 0, a == 2 ? 1 : 0));
+            Gizmos.line(new Vec3(cx - d.x() * r, cy - d.y() * r, cz - d.z() * r), new Vec3(cx + d.x() * r, cy + d.y() * r, cz + d.z() * r), col, sel ? 2f : 1.5f)
+                    .setAlwaysOnTop();
+        }
+    }
 
     // ------------------------------------------------------------------ name tags (ImGui)
 

@@ -111,6 +111,10 @@ public final class AssemblyBounds {
             }
         } else if (n instanceof FolderNode) {
             for (Node c : n.children()) boxesIn(c, base, env, depth, out);
+        } else if (n instanceof EmptyNode e) {
+            List<Box> inner = new ArrayList<>();
+            for (Node c : n.children()) boxesIn(c, base, env, depth, inner);
+            for (Box b : inner) out.add(b.transformed(e.transform()));
         }
     }
 

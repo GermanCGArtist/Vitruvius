@@ -7,6 +7,7 @@ import com.google.gson.JsonPrimitive;
 import dev.vitruvius.editor.core.ArrayModifier;
 import dev.vitruvius.editor.core.AssemblyNode;
 import dev.vitruvius.editor.core.BooleanModifier;
+import dev.vitruvius.editor.core.EmptyNode;
 import dev.vitruvius.editor.core.ExternalNode;
 import dev.vitruvius.editor.core.FolderNode;
 import dev.vitruvius.editor.core.Ids;
@@ -234,6 +235,12 @@ final class NodeJson {
                 if (!n.isLinked()) attach(n, readNodes(kids, where + ".children", ids));
                 node = n;
             }
+            case "empty" -> {
+                EmptyNode n = new EmptyNode(id, name);
+                n.setTransform(readTransform(f.object("transform"), where));
+                attach(n, readNodes(f.take("children"), where + ".children", ids));
+                node = n;
+            }
             case "external" -> {
                 String typeId = f.str("typeId", null);
                 if (typeId == null) throw new FormatException(where + ": an external node needs a 'typeId'");
@@ -348,6 +355,12 @@ final class NodeJson {
             }
             o.add("source", src);
             if (!a.isLinked()) o.add("children", nodes(n.children()));
+        } else if (n instanceof EmptyNode em) {
+            o.addProperty("type", "empty");
+            o.addProperty("name", n.name());
+            o.addProperty("hidden", n.hidden());
+            o.add("transform", transform(em.transform()));
+            o.add("children", nodes(n.children()));
         } else if (n instanceof ExternalNode x) {
             o.addProperty("type", "external");
             o.addProperty("name", n.name());

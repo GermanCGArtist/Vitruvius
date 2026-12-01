@@ -166,6 +166,13 @@ final class Snapshot {
                 x.setMods(copyMods(mods));
             };
         }
+        if (n instanceof dev.vitruvius.editor.core.EmptyNode em) {
+            Transform t = em.transform();
+            return () -> {
+                common.run();
+                em.setTransform(t);
+            };
+        }
         if (n instanceof FolderNode f) {
             boolean open = f.open();
             return () -> {

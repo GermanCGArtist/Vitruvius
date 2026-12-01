@@ -387,6 +387,7 @@ public final class SceneWindow {
             case AREA -> Ui.AREA;
             case CUTTER -> Ui.BOOL;
             case LOOSE -> MubTheme.GUTTER;
+            case EMPTY -> MubTheme.FG;
         };
     }
 
@@ -399,6 +400,7 @@ public final class SceneWindow {
             case AREA -> "areas";
             case CUTTER -> "cutter";
             case LOOSE -> "loose";
+            case EMPTY -> "empty";
         };
     }
 

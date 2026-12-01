@@ -26,7 +26,7 @@ public final class TreeModel {
     public enum Chip { ALL, SCHEMATICS, ASSEMBLIES, AREAS, ISSUES }
 
     /** What a row is, for its icon and colour. */
-    public enum Kind { PROJECT, LOOSE, FOLDER, OBJECT, CUTTER, ASSEMBLY, LINKED_ASSEMBLY, AREA }
+    public enum Kind { PROJECT, LOOSE, FOLDER, OBJECT, CUTTER, ASSEMBLY, LINKED_ASSEMBLY, AREA, EMPTY }
 
     /**
      * One row. {@code locked}: inside a linked assembly. {@code hidden}: hidden itself or through a parent.
@@ -95,6 +95,7 @@ public final class TreeModel {
         if (n instanceof ProjectNode) return Kind.PROJECT;
         if (n instanceof LooseNode) return Kind.LOOSE;
         if (n instanceof FolderNode) return Kind.FOLDER;
+        if (n instanceof dev.vitruvius.editor.core.EmptyNode) return Kind.EMPTY;
         if (n instanceof ObjectNode o) return o.wire() ? Kind.CUTTER : Kind.OBJECT;
         if (n instanceof AssemblyNode a) return a.isLinked() ? Kind.LINKED_ASSEMBLY : Kind.ASSEMBLY;
         return Kind.AREA;

@@ -110,6 +110,9 @@ public final class ProjectApply {
             t.setData(f.data().deepCopy());
             t.setTypeId(f.typeId());
             t.setMods(copyMods(f.mods()));
+        } else if (to instanceof dev.vitruvius.editor.core.EmptyNode t && from instanceof dev.vitruvius.editor.core.EmptyNode f) {
+            changed |= !t.transform().equals(f.transform());
+            t.setTransform(f.transform());
         } else if (to instanceof FolderNode t && from instanceof FolderNode f) {
             changed |= t.open() != f.open();
             t.setOpen(f.open());

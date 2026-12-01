@@ -101,6 +101,7 @@ public final class PropertiesWindow {
         else if (n instanceof ObjectNode o) objectBody(s, o, locked);
         else if (n instanceof AssemblyNode a) assemblyBody(s, a, locked);
         else if (n instanceof ExternalNode e) areaBody(s, e, locked);
+        else if (n instanceof dev.vitruvius.editor.core.EmptyNode e) transformSection(s, e, List.of(e.id()), true);
         if (locked) ImGui.endDisabled();
         ImGui.endChild();
     }
@@ -181,6 +182,7 @@ public final class PropertiesWindow {
             case CUTTER -> "cutter";
             case ASSEMBLY, LINKED_ASSEMBLY -> "assembly";
             case AREA -> "areas";
+            case EMPTY -> "empty";
         };
     }
 
@@ -193,6 +195,7 @@ public final class PropertiesWindow {
             case CUTTER -> Ui.BOOL;
             case LINKED_ASSEMBLY -> Ui.LINK;
             case AREA -> Ui.AREA;
+            case EMPTY -> MubTheme.FG;
         };
     }
 
@@ -364,7 +367,7 @@ public final class PropertiesWindow {
 
     /** Whether the node has its own transform, so it can be locked (not inside a read-only linked assembly). */
     private static boolean lockable(Node n) {
-        if (!(n instanceof ObjectNode || n instanceof AssemblyNode || n instanceof ExternalNode || n.localTransform() != Transform.IDENTITY)) return false;
+        if (!(n instanceof ObjectNode || n instanceof AssemblyNode || n instanceof ExternalNode || n instanceof dev.vitruvius.editor.core.EmptyNode)) return false;
         for (Node x = n.parent(); x != null; x = x.parent()) if (x instanceof AssemblyNode a && a.isLinked()) return false;
         return true;
     }
