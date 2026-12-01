@@ -108,6 +108,23 @@ groups move into a **...** menu. The status bar shows context hints, the derived
 
 A right click without moving the mouse (under about 4 px) opens the context menu instead of flying.
 
+### Capturing (saving schematics)
+
+**Add ▸ Capture area** places Litematica's area selection as an object in the scene: one or more boxes, drawn in light
+blue. Move, turn and parent it like anything else; press **E** to drag the sides of its boxes, `Shift` + drag a side to
+pull a new box out of it (like Litematica's sub-regions), and `X` over a box to delete it.
+
+In Properties set the file name, author, description, whether entities are saved, and where the blocks are read
+from: **the world**, or **schematic placements** (what Litematica shows). Then:
+
+- **Save .litematic** writes `Captures/<name>.litematic` in the schematics folder (saving again overwrites it, so you
+  can capture again after building more).
+- **Save and replace with the schematic** also adds the saved schematic as an object at the same place and hides the
+  capture, in one undo step; show the capture to capture again.
+- **Push to Litematica's area selection** makes the boxes Litematica's current selection, for its own tools.
+
+Only loaded chunks are read: fly over a far area first. Array copies of a capture are not saved.
+
 ### Litematica's render layers
 
 Litematica can show a schematic one layer at a time, or everything above or below a layer, or a range of layers,

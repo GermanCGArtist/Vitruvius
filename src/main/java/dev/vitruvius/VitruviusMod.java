@@ -15,6 +15,7 @@ public final class VitruviusMod implements ClientModInitializer {
         EditorMode.init();   // F6 editor mode; needs no Litematica
         if (!FabricLoader.getInstance().isModLoaded("litematica")) return;
         LiskovIntegration.init();
+        dev.vitruvius.api.VitruviusApi.registerObjectType(new dev.vitruvius.editor.capture.CaptureType());   // Add > Capture area
         dev.vitruvius.editor.world.WorldOverlay.init();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             Reconciler.onDisconnect();   // saves the open projects

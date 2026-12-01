@@ -56,7 +56,8 @@ public final class EditorSelfTest {
     private static ObjectNode a, b, c;
     private static FolderNode folder;
     private static EmptyNode rig;
-    private static UUID instanceId, cursorEmptyId;
+    private static UUID instanceId, cursorEmptyId, captureId, captureObject;
+    private static Vec3i captureOrigin;
     private static Vec3i base;
 
     private EditorSelfTest() {}
@@ -302,6 +303,44 @@ public final class EditorSelfTest {
 
         steps.add(new Step("all layers", () -> s().runShortcut("layer.all"),
                 () -> dev.vitruvius.editor.mc.LayerAdapter.read().mode() == dev.vitruvius.editor.ui.LayerView.Mode.ALL));
+
+        // ---- Phase 4: capture objects (blocks of the flat test world under the player)
+        steps.add(new Step("capture add", () -> {
+            Minecraft gm = Minecraft.getInstance();
+            int gy = gm.player.getBlockY() - 4;                          // the ground layers of the flat world
+            captureOrigin = new Vec3i(gm.player.getBlockX() + 30, gy, gm.player.getBlockZ());
+            var data = dev.vitruvius.editor.capture.CaptureData.withBoxes(dev.vitruvius.editor.capture.CaptureData.create(),
+                    List.of(new dev.vitruvius.editor.core.Box(Vec3i.ZERO, new Vec3i(3, 4, 3))));
+            data.addProperty(dev.vitruvius.editor.capture.CaptureData.NAME, "vt_capture");
+            var add = new dev.vitruvius.editor.ops.AddExternal(project.id(), -1, dev.vitruvius.editor.capture.CaptureType.ID, "Ground", data, captureOrigin);
+            check(s().actions.execute(add), "adding a capture was refused");
+            captureId = add.nodeId();
+        }, () -> s().scene().byId(captureId) instanceof dev.vitruvius.editor.core.ExternalNode));
+
+        steps.add(new Step("capture save and replace", () -> {
+            var n = (dev.vitruvius.editor.core.ExternalNode) s().scene().byId(captureId);
+            dev.vitruvius.editor.capture.CaptureSaver.saveAndReport(s(), n, true);
+            captureObject = s().selection.active();
+        }, () -> {
+            Path f = s().schematicsDir().resolve("Captures/vt_capture.litematic");
+            if (!Files.exists(f) || captureObject == null || !(s().scene().byId(captureObject) instanceof ObjectNode o)) return false;
+            var la = LitematicaAdapter.shared();
+            var h = la.loadPrivate(f);
+            if (h == null || !new Vec3i(3, 4, 3).equals(la.size(h))) return false;
+            long blocks = 0;
+            for (var e : LitematicaAdapter.blockCounts(h).entrySet()) if (!e.getKey().contains("air")) blocks += e.getValue();
+            return blocks >= 9 && s().scene().byId(captureId).hidden() && placedAt(o, captureOrigin);
+        }));
+
+        steps.add(new Step("capture to Litematica selection", () -> {
+            var n = (dev.vitruvius.editor.core.ExternalNode) s().scene().byId(captureId);
+            dev.vitruvius.editor.capture.CaptureSaver.pushToSelection(s(), n);
+        }, () -> {
+            var sel = fi.dy.masa.litematica.data.DataManager.getSelectionManager().getCurrentSelection();
+            if (sel == null || sel.getAllSubRegionBoxes().size() != 1) return false;
+            var b = sel.getAllSubRegionBoxes().get(0);
+            return b.getPos1() != null && Math.min(b.getPos1().getY(), b.getPos2().getY()) == captureOrigin.y();
+        }));
 
         // ---- the project file keeps it all
         steps.add(new Step("save", () -> s().projectsForTest().saveAll(), () -> {
