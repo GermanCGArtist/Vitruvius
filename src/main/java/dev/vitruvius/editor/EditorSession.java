@@ -114,7 +114,7 @@ public final class EditorSession {
     private Tool tool = Tool.SELECT;
 
     public boolean windowsHidden;
-    public boolean showScene = true, showProperties = true, showTopView = true, showShape, showChat;
+    public boolean showScene = true, showProperties = true, showTopView = true, showShape, showChat, showAssets;
     /** Snapping toolbar toggle (Ctrl inverts it while dragging). Saved in the UI config. */
     public boolean snap;
     /** Local view is on (see {@link #toggleLocalView()}); runtime only. */
@@ -1033,6 +1033,7 @@ public final class EditorSession {
                 else windowsHidden = !windowsHidden;                         // over the view: the view alone
             }
             case "search" -> searchOpen = true;
+            case "panel.assets" -> showAssets = !showAssets;
             case "layer.pie" -> dev.vitruvius.editor.view.PieMenu.open("Layers", layerPie(), GLFW.GLFW_KEY_Q);
             case "layer.up" -> stepLayers(1);
             case "layer.down" -> stepLayers(-1);

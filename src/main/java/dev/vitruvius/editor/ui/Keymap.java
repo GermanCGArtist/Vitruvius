@@ -76,6 +76,7 @@ public final class Keymap {
             new Binding("panel.properties", "View", "Show / hide Properties (sidebar)", KEY_N, 0),
             new Binding("panel.maximize", "View", "Maximise the window under the pointer", KEY_SPACE, CTRL),
             new Binding("search", "View", "Search every command", KEY_F3, 0),
+            new Binding("panel.assets", "View", "Show / hide the asset browser", KEY_A, CTRL | SHIFT),
             new Binding("layer.pie", "Layers", "Layer pie (Litematica render layers)", KEY_Q, ALT),
             new Binding("layer.up", "Layers", "Layer up / forward", KEY_RIGHT_BRACKET, 0),
             new Binding("layer.down", "Layers", "Layer down / back", KEY_LEFT_BRACKET, 0),

@@ -82,6 +82,7 @@ public final class EditorInputLayer implements UiLayer {
             if (s.showTopView && (solo == null || solo.equals("Top view"))) TopViewWindow.draw(s);
             if (s.showShape && (solo == null || solo.equals("Shape generator"))) ShapeWindow.draw(s);
             if (s.showChat && (solo == null || solo.equals("Chat"))) ChatWindow.draw(s);
+            if (s.showAssets && (solo == null || solo.equals("Assets"))) dev.vitruvius.editor.assets.AssetBrowserWindow.draw(s);
         }
         if (s.searchOpen) dev.vitruvius.editor.view.SearchWindow.draw(s);
         s.resetLayout = false;

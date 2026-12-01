@@ -1,0 +1,261 @@
+package dev.vitruvius.editor.assets;
+
+import dev.liskov.core.LitematicReader;
+import dev.liskov.ui.preview.SchematicPreview3D;
+import dev.liskov.ui.theme.MubTheme;
+import dev.vitruvius.editor.EditorSession;
+import dev.vitruvius.editor.core.Box;
+import dev.vitruvius.editor.core.Vec3i;
+import dev.vitruvius.editor.view.EditorIcons;
+import dev.vitruvius.editor.view.Ui;
+import imgui.ImDrawList;
+import imgui.ImGui;
+import imgui.flag.ImGuiCond;
+import imgui.flag.ImGuiDragDropFlags;
+import imgui.flag.ImGuiHoveredFlags;
+import imgui.type.ImBoolean;
+import imgui.type.ImString;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.stream.Stream;
+
+/**
+ * The asset browser (Blender's): folders of the schematics folder on the left, a grid of thumbnails on the right, a
+ * search field and a size slider on top. Hover a tile for its size, blocks and author; double-click it for a 3D
+ * preview you can turn; drag it into the 3D view to place it where you let go (a dashed box shows where). It opens at
+ * the bottom of the screen and can be docked like the other windows.
+ */
+public final class AssetBrowserWindow {
+    private AssetBrowserWindow() {}
+
+    public static final ImBoolean OPEN = new ImBoolean(true);
+    private static final ImString SEARCH = new ImString(96);
+    private static final float[] TILE = {96};
+    private static String folder = "";
+    private static List<Path> listed = List.of();
+    private static List<String> subfolders = List.of();
+    private static String listedKey = "";
+    private static long listedAt;
+
+    // drag into the view
+    private static String dragging;
+    private static Vec3i dragSize;
+
+    // the preview window
+    private static String previewPath;
+    private static final SchematicPreview3D PREVIEW = new SchematicPreview3D();
+    private static final ImBoolean PREVIEW_OPEN = new ImBoolean(false);
+
+    private static ThumbnailCache cache;
+
+    public static ThumbnailCache cache(EditorSession s) {
+        if (cache == null) cache = new ThumbnailCache(s.schematicsDir().resolve(".vitruvius-thumbs"));
+        return cache;
+    }
+
+    /** The file being dragged from the browser (relative to the schematics folder), or null. */
+    public static String dragging() {
+        return dragging;
+    }
+
+    /** Where a drag would put the file now: the box at the surface under the pointer, or null. */
+    public static Box dragGhost(EditorSession s) {
+        if (dragging == null || ImGui.isWindowHovered(ImGuiHoveredFlags.AnyWindow)) return null;
+        Vec3i at = s.surfaceBlockAtCursor();
+        Vec3i size = dragSize != null ? dragSize : new Vec3i(1, 1, 1);
+        return new Box(at, at.add(size));
+    }
+
+    public static void draw(EditorSession s) {
+        float sc = Ui.s();
+        var vp = ImGui.getMainViewport();
+        ImGui.setNextWindowPos(vp.getPosX() + vp.getSizeX() * 0.2f, vp.getPosY() + vp.getSizeY() - 300 * sc - 40 * sc, ImGuiCond.FirstUseEver);
+        ImGui.setNextWindowSize(vp.getSizeX() * 0.6f, 300 * sc, ImGuiCond.FirstUseEver);
+        boolean visible = Ui.beginWindow("06 ASSETS###Assets", OPEN, 0, 0.96f);
+        if (!OPEN.get()) {
+            OPEN.set(true);
+            s.showAssets = false;
+        }
+        if (visible) {
+            refresh(s);
+            // ---- top: path, search, size
+            ImGui.alignTextToFramePadding();
+            if (ImGui.smallButton("Schematics")) setFolder("");
+            String acc = "";
+            for (String part : folder.isEmpty() ? new String[0] : folder.split("/")) {
+                acc = acc.isEmpty() ? part : acc + "/" + part;
+                ImGui.sameLine(0, 2 * sc);
+                ImGui.textColored(Ui.c(MubTheme.DIM), "/");
+                ImGui.sameLine(0, 2 * sc);
+                String target = acc;
+                if (ImGui.smallButton(part + "##crumb" + acc)) setFolder(target);
+            }
+            ImGui.sameLine();
+            float right = ImGui.getContentRegionAvailX();
+            ImGui.setNextItemWidth(Math.max(80 * sc, right - 140 * sc));
+            ImGui.inputTextWithHint("##asearch", "Search here and below…", SEARCH);
+            ImGui.sameLine();
+            ImGui.setNextItemWidth(120 * sc);
+            ImGui.sliderFloat("##atile", TILE, 56, 192, "Size %.0f");
+            // ---- left: folders
+            float leftW = 170 * sc;
+            ImGui.beginChild("##afolders", leftW, 0, true);
+            if (!folder.isEmpty() && ImGui.selectable(".. (up)")) setFolder(folder.contains("/") ? folder.substring(0, folder.lastIndexOf('/')) : "");
+            for (String sub : subfolders) {
+                if (ImGui.selectable(sub)) setFolder(folder.isEmpty() ? sub : folder + "/" + sub);
+            }
+            ImGui.endChild();
+            ImGui.sameLine();
+            // ---- right: grid
+            ImGui.beginChild("##agrid", 0, 0, false);
+            grid(s, sc);
+            ImGui.endChild();
+        }
+        Ui.endWindow();
+        endDrag(s);
+        drawPreview(s, sc);
+    }
+
+    private static void setFolder(String f) {
+        folder = f;
+        listedKey = "";
+    }
+
+    private static void refresh(EditorSession s) {
+        String key = folder + "|" + SEARCH.get().trim().toLowerCase(Locale.ROOT);
+        if (key.equals(listedKey) && System.currentTimeMillis() - listedAt < 2000) return;
+        listedKey = key;
+        listedAt = System.currentTimeMillis();
+        Path root = s.schematicsDir(), dir = folder.isEmpty() ? root : root.resolve(folder);
+        String q = SEARCH.get().trim().toLowerCase(Locale.ROOT);
+        List<Path> files = new ArrayList<>();
+        List<String> dirs = new ArrayList<>();
+        try (Stream<Path> st = q.isEmpty() ? Files.list(dir) : Files.walk(dir, 6)) {
+            st.limit(5000).forEach(p -> {
+                String name = p.getFileName().toString();
+                if (hiddenPath(root, p)) return;
+                if (Files.isDirectory(p)) {
+                    if (q.isEmpty() && !p.equals(dir)) dirs.add(name);
+                } else if (AssetPlacer.placeable(name.toLowerCase(Locale.ROOT)) && (q.isEmpty() || name.toLowerCase(Locale.ROOT).contains(q))) {
+                    files.add(p);
+                }
+            });
+        } catch (IOException | RuntimeException e) {
+            // a folder that went away: show nothing
+        }
+        files.sort(Comparator.comparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT)));
+        dirs.sort(String.CASE_INSENSITIVE_ORDER);
+        listed = files;
+        subfolders = dirs;
+    }
+
+    /** Dot folders (the thumbnail cache, trash, version stores) are not shown. */
+    private static boolean hiddenPath(Path root, Path p) {
+        Path rel = root.relativize(p);
+        for (Path part : rel) if (part.toString().startsWith(".")) return true;
+        return false;
+    }
+
+    private static void grid(EditorSession s, float sc) {
+        ThumbnailCache c = cache(s);
+        float tile = TILE[0] * sc, pad = 8 * sc, fh = ImGui.getFontSize();
+        int cols = Math.max(1, (int) ((ImGui.getContentRegionAvailX() + pad) / (tile + pad)));
+        if (listed.isEmpty()) {
+            ImGui.textColored(Ui.c(MubTheme.DIM), SEARCH.get().isBlank() ? "No schematics in this folder" : "Nothing matches");
+            return;
+        }
+        ImDrawList dl = ImGui.getWindowDrawList();
+        double time = ImGui.getTime();
+        for (int i = 0; i < listed.size(); i++) {
+            Path p = listed.get(i);
+            if (i % cols != 0) ImGui.sameLine(0, pad);
+            ImGui.pushID(i);
+            float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
+            ImGui.invisibleButton("##tile", tile, tile + fh + 4 * sc);
+            boolean hot = ImGui.isItemHovered();
+            String rel = s.schematicsDir().relativize(p).toString().replace('\\', '/');
+            boolean visibleNow = ImGui.isItemVisible();
+            ThumbnailCache.Entry e = visibleNow ? c.get(p) : null;       // only what is on screen is made
+            dl.addRectFilled(x, y, x + tile, y + tile, Ui.c(hot ? MubTheme.SURFACE : MubTheme.BG, 0.9f), 0f);
+            if (e != null && e.ready()) {
+                long tex = c.texture(e);
+                if (tex != 0) dl.addImage(tex, x, y, x + tile, y + tile);
+            } else if (e != null && e.failed()) {
+                EditorIcons.draw(dl, "object", x + tile * 0.5f, y + tile * 0.5f, tile * 0.2f, Ui.c(MubTheme.GUTTER));
+            } else if (visibleNow) {
+                EditorIcons.spinner(dl, x + tile * 0.5f, y + tile * 0.5f, tile * 0.12f, Ui.c(MubTheme.DIM), time);
+            }
+            dl.addRect(x, y, x + tile, y + tile, Ui.c(hot ? MubTheme.ACCENT : MubTheme.LINE), 0f, 0, 1f);
+            String name = p.getFileName().toString();
+            int dot = name.lastIndexOf('.');
+            String label = dot > 0 ? name.substring(0, dot) : name;
+            dl.pushClipRect(x, y + tile, x + tile, y + tile + fh + 4 * sc, true);
+            dl.addText(x + 2 * sc, y + tile + 2 * sc, Ui.c(hot ? MubTheme.FG : MubTheme.DIM), label);
+            dl.popClipRect();
+            if (hot && e != null && e.info() != null) {
+                var info = e.info();
+                ImGui.setTooltip(info.name() + "\n" + info.sizeText() + ", " + info.blocks() + " blocks"
+                        + (info.author().isBlank() || info.author().equals("Unknown") ? "" : "\nby " + info.author())
+                        + "\n" + rel + "\n\nDrag into the view to place it, double-click for a 3D preview");
+            }
+            if (hot && ImGui.isMouseDoubleClicked(0)) openPreview(s, rel);
+            if (ImGui.beginDragDropSource(ImGuiDragDropFlags.SourceNoHoldToOpenOthers)) {
+                ImGui.setDragDropPayload("VIT_ASSET", rel);
+                ImGui.text("Place " + label);
+                ImGui.endDragDropSource();
+                if (dragging == null || !dragging.equals(rel)) {
+                    dragging = rel;
+                    var info = e == null ? null : e.info();
+                    dragSize = info == null ? null : new Vec3i(Math.max(1, info.sizeX()), Math.max(1, info.sizeY()), Math.max(1, info.sizeZ()));
+                }
+            }
+            ImGui.popID();
+        }
+    }
+
+    /** The mouse let go of a dragged tile: over the 3D view it places the file there. */
+    private static void endDrag(EditorSession s) {
+        if (dragging == null || ImGui.isMouseDown(0)) return;
+        String rel = dragging;
+        dragging = null;
+        if (ImGui.isWindowHovered(ImGuiHoveredFlags.AnyWindow)) return;     // dropped on a window: nothing
+        dropAt(s, rel, s.surfaceBlockAtCursor());
+    }
+
+    /** Places a browser file at a block (the drop; also for the self-test). */
+    public static java.util.UUID dropAt(EditorSession s, String rel, Vec3i at) {
+        return AssetPlacer.place(s, rel, at);
+    }
+
+    private static void openPreview(EditorSession s, String rel) {
+        try {
+            PREVIEW.setSummary(rel, LitematicReader.read(s.schematicsDir().resolve(rel)));
+            previewPath = rel;
+            PREVIEW_OPEN.set(true);
+        } catch (IOException | RuntimeException e) {
+            s.toast(dev.vitruvius.editor.ui.ToastQueue.Level.WARN, "Cannot read " + rel + ": " + e.getMessage());
+        }
+    }
+
+    public static boolean previewOpen() {
+        return PREVIEW_OPEN.get() && previewPath != null;
+    }
+
+    private static void drawPreview(EditorSession s, float sc) {
+        if (!previewOpen()) return;
+        ImGui.setNextWindowSize(680 * sc, 600 * sc, ImGuiCond.FirstUseEver);
+        if (Ui.beginWindow("PREVIEW: " + previewPath + "###Asset preview", PREVIEW_OPEN, 0, 0.98f)) {
+            PREVIEW.drawInspectorPreview(ImGui.getContentRegionAvailX());
+            if (Ui.button("Place at the 3D cursor or view", true, true, 0, null)) {
+                AssetPlacer.place(s, previewPath, s.placeBlock());
+            }
+        }
+        Ui.endWindow();
+    }
+}

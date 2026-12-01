@@ -72,10 +72,12 @@ public final class WorldOverlay {
             if (n instanceof dev.vitruvius.editor.core.EmptyNode e && !TreeModel.effectivelyHidden(e)) empties.add(e);
         }
         Box slab = layerSlab(mc);
+        Box assetGhost = dev.vitruvius.editor.assets.AssetBrowserWindow.dragGhost(s);
         if (lines.isEmpty() && preview == null && overlaps.isEmpty() && cutters.isEmpty() && !externals && !s.boxEdit.active() && empties.isEmpty()
-                && s.cursor3d == null && slab == null) return;
+                && s.cursor3d == null && slab == null && assetGhost == null) return;
         try (var ignored = mc.levelRenderer.collectPerFrameRenderThreadGizmos()) {
             if (slab != null) ghostBox(slab, MubTheme.ACCENT, 0.55f, 1f, 0.035f);
+            if (assetGhost != null) ghostBox(assetGhost, 0x5ee09a, 0.95f, 2f, 0.08f);       // where a dragged asset lands
             if (s.cursor3d != null) drawCursor3d(s.cursor3d);
             for (var e : empties) drawEmpty(s, e);
             for (Line l : lines) {
