@@ -129,7 +129,11 @@ public final class EditorSession {
 
     /** UI requests the windows pick up on their next frame. */
     public UUID renameRequest, scrollToRow, addSchematicParent, addAssemblyParent, linkProjectParent;
-    public boolean focusFilter, addMenuRequest, newProjectRequest, openProjectRequest;
+    public boolean focusFilter, addMenuRequest, newProjectRequest, openProjectRequest, snapMenuRequest;
+    /** The 3D cursor (Shift+right click, Shift+S), or null before it is first set. Not saved. */
+    public Vec3i cursor3d;
+    /** New objects, empties and instances go to the 3D cursor (when it is set) instead of the looked-at block. */
+    public boolean placeAtCursor = true;
     public boolean popupOpen;
     public boolean resetLayout;
 
@@ -441,7 +445,7 @@ public final class EditorSession {
         String name = target.getFileName().toString();
         if (name.toLowerCase().endsWith(ProjectLayout.ASSEMBLY_EXT)) name = name.substring(0, name.length() - ProjectLayout.ASSEMBLY_EXT.length());
         String link = LinkPaths.relativeLink(projectDir(proj), target);
-        var cmd = new dev.vitruvius.editor.ops.LinkAssembly(parentId, -1, name, link, LinkPaths.identity(target), spawnBlock());
+        var cmd = new dev.vitruvius.editor.ops.LinkAssembly(parentId, -1, name, link, LinkPaths.identity(target), placeBlock());
         return runLink(cmd, cmd.assemblyId(), name);
     }
 
@@ -455,7 +459,7 @@ public final class EditorSession {
         }
         Path file = ProjectLayout.projectFile(projectDir(other));
         String link = LinkPaths.relativeLink(projectDir(proj), file);
-        var cmd = new dev.vitruvius.editor.ops.LinkProject(parentId, -1, other, link, spawnBlock());
+        var cmd = new dev.vitruvius.editor.ops.LinkProject(parentId, -1, other, link, placeBlock());
         return runLink(cmd, cmd.assemblyId(), other.name());
     }
 
@@ -495,6 +499,11 @@ public final class EditorSession {
             // fall back below
         }
         return spawnBlock();
+    }
+
+    /** Where something new goes: the 3D cursor when it is set and {@link #placeAtCursor} is on, else {@link #spawnBlock()}. */
+    public Vec3i placeBlock() {
+        return placeAtCursor && cursor3d != null ? cursor3d : spawnBlock();
     }
 
     public Vec3i spawnBlock() {
@@ -862,10 +871,18 @@ public final class EditorSession {
         switch (key) {
             case GLFW.GLFW_KEY_W -> tool = Tool.SELECT;
             case GLFW.GLFW_KEY_G -> {
+                if (alt) {
+                    actions.run("t.clear.loc");
+                    return true;
+                }
                 tool = Tool.MOVE;
                 if (!selection.isEmpty()) gizmo.startTypedMove(0);
             }
             case GLFW.GLFW_KEY_R -> {
+                if (alt) {
+                    actions.run("t.clear.rot");
+                    return true;
+                }
                 tool = Tool.ROTATE;
                 if (!selection.isEmpty()) gizmo.startTypedRotate();
             }
@@ -877,6 +894,10 @@ public final class EditorSession {
                 else actions.run(alt ? "select.none" : "select.all");
             }
             case GLFW.GLFW_KEY_H -> actions.run(alt ? "show.hidden" : "hide");
+            case GLFW.GLFW_KEY_S -> {
+                if (!shift) return false;
+                snapMenuRequest = true;                          // Shift+S: the snap menu (3D cursor and selection)
+            }
             case GLFW.GLFW_KEY_P -> {
                 if (selection.isEmpty() || !(shift ^ alt)) return false;
                 actions.run(shift ? "parent.set" : "parent.clear");    // Ctrl+P is Liskov's command palette
@@ -971,6 +992,37 @@ public final class EditorSession {
             } else {
                 svc.share(p);
             }
+        }
+
+        @Override
+        public Vec3i placeBlock() {
+            return EditorSession.this.placeBlock();
+        }
+
+        @Override
+        public Vec3i cursor3d() {
+            return cursor3d;
+        }
+
+        @Override
+        public void setCursor3d(Vec3i v) {
+            cursor3d = v;
+        }
+
+        @Override
+        public boolean placeAtCursor() {
+            return placeAtCursor;
+        }
+
+        @Override
+        public void setPlaceAtCursor(boolean on) {
+            placeAtCursor = on;
+        }
+
+        @Override
+        public Vec3i playerBlock() {
+            var pl = Minecraft.getInstance().player;
+            return pl == null ? null : new Vec3i(pl.getBlockX(), pl.getBlockY(), pl.getBlockZ());
         }
 
         @Override

@@ -90,8 +90,16 @@ public final class EditorInputLayer implements UiLayer {
         // viewport right click: a short RMB press opens the menu for what is under the pointer
         EditorCamera cam = EditorCamera.get();
         if (cam.consumeRightClick() && mc.gui.screen() == null) {
-            boolean hit = Picking.onRightClick(mc, cam.rightClickX(), cam.rightClickY());
-            ContextMenus.openForSelection(s, !hit);
+            if (LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_LEFT_SHIFT) || LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_RIGHT_SHIFT)) {
+                s.cursor3d = s.surfaceBlockAtCursor();                  // Shift + right click places the 3D cursor
+            } else {
+                boolean hit = Picking.onRightClick(mc, cam.rightClickX(), cam.rightClickY());
+                ContextMenus.openForSelection(s, !hit);
+            }
+        }
+        if (s.snapMenuRequest) {
+            s.snapMenuRequest = false;
+            ContextMenus.openItems(s, dev.vitruvius.editor.ui.MenuModel.snapItems(!s.selection.isEmpty(), s.cursor3d != null, s.placeAtCursor));
         }
         if (s.addMenuRequest) {
             s.addMenuRequest = false;

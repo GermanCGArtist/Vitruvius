@@ -47,6 +47,13 @@ public final class ContextMenus {
         openRequest = true;
     }
 
+    /** Opens a given list of entries at the pointer (Shift S, the snap menu). */
+    public static void openItems(EditorSession s, List<Item> items) {
+        menu = new ArrayList<>(items);
+        refusals.clear();
+        openRequest = true;
+    }
+
     /** Opens the Add menu (Shift A, the toolbar Add button) at the pointer. */
     public static void openAdd(EditorSession s) {
         List<Item> items = new ArrayList<>(MenuModel.addItems(true, ""));

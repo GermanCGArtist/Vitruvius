@@ -71,8 +71,9 @@ public final class WorldOverlay {
         for (Node n : s.scene().allNodes()) {
             if (n instanceof dev.vitruvius.editor.core.EmptyNode e && !TreeModel.effectivelyHidden(e)) empties.add(e);
         }
-        if (lines.isEmpty() && preview == null && overlaps.isEmpty() && cutters.isEmpty() && !externals && !s.boxEdit.active() && empties.isEmpty()) return;
+        if (lines.isEmpty() && preview == null && overlaps.isEmpty() && cutters.isEmpty() && !externals && !s.boxEdit.active() && empties.isEmpty() && s.cursor3d == null) return;
         try (var ignored = mc.levelRenderer.collectPerFrameRenderThreadGizmos()) {
+            if (s.cursor3d != null) drawCursor3d(s.cursor3d);
             for (var e : empties) drawEmpty(s, e);
             for (Line l : lines) {
                 var p = Gizmos.cuboid(l.box(), GizmoStyle.stroke(argb(l.rgb(), l.alpha()), l.width()));
@@ -395,6 +396,17 @@ public final class WorldOverlay {
     }
 
     private static final int Theme_LINK = 0x7fc8f0;
+
+    /** The 3D cursor: a red and white outlined block with short axis ticks, always on top. */
+    private static void drawCursor3d(dev.vitruvius.editor.core.Vec3i c) {
+        AABB b = new AABB(c.x(), c.y(), c.z(), c.x() + 1, c.y() + 1, c.z() + 1);
+        Gizmos.cuboid(b, GizmoStyle.stroke(argb(0xE04040, 1f), 2f)).setAlwaysOnTop();
+        double x = c.x() + 0.5, y = c.y() + 0.5, z = c.z() + 0.5, r = 1.2;
+        int white = argb(0xFFFFFF, 0.9f);
+        Gizmos.line(new Vec3(x - r, y, z), new Vec3(x + r, y, z), white, 1.5f).setAlwaysOnTop();
+        Gizmos.line(new Vec3(x, y - r, z), new Vec3(x, y + r, z), white, 1.5f).setAlwaysOnTop();
+        Gizmos.line(new Vec3(x, y, z - r), new Vec3(x, y, z + r), white, 1.5f).setAlwaysOnTop();
+    }
 
     /** An empty as Blender's "plain axes": three lines through the centre of its origin block, in the empty's own axes. */
     private static void drawEmpty(EditorSession s, dev.vitruvius.editor.core.EmptyNode e) {

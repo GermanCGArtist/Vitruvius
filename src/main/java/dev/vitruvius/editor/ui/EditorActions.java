@@ -80,6 +80,24 @@ public final class EditorActions {
             return null;
         }
 
+        /** The 3D cursor, or null when it is not set. */
+        default Vec3i cursor3d() {
+            return null;
+        }
+
+        default void setCursor3d(Vec3i v) {}
+
+        default boolean placeAtCursor() {
+            return false;
+        }
+
+        default void setPlaceAtCursor(boolean on) {}
+
+        /** The block the player stands in, or null. */
+        default Vec3i playerBlock() {
+            return null;
+        }
+
         /** Where a new empty (or other point object) goes: the 3D cursor when placing there, else the looked-at block. */
         default Vec3i placeBlock() {
             Vec3i t = cameraTarget();
@@ -181,7 +199,7 @@ public final class EditorActions {
             case "add.schematic", "add.shape", "add.folder", "select.all", "select.none", "select.contents", "frame.all", "frame",
                  "show.hidden", "undo", "redo", "duplicate", "dup.linked", "rename", "t.rot.cw", "t.rot.ccw", "t.mirror",
                  "t.mirrorz", "mod.array", "mod.boolean", "mod.realise", "mod.apply", "front.front", "front.forward", "front.backward",
-                 "front.back", "assembly.create", "hide", "lock", "unlock", "add.empty", "parent.set", "parent.clear", "instance.add", "instance.realise", "instance.source", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
+                 "front.back", "assembly.create", "hide", "lock", "unlock", "add.empty", "parent.set", "parent.clear", "instance.add", "instance.realise", "instance.source", "cursor.sel", "cursor.origin", "cursor.player", "cursor.view", "sel.cursor", "cursor.place", "t.clear.loc", "t.clear.rot", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
                  "t.move", "box", "local", "local.leave",
                  "part.makelocal", "folder.toproject", "loose.toproject", "proj.active", "proj.explorer", "proj.close",
                  "add.assembly", "add.link", "proj.link", "asm.realise", "asm.reload", "asm.open", "asm.savelasm", "assembly.createlinked",
@@ -212,6 +230,34 @@ public final class EditorActions {
     private Vec3i dupOffset() {
         Box b = host.boxOf(ids());
         return b == null ? new Vec3i(1, 0, 0) : new Vec3i(b.size().x(), 0, 0);
+    }
+
+    /**
+     * Alt+G puts each node on its parent's origin (only under an empty, assembly or instance: elsewhere that origin is
+     * the world's 0,0,0); Alt+R takes away its turn and mirror. Locked axes and locked turning are left alone.
+     */
+    private boolean clearTransform(List<Node> nodes, boolean location) {
+        List<dev.vitruvius.editor.ops.Command> cs = new ArrayList<>();
+        for (Node n : nodes) {
+            dev.vitruvius.editor.core.Transform t = n.localTransform();
+            dev.vitruvius.editor.core.Transform next;
+            if (location) {
+                Node p = n.parent();
+                boolean hasOrigin = p instanceof EmptyNode || p instanceof AssemblyNode || p instanceof dev.vitruvius.editor.core.InstanceNode;
+                if (!hasOrigin) continue;
+                Vec3i keep = new Vec3i(n.locked(Node.LOCK_X) ? t.pos().x() : 0, n.locked(Node.LOCK_Y) ? t.pos().y() : 0, n.locked(Node.LOCK_Z) ? t.pos().z() : 0);
+                next = t.withPos(keep);
+            } else {
+                if (n.locked(Node.LOCK_ROT)) continue;
+                next = new dev.vitruvius.editor.core.Transform(t.pos(), dev.vitruvius.editor.core.Rot.NONE, dev.vitruvius.editor.core.Mirror.NONE);
+            }
+            if (!next.equals(t)) cs.add(new dev.vitruvius.editor.ops.SetTransform(n.id(), next));
+        }
+        if (cs.isEmpty()) {
+            host.toast(ToastQueue.Level.INFO, location ? "Alt+G puts a child on the origin of its empty, assembly or instance: nothing to clear" : "Nothing to clear (no turn, or locked)", null, null);
+            return false;
+        }
+        return cs.size() == 1 ? execute(cs.get(0)) : transaction(location ? "Clear location" : "Clear rotation", cs);
     }
 
     /**
@@ -496,6 +542,42 @@ public final class EditorActions {
                 sel.set(c.emptyId());
                 return true;
             }
+            case "cursor.sel": {
+                if (ids().isEmpty()) return false;
+                host.setCursor3d(pivot());
+                return true;
+            }
+            case "cursor.origin":
+                host.setCursor3d(Vec3i.ZERO);
+                return true;
+            case "cursor.player": {
+                Vec3i p = host.playerBlock();
+                if (p == null) return false;
+                host.setCursor3d(p);
+                return true;
+            }
+            case "cursor.view": {
+                Vec3i t = host.cameraTarget();
+                if (t == null) return false;
+                host.setCursor3d(t);
+                return true;
+            }
+            case "cursor.place":
+                host.setPlaceAtCursor(!host.placeAtCursor());
+                return true;
+            case "sel.cursor": {
+                Vec3i c = host.cursor3d();
+                if (c == null || ids().isEmpty()) {
+                    host.toast(ToastQueue.Level.INFO, "Set the 3D cursor first (Shift + right click)", null, null);
+                    return false;
+                }
+                Vec3i d = c.sub(pivot());
+                return !d.equals(Vec3i.ZERO) && move(d);
+            }
+            case "t.clear.loc":
+                return clearTransform(nodes, true);
+            case "t.clear.rot":
+                return clearTransform(nodes, false);
             case "instance.add": {
                 if (nodes.size() != 1 || !(nodes.get(0) instanceof FolderNode f)) return false;
                 return addInstance(f, host.placeBlock()) != null;

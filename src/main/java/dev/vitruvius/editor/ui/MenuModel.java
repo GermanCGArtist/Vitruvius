@@ -154,6 +154,21 @@ public final class MenuModel {
 
     // ------------------------------------------------------------------------------------------ viewport
 
+    /** Shift+S: the snap menu of the 3D cursor and the selection. */
+    public static List<Item> snapItems(boolean hasSelection, boolean hasCursor, boolean placeAtCursor) {
+        List<Item> out = new ArrayList<>();
+        out.add(header("Snap"));
+        out.add(item("sel.cursor", "Selection to cursor", "", "move", hasSelection && hasCursor, hasCursor ? "Nothing selected" : "Set the 3D cursor first (Shift + right click)"));
+        out.add(sep());
+        out.add(item("cursor.sel", "Cursor to selected", "", "capture", hasSelection, "Nothing selected"));
+        out.add(item("cursor.view", "Cursor to view centre", "", "capture"));
+        out.add(item("cursor.player", "Cursor to player", "", "capture"));
+        out.add(item("cursor.origin", "Cursor to world origin", "", "capture"));
+        out.add(sep());
+        out.add(item("cursor.place", placeAtCursor ? "New objects at cursor: on" : "New objects at cursor: off", "", "plus"));
+        return out;
+    }
+
     /** The "Add" submenu items for a parent (the active project, a folder, or Loose). */
     public static List<Item> addItems(boolean canAdd, String whyNot) {
         List<Item> out = new ArrayList<>();
