@@ -166,6 +166,15 @@ final class Snapshot {
                 x.setMods(copyMods(mods));
             };
         }
+        if (n instanceof dev.vitruvius.editor.core.InstanceNode in) {
+            Transform t = in.transform();
+            java.util.UUID folder = in.folderId();
+            return () -> {
+                common.run();
+                in.setTransform(t);
+                in.setFolderId(folder);
+            };
+        }
         if (n instanceof dev.vitruvius.editor.core.EmptyNode em) {
             Transform t = em.transform();
             return () -> {

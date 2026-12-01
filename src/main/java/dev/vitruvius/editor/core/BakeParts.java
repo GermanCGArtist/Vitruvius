@@ -56,6 +56,11 @@ public final class BakeParts {
             }
         } else if (n instanceof FolderNode) {
             for (Node c : n.children()) walk(c, parentWorld, base, env, prefix, depth, out);
+        } else if (n instanceof InstanceNode in) {
+            FolderNode f = in.target();
+            if (f == null) return;
+            Transform iw = parentWorld.then(in.transform());
+            for (Node c : f.children()) if (!(c instanceof InstanceNode)) walk(c, iw, base, env, join(prefix, in.id().toString()), depth + 1, out);
         } else if (n instanceof EmptyNode e) {
             Transform ew = parentWorld.then(e.transform());
             for (Node c : n.children()) walk(c, ew, base, env, prefix, depth, out);

@@ -474,6 +474,29 @@ public final class EditorSession {
      * looks at (up to 256 blocks), falling back to a point in front of the camera clamped inside the world's build
      * height so objects never spawn underground or under the world.
      */
+    /**
+     * The block on the surface under the mouse pointer (the air block in front of the face it hits: the world first,
+     * then Litematica's schematic world), or {@link #spawnBlock()} when the ray hits nothing.
+     */
+    public Vec3i surfaceBlockAtCursor() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.level == null) return spawnBlock();
+        double[] ray = dev.vitruvius.editor.mc.Picking.rayAt(mc, dev.liskov.ui.host.LiskovUiHost.cursorX(), dev.liskov.ui.host.LiskovUiHost.cursorY());
+        var from = new net.minecraft.world.phys.Vec3(ray[0], ray[1], ray[2]);
+        var to = from.add(ray[3] * 256, ray[4] * 256, ray[5] * 256);
+        try {
+            var hit = mc.level.clip(new net.minecraft.world.level.ClipContext(from, to, net.minecraft.world.level.ClipContext.Block.OUTLINE,
+                    net.minecraft.world.level.ClipContext.Fluid.NONE, net.minecraft.world.phys.shapes.CollisionContext.empty()));
+            if (hit != null && hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK) {
+                var b = hit.getBlockPos().relative(hit.getDirection());
+                return new Vec3i(b.getX(), b.getY(), b.getZ());
+            }
+        } catch (RuntimeException ignored) {
+            // fall back below
+        }
+        return spawnBlock();
+    }
+
     public Vec3i spawnBlock() {
         EditorCamera cam = EditorCamera.get();
         Minecraft mc = Minecraft.getInstance();

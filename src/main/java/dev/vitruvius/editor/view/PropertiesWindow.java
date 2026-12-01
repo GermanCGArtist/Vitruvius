@@ -102,6 +102,7 @@ public final class PropertiesWindow {
         else if (n instanceof AssemblyNode a) assemblyBody(s, a, locked);
         else if (n instanceof ExternalNode e) areaBody(s, e, locked);
         else if (n instanceof dev.vitruvius.editor.core.EmptyNode e) transformSection(s, e, List.of(e.id()), true);
+        else if (n instanceof dev.vitruvius.editor.core.InstanceNode in) instanceBody(s, in);
         if (locked) ImGui.endDisabled();
         ImGui.endChild();
     }
@@ -183,6 +184,7 @@ public final class PropertiesWindow {
             case ASSEMBLY, LINKED_ASSEMBLY -> "assembly";
             case AREA -> "areas";
             case EMPTY -> "empty";
+            case INSTANCE -> "instance";
         };
     }
 
@@ -196,6 +198,7 @@ public final class PropertiesWindow {
             case LINKED_ASSEMBLY -> Ui.LINK;
             case AREA -> Ui.AREA;
             case EMPTY -> MubTheme.FG;
+            case INSTANCE -> Ui.LINK;
         };
     }
 
@@ -935,6 +938,19 @@ public final class PropertiesWindow {
         }
         ImGui.dummy(0, 4 * sc);
         Ui.smallDim("New objects go into the active project. Linking this project into another one places it there as an assembly.");
+    }
+
+    private static void instanceBody(EditorSession s, dev.vitruvius.editor.core.InstanceNode in) {
+        transformSection(s, in, List.of(in.id()), true);
+        Ui.section("Instance");
+        FolderNode f = in.target();
+        ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(f == null ? MubTheme.ERR : MubTheme.DIM));
+        ImGui.textWrapped(f == null ? "The instanced folder is gone (deleted, or in another project)" : "Shows the folder '" + f.name() + "'. Edit the folder and every instance follows.");
+        ImGui.popStyleColor();
+        float bw = (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) * 0.5f;
+        if (Ui.button("Select folder", false, f != null, bw, "The folder is gone")) s.actions.run("instance.source");
+        ImGui.sameLine();
+        if (Ui.button("Make real", true, f != null, bw, "The folder is gone")) s.actions.run("instance.realise");
     }
 
     private static void folderBody(EditorSession s, FolderNode f) {

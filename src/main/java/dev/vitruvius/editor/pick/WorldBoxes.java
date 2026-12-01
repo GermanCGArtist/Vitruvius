@@ -6,6 +6,7 @@ import dev.vitruvius.editor.core.AssemblyBounds;
 import dev.vitruvius.editor.core.AssemblyNode;
 import dev.vitruvius.editor.core.Box;
 import dev.vitruvius.editor.core.EmptyNode;
+import dev.vitruvius.editor.core.InstanceNode;
 import dev.vitruvius.editor.core.ExternalNode;
 import dev.vitruvius.editor.core.Modifier;
 import dev.vitruvius.editor.core.Node;
@@ -49,7 +50,30 @@ public final class WorldBoxes {
     public WorldBoxes(Scene scene, Function<ObjectNode, Vec3i> sizeOf, AssemblyBounds.Env env) {
         Map<UUID, List<Box>> lists = new LinkedHashMap<>();
         Map<UUID, Node> nodes = new LinkedHashMap<>();
+        AssemblyBounds.Env sizes = env != null ? env : new AssemblyBounds.Env() {
+            @Override
+            public Vec3i size(ObjectNode o, java.nio.file.Path base) {
+                return sizeOf.apply(o);
+            }
+
+            @Override
+            public AssemblyBounds.Linked linked(AssemblyNode a, java.nio.file.Path base) {
+                return null;
+            }
+        };
         for (Node n : scene.allNodes()) {
+            if (n instanceof InstanceNode in) {         // a folder instance: the folder's boxes at the instance
+                if (TreeModel.effectivelyHidden(in)) continue;
+                Transform pw = in.parent() == null ? Transform.IDENTITY : scene.worldTransform(in.parent());
+                List<Box> mine = new ArrayList<>();
+                for (Box b : AssemblyBounds.boxesIn(in, null, sizes)) mine.add(b.transformed(pw));
+                if (mine.isEmpty()) mine.add(Box.ofSize(new Vec3i(1, 1, 1)).transformed(scene.worldTransform(in)));
+                objects.put(in.id(), mine);
+                Node owner = scene.ownerOf(in);
+                lists.computeIfAbsent(owner.id(), k -> new ArrayList<>()).addAll(mine);
+                nodes.put(owner.id(), owner);
+                continue;
+            }
             if (n instanceof EmptyNode e) {             // an empty: the block at its origin, so it can be clicked and framed
                 if (TreeModel.effectivelyHidden(e)) continue;
                 List<Box> mine = List.of(Box.ofSize(new Vec3i(1, 1, 1)).transformed(scene.worldTransform(e)));

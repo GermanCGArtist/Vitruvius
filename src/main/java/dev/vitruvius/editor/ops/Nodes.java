@@ -50,7 +50,8 @@ final class Nodes {
     }
 
     static boolean hasTransform(Node n) {
-        return n instanceof ObjectNode || n instanceof AssemblyNode || n instanceof ExternalNode || n instanceof EmptyNode;
+        return n instanceof ObjectNode || n instanceof AssemblyNode || n instanceof ExternalNode || n instanceof EmptyNode
+                || n instanceof dev.vitruvius.editor.core.InstanceNode;
     }
 
     static void setTransform(Node n, Transform t) {
@@ -58,6 +59,7 @@ final class Nodes {
         else if (n instanceof AssemblyNode a) a.setTransform(t);
         else if (n instanceof ExternalNode x) x.setTransform(t);
         else if (n instanceof EmptyNode e) e.setTransform(t);
+        else if (n instanceof dev.vitruvius.editor.core.InstanceNode in) in.setTransform(t);
         else throw new IllegalArgumentException(q(n) + " has no transform");
     }
 
@@ -320,6 +322,11 @@ final class Nodes {
                         a.extra().addProperty("linkedGroup", gid.toString());
                     }
                 }
+                return n;
+            }
+            if (src instanceof dev.vitruvius.editor.core.InstanceNode in) {
+                var n = new dev.vitruvius.editor.core.InstanceNode(id, in.name(), in.folderId());
+                n.setTransform(in.transform());
                 return n;
             }
             if (src instanceof EmptyNode e) {

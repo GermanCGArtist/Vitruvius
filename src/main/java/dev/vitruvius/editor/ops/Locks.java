@@ -39,6 +39,11 @@ public final class Locks {
         return out;
     }
 
+    /** The transform that undoes {@code t} (for callers outside this package). */
+    public static Transform inverseOf(Transform t) {
+        return Nodes.inverse(t);
+    }
+
     /** The world move bits locked for every node an edit of these ids would move; 0 when nothing can be moved. */
     public static int commonWorldMoveMask(Scene scene, Collection<UUID> ids) {
         List<Node> nodes = Nodes.movables(scene, ids).nodes();

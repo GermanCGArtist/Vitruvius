@@ -313,8 +313,26 @@ public final class ReconcileCore {
             object(new Slot(ob.placementIds(), ob.id()), ob, o, r.scene.worldTransform(ob), proj, r, false, null, null);
         } else if (n instanceof AssemblyNode a) {
             assembly(a, o, proj, r);
+        } else if (n instanceof dev.vitruvius.editor.core.InstanceNode in) {
+            instance(in, o, proj, r);
         } else {
             for (Node c : new ArrayList<>(n.children())) visit(c, o, proj, r);
+        }
+    }
+
+    /**
+     * A folder instance: the folder's contents once more at the instance's transform, as runtime placements keyed by
+     * the instance (like the parts of a linked assembly). Instances inside the folder are not expanded again.
+     */
+    private void instance(dev.vitruvius.editor.core.InstanceNode in, boolean off, ProjectNode proj, Run r) {
+        dev.vitruvius.editor.core.FolderNode f = in.target();
+        if (f == null) return;
+        Transform iw = r.scene.worldTransform(in);
+        Path base = projectBase(proj);
+        AssemblyBounds.Env env = new CoreEnv(r.scene);
+        for (Node c : f.children()) {
+            if (c instanceof dev.vitruvius.editor.core.InstanceNode) continue;
+            visitRuntime(c, off || f.hidden(), iw, in.id(), "", base, proj, r, 1, env, in);
         }
     }
 

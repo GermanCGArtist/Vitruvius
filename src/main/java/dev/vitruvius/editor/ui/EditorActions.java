@@ -181,7 +181,7 @@ public final class EditorActions {
             case "add.schematic", "add.shape", "add.folder", "select.all", "select.none", "select.contents", "frame.all", "frame",
                  "show.hidden", "undo", "redo", "duplicate", "dup.linked", "rename", "t.rot.cw", "t.rot.ccw", "t.mirror",
                  "t.mirrorz", "mod.array", "mod.boolean", "mod.realise", "mod.apply", "front.front", "front.forward", "front.backward",
-                 "front.back", "assembly.create", "hide", "lock", "unlock", "add.empty", "parent.set", "parent.clear", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
+                 "front.back", "assembly.create", "hide", "lock", "unlock", "add.empty", "parent.set", "parent.clear", "instance.add", "instance.realise", "instance.source", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
                  "t.move", "box", "local", "local.leave",
                  "part.makelocal", "folder.toproject", "loose.toproject", "proj.active", "proj.explorer", "proj.close",
                  "add.assembly", "add.link", "proj.link", "asm.realise", "asm.reload", "asm.open", "asm.savelasm", "assembly.createlinked",
@@ -212,6 +212,19 @@ public final class EditorActions {
     private Vec3i dupOffset() {
         Box b = host.boxOf(ids());
         return b == null ? new Vec3i(1, 0, 0) : new Vec3i(b.size().x(), 0, 0);
+    }
+
+    /**
+     * Adds an instance of a folder with the bottom corner of the folder's box on a world block, next to the folder,
+     * and selects it. Returns its id, or null when refused.
+     */
+    public UUID addInstance(FolderNode f, Vec3i at) {
+        Box world = host.boxOf(List.of(f.id()));
+        Box frame = world == null ? null : world.transformed(dev.vitruvius.editor.ops.Locks.inverseOf(scene().worldTransform(f)));
+        dev.vitruvius.editor.ops.AddInstance c = new dev.vitruvius.editor.ops.AddInstance(f.id(), null, at, frame);
+        if (!execute(c)) return null;
+        sel.set(c.instanceId());
+        return c.instanceId();
     }
 
     /** Whether children can be parented to the node (Shift+P): an empty, a folder or a local assembly. */
@@ -481,6 +494,22 @@ public final class EditorActions {
                 dev.vitruvius.editor.ops.AddEmpty c = new dev.vitruvius.editor.ops.AddEmpty(addParent().id(), "Empty", host.placeBlock());
                 if (!execute(c)) return false;
                 sel.set(c.emptyId());
+                return true;
+            }
+            case "instance.add": {
+                if (nodes.size() != 1 || !(nodes.get(0) instanceof FolderNode f)) return false;
+                return addInstance(f, host.placeBlock()) != null;
+            }
+            case "instance.realise": {
+                if (nodes.size() != 1 || !(nodes.get(0) instanceof dev.vitruvius.editor.core.InstanceNode in)) return false;
+                dev.vitruvius.editor.ops.RealiseInstance c = new dev.vitruvius.editor.ops.RealiseInstance(in.id());
+                if (!execute(c)) return false;
+                sel.set(c.emptyId());
+                return true;
+            }
+            case "instance.source": {
+                if (nodes.size() != 1 || !(nodes.get(0) instanceof dev.vitruvius.editor.core.InstanceNode in) || in.target() == null) return false;
+                sel.set(in.target().id());
                 return true;
             }
             case "parent.set":

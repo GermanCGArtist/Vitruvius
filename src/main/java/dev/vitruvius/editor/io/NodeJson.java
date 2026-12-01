@@ -8,6 +8,7 @@ import dev.vitruvius.editor.core.ArrayModifier;
 import dev.vitruvius.editor.core.AssemblyNode;
 import dev.vitruvius.editor.core.BooleanModifier;
 import dev.vitruvius.editor.core.EmptyNode;
+import dev.vitruvius.editor.core.InstanceNode;
 import dev.vitruvius.editor.core.ExternalNode;
 import dev.vitruvius.editor.core.FolderNode;
 import dev.vitruvius.editor.core.Ids;
@@ -235,6 +236,14 @@ final class NodeJson {
                 if (!n.isLinked()) attach(n, readNodes(kids, where + ".children", ids));
                 node = n;
             }
+            case "instance" -> {
+                String fid = f.str("folder", null);
+                UUID folder = fid == null ? null : Ids.parseOrNull(fid);
+                if (folder == null) throw new FormatException(where + ": an instance needs a 'folder' id");
+                InstanceNode n = new InstanceNode(id, name, folder);
+                n.setTransform(readTransform(f.object("transform"), where));
+                node = n;
+            }
             case "empty" -> {
                 EmptyNode n = new EmptyNode(id, name);
                 n.setTransform(readTransform(f.object("transform"), where));
@@ -355,6 +364,12 @@ final class NodeJson {
             }
             o.add("source", src);
             if (!a.isLinked()) o.add("children", nodes(n.children()));
+        } else if (n instanceof InstanceNode in) {
+            o.addProperty("type", "instance");
+            o.addProperty("name", n.name());
+            o.addProperty("hidden", n.hidden());
+            o.addProperty("folder", in.folderId().toString());
+            o.add("transform", transform(in.transform()));
         } else if (n instanceof EmptyNode em) {
             o.addProperty("type", "empty");
             o.addProperty("name", n.name());

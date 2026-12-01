@@ -174,6 +174,11 @@ public final class SceneWindow {
             else if (my > childBottom - 24 * sc && my < childBottom + 20 * sc) ImGui.setScrollY(ImGui.getScrollY() + 8);
         }
         if (dragIds != null && !ImGui.isMouseDown(0)) {
+            // dropped on the viewport (no window under the pointer): a folder becomes an instance there
+            if (dragIds.size() == 1 && !ImGui.isWindowHovered(imgui.flag.ImGuiHoveredFlags.AnyWindow)
+                    && s.scene().byId(dragIds.get(0)) instanceof FolderNode f) {
+                s.actions.addInstance(f, s.surfaceBlockAtCursor());
+            }
             dragIds = null;
             expandCandidate = null;
         }
@@ -388,6 +393,7 @@ public final class SceneWindow {
             case CUTTER -> Ui.BOOL;
             case LOOSE -> MubTheme.GUTTER;
             case EMPTY -> MubTheme.FG;
+            case INSTANCE -> Ui.LINK;
         };
     }
 
@@ -401,6 +407,7 @@ public final class SceneWindow {
             case CUTTER -> "cutter";
             case LOOSE -> "loose";
             case EMPTY -> "empty";
+            case INSTANCE -> "instance";
         };
     }
 

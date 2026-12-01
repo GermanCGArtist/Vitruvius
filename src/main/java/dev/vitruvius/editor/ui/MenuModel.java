@@ -202,6 +202,7 @@ public final class MenuModel {
             if (first instanceof FolderNode f) return folder(c, f);
             if (TreeModel.lockedPart(first)) return lockedPart(c, first);
             if (first instanceof dev.vitruvius.editor.core.EmptyNode e) return empty(c, e);
+            if (first instanceof dev.vitruvius.editor.core.InstanceNode in) return instance(c, in);
             if (first instanceof AssemblyNode a) return assembly(c, a);
         }
         for (Node n : sel) {
@@ -412,6 +413,7 @@ public final class MenuModel {
         m.add(item("hide", f.hidden() ? "Show" : "Hide", "H", f.hidden() ? "eye" : "eyeoff"));
         m.add(sep());
         m.add(item("assembly.create", "Create assembly from folder", "Ctrl G", "group", !f.children().isEmpty(), "The folder is empty"));
+        m.add(item("instance.add", "Add instance (or drag into the view)", "", "instance", !ro, "Read-only"));
         m.add(item("folder.toproject", "Convert to project", "", "project", !ro, "Read-only"));
         m.add(sep());
         m.add(item("export.zip", "Export folder (.zip)", "", "export", !f.children().isEmpty(), "The folder is empty"));
@@ -419,6 +421,26 @@ public final class MenuModel {
         m.addAll(extActions(c));
         m.add(sep());
         m.add(danger("delete", "Delete folder", "X"));
+        return clean(m);
+    }
+
+    /** A folder instance. */
+    private static List<Item> instance(Ctx c, dev.vitruvius.editor.core.InstanceNode in) {
+        boolean ok = in.target() != null;
+        List<Item> m = new ArrayList<>();
+        m.add(header(in.name()));
+        m.add(item("instance.source", "Select instanced folder", "", "folder", ok, "The folder is gone"));
+        m.add(item("instance.realise", "Make real (editable copies)", "", "realise", ok, "The folder is gone"));
+        m.add(item("rename", "Rename", "F2", ""));
+        m.add(item("duplicate", "Duplicate", "Shift D", "dup"));
+        m.add(sep());
+        m.add(sub("Transform", "move", transform(true)));
+        m.add(sub("Parent", "empty", List.of(item("parent.clear", "Clear parent (keep place)", "Alt P", ""))));
+        m.add(sep());
+        m.add(item("hide", in.hidden() ? "Show" : "Hide", "H", in.hidden() ? "eye" : "eyeoff"));
+        m.add(item("frame", "Frame selected", "F", "frame"));
+        m.add(sep());
+        m.add(danger("delete", "Delete instance", "X"));
         return clean(m);
     }
 

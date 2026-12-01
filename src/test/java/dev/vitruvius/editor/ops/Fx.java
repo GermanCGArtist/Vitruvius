@@ -129,6 +129,8 @@ final class Fx {
             sb.append(" t=").append(a.transform()).append(" front=").append(a.front()).append(" mods=").append(a.mods()).append(" src=").append(a.source());
         } else if (n instanceof ExternalNode e) {
             sb.append(" t=").append(e.transform()).append(" data=").append(e.data());
+        } else if (n instanceof dev.vitruvius.editor.core.InstanceNode in) {
+            sb.append(" t=").append(in.transform()).append(" folder=").append(in.folderId());
         } else if (n instanceof dev.vitruvius.editor.core.EmptyNode em) {
             sb.append(" t=").append(em.transform());
         } else if (n instanceof FolderNode f) {
