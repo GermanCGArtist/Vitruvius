@@ -375,6 +375,7 @@ public final class MenuModel {
         }
         m.addAll(extActions(c));
         m.add(sep());
+        m.add(item("plan.show", "Show requirements…", "", "box"));
         m.add(danger("delete", "Delete", "X"));
         return clean(m);
     }
@@ -417,6 +418,7 @@ public final class MenuModel {
         m.add(sub("Export", "export", List.of(item("export.zip", "Assembly (.zip)", "", "export"), item("export.bake", "Bake to one .litematic", "", "export"), item("export.manhattan", "Build job for Manhattan / LLM", "", "export"))));
         m.addAll(extActions(c));
         m.add(sep());
+        m.add(item("plan.show", "Show requirements…", "", "box"));
         m.add(danger("delete", "Delete", "X"));
         return clean(m);
     }
@@ -452,6 +454,7 @@ public final class MenuModel {
         m.add(item("export.manhattan", "Build job for Manhattan / LLM", "", "export", !f.children().isEmpty(), "The folder is empty"));
         m.addAll(extActions(c));
         m.add(sep());
+        m.add(item("plan.show", "Show requirements…", "", "box"));
         m.add(danger("delete", "Delete folder", "X"));
         return clean(m);
     }
@@ -472,6 +475,7 @@ public final class MenuModel {
         m.add(item("hide", in.hidden() ? "Show" : "Hide", "H", in.hidden() ? "eye" : "eyeoff"));
         m.add(item("frame", "Frame selected", "F", "frame"));
         m.add(sep());
+        m.add(item("plan.show", "Show requirements…", "", "box"));
         m.add(danger("delete", "Delete instance", "X"));
         return clean(m);
     }
@@ -491,6 +495,7 @@ public final class MenuModel {
         m.add(item("hide", e.hidden() ? "Show" : "Hide", "H", e.hidden() ? "eye" : "eyeoff"));
         m.add(item("frame", "Frame selected", "F", "frame"));
         m.add(sep());
+        m.add(item("plan.show", "Show requirements…", "", "box"));
         m.add(danger("delete", "Delete empty and children", "X"));
         return clean(m);
     }
@@ -503,6 +508,7 @@ public final class MenuModel {
         m.add(item("rename", "Rename", "F2", ""));
         m.add(item("add.folder", "New folder", "", "folder"));
         m.add(sub("Add", "plus", addItems(true, "")));
+        m.add(item("plan.show", "Show requirements…", "", "box"));
         if (!p.active()) m.add(item("proj.link", "Link into active project as assembly", "", "link", c.scene().activeProject() != null, "There is no active project"));
         m.add(sep());
         SyncHook sh = sync;

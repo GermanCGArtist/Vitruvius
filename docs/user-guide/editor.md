@@ -108,6 +108,21 @@ groups move into a **...** menu. The status bar shows context hints, the derived
 
 A right click without moving the mouse (under about 4 px) opens the context menu instead of flying.
 
+### Planning: what a build needs
+
+Right click a project, folder, assembly, instance or a selection and choose **Show requirements…**. The editor
+counts every placed copy (array copies, instances and linked assemblies included, after the front order trimmed
+them) and turns the blocks into items the way Litematica's material list does. The list shows, per item, the total
+or (**Only what is not built yet**, on by default) what is still missing in the world, the stacks, the split into
+shulker boxes (SB, 27 stacks), stacks and items, and what you carry (green when it is enough). Tick items off as
+you gather them; the ticks are saved with the project.
+
+**Export to Excel** writes `Exports/<name> requirements.xlsx` in the schematics folder: a formatted sheet with a
+frozen header and filters, the same columns, and a *Done* drop-down (✓) that turns a row green.
+
+A block counts as built when the world has the same block there (its facing is not compared). Blocks in chunks that
+are not loaded count as missing; hidden objects are not counted.
+
 ### Asset browser
 
 **Ctrl Shift A** (or *Windows ▸ Asset browser*) opens the asset browser at the bottom of the screen; dock it wherever

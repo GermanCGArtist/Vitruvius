@@ -267,6 +267,12 @@ public final class EditorSession {
         return undo;
     }
 
+    /** Saves changed projects a second from now (for changes made outside commands, like the planning ticks). */
+    public void requestSave() {
+        dirtyFlag = true;
+        dirtyTicks = 0;
+    }
+
     /** The project manager, for {@link EditorSelfTest}. */
     ProjectManager projectsForTest() {
         return pm;
@@ -1033,6 +1039,10 @@ public final class EditorSession {
                 else windowsHidden = !windowsHidden;                         // over the view: the view alone
             }
             case "search" -> searchOpen = true;
+            case "plan.show" -> {
+                if (!sel) return false;
+                dev.vitruvius.editor.plan.PlanningWindow.open(this, selectedNodes());
+            }
             case "panel.assets" -> showAssets = !showAssets;
             case "layer.pie" -> dev.vitruvius.editor.view.PieMenu.open("Layers", layerPie(), GLFW.GLFW_KEY_Q);
             case "layer.up" -> stepLayers(1);

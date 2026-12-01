@@ -85,6 +85,7 @@ public final class EditorInputLayer implements UiLayer {
             if (s.showAssets && (solo == null || solo.equals("Assets"))) dev.vitruvius.editor.assets.AssetBrowserWindow.draw(s);
         }
         if (s.searchOpen) dev.vitruvius.editor.view.SearchWindow.draw(s);
+        dev.vitruvius.editor.plan.PlanningWindow.draw(s);
         s.resetLayout = false;
         EditorChrome.draw(s);
         s.gizmo.frame(mc);

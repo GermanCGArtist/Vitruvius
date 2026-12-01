@@ -80,6 +80,11 @@ public final class EditorActions {
             return null;
         }
 
+        /** The editor session (for windows the actions open). */
+        default dev.vitruvius.editor.EditorSession session() {
+            return dev.vitruvius.editor.EditorSession.get();
+        }
+
         /** The 3D cursor, or null when it is not set. */
         default Vec3i cursor3d() {
             return null;
@@ -199,7 +204,7 @@ public final class EditorActions {
             case "add.schematic", "add.shape", "add.folder", "select.all", "select.none", "select.contents", "frame.all", "frame",
                  "show.hidden", "undo", "redo", "duplicate", "dup.linked", "rename", "t.rot.cw", "t.rot.ccw", "t.mirror",
                  "t.mirrorz", "mod.array", "mod.boolean", "mod.realise", "mod.apply", "front.front", "front.forward", "front.backward",
-                 "front.back", "assembly.create", "hide", "lock", "unlock", "add.empty", "parent.set", "parent.clear", "instance.add", "instance.realise", "instance.source", "cursor.sel", "cursor.origin", "cursor.player", "cursor.view", "sel.cursor", "cursor.place", "t.clear.loc", "t.clear.rot", "select.same.file", "select.same.parent", "select.same.kind", "select.same.folder", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
+                 "front.back", "assembly.create", "hide", "lock", "unlock", "add.empty", "parent.set", "parent.clear", "instance.add", "instance.realise", "instance.source", "cursor.sel", "cursor.origin", "cursor.player", "cursor.view", "sel.cursor", "cursor.place", "t.clear.loc", "t.clear.rot", "select.same.file", "select.same.parent", "select.same.kind", "select.same.folder", "plan.show", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
                  "t.move", "box", "local", "local.leave",
                  "part.makelocal", "folder.toproject", "loose.toproject", "proj.active", "proj.explorer", "proj.close",
                  "add.assembly", "add.link", "proj.link", "asm.realise", "asm.reload", "asm.open", "asm.savelasm", "assembly.createlinked",
@@ -604,6 +609,10 @@ public final class EditorActions {
                 Vec3i d = c.sub(pivot());
                 return !d.equals(Vec3i.ZERO) && move(d);
             }
+            case "plan.show":
+                if (nodes.isEmpty()) return false;
+                dev.vitruvius.editor.plan.PlanningWindow.open(host.session(), nodes);
+                return true;
             case "select.same.file":
             case "select.same.parent":
             case "select.same.kind":

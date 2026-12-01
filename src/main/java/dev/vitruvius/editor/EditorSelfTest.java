@@ -59,7 +59,8 @@ public final class EditorSelfTest {
     private static UUID instanceId, cursorEmptyId, captureId, captureObject;
     private static Vec3i captureOrigin, dropAt;
     private static UUID droppedId;
-    private static int onlineHits;
+    private static int onlineHits, planAgainAt;
+    private static Path exported;
     private static dev.vitruvius.editor.assets.ThumbnailCache.Entry thumb;
     private static Vec3i base;
 
@@ -399,6 +400,50 @@ public final class EditorSelfTest {
             return true;                                                      // no PNG or JPEG on the page
         }));
 
+        // ---- Phase 6: planning (counts against Litematica's own list, then only what is not built yet, then Excel)
+        steps.add(new Step("plan count", () -> dev.vitruvius.editor.plan.PlanningWindow.open(s(), List.of(a)), () -> {
+            var job = dev.vitruvius.editor.plan.PlanningWindow.job();
+            if (job == null) return false;
+            job.step(50_000_000L);
+            if (!job.finished()) return false;
+            var stone = line(job, "minecraft:stone");
+            var la = LitematicaAdapter.shared();
+            var h = la.loadPrivate(s().schematicsDir().resolve("VitTest/vt_box.litematic"));
+            long litematica = 0;
+            for (var e : fi.dy.masa.litematica.materials.MaterialListUtils.createMaterialListFor(h.schematic())) {
+                if (net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(e.getStack().getItem()).toString().equals("minecraft:stone")) litematica = e.getCountTotal();
+            }
+            if (stone == null || stone.total() != 24 || litematica != 24) throw new IllegalStateException("stone: ours " + (stone == null ? "none" : stone.total()) + ", Litematica " + litematica);
+            return stone.missing() == 24;
+        }));
+
+        steps.add(new Step("plan not yet built", () -> {
+            var origin = LitematicaAdapter.shared().read(a.placementIds().get(ObjectNode.BASE_CELL)).origin();
+            var server = Minecraft.getInstance().getSingleplayerServer();
+            server.execute(() -> {
+                for (int i = 0; i < 4; i++) {
+                    server.overworld().setBlock(new net.minecraft.core.BlockPos(origin.x() + i, origin.y(), origin.z()),
+                            net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 3);
+                }
+            });
+            planAgainAt = stepTicks + 40;
+        }, () -> {
+            if (stepTicks < planAgainAt) return false;
+            if (stepTicks == planAgainAt) dev.vitruvius.editor.plan.PlanningWindow.open(s(), List.of(a));
+            var job = dev.vitruvius.editor.plan.PlanningWindow.job();
+            job.step(50_000_000L);
+            if (!job.finished()) return false;
+            var stone = line(job, "minecraft:stone");
+            return stone != null && stone.total() == 24 && stone.missing() == 20;
+        }));
+
+        steps.add(new Step("plan export", () -> {
+            var job = dev.vitruvius.editor.plan.PlanningWindow.job();
+            exported = dev.vitruvius.editor.plan.PlanningWindow.export(s(), job.result());
+            check(exported != null, "the export failed");
+            log("exported " + exported.toAbsolutePath());
+        }, () -> exported != null && Files.exists(exported)));
+
         // ---- the project file keeps it all
         steps.add(new Step("save", () -> s().projectsForTest().saveAll(), () -> {
             try {
@@ -418,6 +463,11 @@ public final class EditorSelfTest {
     private static boolean orthoMatrix() {
         var m = Minecraft.getInstance().gameRenderer.mainCamera().getViewRotationProjectionMatrix(new org.joml.Matrix4f());
         return Math.abs(m.m33() - 1f) < 1e-4f && Math.abs(m.m23()) < 1e-4f;
+    }
+
+    private static dev.vitruvius.editor.plan.PlanJob.Line line(dev.vitruvius.editor.plan.PlanJob job, String id) {
+        for (var l : job.result()) if (l.id().equals(id)) return l;
+        return null;
     }
 
     private static void write(Path dir, String name, int sx, int sy, int sz, String block) {

@@ -49,6 +49,11 @@ public final class LitematicaAdapter implements PlacementPort {
             return file;
         }
 
+        /** The loaded schematic (read only: it is shared through the cache). */
+        public LitematicaSchematic schematic() {
+            return schematic;
+        }
+
         public long mtime() {
             return mtime;
         }
