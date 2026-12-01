@@ -71,6 +71,7 @@ public final class EditorInputLayer implements UiLayer {
     }
 
     private void drawUi(EditorSession s) {
+        if (EditorStressTest.ON) EditorStressTest.frame();
         Minecraft mc = Minecraft.getInstance();
         ImGui.dockSpaceOverViewport(0, ImGui.getMainViewport(), ImGuiDockNodeFlags.PassthruCentralNode | ImGuiDockNodeFlags.NoDockingOverCentralNode);
 

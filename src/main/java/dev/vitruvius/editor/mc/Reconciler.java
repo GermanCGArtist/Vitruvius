@@ -168,6 +168,7 @@ public final class Reconciler {
         try {
             DerivedFiles.shared().tick(pm.scene(), world, dim, tick);
             core.reconcile(pm.scene(), world, dim, tick);
+            ManagedPlacements.publish(core.managedIds());
             dev.vitruvius.editor.sync.LiskovShare.get().tick(pm.scene());
             pm.tick();
             publishOwners();

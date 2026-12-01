@@ -449,6 +449,12 @@ Limits:
 
 ## Troubleshooting
 
+**Stutter with many objects.** Litematica draws a box outline for every placement every frame, and each object, array
+copy and instance part of a project is a placement, so a thousand objects cost far more than the blocks themselves.
+Vitruvius therefore turns those boxes off for the objects of its projects (the editor shows its own outlines for
+what is selected or under the pointer). *Windows ▸ Litematica boxes for project objects* brings them back; your
+other placements keep their boxes either way.
+
 | Problem | Try |
 |---|---|
 | Nothing happens on F6 | Check *Controls → Key Binds → Vitruvius*. Make sure a world is loaded. |

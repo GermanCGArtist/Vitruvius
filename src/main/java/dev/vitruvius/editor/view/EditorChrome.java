@@ -338,6 +338,10 @@ public final class EditorChrome {
         if (ImGui.menuItem("Properties", "", s.showProperties)) s.showProperties = !s.showProperties;
         if (ImGui.menuItem("Top view", "", s.showTopView)) s.showTopView = !s.showTopView;
         if (ImGui.menuItem("Asset browser", "Ctrl Shift A", s.showAssets)) s.showAssets = !s.showAssets;
+        ImGui.separator();
+        boolean boxes = !dev.vitruvius.editor.mc.ManagedPlacements.hideBoxes();
+        if (ImGui.menuItem("Litematica boxes for project objects", "", boxes)) s.setHideLitematicaBoxes(boxes);
+        Ui.tooltip("Off (faster): Litematica draws no box outline for the objects of projects; the editor shows its own for the selection.\nOn: a box for every placement, which slows the game down with many objects.");
         if (ImGui.menuItem("Shape generator", "", s.showShape)) {
             if (s.showShape) s.showShape = false;
             else ShapeWindow.open(s, null);

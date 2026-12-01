@@ -67,6 +67,10 @@ Vitruvius runs on [Liskov](../../Liskov/README.md), a separate mod the player in
   `liskov/local/schematics/{Projects,Captures,Exports,.vitruvius-thumbs}`, `liskov/.liskov-vcs` and
   `config/litematica/area_selections_per_world/vit-editor-test`, and old Vitruvius jars in `mods/` (Deming adds the
   jar of the spec but never removes the last one). The online steps need the network and log why they skip without it.
+- **Stress test**: `EditorStressTest` (`-Dvitruvius.stresstest=30x40`, together with `-Dvitruvius.editortest=1`,
+  which makes the world) builds 30 projects of 40 objects after the self-test, measures frame times with the editor
+  open and closed (and with Litematica's placement boxes off), and samples the render thread every 3 ms. Prints
+  `VITSTRESS` lines with p50/p95/p99 and the hottest methods; spec `tmp/deming/stress.json`.
 
 ## Source layout
 

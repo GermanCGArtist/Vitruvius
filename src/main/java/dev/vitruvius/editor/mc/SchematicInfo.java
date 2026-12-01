@@ -90,8 +90,10 @@ public final class SchematicInfo implements SizeSource {
 
     /** The info of this file, or null when it is missing or cannot be read. */
     public Info of(Path file) {
-        Path f = file.toAbsolutePath().normalize();
         long now = System.currentTimeMillis();
+        Entry fast = cache.get(file);
+        if (fast != null && now - fast.checkedAtMillis < RECHECK_MILLIS) return fast.info;
+        Path f = file.toAbsolutePath().normalize();
         Entry e = cache.get(f);
         if (e != null && now - e.checkedAtMillis < RECHECK_MILLIS) return e.info;
         LitematicaAdapter.Handle h = adapter.loadPrivate(f);

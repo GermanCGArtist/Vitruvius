@@ -9,6 +9,7 @@
     "GuiBaseMenuMixin",
     "GuiListBaseAccessor",
     "GuiSchematicPlacementsListMixin",
+    "OverlayRendererMixin",
     "WidgetContainerAccessor",
     "WidgetListBaseAccessor",
     "WidgetListBaseDragMixin",

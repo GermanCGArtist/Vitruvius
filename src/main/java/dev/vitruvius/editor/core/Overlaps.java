@@ -33,17 +33,39 @@ public final class Overlaps {
     public static List<Overlap> find(List<Item> items) {
         List<Item> in = new ArrayList<>();
         for (Item it : items) if (it.counts()) in.add(it);
+        // sweep along X: only items whose X ranges meet are compared (it was every pair, 720 000 of them for 1200
+        // objects ten times a second); the pairs are then put back in the order the full loop made them
+        int n = in.size();
+        Box[] u = new Box[n];
+        Integer[] byX = new Integer[n];
+        for (int i = 0; i < n; i++) {
+            Box acc = null;
+            for (Box b : in.get(i).boxes()) acc = acc == null ? b : acc.union(b);
+            u[i] = acc;
+            byX[i] = i;
+        }
+        java.util.Arrays.sort(byX, (p, q) -> Integer.compare(u[p] == null ? Integer.MAX_VALUE : u[p].min().x(), u[q] == null ? Integer.MAX_VALUE : u[q].min().x()));
+        List<long[]> pairs = new ArrayList<>();
+        for (int k = 0; k < n; k++) {
+            int p = byX[k];
+            if (u[p] == null) continue;
+            for (int m = k + 1; m < n; m++) {
+                int q = byX[m];
+                if (u[q] == null || u[q].min().x() >= u[p].maxExclusive().x()) break;
+                if (u[p].intersect(u[q]).isEmpty()) continue;
+                pairs.add(new long[] {Math.min(p, q), Math.max(p, q)});
+            }
+        }
+        pairs.sort((x, y) -> x[0] != y[0] ? Long.compare(x[0], y[0]) : Long.compare(x[1], y[1]));
         List<Overlap> out = new ArrayList<>();
-        for (int i = 0; i < in.size(); i++) {
-            for (int j = i + 1; j < in.size(); j++) {
-                Item a = in.get(i), b = in.get(j);
-                if (a.id().equals(b.id())) continue;
-                boolean aWins = FrontOrder.compare(a.front(), a.id(), b.front(), b.id()) < 0;
-                Item win = aWins ? a : b, lose = aWins ? b : a;
-                for (Box ba : a.boxes()) {
-                    for (Box bb : b.boxes()) {
-                        ba.intersect(bb).ifPresent(x -> out.add(new Overlap(x, lose.id(), win.id())));
-                    }
+        for (long[] pr : pairs) {
+            Item a = in.get((int) pr[0]), b = in.get((int) pr[1]);
+            if (a.id().equals(b.id())) continue;
+            boolean aWins = FrontOrder.compare(a.front(), a.id(), b.front(), b.id()) < 0;
+            Item win = aWins ? a : b, lose = aWins ? b : a;
+            for (Box ba : a.boxes()) {
+                for (Box bb : b.boxes()) {
+                    ba.intersect(bb).ifPresent(x -> out.add(new Overlap(x, lose.id(), win.id())));
                 }
             }
         }

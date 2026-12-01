@@ -66,6 +66,11 @@ public final class EditorSelfTest {
 
     private EditorSelfTest() {}
 
+    /** Whether the self-test has ended (passed or failed). */
+    public static boolean finished() {
+        return finished;
+    }
+
     public static void tick(Minecraft mc) {
         if (!ON || finished) return;
         ticks++;

@@ -125,6 +125,11 @@ public final class ReconcileCore {
         this.derived = d == null ? slot -> null : d;
     }
 
+    /** The placement ids the last pass keeps (every object, copy and part it placed). */
+    public Set<String> managedIds() {
+        return prevModelIds;
+    }
+
     /** The copies the last pass placed (visible ones only), in walk order: base cell first for every object. */
     public List<CellRef> cellRefs() {
         return cellRefs;
@@ -566,8 +571,20 @@ public final class ReconcileCore {
      * A file path of the model as an absolute path: relative to the project folder inside a project (an absolute
      * path is refused there), absolute or relative to the schematics folder for Loose objects. Null when unusable.
      */
+    private final Map<String, Path> resolved = new HashMap<>();
+
     Path resolve(ProjectNode proj, String file) {
         if (file == null || file.isEmpty()) return null;
+        String key = (proj == null ? "\u0000" : proj.path()) + "|" + file;
+        Path hit = resolved.get(key);
+        if (hit != null || resolved.containsKey(key)) return hit;
+        if (resolved.size() > 50_000) resolved.clear();
+        Path p = resolveUncached(proj, file);
+        resolved.put(key, p);
+        return p;
+    }
+
+    private Path resolveUncached(ProjectNode proj, String file) {
         try {
             if (proj != null) {
                 return proj.path().isEmpty() ? null : ProjectLayout.resolveInside((looseBase != null ? looseBase.resolve(proj.path()).normalize() : Path.of(proj.path())), file);

@@ -87,8 +87,15 @@ public final class Scene {
 
     /** The node with this id, or null (the first in tree order if an id is used twice, e.g. by two links of one .lasm). */
     public Node byId(UUID id) {
-        for (Node r : roots()) {
-            for (Node n : r.subtree()) if (n.id().equals(id)) return n;
+        if (id == null) return null;
+        java.util.ArrayDeque<Node> stack = new java.util.ArrayDeque<>();
+        List<Node> roots = roots();
+        for (int i = roots.size() - 1; i >= 0; i--) stack.push(roots.get(i));
+        while (!stack.isEmpty()) {                                   // depth first, parents before children, as before
+            Node n = stack.pop();
+            if (n.id().equals(id)) return n;
+            List<Node> kids = n.children();
+            for (int i = kids.size() - 1; i >= 0; i--) stack.push(kids.get(i));
         }
         return null;
     }

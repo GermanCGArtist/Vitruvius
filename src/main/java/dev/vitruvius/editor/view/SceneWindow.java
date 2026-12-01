@@ -67,6 +67,8 @@ public final class SceneWindow {
     private static UUID renaming;
     private static boolean renameFocus;
     private static List<UUID> dragIds;
+    /** The active node, looked up once per frame for all rows. */
+    private static Node activeNode;
     private static UUID expandCandidate;
     private static double expandSince;
     private static UUID deferredSelect;
@@ -157,9 +159,21 @@ public final class SceneWindow {
         }
         boolean first = true;
         List<UUID> order = TreeModel.order(rows);
+        activeNode = s.selection.active() == null ? null : s.scene().byId(s.selection.active());   // once a frame, not per row
+        float clipTop = ImGui.getWindowPosY() - 64 * sc, clipBottom = ImGui.getWindowPosY() + ImGui.getWindowHeight() + 64 * sc;
         for (int i = 0; i < rows.size(); i++) {
             Row r = rows.get(i);
-            drawRow(s, tree, r, i, order, first);
+            // rows out of sight only take their room (the one to scroll to and the one being renamed are drawn)
+            float y = ImGui.getCursorScreenPosY();
+            boolean root = r.kind() == Kind.PROJECT || r.kind() == Kind.LOOSE;
+            float rowH = (root ? 28 : 24) * sc;
+            boolean special = r.id().equals(s.scrollToRow) || r.id().equals(renaming);
+            if (!special && (y + rowH + 4 * sc < clipTop || y > clipBottom)) {
+                if (root && !first) ImGui.dummy(0, 4 * sc);
+                ImGui.dummy(ImGui.getContentRegionAvailX(), rowH);
+            } else {
+                drawRow(s, tree, r, i, order, first);
+            }
             if (!tree.isFiltering() && !r.hasChildren() && (r.kind() == Kind.PROJECT || r.kind() == Kind.FOLDER) && tree.isOpen(r.node())) {
                 float ind = (r.depth() + 1) * 14 * Ui.s() + 18 * Ui.s();
                 // indent/unindent, not +/- on the cursor: a text item resets the cursor X to the line start, so
@@ -567,9 +581,9 @@ public final class SceneWindow {
         ImDrawList dl = ImGui.getWindowDrawList();
         boolean selected = s.selection.isSelected(n.id()), active = n.id().equals(s.selection.active());
         boolean owner = false;
-        if (!selected && s.selection.active() != null) {
-            Node a = s.scene().byId(s.selection.active());
-            owner = a != null && a != n && n instanceof AssemblyNode && isAncestor(n, a);
+        if (!selected && activeNode != null) {
+            Node a = activeNode;
+            owner = a != n && n instanceof AssemblyNode && isAncestor(n, a);
         }
 
         ImGui.pushID(n.id().toString());

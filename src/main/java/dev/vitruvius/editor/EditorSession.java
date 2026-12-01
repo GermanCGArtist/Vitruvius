@@ -160,12 +160,19 @@ public final class EditorSession {
         dev.liskov.ui.host.LiskovUiHost.setThemePreset(savedTheme);
         dev.vitruvius.editor.view.Ui.syncTheme();
         snap = flag("snap", false);
+        dev.vitruvius.editor.mc.ManagedPlacements.setHideBoxes(flag("hideLitematicaBoxes", true));
         try {
             pivotMode = Pivots.Mode.valueOf(config.getProperty("pivot", Pivots.Mode.MEDIAN.name()));
         } catch (IllegalArgumentException e) {
             pivotMode = Pivots.Mode.MEDIAN;
         }
         sync();
+    }
+
+    /** Whether Litematica draws its placement boxes for Vitruvius objects too (off by default: they are slow in numbers). */
+    public void setHideLitematicaBoxes(boolean hide) {
+        dev.vitruvius.editor.mc.ManagedPlacements.setHideBoxes(hide);
+        setFlag("hideLitematicaBoxes", hide);
     }
 
     /** Saves the snap toggle and the pivot mode (call after the toolbar changed one). */
@@ -647,7 +654,7 @@ public final class EditorSession {
     /** The world boxes of the scene, recomputed at most every 100 ms and after every change. */
     public WorldBoxes boxes() {
         long now = System.nanoTime();
-        if (boxes == null || boxesAt == 0 || now - boxesAt > 100_000_000L) {
+        if (boxes == null || boxesAt == 0 || now - boxesAt > 500_000_000L) {        // edits and drift reset boxesAt
             Scene sc = scene();
             boxes = new WorldBoxes(sc, o -> visibleInLocalView(o) ? sizeOf(o) : null, boundsEnv);
             boxesAt = now;
