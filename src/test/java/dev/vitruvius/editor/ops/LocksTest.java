@@ -93,6 +93,14 @@ class LocksTest {
     }
 
     @Test
+    void aDuplicateKeepsItsLocks() {
+        a.setLocks(Node.LOCK_X | Node.LOCK_SELECT);
+        Duplicate d = new Duplicate(Fx.ids(a), new Vec3i(0, 0, 5));
+        fx.roundTrip(d);
+        assertEquals(Node.LOCK_X | Node.LOCK_SELECT, fx.scene.byId(d.createdIds().get(0)).locks());
+    }
+
+    @Test
     void clampZeroesLockedComponents() {
         assertEquals(new Vec3i(0, 2, 0), Locks.clamp(Node.LOCK_X | Node.LOCK_Z, new Vec3i(1, 2, 3)));
     }

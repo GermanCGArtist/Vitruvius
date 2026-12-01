@@ -285,6 +285,7 @@ final class Nodes {
         Node copy(Node src) {
             Node c = copyOne(src);
             c.setHidden(src.hidden());
+            c.setLocks(src.locks());
             c.setExtra(src.extra().deepCopy());
             if (src instanceof AssemblyNode a && !a.isLinked()) {
                 for (Node child : src.children()) c.addChild(copy(child));
