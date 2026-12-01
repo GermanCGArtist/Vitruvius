@@ -132,6 +132,22 @@ class ProjectIoTest {
     }
 
     @Test
+    void locksRoundTripAndAreLeftOutWhenNone() throws IOException {
+        ProjectNode p = new ProjectNode(id(1), "demo");
+        ObjectNode o = new ObjectNode(id(2), "tower");
+        o.setLocks(dev.vitruvius.editor.core.Node.LOCK_X | dev.vitruvius.editor.core.Node.LOCK_SELECT);
+        p.addChild(o);
+        ObjectNode free = new ObjectNode(id(3), "free");
+        p.addChild(free);
+        String text = ProjectIo.toJson(p);
+        assertTrue(text.contains("\"locks\": 17"), text);
+        assertEquals(1, text.split("\"locks\"", -1).length - 1, "an unlocked node writes no locks field");
+        ProjectNode back = ProjectIo.fromJson(text);
+        assertTrue(p.structurallyEquals(back));
+        assertEquals(17, back.children().get(0).locks());
+    }
+
+    @Test
     void goldenFormat() throws IOException {
         ProjectNode p = new ProjectNode(id(1), "demo");
         p.setWorld("My World");

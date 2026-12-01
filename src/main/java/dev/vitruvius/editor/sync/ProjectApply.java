@@ -86,9 +86,10 @@ public final class ProjectApply {
 
     /** Copies the saved fields of {@code from} into {@code to}; true when anything changed. */
     private static boolean copy(Node to, Node from) {
-        boolean changed = !to.name().equals(from.name()) || to.hidden() != from.hidden() || !to.extra().equals(from.extra());
+        boolean changed = !to.name().equals(from.name()) || to.hidden() != from.hidden() || to.locks() != from.locks() || !to.extra().equals(from.extra());
         to.setName(from.name());
         to.setHidden(from.hidden());
+        to.setLocks(from.locks());
         to.setExtra(from.extra().deepCopy());
         if (to instanceof ObjectNode t && from instanceof ObjectNode f) {
             changed |= !t.file().equals(f.file()) || !t.transform().equals(f.transform()) || t.front() != f.front() || !t.mods().equals(f.mods()) || t.wire() != f.wire();

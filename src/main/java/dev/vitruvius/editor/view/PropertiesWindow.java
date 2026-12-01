@@ -316,18 +316,35 @@ public final class PropertiesWindow {
                 ImGui.dummy(labelW, 0);
                 ImGui.sameLine();
             }
-            axisRow(s, a, cur);
+            axisRow(s, a, cur, lockable(n) ? ids : null, n);
             ImGui.popID();
         }
         if (single && !(n instanceof LooseNode)) {
-            Transform t = n instanceof ObjectNode o ? o.transform() : n instanceof AssemblyNode as ? as.transform() : n instanceof ExternalNode e ? e.transform() : Transform.IDENTITY;
+            Transform t = n.localTransform();
             ImGui.alignTextToFramePadding();
             ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(MubTheme.DIM));
             ImGui.text("Rotation Y");
             ImGui.popStyleColor();
             if (!narrow) ImGui.sameLine(labelW);
-            int hit = Ui.segmented("##rot", ROT, t.rot().steps(), ImGui.getContentRegionAvailX(), true);
+            boolean rl = lockable(n);
+            float lockW = rl ? 25 * sc + ImGui.getStyle().getItemSpacingX() : 0;
+            int hit = Ui.segmented("##rot", ROT, t.rot().steps(), ImGui.getContentRegionAvailX() - lockW, !n.locked(Node.LOCK_ROT));
             if (hit >= 0 && hit != t.rot().steps()) s.actions.rotate(hit - t.rot().steps());
+            if (rl) {
+                ImGui.sameLine();
+                lockButton(s, ids, n, Node.LOCK_ROT, "Lock turning and mirroring");
+            }
+            if (lockable(n)) {
+                ImGui.alignTextToFramePadding();
+                ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(MubTheme.DIM));
+                ImGui.text("Pick in view");
+                ImGui.popStyleColor();
+                if (!narrow) ImGui.sameLine(labelW);
+                if (Ui.toggle("##pick", !n.locked(Node.LOCK_SELECT))) {
+                    s.actions.execute(new dev.vitruvius.editor.ops.SetLocks(ids, Node.LOCK_SELECT, !n.locked(Node.LOCK_SELECT)));
+                }
+                Ui.tooltip("Off: a click in the viewport goes through it. Select it in the Scene window instead");
+            }
             ImGui.alignTextToFramePadding();
             ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(MubTheme.DIM));
             ImGui.text("Mirror");
@@ -345,11 +362,32 @@ public final class PropertiesWindow {
         }
     }
 
-    /** One axis row: [tag][drag field][-][+]. Changes are Move commands that merge into one undo step. */
-    private static void axisRow(EditorSession s, int axis, int[] cur) {
+    /** Whether the node has its own transform, so it can be locked (not inside a read-only linked assembly). */
+    private static boolean lockable(Node n) {
+        if (!(n instanceof ObjectNode || n instanceof AssemblyNode || n instanceof ExternalNode || n.localTransform() != Transform.IDENTITY)) return false;
+        for (Node x = n.parent(); x != null; x = x.parent()) if (x instanceof AssemblyNode a && a.isLinked()) return false;
+        return true;
+    }
+
+    /** The padlock toggle for some lock bits of the node (applied to {@code ids}). */
+    private static void lockButton(EditorSession s, List<UUID> ids, Node n, int bits, String tip) {
+        boolean on = n.locked(bits);
+        if (Ui.iconButton("##lock" + bits, "lock", 25 * Ui.s(), on, true, on ? tip + " (locked: click to unlock)" : tip)) {
+            s.actions.execute(new dev.vitruvius.editor.ops.SetLocks(ids, bits, !on));
+        }
+    }
+
+    /**
+     * One axis row: [tag][drag field][-][+][lock]. Changes are Move commands that merge into one undo step. With
+     * {@code lockIds} the row ends in the padlock of that axis, and a locked axis is greyed out.
+     */
+    private static void axisRow(EditorSession s, int axis, int[] cur, List<UUID> lockIds, Node n) {
         float sc = Ui.s();
         float btn = 25 * sc, tag = 18 * sc, gap = ImGui.getStyle().getItemSpacingX();
-        float fieldW = Math.max(60 * sc, ImGui.getContentRegionAvailX() - tag - 2 * btn - 3 * gap);
+        int bit = axis == 0 ? Node.LOCK_X : axis == 1 ? Node.LOCK_Y : Node.LOCK_Z;
+        boolean axisLocked = lockIds != null && n.locked(bit);
+        float fieldW = Math.max(60 * sc, ImGui.getContentRegionAvailX() - tag - 2 * btn - 3 * gap - (lockIds != null ? btn + gap : 0));
+        if (axisLocked) ImGui.beginDisabled();
         ImDrawList dl = ImGui.getWindowDrawList();
         float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY(), h = 25 * sc;
         int axRgb = axisCol(axis);
@@ -380,6 +418,11 @@ public final class PropertiesWindow {
         if (minus) s.actions.move(delta(axis, -step));
         if (plus) s.actions.move(delta(axis, step));
         if (minusDone || plusDone) s.undoStack().breakMerge();
+        if (axisLocked) ImGui.endDisabled();
+        if (lockIds != null) {
+            ImGui.sameLine();
+            lockButton(s, lockIds, n, bit, "Lock " + AXES[axis] + ": it cannot be moved along this axis by itself");
+        }
     }
 
     private static Vec3i delta(int axis, int d) {

@@ -15,9 +15,14 @@ import java.util.UUID;
  * <p>{@code extra} holds the fields of the saved file this version does not know, so they survive a round trip.
  */
 public abstract class Node {
+    /** Lock bits ({@link #locks()}): moving along the parent's X, Y or Z axis, turning or mirroring, picking in the viewport. */
+    public static final int LOCK_X = 1, LOCK_Y = 2, LOCK_Z = 4, LOCK_ROT = 8, LOCK_SELECT = 16;
+    public static final int LOCK_MOVE = LOCK_X | LOCK_Y | LOCK_Z, LOCK_TRANSFORM = LOCK_MOVE | LOCK_ROT, LOCK_ALL = LOCK_TRANSFORM | LOCK_SELECT;
+
     private final UUID id;
     private String name;
     private boolean hidden;
+    private int locks;
     private Node parent;
     private final List<Node> children = new ArrayList<>();
     private JsonObject extra = new JsonObject();
@@ -45,6 +50,22 @@ public abstract class Node {
 
     public void setHidden(boolean hidden) {
         this.hidden = hidden;
+    }
+
+    /**
+     * What edits of this node's own transform are blocked ({@code LOCK_*} bits). Only the node itself is locked: a
+     * parent that moves still carries it, its instances keep their own transforms, and children are not affected.
+     */
+    public int locks() {
+        return locks;
+    }
+
+    public void setLocks(int locks) {
+        this.locks = locks & LOCK_ALL;
+    }
+
+    public boolean locked(int bits) {
+        return (locks & bits) != 0;
     }
 
     /** The parent, or null for a top-level node (project, loose) and for a node that is not attached. */
@@ -152,7 +173,7 @@ public abstract class Node {
     public final boolean structurallyEquals(Node o) {
         if (o == this) return true;
         if (o == null || o.getClass() != getClass()) return false;
-        if (!id.equals(o.id) || !name.equals(o.name) || hidden != o.hidden || !extra.equals(o.extra) || !fieldsEqual(o)) return false;
+        if (!id.equals(o.id) || !name.equals(o.name) || hidden != o.hidden || locks != o.locks || !extra.equals(o.extra) || !fieldsEqual(o)) return false;
         if (children.size() != o.children.size()) return false;
         for (int i = 0; i < children.size(); i++) if (!children.get(i).structurallyEquals(o.children.get(i))) return false;
         return true;

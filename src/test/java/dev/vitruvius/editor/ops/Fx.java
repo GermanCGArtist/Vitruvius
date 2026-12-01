@@ -121,7 +121,7 @@ final class Fx {
 
     static void dump(Node n, StringBuilder sb, int depth) {
         sb.append("  ".repeat(depth)).append(n.getClass().getSimpleName()).append(' ').append(n.id()).append(" '").append(n.name())
-                .append("' hidden=").append(n.hidden()).append(" extra=").append(n.extra());
+                .append("' hidden=").append(n.hidden()).append(n.locks() != 0 ? " locks=" + n.locks() : "").append(" extra=").append(n.extra());
         if (n instanceof ObjectNode o) {
             sb.append(" file=").append(o.file()).append(" t=").append(o.transform()).append(" front=").append(o.front()).append(" wire=").append(o.wire())
                     .append(" mods=").append(o.mods()).append(" placements=").append(o.placementIds());

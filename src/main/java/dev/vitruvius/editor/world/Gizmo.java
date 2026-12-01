@@ -20,6 +20,7 @@ import dev.vitruvius.editor.gizmo.TypedTransform;
 import dev.vitruvius.editor.mc.Picking;
 import dev.vitruvius.editor.ops.Duplicate;
 import dev.vitruvius.editor.ops.LinkedDuplicate;
+import dev.vitruvius.editor.ops.Locks;
 import dev.vitruvius.editor.ops.Move;
 import dev.vitruvius.editor.ops.Rotate;
 import dev.vitruvius.editor.pick.ViewMath;
@@ -78,6 +79,11 @@ public final class Gizmo {
     private List<Box> gBoxes = List.of();
     private Box gUnion;
     private List<FaceSnap.Target> gTargets = List.of();
+    /** Per box of {@link #gBoxes}: the world move lock bits and LOCK_ROT, so the preview shows what the command will do. */
+    private List<Integer> gMasks = List.of();
+    /** Per frame: world axes every selected node has locked, and whether none of them may turn. */
+    private int lockMask;
+    private boolean rotLocked;
 
     // drags
     private int axis;
@@ -209,11 +215,13 @@ public final class Gizmo {
         }
         WorldBoxes wb = s.boxes();
         List<Box> boxes = new ArrayList<>();
+        List<Integer> masks = new ArrayList<>();
         Box union = null;
         for (UUID id : ids) {
             Box b = wb.unionOf(s.scene(), List.of(id));
             if (b == null) continue;
             boxes.add(b);
+            masks.add(Locks.commonWorldMoveMask(s.scene(), List.of(id)) | (Locks.allRotationLocked(s.scene(), List.of(id)) ? Node.LOCK_ROT : 0));
             union = union == null ? b : union.union(b);
         }
         if (union == null) {
@@ -223,6 +231,7 @@ public final class Gizmo {
         gIds = ids;
         gVersion = s.selection.version();
         gBoxes = boxes;
+        gMasks = masks;
         gUnion = union;
         gPivot = s.pivotOf(ids);
         gTargets = targets(wb, ids);
@@ -364,18 +373,32 @@ public final class Gizmo {
             GizmoLayout g = GizmoLayout.of(v.basis(), v.cam(), v.fov(), v.w(), v.h(), centre(gAnchor), LiskovUiHost.scale());
             if (g != null) {
                 if (tool == Tool.MOVE) {
-                    Part p = g.hit(c[0], c[1], true);
+                    Part p = unlocked(g.hit(c[0], c[1], true));
                     if (p != Part.NONE && beginMoveDrag(mc, p, c)) return true;
-                } else if (ringDistance(v, g, centre(gPivot), c) <= GizmoLayout.RING_HIT * g.sc && beginRing(mc, c)) {
+                } else if (!rotLocked && ringDistance(v, g, centre(gPivot), c) <= GizmoLayout.RING_HIT * g.sc && beginRing(mc, c)) {
                     return true;
                 }
             }
         }
         if (onDrawnGizmo(mc, c)) {                          // no drag could start (locked, degenerate axis, centre): still ours
             if (s.selectionLocked()) s.toast(ToastQueue.Level.WARN, "Cannot move the selection: " + s.selectionLockReason());
+            else if (drawnRing ? rotLocked : drawn.hit(c[0], c[1], true) != Part.NONE && unlocked(drawn.hit(c[0], c[1], true)) == Part.NONE) {
+                s.toast(ToastQueue.Level.WARN, drawnRing ? "The selection is locked against turning" : "That axis is locked. Unlock it in the Properties window");
+            }
             return true;
         }
         return false;
+    }
+
+    /** The part, or NONE when its axes are locked for the whole selection (the plane needs X or Z free). */
+    private Part unlocked(Part p) {
+        return switch (p) {
+            case X -> (lockMask & Node.LOCK_X) != 0 ? Part.NONE : p;
+            case Y -> (lockMask & Node.LOCK_Y) != 0 ? Part.NONE : p;
+            case Z -> (lockMask & Node.LOCK_Z) != 0 ? Part.NONE : p;
+            case PLANE -> (lockMask & (Node.LOCK_X | Node.LOCK_Z)) == (Node.LOCK_X | Node.LOCK_Z) ? Part.NONE : p;
+            default -> p;
+        };
     }
 
     /** Whether a window position is on the gizmo drawn last frame. */
@@ -543,6 +566,7 @@ public final class Gizmo {
         View v = view(mc);
         List<BoxSelect.Item> items = new ArrayList<>();
         for (WorldBoxes.Owned o : s.boxes().owners().values()) {
+            if (WorldBoxes.pickLocked(o.owner())) continue;
             double[] c = dev.vitruvius.editor.gizmo.Pivots.centreOf(o.union());
             double[] p = ViewMath.project(v.basis(), v.cam(), v.fov(), v.w(), v.h(), c[0], c[1], c[2]);
             items.add(new BoxSelect.Item(o.owner().id(), p == null ? Double.NaN : p[0], p == null ? Double.NaN : p[1]));
@@ -594,6 +618,8 @@ public final class Gizmo {
         Tool tool = s.tool();
         boolean haveSel = !s.selection.isEmpty() && !cam.isNavigating() && !s.boxEdit.active();
         boolean locked = haveSel && s.selectionLocked();
+        lockMask = haveSel ? Locks.commonWorldMoveMask(s.scene(), s.selection.ids()) : 0;
+        rotLocked = haveSel && Locks.allRotationLocked(s.scene(), s.selection.ids());
         boolean snapOn = s.snap != ctrlHeld(mc);
 
         switch (mode) {
@@ -625,11 +651,11 @@ public final class Gizmo {
                 drawnRing = tool == Tool.ROTATE;
                 drawnRingCentre = centre(pv);
                 if (tool == Tool.MOVE && mode != Mode.RING) {
-                    if (mode == Mode.IDLE && !over && !locked) hover = g.hit(c[0], c[1], true);
+                    if (mode == Mode.IDLE && !over && !locked) hover = unlocked(g.hit(c[0], c[1], true));
                     cursorWanted = drawMove(dl, g, locked);
                 } else if (tool == Tool.ROTATE) {
-                    if (mode == Mode.IDLE && !over && !locked) ringHover = ringDistance(v, g, centre(pv), c) <= GizmoLayout.RING_HIT * sc;
-                    drawRing(dl, v, g, centre(pv), locked);
+                    if (mode == Mode.IDLE && !over && !locked && !rotLocked) ringHover = ringDistance(v, g, centre(pv), c) <= GizmoLayout.RING_HIT * sc;
+                    drawRing(dl, v, g, centre(pv), locked || rotLocked);
                     if (ringHover || mode == Mode.RING) cursorWanted = LiskovUiHost.Cursor.RESIZE_ALL;
                 }
             }
@@ -732,7 +758,7 @@ public final class Gizmo {
 
     private Preview movePreview(FaceSnap.Face face) {
         List<Box> after = new ArrayList<>();
-        for (Box b : gBoxes) after.add(TurnMath.moved(b, delta));
+        for (int i = 0; i < gBoxes.size(); i++) after.add(TurnMath.moved(gBoxes.get(i), i < gMasks.size() ? Locks.clamp(gMasks.get(i), delta) : delta));
         double[] from = centre(gPivot);
         double[] to = {from[0] + delta.x(), from[1] + delta.y(), from[2] + delta.z()};
         return new Preview(gBoxes, after, from, to, face, copyKind != 0);
@@ -740,7 +766,10 @@ public final class Gizmo {
 
     private Preview rotatePreview(int q) {
         List<Box> after = new ArrayList<>();
-        for (Box b : gBoxes) after.add(TurnMath.rotated(b, gPivot, q));
+        for (int i = 0; i < gBoxes.size(); i++) {
+            boolean fixed = i < gMasks.size() && (gMasks.get(i) & Node.LOCK_ROT) != 0;
+            after.add(fixed ? gBoxes.get(i) : TurnMath.rotated(gBoxes.get(i), gPivot, q));
+        }
         return new Preview(gBoxes, after, null, null, null, false);
     }
 
@@ -793,11 +822,12 @@ public final class Gizmo {
         if (g.planeVisible() && (!dragging || mode == Mode.PLANE)) {
             double[][] q = g.planeCorners();
             boolean hot = hover == Part.PLANE || mode == Mode.PLANE;
-            int rgb = locked ? MubTheme.GUTTER : Ui.AX_Y;
+            boolean planeLocked = locked || unlocked(Part.PLANE) == Part.NONE;
+            int rgb = planeLocked ? MubTheme.GUTTER : Ui.AX_Y;
             dl.addQuad((float) q[0][0], (float) q[0][1], (float) q[1][0], (float) q[1][1], (float) q[2][0], (float) q[2][1], (float) q[3][0],
                     (float) q[3][1], halo, 3.5f * sc);
             dl.addQuadFilled((float) q[0][0], (float) q[0][1], (float) q[1][0], (float) q[1][1], (float) q[2][0], (float) q[2][1], (float) q[3][0],
-                    (float) q[3][1], Ui.c(rgb, locked ? 0.2f : hot ? 0.55f : 0.30f));
+                    (float) q[3][1], Ui.c(rgb, planeLocked ? 0.2f : hot ? 0.55f : 0.30f));
             dl.addQuad((float) q[0][0], (float) q[0][1], (float) q[1][0], (float) q[1][1], (float) q[2][0], (float) q[2][1], (float) q[3][0],
                     (float) q[3][1], Ui.c(rgb), 1.5f * sc);
             if (hover == Part.PLANE) cursor = LiskovUiHost.Cursor.RESIZE_ALL;
@@ -807,10 +837,11 @@ public final class Gizmo {
             if (dragging && (mode == Mode.PLANE || a != axis)) continue;
             var ar = g.arrow(a);
             boolean usable = ar.usable();
-            boolean hot = !locked && usable && (hover == (a == 0 ? Part.X : a == 1 ? Part.Y : Part.Z) || (mode == Mode.AXIS && a == axis));
-            int rgb = locked ? MubTheme.GUTTER : hot ? mix(axisColor(a), 0.25f) : axisColor(a);
+            boolean axLocked = locked || (lockMask & (1 << a)) != 0;
+            boolean hot = !axLocked && usable && (hover == (a == 0 ? Part.X : a == 1 ? Part.Y : Part.Z) || (mode == Mode.AXIS && a == axis));
+            int rgb = axLocked ? MubTheme.GUTTER : hot ? mix(axisColor(a), 0.25f) : axisColor(a);
             float alpha = usable ? 1f : 0.25f;
-            float width = (mode == Mode.AXIS ? 4f : hot ? 3.5f : locked ? 2f : 2.5f) * sc;
+            float width = (mode == Mode.AXIS ? 4f : hot ? 3.5f : axLocked ? 2f : 2.5f) * sc;
             drawArrow(dl, g, a, rgb, alpha, width, halo, sc);
             if (hot && mode == Mode.IDLE) {
                 cursor = LiskovUiHost.Cursor.HAND;

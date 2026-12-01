@@ -187,6 +187,7 @@ final class NodeJson {
         String type = f.str("type", "");
         String name = f.str("name", "");
         boolean hidden = f.bool("hidden", false);
+        int locks = f.integer("locks", 0);
         Node node;
         switch (type) {
             case "folder" -> {
@@ -248,6 +249,7 @@ final class NodeJson {
             default -> throw new FormatException(where + ": unknown node type '" + type + "'");
         }
         node.setHidden(hidden);
+        node.setLocks(locks);
         node.setExtra(f.rest);
         return node;
     }
@@ -357,6 +359,7 @@ final class NodeJson {
         } else {
             throw new IllegalArgumentException("a " + n.getClass().getSimpleName() + " cannot be saved as a child node");
         }
+        if (n.locks() != 0) o.addProperty("locks", n.locks());
         for (Map.Entry<String, JsonElement> e : n.extra().entrySet()) {
             if (!o.has(e.getKey())) o.add(e.getKey(), e.getValue().deepCopy());
         }

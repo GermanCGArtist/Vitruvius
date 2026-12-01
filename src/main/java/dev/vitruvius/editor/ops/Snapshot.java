@@ -117,10 +117,12 @@ final class Snapshot {
     private static Runnable fieldsOf(Node n) {
         String name = n.name();
         boolean hidden = n.hidden();
+        int locks = n.locks();
         JsonObject extra = n.extra().deepCopy();
         Runnable common = () -> {
             n.setName(name);
             n.setHidden(hidden);
+            n.setLocks(locks);
             n.setExtra(extra.deepCopy());
         };
         if (n instanceof ObjectNode o) {

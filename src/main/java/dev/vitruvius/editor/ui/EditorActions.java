@@ -174,7 +174,7 @@ public final class EditorActions {
             case "add.schematic", "add.shape", "add.folder", "select.all", "select.none", "select.contents", "frame.all", "frame",
                  "show.hidden", "undo", "redo", "duplicate", "dup.linked", "rename", "t.rot.cw", "t.rot.ccw", "t.mirror",
                  "t.mirrorz", "mod.array", "mod.boolean", "mod.realise", "mod.apply", "front.front", "front.forward", "front.backward",
-                 "front.back", "assembly.create", "hide", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
+                 "front.back", "assembly.create", "hide", "lock", "unlock", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
                  "t.move", "box", "local", "local.leave",
                  "part.makelocal", "folder.toproject", "loose.toproject", "proj.active", "proj.explorer", "proj.close",
                  "add.assembly", "add.link", "proj.link", "asm.realise", "asm.reload", "asm.open", "asm.savelasm", "assembly.createlinked",
@@ -258,6 +258,8 @@ public final class EditorActions {
                 yield Optional.of(new SetHidden(ids, !allHidden));
             }
             case "show.hidden" -> Optional.of(new SetHidden(hiddenIds(), false));
+            case "lock" -> Optional.of(new dev.vitruvius.editor.ops.SetLocks(ids, Node.LOCK_TRANSFORM, true));
+            case "unlock" -> Optional.of(new dev.vitruvius.editor.ops.SetLocks(ids, Node.LOCK_TRANSFORM, false));
             case "delete" -> Optional.of(new Delete(ids));
             case "add.folder" -> Optional.of(new NewFolder(addParent().id(), "Folder", -1));
             case "asm.makelocal" -> single(AssemblyNode.class).map(a -> new MakeLocal(a.id()));

@@ -32,19 +32,30 @@ public final class Move extends BaseCommand {
 
     @Override
     protected Refusal refusal(EditContext c) {
-        return Nodes.movables(c.scene(), ids).refusal();
+        Nodes.Pick p = Nodes.movables(c.scene(), ids);
+        if (p.refusal() != null) return p.refusal();
+        if (delta.equals(Vec3i.ZERO)) return null;
+        for (Node n : p.nodes()) if (!localDelta(c.scene(), n).equals(Vec3i.ZERO)) return null;
+        return new Refusal(Nodes.names(p.nodes()) + (p.nodes().size() == 1 ? " is" : " are") + " locked on that axis. Unlock it in the Properties window");
+    }
+
+    /** The delta in the node's parent space, without its locked axes. */
+    private Vec3i localDelta(dev.vitruvius.editor.core.Scene scene, Node n) {
+        return Locks.clamp(n.locks(), Nodes.inverse(Nodes.parentWorld(scene, n)).applyVector(delta));
     }
 
     @Override
     protected void doApply() {
-        List<Node> nodes = Nodes.movables(ctx.scene(), ids).nodes();
-        describe(nodes);
+        List<Node> nodes = new ArrayList<>();
         List<Transform> next = new ArrayList<>();
-        for (Node n : nodes) {
-            Vec3i local = Nodes.inverse(Nodes.parentWorld(ctx.scene(), n)).applyVector(delta);
+        for (Node n : Nodes.movables(ctx.scene(), ids).nodes()) {
+            Vec3i local = localDelta(ctx.scene(), n);
+            if (local.equals(Vec3i.ZERO)) continue;                // locked on every axis of the move
             Transform t = n.localTransform();
+            nodes.add(n);
             next.add(t.withPos(t.pos().add(local)));
         }
+        describe(nodes);
         for (int i = 0; i < nodes.size(); i++) {
             remember(nodes.get(i));
             Nodes.setTransform(nodes.get(i), next.get(i));

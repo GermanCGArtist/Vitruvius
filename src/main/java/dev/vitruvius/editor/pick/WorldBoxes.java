@@ -125,14 +125,21 @@ public final class WorldBoxes {
         return owners.get(ownerId);
     }
 
-    /** Picking candidates in the order of the scene. */
+    /** Picking candidates in the order of the scene; owners with picking locked (or under a node that has) are left out. */
     public List<PickMath.Candidate> candidates() {
         List<PickMath.Candidate> out = new ArrayList<>();
         for (Owned o : owners.values()) {
+            if (pickLocked(o.owner())) continue;
             int front = o.owner() instanceof dev.vitruvius.editor.core.HasFront f ? f.front() : 0;
             out.add(new PickMath.Candidate(o.owner().id(), front, o.boxes()));
         }
         return out;
+    }
+
+    /** Whether the node or an ancestor has {@link Node#LOCK_SELECT}: it is chosen in the Scene window only. */
+    public static boolean pickLocked(Node n) {
+        for (Node x = n; x != null; x = x.parent()) if (x.locked(Node.LOCK_SELECT)) return true;
+        return false;
     }
 
     /** The overlap items of the owners that take part in the front order. */

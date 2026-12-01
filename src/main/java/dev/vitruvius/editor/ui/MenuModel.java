@@ -229,7 +229,10 @@ public final class MenuModel {
                 item("t.rot.cw", "Rotate +90°", "", "rotate"),
                 item("t.rot.ccw", "Rotate −90°", "", "rotate"),
                 item("t.mirror", "Mirror X", "M", "mirror"),
-                item("t.mirrorz", "Mirror Z (= X + 180°)", "", "mirror"));
+                item("t.mirrorz", "Mirror Z (= X + 180°)", "", "mirror"),
+                sep(),
+                item("lock", "Lock move and turn", "Alt L", "lock"),
+                item("unlock", "Unlock", "Shift Alt L", ""));
     }
 
     private static List<Item> frontOrder(Node n, boolean several) {

@@ -203,7 +203,7 @@ public final class EditorSession {
     public String selectionLockReason() {
         List<UUID> ids = selection.ids();
         if (ids.isEmpty()) return null;
-        return new Move(ids, new Vec3i(1, 0, 0)).check(context()).map(r -> r.reason()).orElse(null);
+        return new Move(ids, new Vec3i(1, 1, 1)).check(context()).map(r -> r.reason()).orElse(null);   // refused only when no axis can move
     }
 
     /**
@@ -854,6 +854,10 @@ public final class EditorSession {
                 else actions.run(alt ? "select.none" : "select.all");
             }
             case GLFW.GLFW_KEY_H -> actions.run(alt ? "show.hidden" : "hide");
+            case GLFW.GLFW_KEY_L -> {
+                if (!alt || selection.isEmpty()) return false;
+                actions.run(shift ? "unlock" : "lock");      // Alt+L locks moving and turning, Shift+Alt+L unlocks
+            }
             case GLFW.GLFW_KEY_D -> {
                 if (selection.isEmpty()) return false;
                 if (shift) gizmo.startTypedMove(1);          // the copy starts as a typed move (the preview shows where it lands)
