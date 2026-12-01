@@ -246,7 +246,7 @@ public final class MenuModel {
                 item("t.move", "Move", "G", "move"),
                 item("t.rot.cw", "Rotate +90°", "", "rotate"),
                 item("t.rot.ccw", "Rotate −90°", "", "rotate"),
-                item("t.mirror", "Mirror X", "M", "mirror"),
+                item("t.mirror", "Mirror X", "Ctrl M", "mirror"),
                 item("t.mirrorz", "Mirror Z (= X + 180°)", "", "mirror"),
                 sep(),
                 item("lock", "Lock move and turn", "Alt L", "lock"),
@@ -264,6 +264,23 @@ public final class MenuModel {
     }
 
     /** "Move to" entries: every open project and its folders; the current parent is disabled. */
+    /** M: the places the selection can move to, as a flat menu. */
+    public static List<Item> moveToItems(Scene scene, List<Node> sel) {
+        List<Item> items = new ArrayList<>();
+        items.add(header("Move to"));
+        for (ProjectNode p : scene.projects()) addMoveTargets(p, p.name(), sel, items);
+        return items;
+    }
+
+    /** Shift+G: select what shares something with the active node. */
+    public static List<Item> groupedItems() {
+        return List.of(header("Select grouped"),
+                item("select.same.file", "Same schematic file", "", "object"),
+                item("select.same.parent", "Same parent", "", "folder"),
+                item("select.same.kind", "Same type", "", ""),
+                item("select.same.folder", "Instances of the same folder", "", "instance"));
+    }
+
     private static Item moveTo(Scene scene, List<Node> sel) {
         List<Item> items = new ArrayList<>();
         for (ProjectNode p : scene.projects()) addMoveTargets(p, p.name(), sel, items);

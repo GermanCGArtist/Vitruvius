@@ -129,7 +129,9 @@ public final class EditorSession {
 
     /** UI requests the windows pick up on their next frame. */
     public UUID renameRequest, scrollToRow, addSchematicParent, addAssemblyParent, linkProjectParent;
-    public boolean focusFilter, addMenuRequest, newProjectRequest, openProjectRequest, snapMenuRequest;
+    public boolean focusFilter, addMenuRequest, newProjectRequest, openProjectRequest, searchOpen;
+    /** Ctrl+Space: the id of the one window shown on its own (null: all). */
+    public String soloWindow;
     /** The 3D cursor (Shift+right click, Shift+S), or null before it is first set. Not saved. */
     public Vec3i cursor3d;
     /** New objects, empties and instances go to the 3D cursor (when it is set) instead of the looked-at block. */
@@ -846,8 +848,47 @@ public final class EditorSession {
         return id != null && runShortcut(id);
     }
 
+    private List<Node> selectedNodes() {
+        List<Node> out = new ArrayList<>();
+        for (UUID id : selection.ids()) {
+            Node n = scene().byId(id);
+            if (n != null) out.add(n);
+        }
+        return out;
+    }
+
+    private static String keyText(String id) {
+        return dev.vitruvius.editor.ui.Keymap.textOf(id);
+    }
+
+    /** The view pie (`): the six sides, frame selected and perspective/orthographic, in Blender's slots. */
+    private List<dev.vitruvius.editor.view.PieMenu.Slice> viewPie() {
+        var cam = EditorCamera.get();
+        return List.of(
+                dev.vitruvius.editor.view.PieMenu.Slice.of("Left", keyText("view.left"), () -> runShortcut("view.left")),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("Right", keyText("view.right"), () -> runShortcut("view.right")),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("Bottom", keyText("view.bottom"), () -> runShortcut("view.bottom")),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("Top", keyText("view.top"), () -> runShortcut("view.top")),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("Front", keyText("view.front"), () -> runShortcut("view.front")),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("Back", keyText("view.back"), () -> runShortcut("view.back")),
+                new dev.vitruvius.editor.view.PieMenu.Slice("Frame selected", keyText("frame"), () -> actions.run("frame"), !selection.isEmpty()),
+                dev.vitruvius.editor.view.PieMenu.Slice.of(cam.ortho() ? "Perspective" : "Orthographic", keyText("view.ortho"), () -> runShortcut("view.ortho")));
+    }
+
+    /** The snap pie (Shift+S): the 3D cursor and the selection. */
+    private List<dev.vitruvius.editor.view.PieMenu.Slice> snapPie() {
+        boolean sel = !selection.isEmpty(), cur = cursor3d != null;
+        return List.of(
+                new dev.vitruvius.editor.view.PieMenu.Slice("Cursor to selected", "", () -> actions.run("cursor.sel"), sel),
+                new dev.vitruvius.editor.view.PieMenu.Slice("Selection to cursor", "", () -> actions.run("sel.cursor"), sel && cur),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("Cursor to world origin", "", () -> actions.run("cursor.origin")),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("Cursor to view centre", "", () -> actions.run("cursor.view")),
+                dev.vitruvius.editor.view.PieMenu.Slice.of("Cursor to player", "", () -> actions.run("cursor.player")),
+                dev.vitruvius.editor.view.PieMenu.Slice.of(placeAtCursor ? "New objects at cursor: on" : "New objects at cursor: off", "", () -> actions.run("cursor.place")));
+    }
+
     /** Runs a shortcut of {@link dev.vitruvius.editor.ui.Keymap} by id. Returns true when the key was used. */
-    private boolean runShortcut(String id) {
+    public boolean runShortcut(String id) {
         boolean sel = !selection.isEmpty();
         switch (id) {
             case "undo" -> actions.undo();
@@ -873,7 +914,7 @@ public final class EditorSession {
             case "box" -> gizmo.armBox();
             case "edit.box" -> boxEdit.toggle();
             case "add.menu" -> addMenuRequest = true;
-            case "snap.menu" -> snapMenuRequest = true;
+            case "snap.menu" -> dev.vitruvius.editor.view.PieMenu.open("Snap", snapPie(), GLFW.GLFW_KEY_S);
             case "duplicate", "dup.linked" -> {
                 if (!sel) return false;
                 gizmo.startTypedMove(id.equals("duplicate") ? 1 : 2);   // the copy starts as a typed move (the preview shows where it lands)
@@ -886,6 +927,35 @@ public final class EditorSession {
                 actions.run(id);
             }
             case "windows" -> windowsHidden = !windowsHidden;
+            case "view.front" -> EditorCamera.get().setView(180f, 0f, true);
+            case "view.back" -> EditorCamera.get().setView(0f, 0f, true);
+            case "view.right" -> EditorCamera.get().setView(90f, 0f, true);
+            case "view.left" -> EditorCamera.get().setView(-90f, 0f, true);
+            case "view.top" -> EditorCamera.get().setView(180f, 90f, true);
+            case "view.bottom" -> EditorCamera.get().setView(180f, -90f, true);
+            case "view.flip" -> EditorCamera.get().flip();
+            case "view.ortho" -> EditorCamera.get().setOrtho(!EditorCamera.get().ortho());
+            case "view.orbit.left" -> EditorCamera.get().orbitBy(-15f, 0f);
+            case "view.orbit.right" -> EditorCamera.get().orbitBy(15f, 0f);
+            case "view.orbit.up" -> EditorCamera.get().orbitBy(0f, 15f);
+            case "view.orbit.down" -> EditorCamera.get().orbitBy(0f, -15f);
+            case "view.pie" -> dev.vitruvius.editor.view.PieMenu.open("View", viewPie(), GLFW.GLFW_KEY_GRAVE_ACCENT);
+            case "panel.properties" -> showProperties = !showProperties;
+            case "panel.maximize" -> {
+                String over = dev.vitruvius.editor.view.Ui.hoveredWindow;
+                if (soloWindow != null) soloWindow = null;                   // back to all windows
+                else if (over != null) soloWindow = over;
+                else windowsHidden = !windowsHidden;                         // over the view: the view alone
+            }
+            case "search" -> searchOpen = true;
+            case "move.menu" -> {
+                if (!sel) return false;
+                dev.vitruvius.editor.view.ContextMenus.openItems(this, dev.vitruvius.editor.ui.MenuModel.moveToItems(scene(), selectedNodes()));
+            }
+            case "select.grouped" -> {
+                if (selection.active() == null) return false;
+                dev.vitruvius.editor.view.ContextMenus.openItems(this, dev.vitruvius.editor.ui.MenuModel.groupedItems());
+            }
             case "local" -> toggleLocalView();
             case "frame", "frame.alt" -> actions.run("frame");
             default -> actions.run(id);       // the ids that are editor actions too (hide, select.all, front.*, t.*, rename, ...)

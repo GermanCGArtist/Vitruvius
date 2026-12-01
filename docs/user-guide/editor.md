@@ -108,6 +108,23 @@ groups move into a **...** menu. The status bar shows context hints, the derived
 
 A right click without moving the mouse (under about 4 px) opens the context menu instead of flying.
 
+### Views, pies and search
+
+As in Blender, the numpad turns the view: `1` front (looking north), `3` right (looking west), `7` top, with `Ctrl`
+for the opposite side, `9` flips to the other side, and `4` `6` `8` `2` orbit in steps. These axis views are
+**orthographic** (no perspective, parallel lines stay parallel) until you orbit again; numpad `5` switches between
+perspective and orthographic by hand, and that choice stays while you orbit. Zoom and pan work the same in both.
+
+**Pie menus** open around the pointer: `` ` `` for the views and `Shift S` for the 3D cursor. Tap the key and click an
+entry, or hold the key, point at an entry and let go. `Esc`, a right click or a click in the middle closes it.
+
+**F3** searches every command: the shortcuts and the menu entries for what is selected. In editor mode F3 is the
+search, not Minecraft's debug screen.
+
+`N` shows or hides the Properties window, `Ctrl Space` keeps only the window under the pointer (again for all).
+`M` moves the selection to a project or folder, `Shift G` selects what shares the file, the parent, the type or
+the instanced folder of the active object. Mirror X is now `Ctrl M`.
+
 ## Selecting
 
 - **Click** an object in the 3D view. Where two objects overlap, the one in front (lower `P` number) is picked.

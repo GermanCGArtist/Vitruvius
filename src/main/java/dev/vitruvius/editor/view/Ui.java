@@ -52,6 +52,9 @@ public final class Ui {
      * Begins an editor window with 0px sharp terminal geometry and 1px border. Always pair with {@link #endWindow()},
      * also when this returns false.
      */
+    /** The id (after ###) of the editor window under the pointer this frame, or null (reset by the editor layer). */
+    public static String hoveredWindow;
+
     public static boolean beginWindow(String title, ImBoolean open, int flags, float alpha) {
         float s = s();
         ImGui.pushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
@@ -79,6 +82,10 @@ public final class Ui {
         styleVars++;
         MubTheme.push(MubTheme.ui());
         drawFocusFrame = visible && ImGui.isWindowFocused(imgui.flag.ImGuiFocusedFlags.RootAndChildWindows);
+        if (visible && ImGui.isWindowHovered(imgui.flag.ImGuiHoveredFlags.RootAndChildWindows)) {
+            int k = title.indexOf("###");
+            hoveredWindow = k >= 0 ? title.substring(k + 3) : title;
+        }
         return visible;
     }
 

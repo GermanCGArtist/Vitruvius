@@ -33,7 +33,8 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 /**
- * In-game check of the editor features of Phase 1 (locks, empties, folder instances, 3D cursor, key map), for
+ * In-game check of the editor features of Phases 1 and 2 (locks, empties, folder instances, 3D cursor, key map, views
+ * and orthographic projection, pies, search, select grouped), for
  * automated runs only: off unless the game is started with {@code -Dvitruvius.editortest=1}. It creates a flat
  * creative world, writes two small test schematics, drives the editor through its own actions and commands, and checks
  * what Litematica ends up with. Prints {@code VITEDIT <step> ok} per step, then {@code VITEDIT PASS} or
@@ -218,6 +219,58 @@ public final class EditorSelfTest {
             check(s().onKey(GLFW.GLFW_KEY_Z, GLFW.GLFW_MOD_CONTROL), "Ctrl+Z was not handled");
         }, () -> s().scene().byId(cursorEmptyId) == null));
 
+        // ---- Phase 2: views, auto orthographic, the game's projection, picking in ortho, pie, search, grouped
+        steps.add(new Step("top view", () -> {
+            s().selection.set(a.id());
+            s().actions.run("frame");
+            check(s().runShortcut("view.top"), "view.top not handled");
+        }, () -> {
+            var cam = dev.vitruvius.editor.cam.EditorCamera.get();
+            return cam.ortho() && Math.abs(cam.pitch() - 89.9f) < 0.5f && orthoMatrix();
+        }));
+
+        steps.add(new Step("pick in ortho", () -> { }, () -> {
+            Minecraft gm = Minecraft.getInstance();
+            var r = dev.vitruvius.editor.mc.Picking.pickAt(s(), gm, gm.getWindow().getScreenWidth() / 2.0, gm.getWindow().getScreenHeight() / 2.0);
+            return a.id().equals(r.owner());
+        }));
+
+        steps.add(new Step("orbit leaves auto ortho", () -> s().runShortcut("view.orbit.left"),
+                () -> !dev.vitruvius.editor.cam.EditorCamera.get().ortho() && !orthoMatrix()));
+
+        steps.add(new Step("ortho toggle", () -> {
+            s().runShortcut("view.ortho");
+            s().runShortcut("view.orbit.right");                 // a chosen ortho view stays ortho when orbiting
+        }, () -> dev.vitruvius.editor.cam.EditorCamera.get().ortho() && orthoMatrix()));
+
+        steps.add(new Step("perspective again", () -> s().runShortcut("view.ortho"),
+                () -> !dev.vitruvius.editor.cam.EditorCamera.get().ortho() && !orthoMatrix()));
+
+        steps.add(new Step("pie", () -> {
+            check(s().runShortcut("view.pie"), "view.pie not handled");
+            check(dev.vitruvius.editor.view.PieMenu.isOpen(), "the view pie did not open");
+            dev.vitruvius.editor.view.PieMenu.close();
+            check(s().runShortcut("snap.menu"), "snap pie not handled");
+            check(dev.vitruvius.editor.view.PieMenu.isOpen(), "the snap pie did not open");
+            dev.vitruvius.editor.view.PieMenu.close();
+        }, () -> true));
+
+        steps.add(new Step("search", () -> {
+            var all = dev.vitruvius.editor.view.SearchWindow.collect(s());
+            var hits = dev.vitruvius.editor.ui.CommandSearch.rank("fr ev", all, 3);
+            check(!hits.isEmpty() && hits.get(0).label().equals("Frame everything"), "search for 'fr ev' gave " + hits);
+            boolean menuEntry = false;
+            for (var e : all) if (e.label().startsWith("Lock move")) menuEntry = true;
+            check(menuEntry, "the selection's menu entries are not searchable");
+            s().runShortcut("search");
+        }, () -> s().searchOpen));
+
+        steps.add(new Step("select grouped", () -> {
+            s().searchOpen = false;
+            s().selection.set(a.id());
+            check(s().actions.run("select.same.kind"), "select.same.kind failed");
+        }, () -> s().selection.ids().contains(b.id()) && s().selection.ids().contains(c.id())));
+
         // ---- the project file keeps it all
         steps.add(new Step("save", () -> s().projectsForTest().saveAll(), () -> {
             try {
@@ -232,6 +285,12 @@ public final class EditorSelfTest {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** Whether the game's camera draws orthographically now (the bottom row of the projection is 0 0 0 1). */
+    private static boolean orthoMatrix() {
+        var m = Minecraft.getInstance().gameRenderer.mainCamera().getViewRotationProjectionMatrix(new org.joml.Matrix4f());
+        return Math.abs(m.m33() - 1f) < 1e-4f && Math.abs(m.m23()) < 1e-4f;
+    }
 
     private static void write(Path dir, String name, int sx, int sy, int sz, String block) {
         short[] cells = new short[sx * sy * sz];

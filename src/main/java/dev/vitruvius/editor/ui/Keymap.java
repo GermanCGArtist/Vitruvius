@@ -16,7 +16,8 @@ public final class Keymap {
     static final int KEY_A = 65, KEY_B = 66, KEY_D = 68, KEY_E = 69, KEY_F = 70, KEY_G = 71, KEY_H = 72, KEY_L = 76, KEY_M = 77,
             KEY_P = 80, KEY_R = 82, KEY_S = 83, KEY_W = 87, KEY_X = 88, KEY_Y = 89, KEY_Z = 90,
             KEY_TAB = 258, KEY_DELETE = 261, KEY_PAGE_UP = 266, KEY_PAGE_DOWN = 267, KEY_F2 = 291,
-            KEY_KP_DECIMAL = 330, KEY_KP_DIVIDE = 331, KEY_SLASH = 47;
+            KEY_KP_DECIMAL = 330, KEY_KP_DIVIDE = 331, KEY_SLASH = 47, KEY_N = 78, KEY_SPACE = 32, KEY_GRAVE = 96, KEY_HOME = 268,
+            KEY_F3 = 292, KEY_KP_0 = 320;
 
     /** One rebindable shortcut. */
     public record Binding(String id, String category, String label, int key, int mods) {}
@@ -35,7 +36,7 @@ public final class Keymap {
             new Binding("tool.select", "Transform", "Select tool", KEY_W, 0),
             new Binding("tool.move", "Transform", "Move (typed)", KEY_G, 0),
             new Binding("tool.rotate", "Transform", "Rotate (typed)", KEY_R, 0),
-            new Binding("t.mirror", "Transform", "Mirror X", KEY_M, 0),
+            new Binding("t.mirror", "Transform", "Mirror X", KEY_M, CTRL),
             new Binding("t.clear.loc", "Transform", "Clear location (to parent origin)", KEY_G, ALT),
             new Binding("t.clear.rot", "Transform", "Clear rotation", KEY_R, ALT),
             new Binding("duplicate", "Transform", "Duplicate", KEY_D, SHIFT),
@@ -45,6 +46,8 @@ public final class Keymap {
             new Binding("unlock", "Transform", "Unlock", KEY_L, ALT | SHIFT),
             new Binding("parent.set", "Transform", "Parent to active", KEY_P, SHIFT),
             new Binding("parent.clear", "Transform", "Clear parent", KEY_P, ALT),
+            new Binding("move.menu", "Select", "Move to folder menu", KEY_M, 0),
+            new Binding("select.grouped", "Select", "Select grouped menu", KEY_G, SHIFT),
             new Binding("box", "Select", "Box select", KEY_B, 0),
             new Binding("select.all", "Select", "Select all", KEY_A, 0),
             new Binding("select.none", "Select", "Select none", KEY_A, ALT),
@@ -56,6 +59,23 @@ public final class Keymap {
             new Binding("frame.alt", "View", "Frame selected (second key)", KEY_KP_DECIMAL, 0),
             new Binding("local", "View", "Local view", KEY_KP_DIVIDE, 0),
             new Binding("windows", "View", "Hide / show windows", KEY_TAB, 0),
+            new Binding("view.front", "View", "Front view (looking north)", KEY_KP_0 + 1, 0),
+            new Binding("view.back", "View", "Back view", KEY_KP_0 + 1, CTRL),
+            new Binding("view.right", "View", "Right view (looking west)", KEY_KP_0 + 3, 0),
+            new Binding("view.left", "View", "Left view", KEY_KP_0 + 3, CTRL),
+            new Binding("view.top", "View", "Top view", KEY_KP_0 + 7, 0),
+            new Binding("view.bottom", "View", "Bottom view", KEY_KP_0 + 7, CTRL),
+            new Binding("view.flip", "View", "Opposite side", KEY_KP_0 + 9, 0),
+            new Binding("view.ortho", "View", "Perspective / orthographic", KEY_KP_0 + 5, 0),
+            new Binding("view.orbit.left", "View", "Orbit left", KEY_KP_0 + 4, 0),
+            new Binding("view.orbit.right", "View", "Orbit right", KEY_KP_0 + 6, 0),
+            new Binding("view.orbit.up", "View", "Orbit up", KEY_KP_0 + 8, 0),
+            new Binding("view.orbit.down", "View", "Orbit down", KEY_KP_0 + 2, 0),
+            new Binding("view.pie", "View", "View pie menu", KEY_GRAVE, 0),
+            new Binding("frame.all", "View", "Frame everything", KEY_HOME, 0),
+            new Binding("panel.properties", "View", "Show / hide Properties (sidebar)", KEY_N, 0),
+            new Binding("panel.maximize", "View", "Maximise the window under the pointer", KEY_SPACE, CTRL),
+            new Binding("search", "View", "Search every command", KEY_F3, 0),
             new Binding("front.forward", "Front order", "Bring forward", KEY_PAGE_UP, 0),
             new Binding("front.front", "Front order", "Bring to front", KEY_PAGE_UP, SHIFT),
             new Binding("front.backward", "Front order", "Send backward", KEY_PAGE_DOWN, 0),
@@ -85,6 +105,12 @@ public final class Keymap {
         return null;
     }
 
+    /** The default key of an id as menu text ("Ctrl Z"), or "" when there is none. */
+    public static String textOf(String id) {
+        for (Binding b : DEFAULTS) if (b.id().equals(id)) return text(b.key(), b.mods());
+        return "";
+    }
+
     /** "Shift+Alt+L" style text of a binding, for menus. */
     public static String text(int key, int mods) {
         StringBuilder sb = new StringBuilder();
@@ -98,6 +124,7 @@ public final class Keymap {
     static String keyName(int key) {
         if (key >= 65 && key <= 90) return String.valueOf((char) key);
         if (key >= 48 && key <= 57) return String.valueOf((char) key);
+        if (key >= KEY_KP_0 && key <= KEY_KP_0 + 9) return "Num " + (key - KEY_KP_0);
         return switch (key) {
             case KEY_TAB -> "Tab";
             case KEY_DELETE -> "Delete";
@@ -107,6 +134,11 @@ public final class Keymap {
             case KEY_KP_DECIMAL -> "Num .";
             case KEY_KP_DIVIDE -> "Num /";
             case KEY_SLASH -> "/";
+            case KEY_N -> "N";
+            case KEY_SPACE -> "Space";
+            case KEY_GRAVE -> "`";
+            case KEY_HOME -> "Home";
+            case KEY_F3 -> "F3";
             default -> "#" + key;
         };
     }

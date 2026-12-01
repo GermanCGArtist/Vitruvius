@@ -8,6 +8,25 @@ package dev.vitruvius.editor.pick;
 public final class ViewMath {
     private ViewMath() {}
 
+    /**
+     * Half the height of the view in blocks while the editor shows an orthographic view (numpad 5), else 0. Set once
+     * per frame by the editor camera; every ray and projection below follows it, so picking, the gizmo and the labels
+     * match what is drawn.
+     */
+    private static volatile double orthoHalfHeight;
+
+    public static void setOrtho(double halfHeight) {
+        orthoHalfHeight = Math.max(0, halfHeight);
+    }
+
+    public static double orthoHalfHeight() {
+        return orthoHalfHeight;
+    }
+
+    public static boolean ortho() {
+        return orthoHalfHeight > 0;
+    }
+
     /** The camera basis for a yaw and pitch (degrees). */
     public record Basis(double fx, double fy, double fz, double rx, double ry, double rz, double ux, double uy, double uz) {
         public static Basis of(float yawDeg, float pitchDeg) {
@@ -22,6 +41,7 @@ public final class ViewMath {
 
     /** The unit direction of the ray through the pixel (sx, sy) of a w x h viewport. */
     public static double[] ray(Basis b, double fovDeg, double w, double h, double sx, double sy) {
+        if (ortho()) return new double[] {b.fx(), b.fy(), b.fz()};          // every ray is parallel to the view
         double tan = Math.tan(Math.toRadians(fovDeg) * 0.5), aspect = w / h;
         double nx = (2 * sx / w - 1) * tan * aspect, ny = (1 - 2 * sy / h) * tan;
         double dx = b.fx() + b.rx() * nx + b.ux() * ny;
@@ -32,6 +52,17 @@ public final class ViewMath {
     }
 
     /**
+     * Where the ray through the pixel (sx, sy) starts: the camera, or in an orthographic view the point of the view
+     * plane under the pixel.
+     */
+    public static double[] rayOrigin(Basis b, double[] c, double w, double h, double sx, double sy) {
+        if (!ortho()) return new double[] {c[0], c[1], c[2]};
+        double hh = orthoHalfHeight, hw = hh * w / h;
+        double nx = (2 * sx / w - 1) * hw, ny = (1 - 2 * sy / h) * hh;
+        return new double[] {c[0] + b.rx() * nx + b.ux() * ny, c[1] + b.ry() * nx + b.uy() * ny, c[2] + b.rz() * nx + b.uz() * ny};
+    }
+
+    /**
      * The screen position of a world point as {x, y, depth}, or null when it is behind the camera.
      *
      * @param c the camera position (x, y, z)
@@ -39,6 +70,12 @@ public final class ViewMath {
     public static double[] project(Basis b, double[] c, double fovDeg, double w, double h, double px, double py, double pz) {
         double vx = px - c[0], vy = py - c[1], vz = pz - c[2];
         double depth = vx * b.fx() + vy * b.fy() + vz * b.fz();
+        if (ortho()) {                                                     // no perspective: nothing is behind the view
+            double hh = orthoHalfHeight, hw = hh * w / h;
+            double ox = (vx * b.rx() + vy * b.ry() + vz * b.rz()) / hw;
+            double oy = (vx * b.ux() + vy * b.uy() + vz * b.uz()) / hh;
+            return new double[] {(ox * 0.5 + 0.5) * w, (0.5 - oy * 0.5) * h, depth};
+        }
         if (depth <= 0.05) return null;
         double tan = Math.tan(Math.toRadians(fovDeg) * 0.5), aspect = w / h;
         double x = (vx * b.rx() + vy * b.ry() + vz * b.rz()) / (depth * tan * aspect);

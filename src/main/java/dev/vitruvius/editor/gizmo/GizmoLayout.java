@@ -152,6 +152,7 @@ public final class GizmoLayout {
 
     /** The world length that projects to {@code px} pixels at distance {@code dist} (DESIGN 11.1). */
     public static double worldLen(double px, double dist, double fovDeg, double viewportH) {
+        if (ViewMath.ortho()) return px * 2 * ViewMath.orthoHalfHeight() / viewportH;      // the same at every depth
         return px * dist * 2 * Math.tan(Math.toRadians(fovDeg) * 0.5) / viewportH;
     }
 

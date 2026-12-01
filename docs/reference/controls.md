@@ -13,6 +13,9 @@ Shortcuts window (tab *Vitruvius*); with an older Liskov they are fixed.
 | `Tab` | Hide or show all editor windows. |
 | `T` / `/` | Open the in-editor Chat window (typing `/` starts a command). Press `Esc` inside Chat to close it and return to editor shortcuts. |
 | `Esc` | Closes Chat window or cancels a running gesture (never opens the pause menu in editor mode). |
+| `F3` | Search every editor command (type, `Up`/`Down`, `Enter`). In editor mode F3 no longer opens the debug screen; leave the editor (F6) for that. |
+| `N` | Show or hide the Properties window (Blender's sidebar). |
+| `Ctrl` `Space` | Show only the window under the pointer; again for all. Over the 3D view it hides every window. |
 | `F8` | Toggle [Liskov](https://github.com/GermanCGArtist/Liskov) File Explorer. |
 | `Ctrl+P` | Open the unified Liskov Command Palette (`Up`/`Down`, `Enter`, `Esc`). |
 
@@ -29,9 +32,17 @@ Shortcuts window (tab *Vitruvius*); with an older Liskov they are fixed.
 | `Shift` while flying | About 3× faster. |
 | Wheel while flying | Change fly speed. |
 | `F` or numpad `.` | Frame the selection. |
+| `Home` | Frame everything. |
+| Numpad `1` / `Ctrl` numpad `1` | Front view (looking north) / back view. |
+| Numpad `3` / `Ctrl` numpad `3` | Right view (looking west) / left view. |
+| Numpad `7` / `Ctrl` numpad `7` | Top view / bottom view. |
+| Numpad `9` | The opposite side of the current view. |
+| Numpad `5` | Perspective or orthographic. |
+| Numpad `4` `6` `8` `2` | Orbit in 15° steps. |
+| `` ` `` | View pie: the six sides, frame selected, perspective/orthographic. |
 | Right click, no drag | Context menu. |
 | `Shift` + right click | Put the 3D cursor on the surface under the pointer. |
-| `Shift` `S` | Snap menu (3D cursor and selection). |
+| `Shift` `S` | Snap pie (3D cursor and selection). |
 
 ## Selection
 
@@ -44,6 +55,8 @@ Shortcuts window (tab *Vitruvius*); with an older Liskov they are fixed.
 | `A` | Select all. |
 | `Alt` `A` | Select none. |
 | `Shift` `A` | Open the Add menu (schematic, shape, assembly, folder, empty, ...). |
+| `Shift` `G` | Select grouped: same schematic file, same parent, same type, or instances of the same folder. |
+| `M` | Move the selection to a project or folder (a menu of all of them). |
 
 ## Transform
 
@@ -53,7 +66,7 @@ Shortcuts window (tab *Vitruvius*); with an older Liskov they are fixed.
 | Drag the gizmo ring | Rotate in 90° steps. |
 | `G` | Start a typed move. |
 | `R` | Start a typed rotation. |
-| `M` | Mirror X. |
+| `Ctrl` `M` | Mirror X. |
 | `W` | Select tool. |
 | `Ctrl` while dragging | Invert Snap for this drag. |
 | A digit while dragging | Hands over to a typed move on that axis. |

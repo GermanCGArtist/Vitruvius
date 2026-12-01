@@ -199,7 +199,7 @@ public final class EditorActions {
             case "add.schematic", "add.shape", "add.folder", "select.all", "select.none", "select.contents", "frame.all", "frame",
                  "show.hidden", "undo", "redo", "duplicate", "dup.linked", "rename", "t.rot.cw", "t.rot.ccw", "t.mirror",
                  "t.mirrorz", "mod.array", "mod.boolean", "mod.realise", "mod.apply", "front.front", "front.forward", "front.backward",
-                 "front.back", "assembly.create", "hide", "lock", "unlock", "add.empty", "parent.set", "parent.clear", "instance.add", "instance.realise", "instance.source", "cursor.sel", "cursor.origin", "cursor.player", "cursor.view", "sel.cursor", "cursor.place", "t.clear.loc", "t.clear.rot", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
+                 "front.back", "assembly.create", "hide", "lock", "unlock", "add.empty", "parent.set", "parent.clear", "instance.add", "instance.realise", "instance.source", "cursor.sel", "cursor.origin", "cursor.player", "cursor.view", "sel.cursor", "cursor.place", "t.clear.loc", "t.clear.rot", "select.same.file", "select.same.parent", "select.same.kind", "select.same.folder", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
                  "t.move", "box", "local", "local.leave",
                  "part.makelocal", "folder.toproject", "loose.toproject", "proj.active", "proj.explorer", "proj.close",
                  "add.assembly", "add.link", "proj.link", "asm.realise", "asm.reload", "asm.open", "asm.savelasm", "assembly.createlinked",
@@ -230,6 +230,36 @@ public final class EditorActions {
     private Vec3i dupOffset() {
         Box b = host.boxOf(ids());
         return b == null ? new Vec3i(1, 0, 0) : new Vec3i(b.size().x(), 0, 0);
+    }
+
+    /** Shift+G: selects every visible node that shares the file, parent, type or instanced folder of the active one. */
+    private boolean selectGrouped(String how) {
+        Node a = sel.active() == null ? null : scene().byId(sel.active());
+        if (a == null) return false;
+        List<UUID> out = new ArrayList<>();
+        for (Node n : scene().allNodes()) {
+            if (TreeModel.effectivelyHidden(n) || TreeModel.lockedPart(n) || n instanceof ProjectNode || n instanceof LooseNode) continue;
+            boolean match = switch (how) {
+                case "file" -> n instanceof ObjectNode o && a instanceof ObjectNode ao && fileName(o.file()).equals(fileName(ao.file()));
+                case "parent" -> n.parent() == a.parent();
+                case "kind" -> TreeModel.kindOf(n) == TreeModel.kindOf(a);
+                case "folder" -> n instanceof dev.vitruvius.editor.core.InstanceNode in && (
+                        a instanceof dev.vitruvius.editor.core.InstanceNode ai ? in.folderId().equals(ai.folderId()) : in.folderId().equals(a.id()));
+                default -> false;
+            };
+            if (match) out.add(n.id());
+        }
+        if (out.isEmpty()) {
+            host.toast(ToastQueue.Level.INFO, "Nothing else matches", null, null);
+            return false;
+        }
+        if (!out.contains(a.id()) && !(a instanceof FolderNode)) out.add(0, a.id());
+        sel.setAll(out);
+        return true;
+    }
+
+    private static String fileName(String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
     }
 
     /**
@@ -574,6 +604,11 @@ public final class EditorActions {
                 Vec3i d = c.sub(pivot());
                 return !d.equals(Vec3i.ZERO) && move(d);
             }
+            case "select.same.file":
+            case "select.same.parent":
+            case "select.same.kind":
+            case "select.same.folder":
+                return selectGrouped(id.substring("select.same.".length()));
             case "t.clear.loc":
                 return clearTransform(nodes, true);
             case "t.clear.rot":

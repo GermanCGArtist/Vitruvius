@@ -12,7 +12,9 @@ class KeymapTest {
     /** Ids the session handles itself rather than through {@link EditorActions#run}. */
     private static final Set<String> SESSION_IDS = Set.of("undo", "redo", "redo.alt", "save", "filter", "tool.select", "tool.move",
             "tool.rotate", "box", "edit.box", "add.menu", "snap.menu", "duplicate", "dup.linked", "delete", "delete.alt", "parent.set",
-            "parent.clear", "lock", "unlock", "windows", "local", "frame", "frame.alt");
+            "parent.clear", "lock", "unlock", "windows", "local", "frame", "frame.alt", "view.front", "view.back", "view.right", "view.left",
+            "view.top", "view.bottom", "view.flip", "view.ortho", "view.orbit.left", "view.orbit.right", "view.orbit.up", "view.orbit.down",
+            "view.pie", "panel.properties", "panel.maximize", "search", "move.menu", "select.grouped");
 
     @Test
     void idsAreUniqueAndNoTwoDefaultsShareAKey() {
@@ -48,6 +50,18 @@ class KeymapTest {
     @Test
     void ctrlPStaysFreeForLiskovsCommandPalette() {
         assertNull(Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_P, Keymap.CTRL));
+    }
+
+    @Test
+    void blenderKeysForViewsMirrorAndSearch() {
+        assertEquals("view.front", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_KP_0 + 1, 0));
+        assertEquals("view.back", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_KP_0 + 1, Keymap.CTRL));
+        assertEquals("view.ortho", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_KP_0 + 5, 0));
+        assertEquals("t.mirror", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_M, Keymap.CTRL));
+        assertEquals("move.menu", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_M, 0));
+        assertEquals("search", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_F3, 0));
+        assertEquals("Ctrl Space", Keymap.textOf("panel.maximize"));
+        assertEquals("Num 7", Keymap.textOf("view.top"));
     }
 
     @Test

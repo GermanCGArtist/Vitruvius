@@ -87,6 +87,7 @@ public final class EditorMode {
         active = false;                       // first: the layer stops blocking grabMouse() (Liskov) from here on
         level = null;
         EditorCamera.get().cancelGesture();
+        dev.vitruvius.editor.pick.ViewMath.setOrtho(0);   // the game draws in perspective again (CameraMixin)
         try {
             EditorSession s = EditorSession.get();
             if (s != null) {
@@ -135,13 +136,17 @@ public final class EditorMode {
     // ------------------------------------------------------------------ input rules
 
     /**
-     * True for the keys vanilla may still see in editor mode: F1 to F12, the toggle key, chat and command.
+     * True for the keys vanilla may still see in editor mode: F1 to F12 (but those an editor shortcut uses), the toggle
+     * key, chat and command.
      * {@code scancode} is the SDL scancode (what Minecraft 26.3's key mappings and {@link InputConstants} use).
      */
     public static boolean passesToVanilla(Minecraft mc, int key, int scancode, int mods) {
-        if (scancode >= InputConstants.KEY_F1 && scancode <= InputConstants.KEY_F12) return true;
         var event = new net.minecraft.client.input.KeyEvent(scancode, 0, 0);
         if (TOGGLE.matches(event)) return true;
+        if (scancode >= InputConstants.KEY_F1 && scancode <= InputConstants.KEY_F12) {
+            // F-keys stay vanilla's (F3 debug, F5, ...) unless an editor shortcut uses them (F3 search, F2 rename)
+            return !chatInWindow() || dev.vitruvius.editor.ui.Keymap.find(EditorKeys.lookup(), key, mods) == null;
+        }
         // with the editor's session the chat keys open the chat window instead (see chatKeyKind)
         return !chatInWindow() && (mc.options.keyChat.matches(event) || mc.options.keyCommand.matches(event));
     }

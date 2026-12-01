@@ -62,7 +62,11 @@ public final class Picking {
         ViewMath.Basis b = ViewMath.Basis.of(cam.yaw(), cam.pitch());
         double w = Math.max(1, mc.getWindow().getScreenWidth()), h = Math.max(1, mc.getWindow().getScreenHeight());
         double[] d = ViewMath.ray(b, mc.options.fov().get(), w, h, sx, sy);
-        return new double[] {p.x, p.y, p.z, d[0], d[1], d[2]};
+        double[] o = ViewMath.rayOrigin(b, new double[] {p.x, p.y, p.z}, w, h, sx, sy);
+        if (ViewMath.ortho()) {                       // start well behind the view plane, so nothing near it is missed
+            o = new double[] {o[0] - d[0] * MAX_DIST * 0.5, o[1] - d[1] * MAX_DIST * 0.5, o[2] - d[2] * MAX_DIST * 0.5};
+        }
+        return new double[] {o[0], o[1], o[2], d[0], d[1], d[2]};
     }
 
     /** The first block of Litematica's schematic world along a ray, or null. */

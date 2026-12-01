@@ -56,6 +56,9 @@ public final class EditorCamera {
     private float speed = 1f;
     private long lastNanos;
 
+    // orthographic view (numpad 5); autoOrtho: switched on by an axis view, so orbiting goes back to perspective
+    private boolean ortho, autoOrtho;
+
     // mouse state
     private Gesture gesture = Gesture.NONE;
     private double lastMx, lastMy;
@@ -86,6 +89,65 @@ public final class EditorCamera {
         accDx = accDy = 0;
         rightClick = false;
         lastNanos = 0;
+    }
+
+    // ------------------------------------------------------------------ views (numpad)
+
+    /** Whether the view is orthographic. */
+    public boolean ortho() {
+        return ortho;
+    }
+
+    /** Numpad 5: perspective or orthographic; the visible size at the orbit target stays the same. */
+    public void setOrtho(boolean on) {
+        ortho = on;
+        autoOrtho = false;
+        if (!on) dev.vitruvius.editor.pick.ViewMath.setOrtho(0);
+    }
+
+    /**
+     * Turns to a fixed direction (numpad 1, 3, 7 and Ctrl for the opposite side) around the same target. As in
+     * Blender with Auto Perspective, an axis view is orthographic until the view is orbited again.
+     */
+    public void setView(float yawDeg, float pitchDeg, boolean axisView) {
+        yaw = sYaw + wrap(yawDeg - sYaw);                    // the short way round
+        pitch = clampPitch(pitchDeg);
+        if (axisView && !ortho) {
+            ortho = true;
+            autoOrtho = true;
+        }
+    }
+
+    /** Numpad 9: looks from the opposite side. */
+    public void flip() {
+        setView(yaw + 180f, -pitch, false);
+    }
+
+    /** Numpad 4/6/8/2: orbits by a step; leaves an automatic orthographic view. */
+    public void orbitBy(float dYaw, float dPitch) {
+        yaw += dYaw;
+        pitch = clampPitch(pitch + dPitch);
+        leaveAutoOrtho();
+    }
+
+    private void leaveAutoOrtho() {
+        if (autoOrtho) {
+            ortho = false;
+            autoOrtho = false;
+            dev.vitruvius.editor.pick.ViewMath.setOrtho(0);
+        }
+    }
+
+    /** Half the view height in blocks at the target (what an orthographic view shows). */
+    public double orthoHalfHeight(Minecraft mc) {
+        return sDist * Math.tan(Math.toRadians(fovDegrees(mc) * 0.5));
+    }
+
+    private static float wrap(float deg) {
+        float d = deg % 360f;
+        if (d > 180f) d -= 360f;
+        if (d < -180f) d += 360f;
+        return d;
     }
 
     /** The position the camera is shown at this frame. */
@@ -290,6 +352,7 @@ public final class EditorCamera {
                 if (shift) {
                     pan(mc, dx, dy);
                 } else {
+                    if (dx != 0 || dy != 0) leaveAutoOrtho();      // orbiting an axis view goes back to perspective
                     yaw += (float) (dx * sens * 1.5);
                     pitch = clampPitch(pitch + (float) (dy * sens * 1.5));
                 }
@@ -311,6 +374,7 @@ public final class EditorCamera {
         sYaw += (yaw - sYaw) * kt;
         sPitch += (pitch - sPitch) * kt;
         sDist = (float) Math.exp(Math.log(sDist) + (Math.log(dist) - Math.log(sDist)) * km);
+        dev.vitruvius.editor.pick.ViewMath.setOrtho(ortho ? orthoHalfHeight(mc) : 0);
     }
 
     /** The scene follows the cursor: dragging right moves the camera left, dragging down moves it up. */

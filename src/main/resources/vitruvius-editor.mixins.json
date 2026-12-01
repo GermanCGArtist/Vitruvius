@@ -6,8 +6,10 @@
   "client": [
     "CameraMixin",
     "EntityRenderDispatcherMixin",
+    "FrustumMixin",
     "GuiCrosshairMixin",
-    "LevelRendererOutlineMixin"
+    "LevelRendererOutlineMixin",
+    "ProjectionMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -59,7 +59,7 @@ public final class EditorChrome {
     private static final List<Hint> HINTS_SELECTED = List.of(
             Hint.of("move", "G"),
             Hint.of("rotate", "R"),
-            Hint.of("mirror", "M"),
+            Hint.of("mirror", "Ctrl M"),
             Hint.of("duplicate", "Shift", "D"),
             Hint.of("hide", "H"),
             Hint.of("delete", "X"),
@@ -168,7 +168,7 @@ public final class EditorChrome {
         Btn box = new Btn("box", "box", "Box", "B", s != null && s.gizmo.modal() && s.gizmo.hint() == Gizmo.Hint.BOX, s != null, "Box select: drag a rectangle (Shift adds, Ctrl subtracts)");
         boolean hasSel = s != null && !s.selection.isEmpty();
         boolean canMirror = hasSel && !s.selectionLocked();
-        Btn mir = new Btn("mir", "mirror", null, "M", false, canMirror, canMirror ? "Mirror X (M)" : hasSel ? "Mirror X: the selection is locked" : "Mirror X: nothing selected");
+        Btn mir = new Btn("mir", "mirror", null, "Ctrl M", false, canMirror, canMirror ? "Mirror X (Ctrl M)" : hasSel ? "Mirror X: the selection is locked" : "Mirror X: nothing selected");
         Btn snap = new Btn("snap", "magnet", "Snap", null, s != null && s.snap, s != null, "Snap faces to other objects while dragging (hold Ctrl to invert)");
         Btn local = new Btn("local", "local", null, "/", s != null && s.localView, s != null, s != null && s.localView ? "Leave local view (/)" : "Local view: only the selection (/)");
         var undo = s == null ? null : s.undoStack();
@@ -411,7 +411,7 @@ public final class EditorChrome {
                     + "Hold the right mouse button and use W A S D, Q and E to fly; a short right click opens the menu.");
             Ui.section("Keys");
             String[][] keys = {{"W G R", "select / move / rotate tool"}, {"G / R, X Y Z, digits", "typed move / rotate, Enter"},
-                    {"B", "box select (Shift adds)"}, {"/", "local view"}, {"M", "mirror X"}, {"Shift D / Alt D", "duplicate / linked duplicate"},
+                    {"B", "box select (Shift adds)"}, {"Num /", "local view"}, {"Ctrl M", "mirror X"}, {"M", "move to folder"}, {"F3", "search commands"}, {"`", "view pie"}, {"Num 1 3 7 5", "views, ortho"}, {"Shift D / Alt D", "duplicate / linked duplicate"},
                     {"Ctrl G", "create assembly"}, {"H / Alt H", "hide / show all"}, {"A / Alt A", "select all / none"},
                     {"F", "frame selection"}, {"F2", "rename"}, {"X / Delete", "delete"}, {"PgUp PgDn", "front order"},
                     {"Ctrl Z / Ctrl Shift Z", "undo / redo"}, {"Ctrl S", "save all projects"}, {"Tab", "hide windows"}};

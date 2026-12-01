@@ -74,13 +74,16 @@ public final class EditorInputLayer implements UiLayer {
         Minecraft mc = Minecraft.getInstance();
         ImGui.dockSpaceOverViewport(0, ImGui.getMainViewport(), ImGuiDockNodeFlags.PassthruCentralNode | ImGuiDockNodeFlags.NoDockingOverCentralNode);
 
+        dev.vitruvius.editor.view.Ui.hoveredWindow = null;
         if (!s.windowsHidden) {
-            if (s.showScene) SceneWindow.draw(s);
-            if (s.showProperties) PropertiesWindow.draw(s);
-            if (s.showTopView) TopViewWindow.draw(s);
-            if (s.showShape) ShapeWindow.draw(s);
-            if (s.showChat) ChatWindow.draw(s);
+            String solo = s.soloWindow;                                      // Ctrl+Space: one window alone
+            if (s.showScene && (solo == null || solo.equals("Scene"))) SceneWindow.draw(s);
+            if (s.showProperties && (solo == null || solo.equals("Properties"))) PropertiesWindow.draw(s);
+            if (s.showTopView && (solo == null || solo.equals("Top view"))) TopViewWindow.draw(s);
+            if (s.showShape && (solo == null || solo.equals("Shape generator"))) ShapeWindow.draw(s);
+            if (s.showChat && (solo == null || solo.equals("Chat"))) ChatWindow.draw(s);
         }
+        if (s.searchOpen) dev.vitruvius.editor.view.SearchWindow.draw(s);
         s.resetLayout = false;
         EditorChrome.draw(s);
         s.gizmo.frame(mc);
@@ -97,15 +100,12 @@ public final class EditorInputLayer implements UiLayer {
                 ContextMenus.openForSelection(s, !hit);
             }
         }
-        if (s.snapMenuRequest) {
-            s.snapMenuRequest = false;
-            ContextMenus.openItems(s, dev.vitruvius.editor.ui.MenuModel.snapItems(!s.selection.isEmpty(), s.cursor3d != null, s.placeAtCursor));
-        }
         if (s.addMenuRequest) {
             s.addMenuRequest = false;
             ContextMenus.openAdd(s);
         }
         ContextMenus.draw(s);
+        dev.vitruvius.editor.view.PieMenu.draw();
 
         if ((++frame & 1) == 0) Picking.updateHover(mc, LiskovUiHost.imguiWantsMouse() || s.gizmo.owningMouse() || s.boxEdit.owningMouse());
         WorldOverlay.drawTags();
@@ -128,6 +128,14 @@ public final class EditorInputLayer implements UiLayer {
     public void onKey(int key, int scancode, int action, int mods) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.gui.screen() != null || mc.player == null) return;
+        if (action == GLFW.GLFW_RELEASE) {
+            dev.vitruvius.editor.view.PieMenu.onKeyRelease(key);             // hold, point, let go
+            return;
+        }
+        if (dev.vitruvius.editor.view.PieMenu.isOpen()) {                     // a pie owns the keys: Esc closes it
+            if (action == GLFW.GLFW_PRESS && key == GLFW.GLFW_KEY_ESCAPE) dev.vitruvius.editor.view.PieMenu.close();
+            return;
+        }
         if (action != GLFW.GLFW_PRESS && !(action == GLFW.GLFW_REPEAT && key == GLFW.GLFW_KEY_BACKSPACE)) return;   // Backspace repeats in a typed transform
         if (LiskovUiHost.imguiWantsTextInput()) return;                         // typing in a field: no shortcut fires
         if (EditorCamera.get().isFlying()) return;                        // fly keys only
@@ -179,6 +187,13 @@ public final class EditorInputLayer implements UiLayer {
             s = EditorSession.get();
         } catch (Throwable ignored) {
             // no session: plain navigation only
+        }
+        if (dev.vitruvius.editor.view.PieMenu.isOpen()) {                     // a pie takes every click
+            if (action == GLFW.GLFW_PRESS) {
+                if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) dev.vitruvius.editor.view.PieMenu.onLeftPress();
+                else dev.vitruvius.editor.view.PieMenu.close();
+            }
+            return;
         }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             Object before = DEBUG_INPUT && s != null ? s.selection.ids() : null;
