@@ -265,6 +265,11 @@ public final class EditorSession {
         return undo;
     }
 
+    /** The project manager, for {@link EditorSelfTest}. */
+    ProjectManager projectsForTest() {
+        return pm;
+    }
+
     public EditContext context() {
         sync();
         return ctx;

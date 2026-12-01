@@ -23,6 +23,7 @@ public final class VitruviusMod implements ClientModInitializer {
             try {
                 Reconciler.tick(mc);
                 dev.vitruvius.editor.EditorSession.tick(mc);   // undo stack, drift, autosave
+                dev.vitruvius.editor.EditorSelfTest.tick(mc);   // -Dvitruvius.editortest=1 only
             } catch (Throwable t) {
                 System.out.println("[Vitruvius] editor failed: " + t);
             }

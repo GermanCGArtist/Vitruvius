@@ -58,6 +58,11 @@ Vitruvius runs on [Liskov](../../Liskov/README.md), a separate mod the player in
   changes the open nodes in place). A push counts once the server's index lists it as head; otherwise it is retried.
   `ShareSelfTest` (`-Dvitruvius.sharetest=a|b`) is the two-player check for automated runs (a Deming job with a server
   running Liskov and two clients).
+- **Editor self-test**: `EditorSelfTest` (`-Dvitruvius.editortest=1`) creates a flat creative world, writes two test
+  schematics and drives locks, empties, folder instances, the 3D cursor, the key map and saving through the editor,
+  checking the placements Litematica ends up with. It prints `VITEDIT <step> ok`, then `VITEDIT PASS` or
+  `VITEDIT FAIL <step>: <why>`. Deming spec: `tmp/deming/editor.json` (game dir `tmp/deming/editor-gd` with
+  `pauseOnLostFocus:false`, so the unfocused game keeps running).
 
 ## Source layout
 

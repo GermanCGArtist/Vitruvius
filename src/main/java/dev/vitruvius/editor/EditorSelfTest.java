@@ -1,0 +1,291 @@
+package dev.vitruvius.editor;
+
+import dev.vitruvius.editor.core.EmptyNode;
+import dev.vitruvius.editor.core.FolderNode;
+import dev.vitruvius.editor.core.InstanceNode;
+import dev.vitruvius.editor.core.Node;
+import dev.vitruvius.editor.core.ObjectNode;
+import dev.vitruvius.editor.core.ProjectNode;
+import dev.vitruvius.editor.core.Rot;
+import dev.vitruvius.editor.core.Vec3i;
+import dev.vitruvius.editor.mc.LitematicaAdapter;
+import dev.vitruvius.editor.mc.PlacementState;
+import dev.vitruvius.editor.ops.AddObject;
+import dev.vitruvius.editor.ops.Reparent;
+import dev.vitruvius.editor.ops.SetLocks;
+import dev.vitruvius.shape.VoxelResult;
+import dev.vitruvius.shape.mc.ShapeSaver;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import org.lwjgl.glfw.GLFW;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.BooleanSupplier;
+
+/**
+ * In-game check of the editor features of Phase 1 (locks, empties, folder instances, 3D cursor, key map), for
+ * automated runs only: off unless the game is started with {@code -Dvitruvius.editortest=1}. It creates a flat
+ * creative world, writes two small test schematics, drives the editor through its own actions and commands, and checks
+ * what Litematica ends up with. Prints {@code VITEDIT <step> ok} per step, then {@code VITEDIT PASS} or
+ * {@code VITEDIT FAIL <step>: <why>}.
+ */
+public final class EditorSelfTest {
+    static final boolean ON = "1".equals(System.getProperty("vitruvius.editortest"));
+    private static final String WORLD = "vit-editor-test";
+    private static final int STEP_TIMEOUT = 20 * 30;
+
+    private record Step(String name, Runnable action, BooleanSupplier until) {}
+
+    private static final List<Step> steps = new ArrayList<>();
+    private static int index = -1, ticks, stepTicks, settle;
+    private static boolean worldRequested, finished;
+
+    // state shared between steps
+    private static ProjectNode project;
+    private static ObjectNode a, b, c;
+    private static FolderNode folder;
+    private static EmptyNode rig;
+    private static UUID instanceId, cursorEmptyId;
+    private static Vec3i base;
+
+    private EditorSelfTest() {}
+
+    public static void tick(Minecraft mc) {
+        if (!ON || finished) return;
+        ticks++;
+        try {
+            if (mc.level == null) {
+                if (!worldRequested && mc.gui.screen() instanceof TitleScreen && ticks > 40) openWorld(mc);
+                if (ticks > 20 * 240) fail("world", "no world after 4 minutes");
+                return;
+            }
+            if (index < 0) {
+                if (++settle < 100) return;                  // let the world and the reconciler settle
+                build();
+                index = 0;
+                startStep(mc);
+                return;
+            }
+            Step s = steps.get(index);
+            stepTicks++;
+            if (stepTicks > 10 && s.until().getAsBoolean()) {
+                log(s.name() + " ok");
+                index++;
+                if (index >= steps.size()) {
+                    finished = true;
+                    log("PASS");
+                    return;
+                }
+                startStep(mc);
+            } else if (stepTicks > STEP_TIMEOUT) {
+                fail(s.name(), "condition not met after 30 s; " + describe());
+            }
+        } catch (Throwable t) {
+            fail(index < 0 ? "setup" : steps.get(index).name(), t.toString());
+            t.printStackTrace();
+        }
+    }
+
+    private static void startStep(Minecraft mc) {
+        stepTicks = 0;
+        steps.get(index).action().run();
+    }
+
+    private static void openWorld(Minecraft mc) {
+        worldRequested = true;
+        log("creating world " + WORLD);
+        if (mc.getLevelSource().levelExists(WORLD)) {
+            mc.createWorldOpenFlows().openWorld(WORLD, () -> mc.gui.setScreen(new TitleScreen()));
+            return;
+        }
+        LevelSettings settings = new LevelSettings(WORLD, GameType.CREATIVE,
+                new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT);
+        mc.createWorldOpenFlows().createFreshLevel(WORLD, settings, new WorldOptions(20261201L, false, false),
+                WorldPresets::createTestWorldDimensions, new TitleScreen());
+    }
+
+    // ------------------------------------------------------------------ the steps
+
+    private static EditorSession s() {
+        return EditorSession.get();
+    }
+
+    private static void build() {
+        Minecraft mc = Minecraft.getInstance();
+        base = new Vec3i(mc.player.getBlockX() + 10, mc.player.getBlockY(), mc.player.getBlockZ() + 10);
+
+        steps.add(new Step("editor", () -> EditorMode.enter(Minecraft.getInstance()), () -> EditorMode.isActive() && s() != null));
+
+        steps.add(new Step("schematics", () -> {
+            Path dir = s().schematicsDir().resolve("VitTest");
+            write(dir, "vt_box", 4, 3, 2, "minecraft:stone");
+            write(dir, "vt_cube", 2, 2, 2, "minecraft:oak_planks");
+        }, () -> Files.exists(s().schematicsDir().resolve("VitTest/vt_box.litematic"))
+                && Files.exists(s().schematicsDir().resolve("VitTest/vt_cube.litematic"))));
+
+        steps.add(new Step("project", () -> {
+            project = s().projectsForTest().newProject("EditorTest");
+            AddObject ca = new AddObject(project.id(), -1, "A", "VitTest/vt_box.litematic", base);
+            AddObject cb = new AddObject(project.id(), -1, "B", "VitTest/vt_cube.litematic", base.add(new Vec3i(10, 0, 0)));
+            check(s().actions.execute(ca) && s().actions.execute(cb), "adding the objects was refused");
+            a = (ObjectNode) s().scene().byId(ca.objectId());
+            b = (ObjectNode) s().scene().byId(cb.objectId());
+        }, () -> placedAt(a, base) && placedAt(b, base.add(new Vec3i(10, 0, 0)))));
+
+        // ---- locks: X locked, Y free; the gizmo would grey X out; a move along X only is refused
+        steps.add(new Step("locks", () -> {
+            s().selection.set(a.id());
+            check(s().actions.execute(new SetLocks(List.of(a.id()), Node.LOCK_X, true)), "SetLocks refused");
+            check(!s().actions.move(new Vec3i(3, 0, 0)), "a move along a locked axis was not refused");
+            check(s().actions.move(new Vec3i(3, 2, 0)), "a move along X and Y was refused");
+            check(dev.vitruvius.editor.ops.Locks.commonWorldMoveMask(s().scene(), List.of(a.id())) == Node.LOCK_X, "gizmo lock mask is not X");
+        }, () -> placedAt(a, base.add(new Vec3i(0, 2, 0)))));
+
+        steps.add(new Step("pick lock", () -> {
+            check(s().actions.execute(new SetLocks(List.of(b.id()), Node.LOCK_SELECT, true)), "SetLocks(select) refused");
+            boolean listed = false;
+            for (var cand : s().boxes().candidates()) if (cand.id().equals(b.id())) listed = true;
+            check(!listed, "a pick-locked object is still a picking candidate");
+        }, () -> true));
+
+        // ---- empties: B goes into an empty; moving the empty carries it although B is locked against picking
+        steps.add(new Step("empty", () -> {
+            s().selection.set(project.id());
+            check(s().actions.run("add.empty"), "add.empty failed");
+            rig = (EmptyNode) s().scene().byId(s().selection.active());
+            check(s().actions.execute(new Reparent(List.of(b.id()), rig.id(), -1)), "parenting B to the empty was refused");
+            s().selection.set(rig.id());
+            check(s().actions.move(new Vec3i(0, 5, 0)), "moving the empty was refused");
+        }, () -> placedAt(b, base.add(new Vec3i(10, 5, 0)))));
+
+        steps.add(new Step("empty turn", () -> {
+            Vec3i pivot = s().scene().worldTransform(rig).pos();
+            check(s().actions.execute(new dev.vitruvius.editor.ops.Rotate(List.of(rig.id()), pivot, 1)), "turning the empty was refused");
+        }, () -> {
+            PlacementState st = stateOf(b);
+            return st != null && st.rot() == Rot.CW_90;
+        }));
+
+        // ---- folder instance: C in a folder, instanced 20 blocks away; a change to the folder shows in the instance
+        steps.add(new Step("instance", () -> {
+            var nf = new dev.vitruvius.editor.ops.NewFolder(project.id(), "Kit", -1);
+            check(s().actions.execute(nf), "new folder refused");
+            folder = (FolderNode) s().scene().byId(nf.folderId());
+            AddObject cc = new AddObject(folder.id(), -1, "C", "VitTest/vt_cube.litematic", base.add(new Vec3i(0, 0, 10)));
+            check(s().actions.execute(cc), "adding C refused");
+            c = (ObjectNode) s().scene().byId(cc.objectId());
+            instanceId = s().actions.addInstance(folder, base.add(new Vec3i(20, 0, 10)));
+            check(instanceId != null, "addInstance refused");
+        }, () -> countAt(fileOf(c), base.add(new Vec3i(0, 0, 10))) == 1 && countAt(fileOf(c), base.add(new Vec3i(20, 0, 10))) == 1));
+
+        steps.add(new Step("instance follows", () -> {
+            s().selection.set(c.id());
+            check(s().actions.move(new Vec3i(0, 3, 0)), "moving C refused");
+        }, () -> countAt(fileOf(c), base.add(new Vec3i(0, 3, 10))) == 1 && countAt(fileOf(c), base.add(new Vec3i(20, 3, 10))) == 1));
+
+        steps.add(new Step("make real", () -> {
+            s().selection.set(instanceId);
+            check(s().actions.run("instance.realise"), "make real failed");
+        }, () -> s().scene().byId(instanceId) == null && s().selection.active() != null
+                && s().scene().byId(s().selection.active()) instanceof EmptyNode e && e.children().size() == 1
+                && placedAt((ObjectNode) e.children().get(0), base.add(new Vec3i(20, 3, 10)))));
+
+        // ---- 3D cursor: a new empty lands on it
+        steps.add(new Step("cursor", () -> {
+            s().cursor3d = base.add(new Vec3i(-7, 4, -7));
+            s().selection.set(project.id());
+            check(s().actions.run("add.empty"), "add.empty at the cursor failed");
+            cursorEmptyId = s().selection.active();
+        }, () -> s().scene().byId(cursorEmptyId) instanceof EmptyNode e && s().scene().worldTransform(e).pos().equals(base.add(new Vec3i(-7, 4, -7)))));
+
+        // ---- keys: the editor shortcuts are in Liskov's registry, and Ctrl+Z undoes through the key map
+        steps.add(new Step("keymap", () -> {
+            var reg = dev.liskov.ui.shortcut.ShortcutRegistry.get();
+            EditorKeys.lookup();
+            boolean found = false;
+            for (var spec : reg.specs()) if (spec.id().equals(EditorKeys.PREFIX + "parent.set")) found = true;
+            check(found, "editor shortcuts are not in Liskov's registry");
+            check(s().onKey(GLFW.GLFW_KEY_Z, GLFW.GLFW_MOD_CONTROL), "Ctrl+Z was not handled");
+        }, () -> s().scene().byId(cursorEmptyId) == null));
+
+        // ---- the project file keeps it all
+        steps.add(new Step("save", () -> s().projectsForTest().saveAll(), () -> {
+            try {
+                Path f = s().projectsForTest().projectDir(project).resolve("project.vproj");
+                if (!Files.exists(f)) return false;
+                String text = Files.readString(f);
+                return text.contains("\"type\": \"empty\"") && text.contains("\"locks\": 1") && text.contains("\"locks\": 16");
+            } catch (Exception e) {
+                return false;
+            }
+        }));
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static void write(Path dir, String name, int sx, int sy, int sz, String block) {
+        short[] cells = new short[sx * sy * sz];
+        java.util.Arrays.fill(cells, (short) 1);
+        String err = ShapeSaver.write(new VoxelResult(sx, sy, sz, cells, List.of(block), cells.length), dir, name);
+        check(err == null || err.equals("File exists"), "writing " + name + ": " + err);
+    }
+
+    private static String fileOf(ObjectNode o) {
+        return o.file().substring(o.file().lastIndexOf('/') + 1);
+    }
+
+    private static PlacementState stateOf(ObjectNode o) {
+        String id = o.placementIds().get(ObjectNode.BASE_CELL);
+        return id == null ? null : LitematicaAdapter.shared().read(id);
+    }
+
+    private static boolean placedAt(ObjectNode o, Vec3i origin) {
+        PlacementState st = stateOf(o);
+        return st != null && st.origin().equals(origin);
+    }
+
+    /** How many Litematica placements of a file name sit at a block. */
+    private static int countAt(String fileName, Vec3i origin) {
+        int n = 0;
+        LitematicaAdapter la = LitematicaAdapter.shared();
+        for (String id : la.allHashIds()) {
+            PlacementState st = la.read(id);
+            if (st != null && st.file() != null && st.file().getFileName().toString().equals(fileName) && st.origin().equals(origin)) n++;
+        }
+        return n;
+    }
+
+    private static String describe() {
+        StringBuilder sb = new StringBuilder("placements:");
+        LitematicaAdapter la = LitematicaAdapter.shared();
+        for (String id : la.allHashIds()) {
+            PlacementState st = la.read(id);
+            if (st != null) sb.append(' ').append(st.file() == null ? "?" : st.file().getFileName()).append('@').append(st.origin().x()).append(',')
+                    .append(st.origin().y()).append(',').append(st.origin().z()).append('/').append(st.rot());
+        }
+        return sb.toString();
+    }
+
+    private static void check(boolean ok, String why) {
+        if (!ok) throw new IllegalStateException(why);
+    }
+
+    private static void fail(String step, String why) {
+        finished = true;
+        log("FAIL " + step + ": " + why);
+    }
+
+    private static void log(String msg) {
+        System.out.println("VITEDIT " + msg);
+    }
+}
