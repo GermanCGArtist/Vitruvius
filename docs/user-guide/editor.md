@@ -147,6 +147,38 @@ A heads-up display shows the value while you type.
 - **Duplicate** (`Shift D`) copies the object and its file.
 - **Linked duplicate** (`Alt D`) places another instance of the same file, so they stay in sync.
 
+### Locks
+
+The padlocks next to **Location** and **Rotation Y** in Properties lock moving along that axis, or turning and
+mirroring. **Alt L** locks moving and turning at once, **Shift Alt L** unlocks. A lock only stops edits of the object
+itself: an empty or assembly it is parented to still carries it, and an instance of its folder can still be moved. The
+axes are those of its parent. With several objects selected, each moves only along its free axes; the gizmo greys out
+an axis that every selected object has locked, and a click on a greyed arrow never selects what is behind it.
+
+**Pick in view** (off) makes the viewport ignore clicks on the object, so you cannot grab it by accident; select it in
+the Scene window instead.
+
+### Empties and parenting
+
+An **empty** (`Shift A` → **Empty**) is a point with a transform, drawn as three axis lines. Whatever is parented to it
+moves, turns and mirrors with it, while every child stays its own object for picking and front order (unlike the parts
+of an assembly). Drag rows onto it in the Scene window, or select the children, then the empty last, and press
+`Shift P`. `Alt P` moves a node one parent up. Both keep everything where it is in the world. (`Ctrl P` stays Liskov's
+command palette.) `Alt G` puts a child on its parent's origin, `Alt R` takes away its turn and mirror.
+
+### Folder instances
+
+Drag a folder from the Scene window into the viewport (or use **Add instance** in its menu) to show its contents once
+more, like a Blender collection instance. The instance follows every change made to the folder. Move, turn, lock and
+parent it like an object; **Make real** turns it into an empty with editable copies that use the same schematic files.
+An instance must be in the same project as its folder; instances inside the instanced folder are not shown again.
+
+### 3D cursor
+
+**Shift + right click** puts the 3D cursor (a red block) on the surface under the pointer. **Shift S** opens the snap
+menu: selection to cursor, cursor to the selection, the view centre, the player or the world origin. While the cursor
+is set, new schematics, empties and instances are placed on it (switch that off in the same menu).
+
 ## Projects
 
 A project is a folder under `schematics/Projects/<name>/`:
@@ -270,8 +302,8 @@ a Boolean itself; *Show cutter blocks* turns it back into a normal object.
 ## Hiding and local view
 
 - **H** hides the selection, **Alt+H** shows everything again. A folder hides what is inside it.
-- **/** enters *local view*: only the selection is shown, everything else is temporarily taken out of the world.
-  Press **/** again to leave. It is never saved and ends when you change worlds.
+- **Num /** enters *local view*: only the selection is shown, everything else is temporarily taken out of the world.
+  Press **Num /** again to leave. It is never saved and ends when you change worlds.
 
 ## Exports
 

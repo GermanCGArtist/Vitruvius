@@ -837,93 +837,53 @@ public final class EditorSession {
             gizmo.onKey(key, mods);
             return true;
         }
-        if (ctrl) {
-            switch (key) {
-                case GLFW.GLFW_KEY_Z -> {
-                    if (shift) actions.redo();
-                    else actions.undo();
-                    return true;
-                }
-                case GLFW.GLFW_KEY_Y -> {
-                    actions.redo();
-                    return true;
-                }
-                case GLFW.GLFW_KEY_S -> {
-                    pm.checkpoint();
-                    for (ProjectNode sp : scene().projects()) dev.vitruvius.editor.sync.LiskovShare.get().checkpoint(sp);
-                    toast(ToastQueue.Level.INFO, "Saved all open projects (a version each in Liskov)");
-                    return true;
-                }
-                case GLFW.GLFW_KEY_F -> {
-                    focusFilter = true;
-                    showScene = true;
-                    return true;
-                }
-                case GLFW.GLFW_KEY_G -> {
-                    actions.run("assembly.create");
-                    return true;
-                }
-                default -> {
-                    return false;
-                }
+        String id = dev.vitruvius.editor.ui.Keymap.find(EditorKeys.lookup(), key, mods);
+        return id != null && runShortcut(id);
+    }
+
+    /** Runs a shortcut of {@link dev.vitruvius.editor.ui.Keymap} by id. Returns true when the key was used. */
+    private boolean runShortcut(String id) {
+        boolean sel = !selection.isEmpty();
+        switch (id) {
+            case "undo" -> actions.undo();
+            case "redo", "redo.alt" -> actions.redo();
+            case "save" -> {
+                pm.checkpoint();
+                for (ProjectNode sp : scene().projects()) dev.vitruvius.editor.sync.LiskovShare.get().checkpoint(sp);
+                toast(ToastQueue.Level.INFO, "Saved all open projects (a version each in Liskov)");
             }
-        }
-        switch (key) {
-            case GLFW.GLFW_KEY_W -> tool = Tool.SELECT;
-            case GLFW.GLFW_KEY_G -> {
-                if (alt) {
-                    actions.run("t.clear.loc");
-                    return true;
-                }
+            case "filter" -> {
+                focusFilter = true;
+                showScene = true;
+            }
+            case "tool.select" -> tool = Tool.SELECT;
+            case "tool.move" -> {
                 tool = Tool.MOVE;
-                if (!selection.isEmpty()) gizmo.startTypedMove(0);
+                if (sel) gizmo.startTypedMove(0);
             }
-            case GLFW.GLFW_KEY_R -> {
-                if (alt) {
-                    actions.run("t.clear.rot");
-                    return true;
-                }
+            case "tool.rotate" -> {
                 tool = Tool.ROTATE;
-                if (!selection.isEmpty()) gizmo.startTypedRotate();
+                if (sel) gizmo.startTypedRotate();
             }
-            case GLFW.GLFW_KEY_M -> actions.run("t.mirror");
-            case GLFW.GLFW_KEY_B -> gizmo.armBox();
-            case GLFW.GLFW_KEY_E -> boxEdit.toggle();
-            case GLFW.GLFW_KEY_A -> {
-                if (shift) addMenuRequest = true;
-                else actions.run(alt ? "select.none" : "select.all");
+            case "box" -> gizmo.armBox();
+            case "edit.box" -> boxEdit.toggle();
+            case "add.menu" -> addMenuRequest = true;
+            case "snap.menu" -> snapMenuRequest = true;
+            case "duplicate", "dup.linked" -> {
+                if (!sel) return false;
+                gizmo.startTypedMove(id.equals("duplicate") ? 1 : 2);   // the copy starts as a typed move (the preview shows where it lands)
             }
-            case GLFW.GLFW_KEY_H -> actions.run(alt ? "show.hidden" : "hide");
-            case GLFW.GLFW_KEY_S -> {
-                if (!shift) return false;
-                snapMenuRequest = true;                          // Shift+S: the snap menu (3D cursor and selection)
+            case "delete", "delete.alt" -> {
+                if (sel) actions.run("delete");
             }
-            case GLFW.GLFW_KEY_P -> {
-                if (selection.isEmpty() || !(shift ^ alt)) return false;
-                actions.run(shift ? "parent.set" : "parent.clear");    // Ctrl+P is Liskov's command palette
+            case "parent.set", "parent.clear", "lock", "unlock" -> {
+                if (!sel) return false;
+                actions.run(id);
             }
-            case GLFW.GLFW_KEY_L -> {
-                if (!alt || selection.isEmpty()) return false;
-                actions.run(shift ? "unlock" : "lock");      // Alt+L locks moving and turning, Shift+Alt+L unlocks
-            }
-            case GLFW.GLFW_KEY_D -> {
-                if (selection.isEmpty()) return false;
-                if (shift) gizmo.startTypedMove(1);          // the copy starts as a typed move (the preview shows where it lands)
-                else if (alt) gizmo.startTypedMove(2);
-                else return false;
-            }
-            case GLFW.GLFW_KEY_X, GLFW.GLFW_KEY_DELETE -> {
-                if (!selection.isEmpty()) actions.run("delete");
-            }
-            case GLFW.GLFW_KEY_PAGE_UP -> actions.run(shift ? "front.front" : "front.forward");
-            case GLFW.GLFW_KEY_PAGE_DOWN -> actions.run(shift ? "front.back" : "front.backward");
-            case GLFW.GLFW_KEY_F2 -> actions.run("rename");
-            case GLFW.GLFW_KEY_TAB -> windowsHidden = !windowsHidden;
-            case GLFW.GLFW_KEY_SLASH -> toggleLocalView();
-            case GLFW.GLFW_KEY_F, GLFW.GLFW_KEY_KP_DECIMAL -> actions.run("frame");
-            default -> {
-                return false;
-            }
+            case "windows" -> windowsHidden = !windowsHidden;
+            case "local" -> toggleLocalView();
+            case "frame", "frame.alt" -> actions.run("frame");
+            default -> actions.run(id);       // the ids that are editor actions too (hide, select.all, front.*, t.*, rename, ...)
         }
         return true;
     }

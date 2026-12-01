@@ -17,6 +17,7 @@ whole projects on a server (through Liskov), and generate shapes from blocks, al
 | **Editor (2.0)** | Press **F6** for an editor mode with a free camera, a scene tree, a Properties window, a move/rotate gizmo, a top-down map, undo/redo and context menus. | [Editor guide](docs/user-guide/editor.md) |
 | **Projects and assemblies (2.0)** | A project is a folder with a scene graph, like a `.blend` file. Assemblies (`.lasm`) group objects and can be linked into other projects. | [Editor guide](docs/user-guide/editor.md#projects) |
 | **Front order and Boolean (2.0)** | Overlapping objects are trimmed by priority. A Boolean modifier cuts one object with another. Results are real `.litematic` files, so the material list and printers see them. | [Editor guide](docs/user-guide/editor.md#overlaps-front-order-and-booleans) |
+| **Empties, instances, locks (2.0)** | Parent objects to empties, drag a folder into the view as a live instance, lock axes against accidental moves, place things at a 3D cursor. | [Editor guide](docs/user-guide/editor.md#empties-and-parenting) |
 | **Arrays** | Repeat any object or assembly along X, Y and Z with a stack of Blender-style Array modifiers, with a live preview. | [Editor guide](docs/user-guide/editor.md) |
 | **Shape generator** | Builds boxes, spheres, domes, cylinders, arches, grids, drawn 2D shapes and more from blocks (with patterns), live in the editor. | [Shape generator](docs/user-guide/shape-generator.md) |
 | **Placement folders** | Nested, colored folders in Litematica's placement list, with multi-select and drag and drop. | [Placement folders](docs/user-guide/placement-folders.md) |
@@ -31,7 +32,8 @@ rendering, printing, the verifier and the material list work as usual.
 - Minecraft **26.3** (this branch; see [Branches](#branches)), Java **25**
 - [Fabric Loader](https://fabricmc.net/) 0.19.3 or newer and Fabric API
 - [Litematica](https://modrinth.com/mod/litematica) 0.29.x and malilib 0.30.x
-- **Liskov** 0.2.3+mc26.3 or newer (the shared ImGui host and the Drives filesystem: `liskov-<version>+mc26.3.jar`)
+- **Liskov** 0.2.3+mc26.3 or newer (the shared ImGui host and the Drives filesystem: `liskov-<version>+mc26.3.jar`); 0.3.1
+  or newer to rebind the editor keys in Liskov's Shortcuts window
 
 The mod is client-side only.
 

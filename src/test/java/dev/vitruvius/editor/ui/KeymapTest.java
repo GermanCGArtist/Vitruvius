@@ -1,0 +1,58 @@
+package dev.vitruvius.editor.ui;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.HashSet;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+class KeymapTest {
+    /** Ids the session handles itself rather than through {@link EditorActions#run}. */
+    private static final Set<String> SESSION_IDS = Set.of("undo", "redo", "redo.alt", "save", "filter", "tool.select", "tool.move",
+            "tool.rotate", "box", "edit.box", "add.menu", "snap.menu", "duplicate", "dup.linked", "delete", "delete.alt", "parent.set",
+            "parent.clear", "lock", "unlock", "windows", "local", "frame", "frame.alt");
+
+    @Test
+    void idsAreUniqueAndNoTwoDefaultsShareAKey() {
+        Set<String> ids = new HashSet<>(), keys = new HashSet<>();
+        for (Keymap.Binding b : Keymap.DEFAULTS) {
+            assertTrue(ids.add(b.id()), "id twice: " + b.id());
+            assertTrue(keys.add(b.key() + "/" + b.mods()), "two shortcuts on " + Keymap.text(b.key(), b.mods()) + ": " + b.id());
+        }
+    }
+
+    @Test
+    void everyIdHasAHandler() {
+        for (Keymap.Binding b : Keymap.DEFAULTS) {
+            assertTrue(SESSION_IDS.contains(b.id()) || EditorActions.handles(b.id()), "nothing runs " + b.id());
+        }
+    }
+
+    @Test
+    void modifiersMustMatchExactly() {
+        assertEquals("tool.move", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_G, 0));
+        assertEquals("t.clear.loc", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_G, Keymap.ALT));
+        assertEquals("assembly.create", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_G, Keymap.CTRL));
+        assertNull(Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_G, Keymap.CTRL | Keymap.ALT));
+        assertEquals("unlock", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_L, Keymap.ALT | Keymap.SHIFT));
+    }
+
+    @Test
+    void superCountsAsCtrlAndCapsLockIsIgnored() {
+        assertEquals("undo", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_Z, 0x8));
+        assertEquals("undo", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_Z, Keymap.CTRL | 0x10));
+    }
+
+    @Test
+    void ctrlPStaysFreeForLiskovsCommandPalette() {
+        assertNull(Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_P, Keymap.CTRL));
+    }
+
+    @Test
+    void textReadsLikeTheMenus() {
+        assertEquals("Shift Alt L", Keymap.text(Keymap.KEY_L, Keymap.ALT | Keymap.SHIFT));
+        assertEquals("Num /", Keymap.text(Keymap.KEY_KP_DIVIDE, 0));
+    }
+}

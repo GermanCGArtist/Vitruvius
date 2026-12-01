@@ -2,7 +2,8 @@
 
 Everything here applies in **editor mode** (F6) unless noted. Shortcuts do not fire while you type in a text field, while a
 menu is open, or while you fly (right mouse held). `Ctrl` also means `Cmd` on macOS. The editor toggle can be rebound
-under *Controls → Key Binds → Vitruvius*; the other keys are fixed.
+under *Controls → Key Binds → Vitruvius*. With Liskov 0.3 or newer every editor key below can be rebound in Liskov's
+Shortcuts window (tab *Vitruvius*); with an older Liskov they are fixed.
 
 ## Mode & Suite Integration
 
@@ -29,6 +30,8 @@ under *Controls → Key Binds → Vitruvius*; the other keys are fixed.
 | Wheel while flying | Change fly speed. |
 | `F` or numpad `.` | Frame the selection. |
 | Right click, no drag | Context menu. |
+| `Shift` + right click | Put the 3D cursor on the surface under the pointer. |
+| `Shift` `S` | Snap menu (3D cursor and selection). |
 
 ## Selection
 
@@ -40,7 +43,7 @@ under *Controls → Key Binds → Vitruvius*; the other keys are fixed.
 | `B` | Box select (then drag a rectangle). Plain replaces the selection, `Shift` adds, `Ctrl` subtracts. |
 | `A` | Select all. |
 | `Alt` `A` | Select none. |
-| `Shift` `A` | Open the Add menu. |
+| `Shift` `A` | Open the Add menu (schematic, shape, assembly, folder, empty, ...). |
 
 ## Transform
 
@@ -56,6 +59,11 @@ under *Controls → Key Binds → Vitruvius*; the other keys are fixed.
 | A digit while dragging | Hands over to a typed move on that axis. |
 | `Shift` `D` | Duplicate (with a typed offset). |
 | `Alt` `D` | Linked duplicate (with a typed offset). |
+| `Alt` `G` | Clear location: onto the origin of the parent empty, assembly or instance. |
+| `Alt` `R` | Clear rotation and mirror. |
+| `Alt` `L` / `Shift` `Alt` `L` | Lock / unlock moving and turning. |
+| `Shift` `P` | Parent the selection to the active empty, folder or assembly. |
+| `Alt` `P` | Clear parent (one level up, keeping the place). |
 
 While a typed transform is running:
 
@@ -81,7 +89,7 @@ While a typed transform is running:
 | `F2` | Rename. |
 | `H` | Hide or show the selection. |
 | `Alt` `H` | Show everything hidden. |
-| `/` | Enter or leave local view. |
+| Numpad `/` | Enter or leave local view. |
 | `PgUp` / `PgDn` | Bring forward / send backward (front order). |
 | `Shift` `PgUp` / `Shift` `PgDn` | Bring to front / send to back. |
 
