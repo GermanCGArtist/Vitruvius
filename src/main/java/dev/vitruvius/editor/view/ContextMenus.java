@@ -125,7 +125,7 @@ public final class ContextMenus {
                 ImGui.popFont();
             } else if (it.submenu()) {
                 float y = ImGui.getCursorScreenPosY(), x = ImGui.getCursorScreenPosX();
-                boolean open = ImGui.beginMenu(pad(it.label()), it.enabled());
+                boolean open = ImGui.beginMenu(pad(it.label()) + "##" + it.id(), it.enabled());
                 icon(it, x, y, ImGui.getItemRectSizeY());
                 if (open) {
                     drawItems(s, it.children());
@@ -136,7 +136,7 @@ public final class ContextMenus {
                 boolean enabled = it.enabled() && refusal == null;
                 float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
                 if (it.danger()) ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(MubTheme.ERR));
-                boolean hit = ImGui.menuItem(pad(it.label()), it.shortcut(), false, enabled);
+                boolean hit = ImGui.menuItem(pad(it.label()) + "##" + it.id(), it.shortcut(), false, enabled);
                 if (it.danger()) ImGui.popStyleColor();
                 icon(it, x, y, ImGui.getItemRectSizeY());
                 if (!enabled) {
