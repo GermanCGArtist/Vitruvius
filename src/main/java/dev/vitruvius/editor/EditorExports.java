@@ -33,7 +33,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * its toast is posted back to the client thread.
  */
 public final class EditorExports {
-    private static final int MAX_CLIPBOARD_CHARS = 2_000_000;
+    /** Cap clipboard copies safely below LWJGL's 64 KB MemoryStack used by SDL_SetClipboardText (UTF-8 can be up to 4 bytes/char). */
+    private static final int MAX_CLIPBOARD_CHARS = 32_000;
     private static final int BUILD_JOB_PART_SIZE = 50;
     private static final ExecutorService EXPORT_QUEUE = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "vitruvius-export");
@@ -304,7 +305,15 @@ public final class EditorExports {
                 for (Pending p : todo) entries.add(toEntry.apply(p));
                 String text = dev.vitruvius.editor.io.BuildJobText.build(label, entries);
                 boolean copied = text.length() <= MAX_CLIPBOARD_CHARS;
-                if (copied) Minecraft.getInstance().execute(() -> Minecraft.getInstance().keyboardHandler.setClipboard(text));
+                if (copied) {
+                    Minecraft.getInstance().execute(() -> {
+                        try {
+                            Minecraft.getInstance().keyboardHandler.setClipboard(text);
+                        } catch (Throwable ignored) {
+                            // SDL_SetClipboardText uses LWJGL's 64 KB MemoryStack; never crash the game on clipboard failure
+                        }
+                    });
+                }
                 Path file = outDir.resolve(baseName + ".manhattan.txt");
                 String where;
                 try {
