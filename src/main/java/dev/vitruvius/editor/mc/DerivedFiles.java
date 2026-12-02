@@ -129,6 +129,9 @@ public final class DerivedFiles implements DerivedPort {
         slots.clear();
         plannedProjects.clear();
         capped = Map.of();
+        synchronized (CELLS) {
+            CELLS.clear();
+        }
         synchronized (lock) {
             queue.clear();
         }
@@ -447,6 +450,7 @@ public final class DerivedFiles implements DerivedPort {
             if (c != null) return c;
             LitematicaSchematic s = load(p.file());
             c = s == null ? new Cells() : new Cells(s);
+            if (CELLS.size() > 64) CELLS.values().removeIf(r -> r.get() == null);
             CELLS.put(key, new SoftReference<>(c));
             return c;
         }

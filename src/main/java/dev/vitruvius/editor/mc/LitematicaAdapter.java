@@ -16,6 +16,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Rotation;
 
 import java.io.IOException;
+import java.lang.ref.SoftReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -74,7 +75,7 @@ public final class LitematicaAdapter implements PlacementPort {
         return SHARED;
     }
 
-    private final Map<Path, Handle> loaded = new HashMap<>();
+    private final Map<Path, SoftReference<Handle>> loaded = new HashMap<>();
     private final Map<Path, Long> failedMtime = new HashMap<>();
     private final Map<String, SchematicPlacement> byId = new HashMap<>();
 
@@ -125,7 +126,8 @@ public final class LitematicaAdapter implements PlacementPort {
             return null;
         }
         if (Long.valueOf(mtime).equals(failedMtime.get(f))) return null;
-        Handle h = loaded.get(f);
+        SoftReference<Handle> ref = loaded.get(f);
+        Handle h = ref == null ? null : ref.get();
         if (h != null && h.mtime == mtime) return h;
         Path dir = f.getParent();
         LitematicaSchematic s = dir == null ? null : LitematicaSchematic.createFromFile(dir, f.getFileName().toString());
@@ -136,8 +138,15 @@ public final class LitematicaAdapter implements PlacementPort {
         }
         failedMtime.remove(f);
         h = new Handle(s, f, mtime);
-        loaded.put(f, h);
+        if (loaded.size() > 256) loaded.values().removeIf(r -> r.get() == null);
+        loaded.put(f, new SoftReference<>(h));
         return h;
+    }
+
+    /** Clears the private schematic cache (e.g. on world disconnect). */
+    public void clearPrivateCache() {
+        loaded.clear();
+        failedMtime.clear();
     }
 
     /** The description stored in the file's metadata ("" when none), read through the private cache; null when unreadable. */

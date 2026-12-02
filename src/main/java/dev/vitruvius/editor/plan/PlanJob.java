@@ -176,5 +176,12 @@ public final class PlanJob {
         }
         out.sort((a, b) -> a.missing() != b.missing() ? Long.compare(b.missing(), a.missing()) : a.name().compareToIgnoreCase(b.name()));
         result = out;
+        total.clear();
+        missing.clear();
+        mismatched.clear();
+        turned.clear();
+        tasks.clear();
+        regions = null;
+        handle = null;
     }
 }

@@ -9,6 +9,7 @@ import fi.dy.masa.litematica.schematic.container.LitematicaBlockStateContainer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 
+import java.lang.ref.SoftReference;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -25,14 +26,18 @@ public final class SchematicInfo implements SizeSource {
     public record Region(String name, Box box) {}
 
     public static final class Info {
-        private final LitematicaAdapter.Handle handle;
+        private final Path file;
+        private final LitematicaAdapter adapter;
+        private volatile SoftReference<LitematicaAdapter.Handle> handleRef;
         private final Vec3i size;
         private final List<Region> regions;
         private volatile long blocks = -1;
         private final java.util.concurrent.atomic.AtomicBoolean counting = new java.util.concurrent.atomic.AtomicBoolean();
 
-        private Info(LitematicaAdapter.Handle handle, Vec3i size, List<Region> regions) {
-            this.handle = handle;
+        private Info(Path file, LitematicaAdapter adapter, LitematicaAdapter.Handle handle, Vec3i size, List<Region> regions) {
+            this.file = file;
+            this.adapter = adapter;
+            this.handleRef = new SoftReference<>(handle);
             this.size = size;
             this.regions = regions;
         }
@@ -54,11 +59,21 @@ public final class SchematicInfo implements SizeSource {
         public long blockCount() {
             long b = blocks;
             if (b < 0 && counting.compareAndSet(false, true)) {
+                LitematicaAdapter.Handle h = handleRef != null ? handleRef.get() : null;
+                if (h == null && adapter != null && file != null) h = adapter.loadPrivate(file);
+                if (h == null) {
+                    handleRef = null;
+                    blocks = 0;
+                    return 0;
+                }
+                final LitematicaAdapter.Handle src = h;
                 POOL.execute(() -> {
                     try {
-                        blocks = count(handle.schematic);
+                        blocks = count(src.schematic);
                     } catch (RuntimeException | LinkageError e) {
                         blocks = 0;
+                    } finally {
+                        handleRef = null;
                     }
                 });
             }
@@ -105,7 +120,8 @@ public final class SchematicInfo implements SizeSource {
             cache.put(f, new Entry(e.mtime, e.info, now));
             return e.info;
         }
-        Info info = new Info(h, adapter.size(h), regionsOf(h.schematic));
+        Info info = new Info(f, adapter, h, adapter.size(h), regionsOf(h.schematic));
+        if (cache.size() > 4096) cache.clear();
         cache.put(f, new Entry(h.mtime(), info, now));
         return info;
     }

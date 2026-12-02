@@ -211,6 +211,9 @@ public final class ReconcileCore {
         prevModelIds = new HashSet<>();
         linkedIds.clear();
         restored = new HashSet<>();
+        wireHidden.clear();
+        cellRefs = List.of();
+        resolved.clear();
         batch.clear();
         batchAt = 0;
         fullRebuildAt.clear();

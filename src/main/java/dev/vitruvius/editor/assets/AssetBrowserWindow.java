@@ -60,6 +60,11 @@ public final class AssetBrowserWindow {
         return cache;
     }
 
+    /** Releases cached GPU thumbnail textures (e.g. on world disconnect). */
+    public static void disposeCache() {
+        if (cache != null) cache.dispose();
+    }
+
     /** The file being dragged from the browser (relative to the schematics folder), or null. */
     public static String dragging() {
         return dragging;

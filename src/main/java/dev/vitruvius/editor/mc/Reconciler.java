@@ -189,6 +189,9 @@ public final class Reconciler {
         }
         if (core != null) core.reset();
         DerivedFiles.shared().reset();
+        LitematicaAdapter.shared().clearPrivateCache();
+        SchematicInfo.shared().clear();
+        dev.vitruvius.editor.assets.AssetBrowserWindow.disposeCache();
         ready = false;
         failed = false;
         lastLevel = null;

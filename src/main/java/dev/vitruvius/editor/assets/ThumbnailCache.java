@@ -12,6 +12,7 @@ import dev.liskov.ui.host.LiskovUiHost;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.ref.SoftReference;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -36,7 +37,9 @@ public final class ThumbnailCache {
     public static final class Entry {
         final Path file;
         final String key;
-        volatile ThumbFile.Thumb thumb;
+        volatile ThumbFile.Info info;
+        volatile SoftReference<ThumbFile.Thumb> thumbRef;
+        volatile boolean loading;
         volatile boolean failed;
         GpuTexture tex;
         GpuTextureView view;
@@ -49,8 +52,7 @@ public final class ThumbnailCache {
         }
 
         public ThumbFile.Info info() {
-            ThumbFile.Thumb t = thumb;
-            return t == null ? null : t.info();
+            return info;
         }
 
         public boolean failed() {
@@ -58,7 +60,7 @@ public final class ThumbnailCache {
         }
 
         public boolean ready() {
-            return thumb != null;
+            return info != null;
         }
     }
 
@@ -86,6 +88,8 @@ public final class ThumbnailCache {
         Entry e = entries.get(key);
         if (e != null) return e;
         Entry n = new Entry(file, key);
+        n.loading = true;
+        pruneEntries();
         entries.put(key, n);
         pool.submit(() -> load(n));
         return n;
@@ -100,32 +104,53 @@ public final class ThumbnailCache {
         Entry e = entries.get(key);
         if (e != null) return e;
         Entry n = new Entry(null, key);
+        n.loading = true;
+        pruneEntries();
         entries.put(key, n);
         pool.submit(() -> {
             try {
-                n.thumb = make.call();
+                ThumbFile.Thumb t = make.call();
+                if (t != null) {
+                    n.info = t.info();
+                    n.thumbRef = new SoftReference<>(t);
+                } else {
+                    n.failed = true;
+                }
             } catch (Throwable ex) {
                 LOG.debug("[vitruvius] no image for {}: {}", url, ex.toString());
                 n.failed = true;
+            } finally {
+                n.loading = false;
             }
         });
         return n;
     }
 
-    private void load(Entry e) {
-        Path cached = cacheDir.resolve(e.key + ".vthumb");
-        ThumbFile.Thumb t = ThumbFile.read(cached);
-        if (t == null) {
-            try {
-                t = make(e.file);
-                ThumbFile.write(cached, t);
-            } catch (Throwable ex) {
-                LOG.debug("[vitruvius] no thumbnail for {}: {}", e.file, ex.toString());
-                e.failed = true;
-                return;
-            }
+    private void pruneEntries() {
+        if (entries.size() > 2048) {
+            entries.values().removeIf(en -> en.texId == 0 && !en.loading && (en.thumbRef == null || en.thumbRef.get() == null));
         }
-        e.thumb = t;
+    }
+
+    private void load(Entry e) {
+        try {
+            Path cached = cacheDir.resolve(e.key + ".vthumb");
+            ThumbFile.Thumb t = ThumbFile.read(cached);
+            if (t == null) {
+                try {
+                    t = make(e.file);
+                    ThumbFile.write(cached, t);
+                } catch (Throwable ex) {
+                    LOG.debug("[vitruvius] no thumbnail for {}: {}", e.file, ex.toString());
+                    e.failed = true;
+                    return;
+                }
+            }
+            e.info = t.info();
+            e.thumbRef = new SoftReference<>(t);
+        } finally {
+            e.loading = false;
+        }
     }
 
     /** Reads and draws a schematic (background thread). */
@@ -142,11 +167,18 @@ public final class ThumbnailCache {
 
     /** The ImGui texture of a ready entry (uploaded now if needed; render thread), or 0. */
     public long texture(Entry e) {
-        if (e == null || e.thumb == null) return 0;
+        if (e == null) return 0;
         e.lastDrawn = System.nanoTime();
         if (e.texId != 0 && e.tex != null && !e.tex.isClosed()) return e.texId;
+        ThumbFile.Thumb t = e.thumbRef == null ? null : e.thumbRef.get();
+        if (t == null) {
+            if (e.file != null && !e.failed && !e.loading) {
+                e.loading = true;
+                pool.submit(() -> load(e));
+            }
+            return 0;
+        }
         try {
-            ThumbFile.Thumb t = e.thumb;
             GpuDevice dev = RenderSystem.getDevice();
             e.tex = dev.createTexture("Vitruvius thumbnail", GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
                     GpuFormat.RGBA8_UNORM, t.width(), t.height(), 1, 1);
