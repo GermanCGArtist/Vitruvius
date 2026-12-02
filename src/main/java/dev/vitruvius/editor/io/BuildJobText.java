@@ -27,6 +27,10 @@ public final class BuildJobText {
                         String mirror, boolean enabled, Box world, Map<String, Long> blocks) {}
 
     public static String build(String label, List<Entry> entries) {
+        return build(label, entries, 1, 1);
+    }
+
+    public static String build(String label, List<Entry> entries, int part, int totalParts) {
         List<Entry> on = new ArrayList<>();
         for (Entry e : entries) if (e.enabled()) on.add(e);
         Box all = null;
@@ -42,7 +46,9 @@ public final class BuildJobText {
             }
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("// Vitruvius build job ").append(label).append(": ").append(on.size())
+        sb.append("// Vitruvius build job ").append(label);
+        if (totalParts > 1) sb.append(" (part ").append(part).append('/').append(totalParts).append(')');
+        sb.append(": ").append(on.size())
                 .append(on.size() == 1 ? " Litematica placement" : " Litematica placements");
         if (all != null) sb.append(", world bounds ").append(range(all));
         sb.append(", ").append(totalBlocks).append(" blocks\n");

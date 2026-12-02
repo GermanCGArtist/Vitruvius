@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class EditorExports {
     private static final int MAX_CLIPBOARD_CHARS = 2_000_000;
+    private static final int BUILD_JOB_PART_SIZE = 50;
     private static final ExecutorService EXPORT_QUEUE = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "vitruvius-export");
         t.setDaemon(true);
@@ -254,7 +255,7 @@ public final class EditorExports {
         for (Node n : nodes) roots.add(n.id());
         var ad = dev.vitruvius.editor.mc.LitematicaAdapter.shared();
         record Pending(dev.vitruvius.editor.mc.PlacementState st, String object, String cell, String project,
-                       dev.vitruvius.editor.core.Box world) {}
+                       dev.vitruvius.editor.core.Box world, fi.dy.masa.litematica.schematic.LitematicaSchematic loaded) {}
         List<Pending> todo = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         int notPlaced = 0;
@@ -271,41 +272,65 @@ public final class EditorExports {
             dev.vitruvius.editor.core.Vec3i size = dev.vitruvius.editor.mc.SchematicInfo.shared().size(st.file());
             if (size == null) size = new dev.vitruvius.editor.core.Vec3i(1, 1, 1);
             todo.add(new Pending(st, r.object().name(), r.cell(), r.project() == null ? null : r.project().name(),
-                    dev.vitruvius.editor.core.Box.ofSize(size).transformed(r.world())));
+                    dev.vitruvius.editor.core.Box.ofSize(size).transformed(r.world()),
+                    st.enabled() ? ad.placementSchematic(id) : null));
         }
         if (todo.isEmpty()) {
             s.toast(ToastQueue.Level.INFO, notPlaced > 0 ? "The schematics are not placed in Litematica yet (wrong world or dimension?)"
                     : "No schematics in the selection");
             return;
         }
-        Path file = dir().resolve(safe(label) + ".manhattan.txt");
+        String baseName = safe(label);
+        Path outDir = dir();
         int skipped = notPlaced;
         async("build job " + label, () -> {
             java.util.Map<Path, java.util.Optional<java.util.Map<String, Long>>> counts = new java.util.HashMap<>();
-            List<dev.vitruvius.editor.io.BuildJobText.Entry> entries = new ArrayList<>(todo.size());
-            for (Pending p : todo) {
-                java.util.Map<String, Long> blocks = counts.computeIfAbsent(p.st().file(), f -> {
-                    Path dir = f.getParent();
-                    var sc = dir == null ? null : fi.dy.masa.litematica.schematic.LitematicaSchematic.createFromFile(dir, f.getFileName().toString());
+            java.util.function.Function<Pending, dev.vitruvius.editor.io.BuildJobText.Entry> toEntry = p -> {
+                java.util.Map<String, Long> blocks = !p.st().enabled() ? java.util.Map.of() : counts.computeIfAbsent(p.st().file(), f -> {
+                    var sc = p.loaded();
+                    if (sc == null) {
+                        Path dir = f.getParent();
+                        sc = dir == null ? null : fi.dy.masa.litematica.schematic.LitematicaSchematic.createFromFile(dir, f.getFileName().toString());
+                    }
                     return java.util.Optional.ofNullable(sc == null ? null : dev.vitruvius.editor.mc.LitematicaAdapter.blockCounts(sc));
                 }).orElse(null);
-                entries.add(new dev.vitruvius.editor.io.BuildJobText.Entry(p.st().name(), p.object(), p.cell(), p.project(),
+                return new dev.vitruvius.editor.io.BuildJobText.Entry(p.st().name(), p.object(), p.cell(), p.project(),
                         shown(p.st().file()), dev.vitruvius.editor.mc.LitematicaAdapter.toMc(p.st().rot()).name(),
-                        dev.vitruvius.editor.mc.LitematicaAdapter.toMc(p.st().mirror()).name(), p.st().enabled(), p.world(), blocks));
+                        dev.vitruvius.editor.mc.LitematicaAdapter.toMc(p.st().mirror()).name(), p.st().enabled(), p.world(), blocks);
+            };
+            Files.createDirectories(outDir);
+            if (todo.size() <= BUILD_JOB_PART_SIZE) {
+                List<dev.vitruvius.editor.io.BuildJobText.Entry> entries = new ArrayList<>(todo.size());
+                for (Pending p : todo) entries.add(toEntry.apply(p));
+                String text = dev.vitruvius.editor.io.BuildJobText.build(label, entries);
+                boolean copied = text.length() <= MAX_CLIPBOARD_CHARS;
+                if (copied) Minecraft.getInstance().execute(() -> Minecraft.getInstance().keyboardHandler.setClipboard(text));
+                Path file = outDir.resolve(baseName + ".manhattan.txt");
+                String where;
+                try {
+                    Files.writeString(file, text, java.nio.charset.StandardCharsets.UTF_8);
+                    where = (copied ? ", saved to " : "Saved to ") + shown(file) + (copied ? "" : " (too large for clipboard)");
+                } catch (IOException e) {
+                    where = "; saving failed: " + e.getMessage();
+                }
+                return (copied ? "Copied the build job for Manhattan / LLM (" : "Build job for Manhattan / LLM (")
+                        + entries.size() + " placements" + (skipped > 0 ? ", " + skipped + " not placed yet" : "") + ")" + where;
             }
-            String text = dev.vitruvius.editor.io.BuildJobText.build(label, entries);
-            boolean copied = text.length() <= MAX_CLIPBOARD_CHARS;
-            if (copied) Minecraft.getInstance().execute(() -> Minecraft.getInstance().keyboardHandler.setClipboard(text));
-            String where;
-            try {
-                Files.createDirectories(file.getParent());
-                Files.writeString(file, text, java.nio.charset.StandardCharsets.UTF_8);
-                where = (copied ? ", saved to " : "Saved to ") + shown(file) + (copied ? "" : " (too large for clipboard)");
-            } catch (IOException e) {
-                where = "; saving failed: " + e.getMessage();
+            int totalParts = (todo.size() + BUILD_JOB_PART_SIZE - 1) / BUILD_JOB_PART_SIZE;
+            int digits = Math.max(2, Integer.toString(totalParts).length());
+            String fmt = "%s.part-%0" + digits + "d.manhattan.txt";
+            for (int part = 0; part < totalParts; part++) {
+                int from = part * BUILD_JOB_PART_SIZE;
+                int to = Math.min(todo.size(), from + BUILD_JOB_PART_SIZE);
+                List<dev.vitruvius.editor.io.BuildJobText.Entry> chunk = new ArrayList<>(to - from);
+                for (int i = from; i < to; i++) chunk.add(toEntry.apply(todo.get(i)));
+                String text = dev.vitruvius.editor.io.BuildJobText.build(label, chunk, part + 1, totalParts);
+                Path partFile = outDir.resolve(String.format(java.util.Locale.ROOT, fmt, baseName, part + 1));
+                Files.writeString(partFile, text, java.nio.charset.StandardCharsets.UTF_8);
             }
-            return (copied ? "Copied the build job for Manhattan / LLM (" : "Build job for Manhattan / LLM (")
-                    + entries.size() + " placements" + (skipped > 0 ? ", " + skipped + " not placed yet" : "") + ")" + where;
+            return "Build job for Manhattan / LLM (" + todo.size() + " placements in " + totalParts + " parts"
+                    + (skipped > 0 ? ", " + skipped + " not placed yet" : "") + ") saved to "
+                    + shown(outDir) + "/" + baseName + ".part-*.manhattan.txt";
         }, ToastQueue.Level.INFO);
     }
 

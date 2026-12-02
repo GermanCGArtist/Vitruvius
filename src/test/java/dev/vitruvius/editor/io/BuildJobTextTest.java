@@ -41,4 +41,11 @@ class BuildJobTextTest {
         assertTrue(t.contains("// blocks: the schematic file could not be read"), t);
         assertEquals(1, t.lines().filter(l -> l.startsWith("schem_build")).count());
     }
+
+    @Test
+    void multiPartHeaderIncludesPartNumbersAndStaysValidScript() {
+        String t = BuildJobText.build("City", List.of(entry("tower", "base", 0, true, Map.of("stone", 10L))), 2, 5);
+        assertTrue(t.startsWith("// Vitruvius build job City (part 2/5): 1 Litematica placement,"), t);
+        for (String line : t.split("\n")) assertTrue(line.startsWith("//") || line.startsWith("schem_build(\""), line);
+    }
 }

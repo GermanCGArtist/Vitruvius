@@ -175,15 +175,20 @@ public final class LitematicaAdapter implements PlacementPort {
             fi.dy.masa.litematica.schematic.container.LitematicaBlockStateContainer c = s.getSubRegionContainer(r.name());
             if (c == null) continue;
             net.minecraft.core.Vec3i sz = c.getSize();
+            long volume = (long) Math.abs(sz.getX()) * Math.abs(sz.getY()) * Math.abs(sz.getZ());
+            fi.dy.masa.litematica.schematic.container.LitematicaBitArray arr = c.getArray();
+            fi.dy.masa.litematica.schematic.container.ILitematicaBlockStatePalette pal = c.getPalette();
+            long[] counts = new long[Math.max(pal.getPaletteSize(), 1) + 1];
+            for (long i = 0; i < volume; i++) {
+                int id = arr.getAt(i);
+                if (id >= 0 && id < counts.length) counts[id]++;
+            }
             java.util.Map<net.minecraft.world.level.block.Block, long[]> n = new java.util.HashMap<>();
-            for (int y = 0; y < Math.abs(sz.getY()); y++) {
-                for (int z = 0; z < Math.abs(sz.getZ()); z++) {
-                    for (int x = 0; x < Math.abs(sz.getX()); x++) {
-                        net.minecraft.world.level.block.state.BlockState st = c.get(x, y, z);
-                        if (st == null || st.isAir()) continue;
-                        n.computeIfAbsent(st.getBlock(), k -> new long[1])[0]++;
-                    }
-                }
+            for (int id = 0; id < counts.length; id++) {
+                if (counts[id] == 0) continue;
+                net.minecraft.world.level.block.state.BlockState st = pal.getBlockState(id);
+                if (st == null || st.isAir()) continue;
+                n.computeIfAbsent(st.getBlock(), k -> new long[1])[0] += counts[id];
             }
             for (var e : n.entrySet()) {
                 var key = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(e.getKey());
@@ -239,6 +244,12 @@ public final class LitematicaAdapter implements PlacementPort {
     /** The Litematica {@code SchematicPlacement} behind a hash id (opaque for callers that drive other mods by reflection), or null. */
     public Object placementObject(String hashId) {
         return find(hashId);
+    }
+
+    /** The already-loaded {@code LitematicaSchematic} of a placement, or null. */
+    public LitematicaSchematic placementSchematic(String hashId) {
+        SchematicPlacement p = find(hashId);
+        return p == null ? null : p.getSchematic();
     }
 
     @Override
