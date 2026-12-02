@@ -254,7 +254,7 @@ public final class EditorExports {
         for (Node n : nodes) roots.add(n.id());
         var ad = dev.vitruvius.editor.mc.LitematicaAdapter.shared();
         record Pending(dev.vitruvius.editor.mc.PlacementState st, String object, String cell, String project,
-                       dev.vitruvius.editor.core.Box world, dev.vitruvius.editor.mc.LitematicaAdapter.Handle handle) {}
+                       dev.vitruvius.editor.core.Box world) {}
         List<Pending> todo = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         int notPlaced = 0;
@@ -268,10 +268,10 @@ public final class EditorExports {
                 continue;
             }
             if (!seen.add(id)) continue;
-            var h = ad.loadPrivate(st.file());
-            dev.vitruvius.editor.core.Vec3i size = h == null ? new dev.vitruvius.editor.core.Vec3i(1, 1, 1) : ad.size(h);
+            dev.vitruvius.editor.core.Vec3i size = dev.vitruvius.editor.mc.SchematicInfo.shared().size(st.file());
+            if (size == null) size = new dev.vitruvius.editor.core.Vec3i(1, 1, 1);
             todo.add(new Pending(st, r.object().name(), r.cell(), r.project() == null ? null : r.project().name(),
-                    dev.vitruvius.editor.core.Box.ofSize(size).transformed(r.world()), h));
+                    dev.vitruvius.editor.core.Box.ofSize(size).transformed(r.world())));
         }
         if (todo.isEmpty()) {
             s.toast(ToastQueue.Level.INFO, notPlaced > 0 ? "The schematics are not placed in Litematica yet (wrong world or dimension?)"
@@ -281,11 +281,14 @@ public final class EditorExports {
         Path file = dir().resolve(safe(label) + ".manhattan.txt");
         int skipped = notPlaced;
         async("build job " + label, () -> {
-            java.util.Map<Path, java.util.Map<String, Long>> counts = new java.util.HashMap<>();
-            List<dev.vitruvius.editor.io.BuildJobText.Entry> entries = new ArrayList<>();
+            java.util.Map<Path, java.util.Optional<java.util.Map<String, Long>>> counts = new java.util.HashMap<>();
+            List<dev.vitruvius.editor.io.BuildJobText.Entry> entries = new ArrayList<>(todo.size());
             for (Pending p : todo) {
-                java.util.Map<String, Long> blocks = p.handle() == null ? null
-                        : counts.computeIfAbsent(p.st().file(), f -> dev.vitruvius.editor.mc.LitematicaAdapter.blockCounts(p.handle()));
+                java.util.Map<String, Long> blocks = counts.computeIfAbsent(p.st().file(), f -> {
+                    Path dir = f.getParent();
+                    var sc = dir == null ? null : fi.dy.masa.litematica.schematic.LitematicaSchematic.createFromFile(dir, f.getFileName().toString());
+                    return java.util.Optional.ofNullable(sc == null ? null : dev.vitruvius.editor.mc.LitematicaAdapter.blockCounts(sc));
+                }).orElse(null);
                 entries.add(new dev.vitruvius.editor.io.BuildJobText.Entry(p.st().name(), p.object(), p.cell(), p.project(),
                         shown(p.st().file()), dev.vitruvius.editor.mc.LitematicaAdapter.toMc(p.st().rot()).name(),
                         dev.vitruvius.editor.mc.LitematicaAdapter.toMc(p.st().mirror()).name(), p.st().enabled(), p.world(), blocks));

@@ -162,9 +162,17 @@ public final class LitematicaAdapter implements PlacementPort {
      * sub-regions. Reads only the loaded schematic, so it may run off the client thread once the handle is loaded.
      */
     public static java.util.Map<String, Long> blockCounts(Handle h) {
+        return blockCounts(h.schematic);
+    }
+
+    /**
+     * The non-air blocks of a schematic by block id ({@code stone}, or {@code namespace:id} outside minecraft), over all
+     * sub-regions. Reads only the loaded schematic, so it may run off the client thread.
+     */
+    public static java.util.Map<String, Long> blockCounts(LitematicaSchematic s) {
         java.util.Map<String, Long> out = new java.util.HashMap<>();
-        for (SchematicInfo.Region r : SchematicInfo.regionsOf(h.schematic)) {
-            fi.dy.masa.litematica.schematic.container.LitematicaBlockStateContainer c = h.schematic.getSubRegionContainer(r.name());
+        for (SchematicInfo.Region r : SchematicInfo.regionsOf(s)) {
+            fi.dy.masa.litematica.schematic.container.LitematicaBlockStateContainer c = s.getSubRegionContainer(r.name());
             if (c == null) continue;
             net.minecraft.core.Vec3i sz = c.getSize();
             java.util.Map<net.minecraft.world.level.block.Block, long[]> n = new java.util.HashMap<>();
