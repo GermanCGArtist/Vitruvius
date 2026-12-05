@@ -15,7 +15,7 @@ final class SolidView {
     private record Face(Vec3i block,Vec3i normal,ThumbnailMesh.Quad quad,double depth) {}
     private final Map<String,ThumbnailMesh.Block> models = new HashMap<>();
     private List<Face> faces = List.of();
-    private double yaw=.65, pitch=.48, zoom=1, cy,sy,cp,sp,scale,ox,oy;
+    private double yaw=.65, pitch=.48, cy,sy,cp,sp,scale,ox,oy;
     private GraphEvaluator.Geometry previous;
     private Box bounds;
     private long texture;
@@ -61,29 +61,94 @@ final class SolidView {
         bounds=g.bounds();
         previous=g;
     }
+    /** True while the pointer is over the view (its keys: Home, Num . and the numpad views). */
+    boolean hovered;
+    /** The camera: orbit centre in blocks and pixels per block. It only changes when the player moves it or asks for a fit. */
+    private double centerX, centerY, centerZ, pixels;
+    private boolean fitPending = true;
+    private float lastW, lastH;
+
+    /** The camera as text, for the in-game self-test. */
+    String state() { return String.format(java.util.Locale.ROOT,"%.3f %.3f %.3f %.3f %.3f %.3f",centerX,centerY,centerZ,pixels,yaw,pitch); }
+
+    /** Frames the whole preview on the next draw (Home; a new document or another flagged node). */
+    void fit() { fitPending = true; }
+
+    /** Blender's numpad views: front 1, right 3, top 7 (Ctrl for the opposite side), 9 flips, 4 6 8 2 orbit. */
+    void view(String id) {
+        double step = Math.PI / 12;
+        switch (id) {
+            case "view.front" -> { yaw = 0; pitch = 0; }
+            case "view.back" -> { yaw = Math.PI; pitch = 0; }
+            case "view.right" -> { yaw = Math.PI / 2; pitch = 0; }
+            case "view.left" -> { yaw = -Math.PI / 2; pitch = 0; }
+            case "view.top" -> pitch = Math.PI / 2;
+            case "view.bottom" -> pitch = -Math.PI / 2;
+            case "view.flip" -> yaw += Math.PI;
+            case "view.orbit.left" -> yaw -= step;
+            case "view.orbit.right" -> yaw += step;
+            case "view.orbit.up" -> pitch = Math.clamp(pitch + step, -Math.PI / 2, Math.PI / 2);
+            case "view.orbit.down" -> pitch = Math.clamp(pitch - step, -Math.PI / 2, Math.PI / 2);
+            default -> { return; }
+        }
+        previous = null;
+    }
+
+    private void fitTo(Box b, float w, float h) {
+        Vec3i size = b.size();
+        double width = Math.abs(size.x() * cy) + Math.abs(size.z() * sy);
+        double height = Math.abs(size.x() * sy * sp) + Math.abs(size.z() * cy * sp) + size.y() * cp;
+        pixels = .83 * Math.min(w / Math.max(1, width), h / Math.max(1, height));
+        centerX = b.min().x() + size.x() * .5;
+        centerY = b.min().y() + size.y() * .5;
+        centerZ = b.min().z() + size.z() * .5;
+    }
+
     Hit draw(GraphEvaluator.Geometry g,float w,float h) {
         float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
-        ImGui.invisibleButton("##assembly-solid",w,h);
-        boolean hovered=ImGui.isItemHovered();
-        if (hovered && ImGui.isMouseDragging(1)) {
-            var delta=ImGui.getIO().getMouseDelta();
-            yaw+=delta.x*.012; pitch=Math.clamp(pitch+delta.y*.012,-1.45,1.45);
+        ImGui.invisibleButton("##assembly-solid",w,h,imgui.flag.ImGuiButtonFlags.MouseButtonLeft|imgui.flag.ImGuiButtonFlags.MouseButtonRight|imgui.flag.ImGuiButtonFlags.MouseButtonMiddle);
+        hovered=ImGui.isItemHovered();
+        boolean active=ImGui.isItemActive();
+        var io=ImGui.getIO();
+        var delta=io.getMouseDelta();
+        boolean shift=io.getKeyShift();
+        // Blender: middle drag orbits, Shift + middle drag pans; right drag also orbits (the workbench's first binding)
+        boolean orbit=active && (ImGui.isMouseDragging(1) || ImGui.isMouseDragging(2) && !shift);
+        boolean pan=active && ImGui.isMouseDragging(2) && shift;
+        if (orbit && (delta.x!=0 || delta.y!=0)) {
+            yaw+=delta.x*.012; pitch=Math.clamp(pitch+delta.y*.012,-Math.PI/2,Math.PI/2);
             previous=null;
         }
-        if (hovered) zoom=Math.clamp(zoom*Math.pow(1.12,ImGui.getIO().getMouseWheel()),.25,8);
         cy=Math.cos(yaw); sy=Math.sin(yaw); cp=Math.cos(pitch); sp=Math.sin(pitch);
+        if (pan && pixels>0) {
+            // screen right is (cy,0,-sy), screen up is (-sy*sp,cp,-cy*sp): the model follows the pointer
+            centerX-=(cy*delta.x+sy*sp*delta.y)/pixels;
+            centerY+=cp*delta.y/pixels;
+            centerZ-=(-sy*delta.x+cy*sp*delta.y)/pixels;
+        }
         var dl=ImGui.getWindowDrawList();
         dl.addRectFilled(x,y,x+w,y+h,Ui.c(MubTheme.BG));
         if (g==null) return null;
         long atlas=BlockIcons.atlas();
         if (atlas!=texture) { texture=atlas; models.clear(); previous=null; }
         if (previous!=g) rebuild(g);
-        Box b=bounds; Vec3i size=b.size();
-        double width=Math.abs(size.x()*cy)+Math.abs(size.z()*sy);
-        double height=Math.abs(size.x()*sy*sp)+Math.abs(size.z()*cy*sp)+size.y()*cp;
-        scale=.83*zoom*Math.min(w/Math.max(1,width),h/Math.max(1,height));
-        double cx=b.min().x()+size.x()*.5, cz=b.min().z()+size.z()*.5, centerY=b.min().y()+size.y()*.5;
-        ox=x+w/2-scale*u(cx,cz); oy=y+h/2+scale*v(cx,centerY,cz);
+        if (fitPending || pixels<=0) { fitTo(bounds,w,h); fitPending=false; }
+        else if (lastW>0 && (w!=lastW || h!=lastH)) pixels*=Math.min(w/lastW,h/lastH);   // a resized panel keeps the framing
+        lastW=w; lastH=h;
+        float midX=x+w/2, midY=y+h/2;
+        if (hovered && io.getMouseWheel()!=0) {
+            // zoom about the pointer: the point under it stays under it
+            double f=Math.pow(1.15,io.getMouseWheel());
+            double next=Math.clamp(pixels*f,.5,400);
+            double rx=(ImGui.getMousePosX()-midX)/pixels, uy=(midY-ImGui.getMousePosY())/pixels;
+            double keep=1-pixels/next;
+            centerX+=(cy*rx-sy*sp*uy)*keep;
+            centerY+=cp*uy*keep;
+            centerZ+=(-sy*rx-cy*sp*uy)*keep;
+            pixels=next;
+        }
+        scale=pixels;
+        ox=midX-scale*u(centerX,centerZ); oy=midY+scale*v(centerX,centerY,centerZ);
         dl.pushClipRect(x,y,x+w,y+h,true);
         Hit hit=null;
         float[] sx=new float[4],syScreen=new float[4];

@@ -27,6 +27,19 @@ class KeymapTest {
     }
 
     @Test
+    void nodeEditorKeysAreUniqueAndOnlyFoundThroughTheirIds() {
+        Set<String> ids = new HashSet<>(), keys = new HashSet<>();
+        for (Keymap.Binding b : Keymap.DEFAULTS) ids.add(b.id());
+        for (Keymap.Binding b : Keymap.NODE_DEFAULTS) {
+            assertTrue(ids.add(b.id()), "id twice: " + b.id());
+            assertTrue(keys.add(b.key() + "/" + b.mods()), "two node shortcuts on " + Keymap.text(b.key(), b.mods()));
+            assertTrue(Keymap.DEFAULT_LOOKUP.matches(b.id(), b.key(), b.mods()));
+        }
+        assertEquals("frame", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_F, 0), "the scene editor keeps F");
+        assertNull(Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_X, Keymap.CTRL), "node keys never reach the scene editor");
+    }
+
+    @Test
     void everyIdHasAHandler() {
         for (Keymap.Binding b : Keymap.DEFAULTS) {
             assertTrue(SESSION_IDS.contains(b.id()) || EditorActions.handles(b.id()), "nothing runs " + b.id());

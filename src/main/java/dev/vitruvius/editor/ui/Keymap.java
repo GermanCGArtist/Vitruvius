@@ -88,6 +88,20 @@ public final class Keymap {
             new Binding("front.backward", "Front order", "Send backward", KEY_PAGE_DOWN, 0),
             new Binding("front.back", "Front order", "Send to back", KEY_PAGE_DOWN, SHIFT));
 
+    /**
+     * The assembly workbench's node graph keys (Blender's node editor) that the scene editor has no use for. They are a
+     * list of their own because they share keys with scene shortcuts (F, H, Tab): the graph has the pointer then. The
+     * graph also uses these shared ids: add.menu, delete, delete.alt, duplicate, tool.move, select.all, select.none, box,
+     * rename, assembly.create (group), frame.all, frame.alt, panel.properties, undo, redo, save and the numpad views.
+     */
+    public static final List<Binding> NODE_DEFAULTS = List.of(
+            new Binding("node.link", "Node editor", "Make links between selected nodes", KEY_F, 0),
+            new Binding("node.dissolve", "Node editor", "Dissolve (delete and reconnect)", KEY_X, CTRL),
+            new Binding("node.collapse", "Node editor", "Collapse / expand nodes", KEY_H, 0),
+            new Binding("node.ungroup", "Node editor", "Ungroup assembly node", KEY_G, CTRL | ALT),
+            new Binding("node.group.edit", "Node editor", "Enter / leave assembly node", KEY_TAB, 0),
+            new Binding("node.group.exit", "Node editor", "Leave assembly node", KEY_TAB, CTRL));
+
     /** Whether a key with modifiers is bound to an id (Liskov's registry, or the defaults). */
     public interface Lookup {
         boolean matches(String id, int key, int mods);
@@ -96,6 +110,7 @@ public final class Keymap {
     /** The defaults only. */
     public static final Lookup DEFAULT_LOOKUP = (id, key, mods) -> {
         for (Binding b : DEFAULTS) if (b.id().equals(id) && b.key() == key && b.mods() == normalize(mods)) return true;
+        for (Binding b : NODE_DEFAULTS) if (b.id().equals(id) && b.key() == key && b.mods() == normalize(mods)) return true;
         return false;
     };
 

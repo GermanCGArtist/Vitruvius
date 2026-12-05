@@ -152,7 +152,7 @@ public final class EditorInputLayer implements UiLayer {
         } catch (Throwable ignored) {
             // no session: no shortcuts
         }
-        if (s != null && s.workbench.open) { s.workbench.key(s,key,mods); return; }
+        if (s != null && s.workbench.open) { s.workbench.key(s, key, mods, EditorKeys.lookup()); return; }
         int chatKey = s == null ? 0 : EditorMode.chatKeyKind(mc, scancode);
         if (chatKey != 0) {                                               // T and / open the chat window, not the vanilla chat screen
             ChatWindow.open(s, chatKey == 2);

@@ -1,0 +1,103 @@
+package dev.vitruvius.editor.workbench;
+
+import dev.vitruvius.editor.core.Vec3i;
+import dev.vitruvius.editor.io.AssemblyIo;
+import org.junit.jupiter.api.Test;
+import java.util.*;
+import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class GraphEditsTest {
+    private static GraphEvaluator eval(AssemblyGraph g) {
+        return new GraphEvaluator(g,path->{throw new IllegalArgumentException("Missing source "+path);});
+    }
+    private static Node named(AssemblyGraph g,String name) {
+        return g.nodes.stream().filter(n->n.name.equals(name)).findFirst().orElseThrow();
+    }
+    private static AssemblyGraph chain() {
+        var g=new AssemblyGraph();
+        var block=g.add(Op.BLOCK,"Block");
+        var array=g.add(Op.ARRAY,"Array").wire("geometry",block); array.vector=new Vec3i(1,0,0); array.count=4;
+        var move=g.add(Op.TRANSFORM,"Move").wire("geometry",array); move.vector=new Vec3i(0,2,0);
+        g.output=g.add(Op.OUTPUT,"Output").wire("geometry",move).id;
+        return g;
+    }
+
+    @Test void arrangeFlowsTopToBottom() {
+        var g=AssemblyGraph.shelf();
+        assertEquals("vertical",g.layout);
+        for (Node n:g.nodes) for (String src:n.inputs.values())
+            assertTrue(g.find(src).canvasY<n.canvasY,n.name+" must sit below "+g.find(src).name);
+        Node out=g.find(g.output);
+        assertTrue(g.nodes.stream().allMatch(n->n.canvasY<=out.canvasY),"the output is lowest");
+        assertEquals("vertical",named(g,"Shelf Row").assembly.layout);
+    }
+
+    @Test void legacyGraphsKeepNullLayoutUntilArranged() throws Exception {
+        var doc=new AssemblyIo.Lasm("Legacy"); doc.graph=chain(); doc.graph.layout=null;
+        var reopened=AssemblyIo.fromJson(AssemblyIo.toJson(doc));
+        assertNull(reopened.graph.layout);
+        GraphEdits.arrangeAll(reopened.graph);
+        assertEquals("vertical",reopened.graph.layout);
+    }
+
+    @Test void groupKeepsResultAndUngroupRestoresIt() {
+        var g=chain();
+        var before=eval(g).geometry(g.output).blocks.keySet();
+        Node group=GraphEdits.group(g,List.of(named(g,"Array"),named(g,"Move")));
+        assertEquals(3,g.nodes.size());
+        assertEquals(1,group.inputs.size(),"the block feeds the group through one input");
+        assertEquals(group.id,g.find(g.output).inputs.get("geometry"));
+        g.validate();
+        assertEquals(before,eval(g).geometry(g.output).blocks.keySet());
+
+        GraphEdits.ungroup(g,group);
+        g.validate();
+        assertEquals(4,g.nodes.size());
+        assertEquals(before,eval(g).geometry(g.output).blocks.keySet());
+    }
+
+    @Test void groupRefusesTwoPublishedNodes() {
+        var g=chain();
+        var extra=g.add(Op.BOUNDS,"Size").wire("geometry",named(g,"Array"));
+        var ex=assertThrows(IllegalArgumentException.class,()->GraphEdits.group(g,List.of(named(g,"Array"),named(g,"Move"))));
+        assertTrue(ex.getMessage().contains("one geometry"));
+        assertTrue(g.nodes.contains(extra),"nothing changed");
+    }
+
+    @Test void dissolveJoinsTheChain() {
+        var g=chain();
+        GraphEdits.dissolve(g,List.of(named(g,"Move")));
+        assertEquals(named(g,"Array").id,g.find(g.output).inputs.get("geometry"));
+        g.validate();
+        assertEquals(4,eval(g).geometry(g.output).blocks.size());
+    }
+
+    @Test void duplicateKeepsInnerWiresOnly() {
+        var g=chain();
+        var copies=GraphEdits.duplicate(g,List.of(named(g,"Array"),named(g,"Move")));
+        assertEquals(2,copies.size());
+        Node arrayCopy=copies.get(0), moveCopy=copies.get(1);
+        assertTrue(arrayCopy.inputs.isEmpty(),"the wire from the block is left out");
+        assertEquals(arrayCopy.id,moveCopy.inputs.get("geometry"));
+        assertNotEquals(named(g,"Array").id,arrayCopy.id);
+        g.validate();
+    }
+
+    @Test void linkChainAndDeleteNeverTouchOutput() {
+        var g=new AssemblyGraph();
+        var a=g.add(Op.BLOCK,"A"); var t=g.add(Op.TRANSFORM,"T"); var out=g.add(Op.OUTPUT,"Out"); g.output=out.id;
+        a.canvasY=0; t.canvasY=100; out.canvasY=200;
+        assertEquals(2,GraphEdits.linkChain(g,List.of(out,t,a)));
+        assertEquals(a.id,t.inputs.get("geometry"));
+        assertEquals(t.id,out.inputs.get("geometry"));
+        GraphEdits.remove(g,List.of(t,out));
+        assertTrue(g.nodes.contains(out));
+        assertTrue(out.inputs.isEmpty());
+    }
+
+    @Test void linkRefusesCycles() {
+        var g=chain();
+        assertFalse(GraphEdits.link(g,named(g,"Move"),named(g,"Array")));
+    }
+}

@@ -39,6 +39,8 @@ public final class AssemblyGraph {
         public String name, block = "minecraft:oak_planks", path = "", measure = "size";
         public int value = 1, axis = 1, turns, count = 3, seed;
         public float canvasX, canvasY;
+        /** Drawn as its title bar only (H in the node editor). */
+        public boolean collapsed;
         public Vec3i vector = Vec3i.ZERO;
         public Map<String,String> inputs = new LinkedHashMap<>();
         public List<Stroke> edits = new ArrayList<>();
@@ -54,6 +56,8 @@ public final class AssemblyGraph {
         public Node wire(String socket, Node from) { inputs.put(socket, from.id); return this; }
     }
     public int version = 1;
+    /** "vertical" once the nodes are laid out top to bottom; null in older graphs, which flowed left to right (Gson keeps it null). */
+    public String layout;
     public List<Node> nodes = new ArrayList<>();
     public String output;
     public Node add(Op op, String name) {
@@ -63,8 +67,8 @@ public final class AssemblyGraph {
             Node input=node.assembly.add(Op.GEOMETRY_INPUT,"Geometry");
             node.assembly.output=node.assembly.add(Op.OUTPUT,"Assembly Output").wire("geometry",input).id;
         }
-        node.canvasX = (nodes.size() / 3) * 198;
-        node.canvasY = (nodes.size() % 3) * 110;
+        node.canvasX = (nodes.size() % 4) * GraphEdits.COLUMN;
+        node.canvasY = (nodes.size() / 4) * GraphEdits.ROW;
         nodes.add(node);
         return node;
     }
@@ -117,6 +121,7 @@ public final class AssemblyGraph {
         Node rows = g.add(Op.ARRAY,"Rows").wire("geometry",row).wire("step",step);
         Node edit = g.add(Op.EDIT,"Paint").wire("geometry",rows);
         g.output = g.add(Op.OUTPUT,"Assembly Output").wire("geometry",edit).id;
+        GraphEdits.arrangeAll(g);
         return g;
     }
 }

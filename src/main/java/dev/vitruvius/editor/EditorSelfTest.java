@@ -64,7 +64,23 @@ public final class EditorSelfTest {
     private static dev.vitruvius.editor.assets.ThumbnailCache.Entry thumb;
     private static Vec3i base;
 
+    private static String wbCamera;
+    private static int wbNodes;
+
     private EditorSelfTest() {}
+
+    /**
+     * Logs {@code VITEDIT SHOT <name> <pid>} and waits (25 s at most) for {@code <game>/wbshot-<name>.done}: a script
+     * outside the game captures the window meanwhile.
+     */
+    private static void shot(String name) {
+        Path done = Minecraft.getInstance().gameDirectory.toPath().resolve("wbshot-" + name + ".done");
+        long[] start = {0};
+        steps.add(new Step("shot " + name, () -> {
+            start[0] = System.nanoTime();
+            log("SHOT " + name + " " + ProcessHandle.current().pid());
+        }, () -> Files.exists(done) || System.nanoTime() - start[0] > 25_000_000_000L));
+    }
 
     /** Whether the self-test has ended (passed or failed). */
     public static boolean finished() {
@@ -137,7 +153,14 @@ public final class EditorSelfTest {
         Minecraft mc = Minecraft.getInstance();
         base = new Vec3i(mc.player.getBlockX() + 10, mc.player.getBlockY(), mc.player.getBlockZ() + 10);
 
-        steps.add(new Step("editor", () -> EditorMode.enter(Minecraft.getInstance()), () -> EditorMode.isActive() && s() != null));
+        steps.add(new Step("editor", () -> EditorMode.enter(Minecraft.getInstance()), () -> {
+            Minecraft m = Minecraft.getInstance();
+            if (!EditorMode.isActive()) {                        // a screen (pause, toast) may have been up: close it and try again
+                if (m.gui.screen() != null && stepTicks % 100 == 20) { log("closing " + m.gui.screen().getClass().getName()); m.gui.setScreen(null); }
+                EditorMode.enter(m);
+            }
+            return EditorMode.isActive() && s() != null;
+        }));
         if (Boolean.getBoolean("vitruvius.workbenchtest")) {
             steps.add(new Step("assembly viewport and bake", () -> {
                 try {
@@ -174,6 +197,7 @@ public final class EditorSelfTest {
                     merge.wire("lower",graph.find(output.inputs.get("geometry"))).wire("upper",mixed);
                     output.wire("geometry",merge);
                     var lasm=new dev.vitruvius.editor.io.AssemblyIo.Lasm("Workbench fixture");
+                    dev.vitruvius.editor.workbench.GraphEdits.arrangeAll(graph);
                     lasm.graph=graph;
                     Path path=dir.resolve("Fixture.lasm");
                     dev.vitruvius.editor.io.AssemblyIo.write(lasm,path);
@@ -181,6 +205,32 @@ public final class EditorSelfTest {
                     s().workbench.openFile(path);
                 } catch (java.io.IOException e) { throw new IllegalStateException(e); }
             }, ()->s().workbench.previewReady()));
+            shot("graph");
+            steps.add(new Step("workbench flows top to bottom", () -> check(s().workbench.selfTestFlowsDown(), "a wire runs upwards"), () -> true));
+            steps.add(new Step("workbench camera stays when the model moves", () -> {
+                wbCamera = s().workbench.selfTestViewState();
+                s().workbench.selfTestMoveOutput();
+            }, () -> {
+                if (!s().workbench.previewReady() || stepTicks < 30) return false;
+                String now = s().workbench.selfTestViewState();
+                check(now.equals(wbCamera), "preview camera moved from " + wbCamera + " to " + now);
+                return true;
+            }));
+            shot("moved");
+            steps.add(new Step("workbench A then H collapses every node", () -> {
+                s().workbench.selfTestGraphKey(org.lwjgl.glfw.GLFW.GLFW_KEY_A, 0);
+                s().workbench.selfTestGraphKey(org.lwjgl.glfw.GLFW.GLFW_KEY_H, 0);
+            }, () -> s().workbench.selfTestCollapsed() == s().workbench.selfTestNodes()));
+            shot("collapsed");
+            steps.add(new Step("workbench Ctrl Z expands them again", () -> s().workbench.key(s(), org.lwjgl.glfw.GLFW.GLFW_KEY_Z, org.lwjgl.glfw.GLFW.GLFW_MOD_CONTROL),
+                    () -> s().workbench.selfTestCollapsed() == 0));
+            steps.add(new Step("workbench Shift D duplicates the selection", () -> {
+                wbNodes = s().workbench.selfTestNodes();
+                s().workbench.selfTestGraphKey(org.lwjgl.glfw.GLFW.GLFW_KEY_D, org.lwjgl.glfw.GLFW.GLFW_MOD_SHIFT);
+                s().workbench.selfTestGraphKey(org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE, 0);
+            }, () -> s().workbench.selfTestNodes() == wbNodes * 2 - 1));     // every node but the output
+            steps.add(new Step("workbench Ctrl Z removes the copies", () -> s().workbench.key(s(), org.lwjgl.glfw.GLFW.GLFW_KEY_Z, org.lwjgl.glfw.GLFW.GLFW_MOD_CONTROL),
+                    () -> s().workbench.selfTestNodes() == wbNodes));
             return;
         }
 

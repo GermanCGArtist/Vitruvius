@@ -8,9 +8,41 @@ Press **F6**, open **Windows → Assembly workbench**, and start with the shelf 
 
 1. Select **Rows** and set **Count** to five. The parent graph measures the complete shelf row, adds the clear gap and wires the resulting vector into the vertical array.
 2. Double-click **Shelf Row** or select it in the assembly tree. Its named **Payload** input receives geometry from the parent. **Align Top** puts the bottom of the payload on the shelf’s exclusive upper Y plane and centers its footprint on X and Z. **Merge** combines the shelf and payload.
-3. Select **Shelf** and click **Flag preview** to inspect the bare shelf in isolation. Right-drag to orbit and scroll to zoom. **Preview Output** shows the current assembly’s published branch. **Up one assembly** returns to the parent graph.
-4. Drag from the output dot on a node to a named input on another. The inspector also lists compatible inputs. Middle-drag on the graph background to pan. Drag a node header to move it. **Add node → assembly** creates a subnet. Inside it, add and rename input nodes to expose sockets on the parent.
+3. Select **Shelf** and Ctrl Shift click it (or click **Preview** in the inspector) to inspect the bare shelf in isolation. **Preview output** shows the current assembly’s published branch. Tab or **Up one assembly** returns to the parent graph.
+4. Drag from the output dot at the bottom of a node onto a named input on top of another, or onto the node itself to use its first free input that takes it. Drop a wire on empty canvas to add a node that takes it. The inspector also lists compatible inputs. **Shift A → assembly** creates a subnet. Inside it, add and rename input nodes to expose sockets on the parent.
 5. For a different payload, open **Asset library** and drag a schematic, saved capture, heavymatic preset or procedural assembly into the graph. Wire its output to the shelf row’s **Payload** input. Editable source paths resolve relative to the containing assembly file.
+
+## Node graph
+
+Nodes flow top to bottom: inputs sit along a node's top edge, its output dot on the bottom edge. Wire colours show the type (geometry teal, number grey, vector blue, surface yellow, points pink). Graphs saved before this layout are laid out top to bottom once when opened; **Arrange** does it again at any time.
+
+The graph uses Blender's node editor keys while the pointer is over it. The keys under *Assembly workbench* and *Editor* in Liskov's Shortcuts window can be rebound.
+
+| Key or mouse | Does |
+|---|---|
+| LMB click / drag | Select / move a node; drag on empty canvas to box select (Shift adds, Ctrl removes) |
+| Shift click | Add to or remove from the selection |
+| Ctrl Shift click | Preview this node in the 3D view |
+| Double click, Tab | Enter an assembly node; Tab or Ctrl Tab leaves it |
+| Drag from an input | Pull its wire off to move it elsewhere or drop it |
+| Ctrl RMB drag | Cut every wire the stroke crosses |
+| RMB | Node menu (on a node) or Add menu (on the canvas) |
+| Shift A | Add menu with search: type, Enter takes the first match; the new node follows the pointer |
+| G | Move the selection (LMB or Enter confirms, RMB or Esc cancels, Ctrl snaps to the grid) |
+| Shift D | Duplicate the selection and move the copies |
+| X, Delete | Delete the selection |
+| Ctrl X | Dissolve: delete and join what fed the nodes to what they fed |
+| F | Make links from each selected node into the next one below it |
+| H | Collapse or expand the selected nodes |
+| Ctrl G / Ctrl Alt G | Group the selection into an assembly node / ungroup it |
+| F2 | Rename |
+| A / Alt A / B | Select all / none / box select |
+| Home / Num . | Frame all nodes / the selection |
+| MMB drag, Wheel | Pan, zoom (Ctrl wheel scrolls sideways, Shift wheel up and down) |
+| N | Show or hide the inspector |
+| Ctrl Z, Ctrl Shift Z | Undo, redo (moves included) |
+
+The 3D preview keeps its camera while you edit: changing or moving the model never moves the view. It frames the model when an assembly opens, when another node is previewed, and on Home or Num . with the pointer over it. MMB drag orbits (right drag too), Shift MMB drag pans and the wheel zooms about the pointer. Num 1, 3 and 7 give the front, right and top views (Ctrl for the opposite side), Num 9 turns around, Num 4, 6, 8 and 2 orbit in steps.
 
 ## Blocks, surfaces and overlap
 
