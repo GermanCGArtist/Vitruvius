@@ -53,6 +53,8 @@ class ShareCoreTest {
     void pendingCountsChangedNodesAndIgnoresWhatStaysLocal() {
         JsonObject base = project("w", obj("a", 0), obj("b", 0));
         assertEquals(0, ShareCore.pending(base, project("other-world", obj("a", 0), obj("b", 0))), "the world is per computer");
+        String withDifferentPids = "{\"id\":\"a\",\"type\":\"object\",\"name\":\"a\",\"pos\":[0,0,0],\"placementIds\":{\"0\":\"local-hash\"}}";
+        assertEquals(0, ShareCore.pending(base, project("w", withDifferentPids, obj("b", 0))), "placementIds are per computer");
         assertEquals(1, ShareCore.pending(base, project("w", obj("a", 3), obj("b", 0))));
         assertEquals(3, ShareCore.pending(base, project("w", obj("a", 3), obj("c", 0))), "a moved, b gone, c new");
         assertEquals(3, ShareCore.pending(null, project("w", obj("a", 0), obj("b", 0))), "nothing agreed yet: the project and both nodes");

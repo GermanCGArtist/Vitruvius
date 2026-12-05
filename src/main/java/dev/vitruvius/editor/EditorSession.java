@@ -356,12 +356,17 @@ public final class EditorSession {
         boxes = null;
     }
 
+    /** Whether a gizmo gesture, preview or undo transaction is currently in progress. */
+    public boolean editing() {
+        return gizmo.modal() || gizmo.preview() != null || (undo != null && undo.inTransaction());
+    }
+
     private void tickInternal(Minecraft mc) {
         sync();
         if (!driftRegistered) {
             driftRegistered = true;
             Reconciler.setDriftListener(this::onDrift);
-            DerivedFiles.shared().setBusy(() -> gizmo.modal() || gizmo.preview() != null || (undo != null && undo.inTransaction()));
+            DerivedFiles.shared().setBusy(this::editing);
         }
         if (dirtyFlag && ++dirtyTicks >= 20) {
             dirtyFlag = false;

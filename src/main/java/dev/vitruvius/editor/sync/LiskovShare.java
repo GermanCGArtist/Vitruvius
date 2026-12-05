@@ -1,6 +1,7 @@
 package dev.vitruvius.editor.sync;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import dev.liskov.core.DriveMount;
 import dev.liskov.core.FileTypeRegistry;
 import dev.liskov.core.LiskovFs;
@@ -25,6 +26,7 @@ import net.minecraft.client.Minecraft;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -83,8 +85,10 @@ public final class LiskovShare implements MenuModel.SyncHook {
     private int tick;
 
     private final Map<UUID, Integer> pending = new HashMap<>();
+    private final Map<UUID, JsonObject> lastScene = new HashMap<>();
     private final Map<UUID, Integer> changedAt = new HashMap<>();
     private final Map<UUID, Integer> pushedAt = new HashMap<>();
+    private final Map<UUID, Integer> generation = new HashMap<>();
     private final Set<UUID> inFlight = new HashSet<>();
     /** A push handed to Liskov, counted as done once the server's index shows it as the head. */
     private record Awaiting(String repoId, String commitId, JsonObject scene, Path dir, int since) {}
@@ -253,6 +257,8 @@ public final class LiskovShare implements MenuModel.SyncHook {
             checked.clear();
         }
         checkAcks();
+        EditorSession session = EditorSession.get();
+        boolean editing = session != null && session.editing();
         boolean count = tick % PENDING_EVERY == 0;
         for (ProjectNode p : List.copyOf(scene.projects())) {   // an arriving version may be merged during the loop
             Path dir = dirOf(p);
@@ -261,6 +267,7 @@ public final class LiskovShare implements MenuModel.SyncHook {
             if (p.sync() != want) p.setSync(want);
             if (drive == null) {
                 pending.remove(p.id());
+                lastScene.remove(p.id());
                 continue;
             }
             String rel = ShareCore.repoPathOf(drive.rootDir(), dir);
@@ -271,20 +278,30 @@ public final class LiskovShare implements MenuModel.SyncHook {
             boolean here = online != null && online.driveId().equals(drive.driveId());
             if (here && checked.add(p.id())) catchUp(p, rel, repoId);
             if (count) {
-                int before = pending.getOrDefault(p.id(), 0);
-                int now = ShareCore.pending(ShareCore.readBase(dir), ShareCore.json(p));
+                JsonObject cur = ShareCore.json(p);
+                JsonObject stripped = ProjectMerge.withoutLocal(cur);
+                int now = ShareCore.pending(ShareCore.readBase(dir), cur);
                 pending.put(p.id(), now);
-                if (now != before) changedAt.put(p.id(), tick);
+                JsonObject prev = lastScene.put(p.id(), stripped);
+                if (prev == null || !prev.equals(stripped)) changedAt.put(p.id(), tick);
             }
             int n = pending.getOrDefault(p.id(), 0);
-            if (here && n > 0 && autoPush(p) && !inFlight.contains(p.id()) && !awaiting.containsKey(p.id())
+            if (editing && n > 0) changedAt.put(p.id(), tick);
+            if (here && n > 0 && !editing && autoPush(p) && !inFlight.contains(p.id()) && !awaiting.containsKey(p.id())
                     && tick - failedAt.getOrDefault(p.id(), -ACK_TICKS) >= ACK_TICKS
                     && tick - changedAt.getOrDefault(p.id(), 0) >= QUIET_TICKS
                     && tick - pushedAt.getOrDefault(p.id(), -QUIET_TICKS) >= QUIET_TICKS) {
                 push(p, null, false);
             }
         }
-        pending.keySet().removeIf(id -> scene.projects().stream().noneMatch(p -> p.id().equals(id)));
+        Set<UUID> openIds = new HashSet<>();
+        for (ProjectNode p : scene.projects()) openIds.add(p.id());
+        pending.keySet().retainAll(openIds);
+        lastScene.keySet().retainAll(openIds);
+        changedAt.keySet().retainAll(openIds);
+        pushedAt.keySet().retainAll(openIds);
+        failedAt.keySet().retainAll(openIds);
+        generation.keySet().retainAll(openIds);
         if (ShareSelfTest.ROLE != null) ShareSelfTest.tick(this, pm());
     }
 
@@ -374,8 +391,11 @@ public final class LiskovShare implements MenuModel.SyncHook {
         SyncWire.RepoEntry onServer = serverEntry(VcsStore.repoIdFor(rel));
         String serverHead = onServer == null ? null : onServer.headCommitId;
         pm().save(p.id());
-        JsonObject scene = ShareCore.json(p);
+        String vprojText = ProjectIo.toJson(p);
+        JsonObject scene = JsonParser.parseString(vprojText).getAsJsonObject();
+        byte[] vprojBytes = vprojText.getBytes(StandardCharsets.UTF_8);
         UUID id = p.id();
+        int gen = generation.getOrDefault(id, 0);
         Minecraft mc = Minecraft.getInstance();
         String uuid = mc.player != null ? mc.player.getUUID().toString() : "";
         String name = mc.player != null ? mc.player.getGameProfile().name() : "Player";
@@ -386,11 +406,13 @@ public final class LiskovShare implements MenuModel.SyncHook {
         worker.execute(() -> {
             try {
                 Map<String, byte[]> files = ShareCore.bundle(dir);
+                files.put(ProjectLayout.PROJECT_FILE, vprojBytes);
                 VcsStore store = vcs();
                 String repoId = VcsStore.repoIdFor(rel);
                 if (sameTree(store, driveId, repoId, serverHead, files)) {
                     mc.execute(() -> {   // the server has exactly this already: no new version
                         inFlight.remove(id);
+                        if (generation.getOrDefault(id, 0) != gen) return;
                         ShareCore.writeBase(dir, scene);
                         pending.put(id, 0);
                     });
@@ -401,6 +423,7 @@ public final class LiskovShare implements MenuModel.SyncHook {
                 VcsCommit c = store.snapshot(driveId, repoId, uuid, name, msg, false, !explicit, files);
                 mc.execute(() -> {
                     inFlight.remove(id);
+                    if (generation.getOrDefault(id, 0) != gen) return;   // a newer remote version merged while hashing
                     client().pushCommit(null, rel, FileTypeRegistry.VPROJ.id(), c, files);
                     awaiting.put(id, new Awaiting(repoId, c.commitId, scene, dir, tick));
                 });
@@ -477,6 +500,8 @@ public final class LiskovShare implements MenuModel.SyncHook {
         }
         String rel = repoPath(p);
         if (rel != null) client().setOpen(VcsStore.repoIdFor(rel), false);
+        generation.merge(p.id(), 1, Integer::sum);
+        awaiting.remove(p.id());
         pm.close(p.id());
         ProjectNode copy = openHere(pm, target, wasActive);
         if (copy != null) toast(ToastQueue.Level.INFO, "Now editing a local copy of \"" + copy.name() + "\" (" + target + "). The shared one stays on the server.");
@@ -630,6 +655,23 @@ public final class LiskovShare implements MenuModel.SyncHook {
      * back when it holds edits of ours the server lacks.
      */
     private void merge(ProjectNode p, Path dir, DriveMount drive, String repoId, VcsCommit commit, String author) {
+        SyncWire.RepoEntry entry = serverEntry(repoId);
+        String incomingId = commit != null ? commit.commitId : (entry != null ? entry.headCommitId : null);
+        Awaiting aw = awaiting.get(p.id());
+        if (incomingId != null && aw != null && incomingId.equals(aw.commitId())) {
+            // Our own in-flight push came back (e.g. via TREE_SNAPSHOT): do not merge it against its own parent.
+            pm().save(p.id());
+            return;
+        }
+        try {
+            VcsHead localHead = vcs().loadHead(drive.driveId(), repoId);
+            if (incomingId != null && incomingId.equals(localHead.headCommitId)) {
+                // Already at this commit locally (e.g. TREE_SNAPSHOT / duplicate reload): restore our in-memory file and skip.
+                pm().save(p.id());
+                return;
+            }
+        } catch (IOException ignored) {
+        }
         JsonObject theirs = ShareCore.read(dir.resolve(ProjectLayout.PROJECT_FILE));
         if (theirs == null) return;
         JsonObject base = commit != null && !commit.parentIds.isEmpty() ? sceneOf(drive, repoId, commit.parentIds.get(0)) : null;
@@ -642,13 +684,15 @@ public final class LiskovShare implements MenuModel.SyncHook {
             toast(ToastQueue.Level.ERROR, "The version of " + who(author) + " cannot be read: " + e.getMessage());
             return;
         }
-        accept(drive, repoId, commit, serverEntry(repoId));
+        accept(drive, repoId, commit, entry);
+        generation.merge(p.id(), 1, Integer::sum);
         awaiting.remove(p.id());   // a newer head than our push: what we had is in the merge, pushed again if the server lacks it
         ShareCore.writeBase(dir, theirs);
         Set<UUID> affected = ProjectApply.apply(p, fresh);
         pm().save(p.id());   // the merged state over the downloaded file
         EditorSession s = EditorSession.get();
         if (s != null) s.invalidateBoxes();
+        lastScene.put(p.id(), ProjectMerge.withoutLocal(ShareCore.json(p)));
         pending.put(p.id(), m.pushBack() ? Math.max(1, pending(p)) : 0);
         changedAt.put(p.id(), tick - QUIET_TICKS);   // push the merge back without waiting
         if (!affected.isEmpty()) {

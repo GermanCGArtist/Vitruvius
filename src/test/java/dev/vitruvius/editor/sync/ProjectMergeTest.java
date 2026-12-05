@@ -161,4 +161,38 @@ class ProjectMergeTest {
         assertEquals("shared", r.project().get("sync").getAsString());
         assertEquals(1, posX(r.project(), "a"));
     }
+
+    @Test
+    void placementIdsStayPerComputerAndNeverCauseConflicts() {
+        String baseObj = "{\"id\":\"a\",\"type\":\"object\",\"name\":\"a\",\"pos\":[0,0,0],\"placementIds\":{\"0\":\"aaa\"}}";
+        // Player A moves/arrays the object (note lexicographically smaller placementId and pos)
+        String oursObj = "{\"id\":\"a\",\"type\":\"object\",\"name\":\"a\",\"pos\":[10,0,0],\"placementIds\":{\"0\":\"aaa\",\"1\":\"aab\"}}";
+        // Player B did not edit the object, but Litematica assigned lexicographically larger local placementIds
+        String theirsObj = "{\"id\":\"a\",\"type\":\"object\",\"name\":\"a\",\"pos\":[0,0,0],\"placementIds\":{\"0\":\"zzz\"}}";
+        String theirsNew = "{\"id\":\"n\",\"type\":\"object\",\"name\":\"n\",\"pos\":[2,0,0],\"placementIds\":{\"0\":\"yyy\"}}";
+
+        JsonObject base = project("[" + baseObj + "]");
+        JsonObject ours = project("[" + oursObj + "]");
+        JsonObject theirs = project("[" + theirsObj + "," + theirsNew + "]");
+
+        // Different placementIds alone are not a change
+        assertTrue(ProjectMerge.equivalent(base, project("[" + theirsObj + "]")));
+        assertEquals(0, ProjectMerge.changes(base, project("[" + theirsObj + "]")));
+
+        // Player A's move must survive with 0 conflicts and keep Player A's placementIds
+        var r = ProjectMerge.merge(base, ours, theirs);
+        assertEquals(0, r.conflicts());
+        assertEquals(10, posX(r.project(), "a"));
+        JsonObject mergedA = r.project().getAsJsonArray("nodes").get(0).getAsJsonObject();
+        assertEquals("aaa", mergedA.getAsJsonObject("placementIds").get("0").getAsString());
+        assertEquals("aab", mergedA.getAsJsonObject("placementIds").get("1").getAsString());
+
+        // New node from theirs must not bring theirs' placementIds
+        JsonObject mergedN = r.project().getAsJsonArray("nodes").get(1).getAsJsonObject();
+        assertFalse(mergedN.has("placementIds"));
+
+        // withoutLocal strips placementIds
+        JsonObject stripped = ProjectMerge.withoutLocal(ours);
+        assertFalse(stripped.getAsJsonArray("nodes").get(0).getAsJsonObject().has("placementIds"));
+    }
 }

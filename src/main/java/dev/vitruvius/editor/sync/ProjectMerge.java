@@ -31,8 +31,10 @@ import java.util.TreeSet;
  * was deleted sends its remaining children to the project root, and a move cycle is broken at the smallest id.
  *
  * <p>Fields of the project itself that belong to one computer ({@code world}, {@code dim}, {@code sync}, the sync record,
- * {@code hidden}) are always taken from {@code ours}. Visibility is the same: each player decides what he sees, so a node's
- * {@code hidden} flag is neither compared nor taken from the other copy (a node new to us comes with the other copy's flag).
+ * {@code hidden}) are always taken from {@code ours}. Visibility and Litematica placement ids are the same: each player
+ * decides what he sees and has his own placement hashes, so a node's {@code hidden} and {@code placementIds} fields are
+ * neither compared nor taken from the other copy (a node new to us comes with the other copy's {@code hidden} flag, and
+ * no {@code placementIds} so the reconciler creates fresh ones).
  */
 public final class ProjectMerge {
     private ProjectMerge() {}
@@ -59,6 +61,7 @@ public final class ProjectMerge {
         final Map<String, Flat> nodes = new LinkedHashMap<>();
         final Map<String, List<String>> order = new HashMap<>();
         final Map<String, JsonElement> hidden = new HashMap<>();
+        final Map<String, JsonElement> placementIds = new HashMap<>();
         Flat root;
     }
 
@@ -84,6 +87,7 @@ public final class ProjectMerge {
             JsonObject fields = new JsonObject();
             for (var e : n.entrySet()) {
                 if (e.getKey().equals("hidden")) t.hidden.put(id, e.getValue().deepCopy());
+                else if (e.getKey().equals("placementIds")) t.placementIds.put(id, e.getValue().deepCopy());
                 else if (!e.getKey().equals("children")) fields.add(e.getKey(), e.getValue().deepCopy());
             }
             t.nodes.put(id, new Flat(fields, parent, n.has("children")));
@@ -119,6 +123,8 @@ public final class ProjectMerge {
                 JsonObject f = r.fields.deepCopy();
                 JsonElement h = o.nodes.containsKey(id) ? o.hidden.get(id) : t.hidden.get(id);
                 if (h != null) f.add("hidden", h);
+                JsonElement pids = o.nodes.containsKey(id) ? o.placementIds.get(id) : null;
+                if (pids != null) f.add("placementIds", pids);
                 out.put(id, new Flat(f, r.parent, r.container));
             }
         }
@@ -159,7 +165,7 @@ public final class ProjectMerge {
         return new Result(result, conflicts, changed);
     }
 
-    /** A copy of the project without what stays per computer or player: {@link #LOCAL_FIELDS} on the project, {@code hidden} on every node. */
+    /** A copy of the project without what stays per computer or player: {@link #LOCAL_FIELDS} on the project, {@code hidden} and {@code placementIds} on every node. */
     public static JsonObject withoutLocal(JsonObject project) {
         JsonObject copy = project.deepCopy();
         for (String k : LOCAL_FIELDS) if (!k.equals("nodes")) copy.remove(k);
@@ -171,8 +177,10 @@ public final class ProjectMerge {
         if (list == null || !list.isJsonArray()) return;
         for (JsonElement e : list.getAsJsonArray()) {
             if (!e.isJsonObject()) continue;
-            e.getAsJsonObject().remove("hidden");
-            strip(e.getAsJsonObject().get("children"));
+            JsonObject obj = e.getAsJsonObject();
+            obj.remove("hidden");
+            obj.remove("placementIds");
+            strip(obj.get("children"));
         }
     }
 
