@@ -19,13 +19,17 @@ import java.util.Set;
  * reported once until it changes.
  */
 public final class LasmCache {
-    private record Entry(long mtime, long size, List<Node> parts) {}
+    private record Entry(Path base,long mtime, long size, List<Node> parts) {}
 
     private final Map<Path, Entry> cache = new HashMap<>();
     private final Set<Path> reported = new HashSet<>();
 
     /** The parts of this .lasm, or null if it is missing or unreadable. */
     public List<Node> parts(Path file) {
+        return parts(file, LinkPaths.ownerBase(file));
+    }
+
+    public List<Node> parts(Path file, Path base) {
         long mtime, size;
         try {
             mtime = Files.getLastModifiedTime(file).toMillis();
@@ -36,10 +40,12 @@ public final class LasmCache {
             return null;
         }
         Entry e = cache.get(file);
-        if (e != null && e.mtime == mtime && e.size == size) return e.parts;
+        if (e != null && e.base.equals(base) && e.mtime == mtime && e.size == size) return e.parts;
         try {
-            List<Node> parts = List.copyOf(AssemblyIo.read(file).nodes);
-            cache.put(file, new Entry(mtime, size, parts));
+            var assembly = AssemblyIo.read(file);
+            List<Node> parts = assembly.graph == null ? List.copyOf(assembly.nodes)
+                    : dev.vitruvius.editor.workbench.SceneOutput.parts(file, base, assembly);
+            cache.put(file, new Entry(base,mtime, size, parts));
             reported.remove(file);
             return parts;
         } catch (IOException | RuntimeException ex) {

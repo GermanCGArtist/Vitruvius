@@ -71,6 +71,10 @@ public final class EditorInputLayer implements UiLayer {
     }
 
     private void drawUi(EditorSession s) {
+        if (s.workbench.open) {
+            s.workbench.draw(s);
+            return;
+        }
         if (EditorStressTest.ON) EditorStressTest.frame();
         Minecraft mc = Minecraft.getInstance();
         ImGui.dockSpaceOverViewport(0, ImGui.getMainViewport(), ImGuiDockNodeFlags.PassthruCentralNode | ImGuiDockNodeFlags.NoDockingOverCentralNode);
@@ -148,6 +152,7 @@ public final class EditorInputLayer implements UiLayer {
         } catch (Throwable ignored) {
             // no session: no shortcuts
         }
+        if (s != null && s.workbench.open) { s.workbench.key(s,key,mods); return; }
         int chatKey = s == null ? 0 : EditorMode.chatKeyKind(mc, scancode);
         if (chatKey != 0) {                                               // T and / open the chat window, not the vanilla chat screen
             ChatWindow.open(s, chatKey == 2);
@@ -191,6 +196,7 @@ public final class EditorInputLayer implements UiLayer {
         } catch (Throwable ignored) {
             // no session: plain navigation only
         }
+        if (s != null && s.workbench.open) return;
         if (dev.vitruvius.editor.view.PieMenu.isOpen()) {                     // a pie takes every click
             if (action == GLFW.GLFW_PRESS) {
                 if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) dev.vitruvius.editor.view.PieMenu.onLeftPress();

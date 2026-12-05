@@ -422,7 +422,7 @@ public final class ReconcileCore {
             Path from = base != null ? base : projectBase(scene.projectOf(a));
             if (from == null) return null;
             Path target = LinkPaths.target(from, ((AssemblyNode.Link) a.source()).path());
-            List<Node> parts = lasms.parts(target);
+            List<Node> parts = lasms.parts(target, LinkPaths.baseOf(from, target));
             return parts == null ? null : new AssemblyBounds.Linked(parts, LinkPaths.baseOf(from, target));
         }
     }

@@ -29,7 +29,7 @@ public final class BlockIcons {
     private static long atlasId;
 
     /** The ImGui texture id of the block atlas, or 0 when it is not available. */
-    private static long atlas() {
+    public static long atlas() {
         GpuTextureView view;
         try {
             view = Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();

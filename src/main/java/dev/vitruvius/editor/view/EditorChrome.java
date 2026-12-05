@@ -337,6 +337,7 @@ public final class EditorChrome {
         if (ImGui.menuItem("Scene", "", s.showScene)) s.showScene = !s.showScene;
         if (ImGui.menuItem("Properties", "", s.showProperties)) s.showProperties = !s.showProperties;
         if (ImGui.menuItem("Top view", "", s.showTopView)) s.showTopView = !s.showTopView;
+        if (ImGui.menuItem("Assembly workbench")) s.workbench.open = true;
         if (ImGui.menuItem("Asset browser", "Ctrl Shift A", s.showAssets)) s.showAssets = !s.showAssets;
         ImGui.separator();
         boolean boxes = !dev.vitruvius.editor.mc.ManagedPlacements.hideBoxes();

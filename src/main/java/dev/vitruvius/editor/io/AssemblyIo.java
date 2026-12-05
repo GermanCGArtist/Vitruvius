@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.vitruvius.editor.core.AssemblyNode;
 import dev.vitruvius.editor.core.Node;
+import dev.vitruvius.editor.workbench.AssemblyGraph;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -30,6 +31,7 @@ public final class AssemblyIo {
     /** The content of a .lasm. */
     public static final class Lasm {
         public String name;
+        public AssemblyGraph graph;
         public final List<Node> nodes = new ArrayList<>();
         public JsonObject extra = new JsonObject();
 
@@ -46,6 +48,7 @@ public final class AssemblyIo {
 
         /** Whether the other .lasm holds the same name, parts (in every saved respect) and unknown fields. */
         public boolean structurallyEquals(Lasm o) {
+            if (!AssemblyGraph.JSON.toJsonTree(graph).equals(AssemblyGraph.JSON.toJsonTree(o.graph))) return false;
             if (!name.equals(o.name) || !extra.equals(o.extra) || nodes.size() != o.nodes.size()) return false;
             for (int i = 0; i < nodes.size(); i++) if (!nodes.get(i).structurallyEquals(o.nodes.get(i))) return false;
             return true;
@@ -54,7 +57,8 @@ public final class AssemblyIo {
 
     public static String toJson(Lasm l) {
         JsonObject o = new JsonObject();
-        o.addProperty("format", FORMAT);
+        o.addProperty("format", l.graph == null ? FORMAT : 2);
+        if (l.graph != null) o.add("graph", AssemblyGraph.JSON.toJsonTree(l.graph));
         o.addProperty("name", l.name);
         o.add("nodes", NodeJson.nodes(l.nodes));
         for (Map.Entry<String, JsonElement> e : l.extra.entrySet()) {
@@ -68,8 +72,17 @@ public final class AssemblyIo {
         if (!root.isJsonObject()) throw new FormatException(".lasm must hold an object");
         NodeJson.Fields f = new NodeJson.Fields(root.getAsJsonObject(), "lasm");
         int format = f.integer("format", FORMAT);
-        if (format > FORMAT) throw new FormatException(".lasm has format " + format + ", this version reads up to " + FORMAT);
+        if (format > 2) throw new FormatException(".lasm has format " + format + ", this version reads up to 2");
         Lasm l = new Lasm(f.str("name", ""));
+        if (format == 2) {
+            try {
+                l.graph = AssemblyGraph.JSON.fromJson(f.take("graph"), AssemblyGraph.class);
+                if (l.graph == null) throw new IllegalArgumentException("missing graph");
+                l.graph.validate();
+            } catch (RuntimeException e) {
+                throw new FormatException("Invalid assembly graph: " + e.getMessage(), e);
+            }
+        }
         java.util.Set<UUID> ids = NodeJson.newIdSet();
         l.nodes.addAll(NodeJson.readNodes(f.take("nodes"), "nodes", ids));
         l.extra = f.rest;

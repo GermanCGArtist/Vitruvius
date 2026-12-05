@@ -1,0 +1,182 @@
+package dev.vitruvius.editor.workbench;
+
+import com.google.gson.JsonObject;
+import dev.vitruvius.editor.core.Box;
+import dev.vitruvius.editor.core.Vec3i;
+import dev.vitruvius.editor.core.Rot;
+import dev.vitruvius.editor.core.Mirror;
+import dev.vitruvius.editor.core.Transform;
+import java.util.*;
+import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
+
+/** Memoized, demand-driven evaluation. Cut cells survive composition as explicit erasures. */
+public final class GraphEvaluator {
+    public record Cell(String state, Object blockEntity) {}
+    public record Region(JsonObject metadata, Box box) {}
+    public static final Vec3i ONE = new Vec3i(1,1,1);
+    public static final int LIMIT = 1_000_000;
+    public static final class Geometry {
+        public final Map<Vec3i,Cell> blocks = new LinkedHashMap<>();
+        public final Set<Vec3i> cuts = new LinkedHashSet<>();
+        public final Map<Vec3i,String> winners = new HashMap<>();
+        public final List<Region> regions = new ArrayList<>();
+        public int overlaps;
+        public Box bounds() {
+            Box bounds = Box.ofSize(Vec3i.ZERO);
+            for (Vec3i p : blocks.keySet()) bounds = bounds.union(new Box(p,p.add(ONE)));
+            for (Region r : regions) bounds = bounds.union(r.box);
+            return bounds;
+        }
+        void erase(Vec3i p) { blocks.remove(p); winners.remove(p); cuts.add(p); }
+        public void put(Vec3i p, Cell cell) { cuts.remove(p); winners.remove(p); blocks.put(p,cell); }
+    }
+    public interface Sources {
+        Geometry load(String path);
+        default Cell rotate(Cell cell, Rot rot) { return cell; }
+    }
+    private final AssemblyGraph graph;
+    private final Sources sources;
+    private final Map<String,Object> memo = new HashMap<>();
+    private final Set<String> visiting = new HashSet<>();
+    private int work;
+    private java.util.function.Function<Node,Object> parameter;
+    public GraphEvaluator child(Node node) {
+        var child=new GraphEvaluator(node.assembly,sources);
+        child.parameter=port->input(node,port.id,switch(port.op.type) {
+            case NUMBER -> port.value;
+            case VECTOR -> port.vector;
+            case GEOMETRY -> new Geometry();
+            default -> new Locations(List.of());
+        });
+        return child;
+    }
+    public GraphEvaluator(AssemblyGraph graph, Sources sources) { graph.validate(); this.graph = graph; this.sources = sources; }
+    public Geometry geometry(String id) { return (Geometry)evaluate(id); }
+    public Object evaluate(String id) {
+        if (memo.containsKey(id)) return memo.get(id);
+        Node n = graph.find(id);
+        if (!visiting.add(id)) throw new IllegalArgumentException("Cycle at " + n.name);
+        try {
+            Object value = compute(n);
+            memo.put(id,value);
+            return value;
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException(n.name + ": " + e.getMessage(), e);
+        } finally { visiting.remove(id); }
+    }
+    private Object input(Node n,String key,Object fallback) {
+        String id = n.inputs.get(key);
+        if (id == null && fallback != null) return fallback;
+        if (id == null) throw new IllegalArgumentException("Connect " + key);
+        if (graph.find(id).op.type != n.inputType(key)) throw new IllegalArgumentException("Wrong type for " + key);
+        return evaluate(id);
+    }
+    private Geometry geo(Node n,String key) { return (Geometry) input(n,key,null); }
+    private int number(Node n,String key,int fallback) { return (int)input(n,key,fallback); }
+    private void budget(long cells) {
+        if (cells < 0 || cells > LIMIT - work) throw new IllegalArgumentException("Assembly exceeds evaluation budget");
+        work += (int)cells;
+    }
+    private void overlay(Geometry dest, Geometry source, Transform t) {
+        budget((long)source.blocks.size() + source.cuts.size() + source.regions.size());
+        for (var entry : source.blocks.entrySet()) {
+            Vec3i p = t.apply(entry.getKey());
+            if (dest.blocks.containsKey(p)) dest.overlaps++;
+            dest.put(p,t.rot() == Rot.NONE ? entry.getValue() : sources.rotate(entry.getValue(),t.rot()));
+            String winner=source.winners.get(entry.getKey());
+            if (winner!=null) dest.winners.put(p,winner);
+        }
+        for (Vec3i p : source.cuts) dest.erase(t.apply(p));
+        for (Region r : source.regions) dest.regions.add(new Region(r.metadata,r.box.transformed(t)));
+    }
+    private record Locations(List<Vec3i> points) {}
+    private Object compute(Node n) {
+        Geometry result = new Geometry();
+        switch (n.op) {
+            case ASSEMBLY -> { return child(n).geometry(n.assembly.output); }
+            case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT -> {
+                if (parameter == null) throw new IllegalArgumentException("Input belongs inside an assembly");
+                return parameter.apply(n);
+            }
+            case SOURCE -> { return sources.load(n.path); }
+            case BLOCK -> result.put(Vec3i.ZERO,new Cell(n.block,null));
+            case NUMBER -> { return n.value; }
+            case ADD, SUBTRACT, MULTIPLY, DIVIDE -> {
+                int a = number(n,"a",0), b = number(n,"b",n.value);
+                return switch (n.op) {
+                    case ADD -> Math.addExact(a,b);
+                    case SUBTRACT -> Math.subtractExact(a,b);
+                    case MULTIPLY -> Math.multiplyExact(a,b);
+                    default -> a / b;
+                };
+            }
+            case VECTOR -> { return new Vec3i(number(n,"x",n.vector.x()),number(n,"y",n.vector.y()),number(n,"z",n.vector.z())); }
+            case COMPONENT -> { return ((Vec3i)input(n,"vector",Vec3i.ZERO)).get(n.axis); }
+            case BOUNDS -> {
+                Box b = geo(n,"geometry").bounds();
+                return switch(n.measure) { case "min" -> b.min(); case "max" -> b.maxExclusive(); default -> b.size(); };
+            }
+            case TRANSFORM -> overlay(result,geo(n,"geometry"),new Transform((Vec3i)input(n,"offset",n.vector),Rot.NONE.rotate(n.turns),Mirror.NONE));
+            case ALIGN_TOP -> {
+                Geometry asset = geo(n,"asset");
+                Box a = asset.bounds(), b = geo(n,"support").bounds();
+                Vec3i offset = b.min().sub(a.min()).add(new Vec3i(Math.floorDiv(b.size().x()-a.size().x(),2),b.size().y(),Math.floorDiv(b.size().z()-a.size().z(),2)));
+                overlay(result,asset,Transform.IDENTITY.withPos(offset));
+            }
+            case MERGE -> {
+                Geometry lower=geo(n,"lower"), upper=geo(n,"upper");
+                overlay(result,lower,Transform.IDENTITY);
+                overlay(result,upper,Transform.IDENTITY);
+                String winner=graph.find(n.inputs.get("upper")).name;
+                for (Vec3i p:upper.blocks.keySet()) if (lower.blocks.containsKey(p)) result.winners.put(p,winner);
+            }
+            case CUT -> {
+                overlay(result,geo(n,"geometry"),Transform.IDENTITY);
+                Geometry cutter = geo(n,"cutter");
+                for (Vec3i p : cutter.blocks.keySet()) result.erase(p);
+                for (Region region : cutter.regions) {
+                    Box b = region.box;
+                    Vec3i size=b.size();
+                    budget(Math.multiplyExact(Math.multiplyExact((long)size.x(),size.y()),size.z()));
+                    for (int y=b.min().y();y<b.maxExclusive().y();y++)
+                        for (int z=b.min().z();z<b.maxExclusive().z();z++)
+                            for (int x=b.min().x();x<b.maxExclusive().x();x++) result.erase(new Vec3i(x,y,z));
+                }
+            }
+            case ARRAY -> {
+                Geometry shape = geo(n,"geometry");
+                int count = number(n,"count",n.count);
+                if (count < 0 || count > LIMIT) throw new IllegalArgumentException("Invalid array count");
+                budget(count);
+                Vec3i step = (Vec3i)input(n,"step",n.vector), pos = Vec3i.ZERO;
+                for (int i=0;i<count;i++,pos=pos.add(step)) overlay(result,shape,Transform.IDENTITY.withPos(pos));
+            }
+            case SURFACE -> {
+                Geometry g = geo(n,"geometry");
+                Vec3i normal = Vec3i.ZERO.with(n.axis,n.value < 0 ? -1 : 1);
+                List<Vec3i> points = new ArrayList<>();
+                for (Vec3i p : g.blocks.keySet()) if (!g.blocks.containsKey(p.add(normal))) points.add(p.add(normal));
+                points.sort(Comparator.comparingInt(Vec3i::y).thenComparingInt(Vec3i::z).thenComparingInt(Vec3i::x));
+                return new Locations(points);
+            }
+            case SCATTER -> {
+                List<Vec3i> points = new ArrayList<>(((Locations)input(n,"surface",null)).points);
+                Collections.shuffle(points,new Random(number(n,"seed",n.seed)));
+                return new Locations(points.subList(0,Math.clamp(number(n,"count",n.count),0,points.size())));
+            }
+            case INSTANCE -> {
+                Geometry asset = geo(n,"asset");
+                for (Vec3i p : ((Locations)input(n,"points",null)).points) overlay(result,asset,Transform.IDENTITY.withPos(p));
+            }
+            case EDIT -> {
+                overlay(result,(Geometry)input(n,"geometry",new Geometry()),Transform.IDENTITY);
+                for (Stroke s : n.edits) {
+                    if (s.block().isEmpty()) result.erase(s.position());
+                    else result.put(s.position(),new Cell(s.block(),null));
+                }
+            }
+            case OUTPUT -> { return geo(n,"geometry"); }
+        }
+        return result;
+    }
+}

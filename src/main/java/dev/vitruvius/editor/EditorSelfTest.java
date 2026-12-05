@@ -138,6 +138,51 @@ public final class EditorSelfTest {
         base = new Vec3i(mc.player.getBlockX() + 10, mc.player.getBlockY(), mc.player.getBlockZ() + 10);
 
         steps.add(new Step("editor", () -> EditorMode.enter(Minecraft.getInstance()), () -> EditorMode.isActive() && s() != null));
+        if (Boolean.getBoolean("vitruvius.workbenchtest")) {
+            steps.add(new Step("assembly viewport and bake", () -> {
+                try {
+                    var dir=Files.createTempDirectory(s().schematicsDir(),"WorkbenchTest-");
+                    var fixture=new dev.vitruvius.editor.workbench.GraphEvaluator.Geometry();
+                    String[] blocks={"minecraft:oak_stairs[facing=west]","minecraft:hopper[facing=east]","minecraft:glass","minecraft:chest[facing=south]"};
+                    for (int i=0;i<blocks.length;i++) fixture.put(new Vec3i(i-2,1,-1),new dev.vitruvius.editor.workbench.GraphEvaluator.Cell(blocks[i],null));
+                    var chest=new fi.dy.masa.malilib.util.data.tag.CompoundData();
+                    chest.putString("id","minecraft:chest").putString("CustomName","Workbench fixture");
+                    fixture.put(new Vec3i(1,1,-1),new dev.vitruvius.editor.workbench.GraphEvaluator.Cell(blocks[3],chest));
+                    var source=dir.resolve("Fixture.litematic");
+                    dev.vitruvius.editor.workbench.WorkbenchFiles.bake(fixture,source);
+                    var files=new dev.vitruvius.editor.workbench.WorkbenchFiles(dir);
+                    var imported=files.load("Fixture.litematic");
+                    check(fixture.blocks.keySet().equals(imported.blocks.keySet()),"bake changed source coordinates");
+                    check(imported.blocks.get(new Vec3i(-1,1,-1)).state().contains("facing=east"),"hopper lost orientation");
+                    var tile=(fi.dy.masa.malilib.util.data.tag.CompoundData)imported.blocks.get(new Vec3i(1,1,-1)).blockEntity();
+                    check(tile!=null && tile.getString("CustomName").equals("Workbench fixture"),"chest lost block entity data");
+                    var graph=dev.vitruvius.editor.workbench.AssemblyGraph.shelf();
+                    var asset=graph.add(dev.vitruvius.editor.workbench.AssemblyGraph.Op.SOURCE,"Fixture");
+                    asset.path="Fixture.litematic";
+                    var merge=graph.add(dev.vitruvius.editor.workbench.AssemblyGraph.Op.MERGE,"Shelf and fixture");
+                    Path roleFile=dir.resolve("Clearance.heavymatic");
+                    Files.writeString(roleFile,"""
+                        {"version":1,"name":"Clearance","regions":[{"name":"Trench","role":"DIG","boxes":[[-2,1,-1,1,1,-1]]}]}
+                        """);
+                    var role=graph.add(dev.vitruvius.editor.workbench.AssemblyGraph.Op.SOURCE,"Clearance"); role.path="Clearance.heavymatic";
+                    var mixed=graph.add(dev.vitruvius.editor.workbench.AssemblyGraph.Op.MERGE,"Mixed").wire("upper",role).wire("lower",asset);
+                    var geometry=new dev.vitruvius.editor.workbench.GraphEvaluator(graph,files).geometry(mixed.id);
+                    check(geometry.blocks.size()==4 && geometry.regions.size()==1,"DIG region altered blocks");
+                    var roundTrip=dev.vitruvius.editor.workbench.WorkbenchFiles.readRegions(dev.vitruvius.editor.workbench.WorkbenchFiles.regionsJson(geometry,"Mixed"));
+                    check(roundTrip.regions.equals(geometry.regions),"role export changed box or metadata");
+                    var output=graph.find(graph.output);
+                    merge.wire("lower",graph.find(output.inputs.get("geometry"))).wire("upper",mixed);
+                    output.wire("geometry",merge);
+                    var lasm=new dev.vitruvius.editor.io.AssemblyIo.Lasm("Workbench fixture");
+                    lasm.graph=graph;
+                    Path path=dir.resolve("Fixture.lasm");
+                    dev.vitruvius.editor.io.AssemblyIo.write(lasm,path);
+                    check(new dev.vitruvius.editor.mc.LasmCache().parts(path).size()==2,"missing linked placement or role volume");
+                    s().workbench.openFile(path);
+                } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+            }, ()->s().workbench.previewReady()));
+            return;
+        }
 
         steps.add(new Step("schematics", () -> {
             Path dir = s().schematicsDir().resolve("VitTest");

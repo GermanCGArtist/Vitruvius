@@ -115,6 +115,7 @@ public final class EditorSession {
 
     public boolean windowsHidden;
     public boolean showScene = true, showProperties = true, showTopView = true, showShape, showChat, showAssets;
+    public final dev.vitruvius.editor.workbench.WorkbenchWindow workbench = new dev.vitruvius.editor.workbench.WorkbenchWindow();
     /** Snapping toolbar toggle (Ctrl inverts it while dragging). Saved in the UI config. */
     public boolean snap;
     /** Local view is on (see {@link #toggleLocalView()}); runtime only. */
@@ -419,7 +420,7 @@ public final class EditorSession {
         Path target = linkTarget(a, base);
         if (target == null) return null;
         Path from = base != null ? base : projectDir(scene().projectOf(a));
-        List<Node> parts = lasms.parts(target);
+        List<Node> parts = lasms.parts(target, LinkPaths.baseOf(from, target));
         return parts == null ? null : new AssemblyBounds.Linked(parts, LinkPaths.baseOf(from, target));
     }
 

@@ -438,6 +438,7 @@ public final class PropertiesWindow {
     // ------------------------------------------------------------------------------------------ object, assembly, area
 
     private static void objectBody(EditorSession s, ObjectNode o, boolean locked) {
+        if (ImGui.button("Edit in assembly workbench")) s.workbench.editSchematic(s,s.fileOf(o));
         List<UUID> ids = List.of(o.id());
         transformSection(s, o, ids, true);
         blocksSection(s, o);
@@ -455,6 +456,7 @@ public final class PropertiesWindow {
         float sc = Ui.s();
         transformSection(s, a, List.of(a.id()), true);
         Ui.section("Assembly");
+        if (a.isLinked() && ImGui.button("Open procedural workbench")) s.workbench.openFile(s.linkTarget(a,null));
         var linkedParts = a.isLinked() ? s.linkedParts(a, null) : null;
         ImGui.text("Parts: " + (a.isLinked() ? (linkedParts == null ? "(file unreadable)" : String.valueOf(linkedParts.parts().size())) : String.valueOf(a.children().size())));
         if (a.isLinked()) {

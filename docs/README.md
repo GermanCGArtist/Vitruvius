@@ -7,6 +7,7 @@
 | [Editor guide](user-guide/editor.md) | The 2.0 editor: windows, selecting and transforming, projects, assemblies, modifiers, front order and Booleans, exports, sharing. |
 | [Placement folders](user-guide/placement-folders.md) | Folders and colours in Litematica's own placement list. |
 | [Shape generator](user-guide/shape-generator.md) | Building shapes from blocks in the editor. |
+| [Assembly Workbench](user-guide/assembly-workbench.md) | Procedural assemblies, solid preview, block painting and baking. |
 | [Keyboard and mouse reference](reference/controls.md) | Every shortcut in one place. |
 
 ## Reference

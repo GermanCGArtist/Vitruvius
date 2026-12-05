@@ -1,0 +1,147 @@
+package dev.vitruvius.editor.workbench;
+
+import com.google.gson.*;
+import dev.vitruvius.Compat;
+import dev.vitruvius.editor.core.*;
+import dev.vitruvius.editor.io.AssemblyIo;
+import dev.vitruvius.editor.mc.*;
+import dev.vitruvius.shape.mc.BlockParsing;
+import fi.dy.masa.litematica.schematic.LitematicaSchematic;
+import fi.dy.masa.litematica.selection.AreaSelection;
+import fi.dy.masa.malilib.util.data.tag.CompoundData;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import static dev.vitruvius.editor.workbench.GraphEvaluator.*;
+
+/** Asset coordinates stay relative to the source origin, including negative region offsets. */
+public final class WorkbenchFiles implements GraphEvaluator.Sources {
+    private final Path directory;
+    private final Set<Path> ancestors;
+    final Set<Path> dependencies;
+    public WorkbenchFiles(Path directory) { this(directory,new HashSet<>(),new LinkedHashSet<>()); }
+    private WorkbenchFiles(Path directory,Set<Path> ancestors,Set<Path> dependencies) {
+        this.directory = directory; this.ancestors = ancestors; this.dependencies=dependencies;
+    }
+    @Override public Geometry load(String path) {
+        try {
+            Path file = directory.resolve(path).toRealPath();
+            dependencies.add(file);
+            if (!ancestors.add(file)) throw new IOException("Linked assembly cycle at " + file);
+            try {
+                if (path.endsWith(".heavymatic")) return readRegions(Files.readString(file));
+                if (path.endsWith(".lasm")) {
+                    var graph = AssemblyIo.read(file).graph;
+                    if (graph == null) throw new IOException("Open a procedural assembly or import its schematic");
+                    return new GraphEvaluator(graph,new WorkbenchFiles(file.getParent(),ancestors,dependencies)).geometry(graph.output);
+                }
+                if (!path.endsWith(".litematic")) throw new IOException("Choose a .litematic, .heavymatic or .lasm");
+                return schematic(file);
+            } finally { ancestors.remove(file); }
+        } catch (IOException e) { throw new IllegalArgumentException(e.getMessage(),e); }
+    }
+    @Override public Cell rotate(Cell cell,Rot rot) {
+        return new Cell(BlockStateParser.serialize(state(cell.state()).rotate(LitematicaAdapter.toMc(rot))),cell.blockEntity());
+    }
+    private static BlockState state(String id) {
+        BlockState s = BlockParsing.parse(id);
+        if (s == null || s.isAir()) throw new IllegalArgumentException("Expected a solid or decorative block: " + id);
+        return s;
+    }
+    private static Geometry schematic(Path file) throws IOException {
+        var s = LitematicaSchematic.createFromFile(file.getParent(),file.getFileName().toString());
+        if (s == null) throw new IOException("Unreadable schematic " + file);
+        Geometry g = new Geometry();
+        Map<BlockState,String> palette = new HashMap<>();
+        long scanned = 0;
+        var regions = new ArrayList<>(SchematicInfo.regionsOf(s));
+        regions.sort(Comparator.comparing(SchematicInfo.Region::name));
+        for (var r : regions) {
+            var c = s.getSubRegionContainer(r.name());
+            if (c == null) continue;
+            var tiles = s.getBlockEntityMapForRegion(r.name());
+            Vec3i size = r.box().size();
+            scanned += r.box().volume();
+            if (scanned > LIMIT) throw new IOException("Schematic exceeds evaluation budget");
+            for (int y=0;y<size.y();y++) for (int z=0;z<size.z();z++) for (int x=0;x<size.x();x++) {
+                BlockState st = c.get(x,y,z);
+                if (st == null || st.isAir()) continue;
+                g.put(r.box().min().add(new Vec3i(x,y,z)),new Cell(palette.computeIfAbsent(st,BlockStateParser::serialize),
+                    tiles == null ? null : tiles.get(new BlockPos(x,y,z))));
+            }
+        }
+        return g;
+    }
+    public static Geometry readRegions(String json) {
+        var root = JsonParser.parseString(json).getAsJsonObject();
+        if (root.get("version").getAsInt() != 1) throw new IllegalArgumentException("Unsupported heavymatic version");
+        Geometry g = new Geometry();
+        for (var item : root.getAsJsonArray("regions")) {
+            var meta = item.getAsJsonObject().deepCopy();
+            if (!meta.has("role") || !meta.get("role").isJsonPrimitive() || meta.get("role").getAsString().isBlank())
+                throw new IllegalArgumentException("Heavymatic region is missing its role");
+            var boxes = meta.remove("boxes").getAsJsonArray();
+            for (var element : boxes) {
+                var a = element.getAsJsonArray();
+                if (a.size()!=6) throw new IllegalArgumentException("Invalid region box");
+                int[] lo = new int[3], hi = new int[3];
+                for (int i=0;i<3;i++) {
+                    int p=a.get(i).getAsInt(), q=a.get(i+3).getAsInt();
+                    lo[i]=Math.min(p,q); hi[i]=Math.addExact(Math.max(p,q),1);
+                }
+                g.regions.add(new Region(meta,new Box(new Vec3i(lo[0],lo[1],lo[2]),new Vec3i(hi[0],hi[1],hi[2]))));
+            }
+        }
+        return g;
+    }
+    public static String regionsJson(Geometry g,String name) {
+        JsonObject root = new JsonObject();
+        root.addProperty("version",1); root.addProperty("name",name);
+        Map<JsonObject,JsonArray> grouped = new LinkedHashMap<>();
+        for (Region r : g.regions) {
+            Vec3i lo=r.box().min(), hi=r.box().maxExclusive().sub(ONE);
+            grouped.computeIfAbsent(r.metadata(),ignored -> new JsonArray()).add(AssemblyGraph.JSON.toJsonTree(
+                    new int[]{lo.x(),lo.y(),lo.z(),hi.x(),hi.y(),hi.z()}));
+        }
+        JsonArray regions = new JsonArray();
+        grouped.forEach((meta,boxes) -> { JsonObject r=meta.deepCopy(); r.add("boxes",boxes); regions.add(r); });
+        root.add("regions",regions);
+        return root.toString();
+    }
+    public static void bake(Geometry g,Path file) throws IOException {
+        if (g.blocks.isEmpty()) throw new IOException("Output contains no blocks");
+        Box box = Box.ofSize(Vec3i.ZERO);
+        for (Vec3i p : g.blocks.keySet()) box = box.union(new Box(p,p.add(ONE)));
+        if (box.volume() <= 0 || box.volume() > 16_000_000) throw new IOException("Output bounds exceed schematic capacity");
+        String name = file.getFileName().toString().replaceFirst("\\.litematic$","");
+        AreaSelection area = new AreaSelection();
+        area.setName(name);
+        area.addSubRegionBox(new fi.dy.masa.litematica.selection.Box(pos(box.min()),pos(box.maxExclusive().sub(ONE)),"Output"),false);
+        area.setExplicitOrigin(BlockPos.ZERO);
+        var schematic = LitematicaSchematic.createEmptySchematic(area,Compat.playerName());
+        if (schematic == null) throw new IOException("Cannot create output schematic");
+        var c = schematic.getSubRegionContainer("Output");
+        var tiles = schematic.getBlockEntityMapForRegion("Output");
+        Map<String,BlockState> palette = new HashMap<>();
+        for (var entry : g.blocks.entrySet()) {
+            Vec3i p = entry.getKey().sub(box.min());
+            Cell cell = entry.getValue();
+            c.set(p.x(),p.y(),p.z(),palette.computeIfAbsent(cell.state(),WorkbenchFiles::state));
+            if (cell.blockEntity()!=null) {
+                // Litematica serializes the payload, then reconstructs its map key from the embedded position.
+                CompoundData data=((CompoundData)cell.blockEntity()).copy();
+                BlockPos local=pos(p);
+                tiles.put(local,fi.dy.masa.malilib.util.data.tag.util.DataTypeUtils.writeBlockPos(local,data));
+            }
+        }
+        schematic.getMetadata().setTotalBlocks(g.blocks.size());
+        schematic.getMetadata().setTimeCreated(System.currentTimeMillis());
+        schematic.getMetadata().setTimeModified(System.currentTimeMillis());
+        Files.createDirectories(file.getParent());
+        if (!schematic.writeToFile(file.getParent(),name,false)) throw new IOException("Cannot write " + file);
+    }
+    private static BlockPos pos(Vec3i p) { return new BlockPos(p.x(),p.y(),p.z()); }
+}
