@@ -41,6 +41,13 @@ public final class EditorIcons {
             }
             case "lock" -> { g.rect(3.5f, 7, 12.5f, 14, 1.5f); g.arc(8, 7, 3, 180, 360); }
             case "folder" -> { g.poly(true, 2, 4, 6.5f, 4, 8, 5.8f, 14, 5.8f, 14, 12.5f, 2, 12.5f); }
+            case "shape" -> { g.circle(8, 8, 6); g.arc(8, 8, 4, 25, 155); g.line(2, 8, 14, 8); }
+            case "input" -> { g.line(8, 2, 8, 11); g.poly(false, 4, 7, 8, 11, 12, 7); g.line(3, 14, 13, 14); }
+            case "number" -> { g.line(6, 2, 4, 14); g.line(12, 2, 10, 14); g.line(3, 6, 14, 6); g.line(2, 10, 13, 10); }
+            case "minus" -> g.line(3, 8, 13, 8);
+            case "divide" -> { g.line(3, 8, 13, 8); g.fillCircle(8, 4, 1); g.fillCircle(8, 12, 1); }
+            case "align" -> { g.rect(5, 2, 11, 8, 1); g.line(2, 11, 14, 11); g.line(2, 14, 14, 14); }
+            case "brush" -> { g.poly(true, 4, 8, 11, 2, 14, 5, 8, 12); g.poly(false, 4, 9, 2, 14, 7, 12); }
             case "object" -> {
                 g.poly(true, 8, 1.8f, 13.6f, 5, 13.6f, 11, 8, 14.2f, 2.4f, 11, 2.4f, 5);
                 g.poly(false, 2.4f, 5, 8, 8.2f, 13.6f, 5); g.line(8, 8.2f, 8, 14.2f);

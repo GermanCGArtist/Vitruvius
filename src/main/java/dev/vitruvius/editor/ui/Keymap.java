@@ -13,8 +13,8 @@ public final class Keymap {
     public static final int SHIFT = 0x1, CTRL = 0x2, ALT = 0x4;
 
     // GLFW key codes (stable values from glfw3.h)
-    static final int KEY_A = 65, KEY_B = 66, KEY_D = 68, KEY_E = 69, KEY_F = 70, KEY_G = 71, KEY_H = 72, KEY_L = 76, KEY_M = 77,
-            KEY_P = 80, KEY_R = 82, KEY_S = 83, KEY_W = 87, KEY_X = 88, KEY_Y = 89, KEY_Z = 90,
+    static final int KEY_A = 65, KEY_B = 66, KEY_C = 67, KEY_D = 68, KEY_E = 69, KEY_F = 70, KEY_G = 71, KEY_H = 72, KEY_L = 76, KEY_M = 77,
+            KEY_P = 80, KEY_R = 82, KEY_S = 83, KEY_V = 86, KEY_W = 87, KEY_X = 88, KEY_Y = 89, KEY_Z = 90,
             KEY_TAB = 258, KEY_DELETE = 261, KEY_PAGE_UP = 266, KEY_PAGE_DOWN = 267, KEY_F2 = 291,
             KEY_KP_DECIMAL = 330, KEY_KP_DIVIDE = 331, KEY_SLASH = 47, KEY_N = 78, KEY_SPACE = 32, KEY_GRAVE = 96, KEY_HOME = 268,
             KEY_F3 = 292, KEY_KP_0 = 320, KEY_Q = 81, KEY_LEFT_BRACKET = 91, KEY_RIGHT_BRACKET = 93;
@@ -95,6 +95,13 @@ public final class Keymap {
      * rename, assembly.create (group), frame.all, frame.alt, panel.properties, undo, redo, save and the numpad views.
      */
     public static final List<Binding> NODE_DEFAULTS = List.of(
+            new Binding("node.save.as", "File", "Save assembly as", KEY_S, CTRL | SHIFT),
+            new Binding("node.copy", "Node editor", "Copy selected nodes", KEY_C, CTRL),
+            new Binding("node.paste", "Node editor", "Paste nodes", KEY_V, CTRL),
+            new Binding("node.preview", "Node editor", "Set display flag", KEY_R, 0),
+            new Binding("node.knife", "Node editor", "Arm wire cutting", KEY_Y, 0),
+            new Binding("node.arrange", "Node editor", "Arrange network", KEY_L, 0),
+            new Binding("node.parameters", "Node editor", "Toggle parameters", KEY_P, 0),
             new Binding("node.link", "Node editor", "Make links between selected nodes", KEY_F, 0),
             new Binding("node.dissolve", "Node editor", "Dissolve (delete and reconnect)", KEY_X, CTRL),
             new Binding("node.collapse", "Node editor", "Collapse / expand nodes", KEY_H, 0),

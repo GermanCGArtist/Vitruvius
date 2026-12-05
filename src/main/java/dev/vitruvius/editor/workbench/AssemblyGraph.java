@@ -2,6 +2,7 @@ package dev.vitruvius.editor.workbench;
 
 import com.google.gson.Gson;
 import dev.vitruvius.editor.core.Vec3i;
+import dev.vitruvius.shape.ShapeType;
 import java.util.*;
 
 /** Saved wires address a node by stable ID and a socket by its operator-defined name. */
@@ -10,8 +11,9 @@ public final class AssemblyGraph {
     public enum Op {
         ASSEMBLY(Type.GEOMETRY), GEOMETRY_INPUT(Type.GEOMETRY), NUMBER_INPUT(Type.NUMBER),
         VECTOR_INPUT(Type.VECTOR), SURFACE_INPUT(Type.SURFACE), POINTS_INPUT(Type.POINTS),
-        BLOCK(Type.GEOMETRY), SOURCE(Type.GEOMETRY), EDIT(Type.GEOMETRY, "geometry"),
-        TRANSFORM(Type.GEOMETRY, "geometry", "offset"), ARRAY(Type.GEOMETRY, "geometry", "step", "count"),
+        BLOCK(Type.GEOMETRY), SHAPE(Type.GEOMETRY, "size", "thickness", "param1", "param2"),
+        SOURCE(Type.GEOMETRY), EDIT(Type.GEOMETRY, "geometry"),
+        TRANSFORM(Type.GEOMETRY, "geometry", "offset", "turns"), ARRAY(Type.GEOMETRY, "geometry", "step", "count"),
         ALIGN_TOP(Type.GEOMETRY, "asset", "support"), MERGE(Type.GEOMETRY, "upper", "lower"),
         CUT(Type.GEOMETRY, "geometry", "cutter"), BOUNDS(Type.VECTOR, "geometry"),
         NUMBER(Type.NUMBER), ADD(Type.NUMBER, "a", "b"), SUBTRACT(Type.NUMBER, "a", "b"),
@@ -24,8 +26,8 @@ public final class AssemblyGraph {
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
         public Type input(String socket) {
             return switch (socket) {
-                case "a", "b", "x", "y", "z", "seed", "count" -> Type.NUMBER;
-                case "offset", "step", "vector" -> Type.VECTOR;
+                case "a", "b", "x", "y", "z", "seed", "count", "turns", "thickness", "param1", "param2" -> Type.NUMBER;
+                case "offset", "step", "vector", "size" -> Type.VECTOR;
                 case "surface" -> Type.SURFACE;
                 case "points" -> Type.POINTS;
                 default -> Type.GEOMETRY;
@@ -38,6 +40,9 @@ public final class AssemblyGraph {
         public Op op;
         public String name, block = "minecraft:oak_planks", path = "", measure = "size";
         public int value = 1, axis = 1, turns, count = 3, seed;
+        public ShapeType shape;
+        public String fill;
+        public int thickness, param1, param2;
         public float canvasX, canvasY;
         /** Drawn as its title bar only (H in the node editor). */
         public boolean collapsed;
@@ -50,8 +55,26 @@ public final class AssemblyGraph {
             return assembly == null ? op.sockets : assembly.nodes.stream().filter(Node::parameter).map(n->n.id).toList();
         }
         public Type inputType(String key) { return assembly==null ? op.input(key) : assembly.find(key).op.type; }
-        public String socketLabel(String key) { return assembly==null ? key : assembly.find(key).name; }
-        public Node(Op op, String name) { this.op = op; this.name = name; }
+        public String socketLabel(String key) {
+            if (assembly != null) return assembly.find(key).name;
+            if (op == Op.SHAPE && shape != null) {
+                if (key.equals("param1") && shape.param1Label != null) return shape.param1Label;
+                if (key.equals("param2") && shape.param2Label != null) return shape.param2Label;
+            }
+            return key;
+        }
+        public Node(Op op, String name) {
+            this.op = op;
+            this.name = name;
+            if (op == Op.SHAPE) {
+                shape = ShapeType.BOX;
+                vector = new Vec3i(9, 9, 9);
+                fill = block;
+                thickness = 1;
+                param1 = 3;
+                param2 = 1;
+            }
+        }
         private Node() {}
         public Node wire(String socket, Node from) { inputs.put(socket, from.id); return this; }
     }
@@ -75,6 +98,15 @@ public final class AssemblyGraph {
     public Node find(String id) { return nodes.stream().filter(n -> n.id.equals(id)).findFirst().orElseThrow(() -> new IllegalArgumentException("Missing node " + id)); }
     public static final Gson JSON = new Gson();
     public AssemblyGraph copy() { return JSON.fromJson(JSON.toJson(this), AssemblyGraph.class); }
+    /** Retarget relative paths when a graph or group is copied to another directory. */
+    public void rebaseSources(java.nio.file.Path from, java.nio.file.Path to) {
+        if (from.equals(to)) return;
+        for (Node node : nodes) {
+            if (node.op == Op.SOURCE && !node.path.isBlank())
+                node.path = dev.vitruvius.editor.mc.LinkPaths.relativeLink(to, from.resolve(node.path));
+            if (node.assembly != null) node.assembly.rebaseSources(from, to);
+        }
+    }
     public void validate() {
         if (version != 1 || nodes == null || nodes.size() > 1024) throw new IllegalArgumentException("Unsupported graph version or size");
         Set<String> ids = new HashSet<>();
@@ -82,6 +114,8 @@ public final class AssemblyGraph {
             if (n == null || n.op == null || n.id == null || n.inputs==null || n.edits==null || n.vector==null ||
                 n.name==null || n.block==null || n.path==null || !ids.add(n.id)) throw new IllegalArgumentException("Invalid graph node");
             if ((n.op==Op.ASSEMBLY)!=(n.assembly!=null)) throw new IllegalArgumentException("Invalid assembly at "+n.name);
+            if (n.op==Op.SHAPE && (n.shape==null || n.shape==ShapeType.CUSTOM || n.fill==null))
+                throw new IllegalArgumentException("Invalid procedural shape at "+n.name);
             if (n.assembly!=null) n.assembly.validate();
         }
         for (Node n:nodes) for (var input:n.inputs.entrySet()) {

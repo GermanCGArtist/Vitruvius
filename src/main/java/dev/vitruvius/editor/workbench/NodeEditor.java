@@ -3,6 +3,7 @@ package dev.vitruvius.editor.workbench;
 import dev.liskov.ui.theme.MubTheme;
 import dev.vitruvius.editor.ui.Keymap;
 import dev.vitruvius.editor.view.Ui;
+import dev.vitruvius.editor.view.EditorIcons;
 import dev.vitruvius.editor.workbench.AssemblyGraph.*;
 import imgui.ImDrawList;
 import imgui.ImGui;
@@ -29,7 +30,7 @@ final class NodeEditor {
     // selection (ids, so undo can swap the node objects)
     final Set<String> picked = new LinkedHashSet<>();
 
-    private enum Mode { IDLE, PRESS, MOVE, BOX, BOX_ARMED, WIRE, KNIFE, GRAB, RIGHT }
+    private enum Mode { IDLE, PRESS, MOVE, BOX, BOX_ARMED, WIRE, KNIFE, KNIFE_ARMED, GRAB, RIGHT, LAZY_LINK, LAZY_MERGE }
     private Mode mode = Mode.IDLE;
     private float pressX, pressY, pressGX, pressGY;
     private boolean pressShift;
@@ -37,7 +38,11 @@ final class NodeEditor {
     private final Map<String,float[]> moveStart = new HashMap<>();
     private String wireFrom, wireTo, wireSocket;           // dragging out of an output, or out of an input
     private final List<float[]> knife = new ArrayList<>();
-    private boolean panning;
+    private boolean panning, knifeLeft;
+    private List<Node> clipboard = List.of();
+    private String choiceFrom, choiceTo;
+    private boolean chooseInput;
+    private String insertNode;
 
     // menus
     private boolean openAdd, openNodeMenu, openRename;
@@ -125,13 +130,25 @@ final class NodeEditor {
         boolean esc = key == 256, enter = key == 257 || key == 335;
         if (mode == Mode.GRAB) {
             if (esc) cancelMove();
-            else if (enter) mode = Mode.IDLE;
+            else if (enter) confirmMove();
             return true;
         }
         if (esc) {
             if (mode != Mode.IDLE) { if (mode == Mode.MOVE) cancelMove(); mode = Mode.IDLE; return true; }
             return false;
         }
+        if (is(keys, key, mods, "node.copy")) {
+            clipboard = pickedNodes().stream().filter(n -> n.op != Op.OUTPUT)
+                    .map(n -> AssemblyGraph.JSON.fromJson(AssemblyGraph.JSON.toJsonTree(n), Node.class)).toList();
+            return true;
+        }
+        if (is(keys, key, mods, "node.paste")) {
+            if (!clipboard.isEmpty()) paste();
+            return true;
+        }
+        if (is(keys, key, mods, "node.preview")) { if (w.active() != null) w.preview(w.active()); return true; }
+        if (is(keys, key, mods, "node.knife")) { mode = Mode.KNIFE_ARMED; return true; }
+        if (is(keys, key, mods, "node.arrange")) { w.layoutEdit(() -> GraphEdits.arrange(g())); frame(); return true; }
         if (is(keys, key, mods, "add.menu")) { addMenu(null, null, null); return true; }
         if (is(keys, key, mods, "node.dissolve")) { w.edit("Dissolve", () -> GraphEdits.dissolve(g(), pickedNodes())); keepPicked(); return true; }
         if (is(keys, key, mods, "delete") || is(keys, key, mods, "delete.alt")) { w.removeNodes(pickedNodes()); keepPicked(); return true; }
@@ -169,7 +186,11 @@ final class NodeEditor {
             });
             return true;
         }
-        if (is(keys, key, mods, "node.group.edit")) { w.toggleGroup(); return true; }
+        if (is(keys, key, mods, "node.group.edit")) {
+            if (w.inSubnet() || w.active() != null && w.active().assembly != null) w.toggleGroup();
+            else addMenu(null, null, null);
+            return true;
+        }
         if (is(keys, key, mods, "node.group.exit")) { w.leaveGroup(); return true; }
         return false;
     }
@@ -177,6 +198,27 @@ final class NodeEditor {
     private static boolean is(Keymap.Lookup keys, int key, int mods, String id) { return keys.matches(id, key, mods); }
 
     private void keepPicked() { picked.removeIf(id -> node(id) == null); }
+
+    void resetDocument() {
+        clipboard = List.of();
+        insertNode = null;
+        mode = Mode.IDLE;
+    }
+
+    private void paste() {
+        w.edit("Paste nodes", () -> {
+            List<Node> copies = GraphEdits.duplicate(g(), clipboard);
+            float x = copies.getFirst().canvasX, y = copies.getFirst().canvasY;
+            picked.clear();
+            for (Node copy : copies) {
+                copy.canvasX += mouseGX - x;
+                copy.canvasY += mouseGY - y;
+                picked.add(copy.id);
+            }
+            w.setActive(copies.getFirst());
+        });
+        beginMove(Mode.GRAB, false);
+    }
 
     private void duplicate() {
         List<Node> nodes = pickedNodes();
@@ -206,6 +248,51 @@ final class NodeEditor {
             Node n = node(e.getKey());
             if (n != null) { n.canvasX = e.getValue()[0]; n.canvasY = e.getValue()[1]; }
         }
+        insertNode = null;
+        mode = Mode.IDLE;
+    }
+
+    private record WireHit(Node from, Node to, String input, String newInput) {}
+
+    private WireHit insertTarget(Node inserted) {
+        WireHit closest = null;
+        float distance = 12;
+        float mx = sx(mouseGX), my = sy(mouseGY);
+        for (Node target : g().nodes) {
+            if (target == inserted || g().dependsOn(inserted, target.id)) continue;
+            for (var link : target.inputs.entrySet()) {
+                Node source = node(link.getValue());
+                if (source == null || source == inserted || g().dependsOn(source, inserted.id)
+                        || target.inputType(link.getKey()) != inserted.op.type) continue;
+                String input = GraphEdits.socketFor(inserted, source.op.type);
+                if (input == null || inserted.inputs.containsKey(input)) continue;
+                float ax = sx(GraphEdits.outputX(source)), ay = sy(GraphEdits.outputY(source));
+                float bx = sx(GraphEdits.inputX(target, target.sockets().indexOf(link.getKey()))), by = sy(target.canvasY);
+                float bend = Math.max(30 * zoom, Math.abs(by - ay) * .5f);
+                for (int step = 0; step <= 24; step++) {
+                    float[] point = bezier(ax, ay, bx, by, bend, step / 24f);
+                    float gap = (float) Math.hypot(point[0] - mx, point[1] - my);
+                    if (gap < distance) {
+                        distance = gap;
+                        closest = new WireHit(source, target, link.getKey(), input);
+                    }
+                }
+            }
+        }
+        return closest;
+    }
+
+    private void confirmMove() {
+        Node inserted = node(insertNode);
+        if (inserted != null) {
+            WireHit wire = insertTarget(inserted);
+            if (wire != null) {
+                inserted.wire(wire.newInput, wire.from);
+                wire.to.wire(wire.input, inserted);
+                w.graphUpdated();
+            }
+        }
+        insertNode = null;
         mode = Mode.IDLE;
     }
 
@@ -228,8 +315,7 @@ final class NodeEditor {
             maxX = Math.max(maxX, n.canvasX + GraphEdits.width(n)); maxY = Math.max(maxY, n.canvasY + GraphEdits.height(n));
         }
         float bw = maxX - minX + 80, bh = maxY - minY + 80;
-        // never so small that the names go: a tall graph is framed from the top (sources) and scrolled with the wheel
-        zoom = Math.clamp(Math.min(winW / bw, (winH - 20) / bh), .6f, 1.25f);
+        zoom = Math.clamp(Math.min(winW / bw, (winH - 20) / bh), .25f, 1.25f);
         panX = winW / 2 - (minX + maxX) / 2 * zoom;
         panY = bh * zoom <= winH - 20 ? (winH - 20) / 2 - (minY + maxY) / 2 * zoom : 40 - minY * zoom;
     }
@@ -252,17 +338,23 @@ final class NodeEditor {
         ImGui.invisibleButton("##graph-canvas", Math.max(1, winW), Math.max(1, winH),
                 ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight | ImGuiButtonFlags.MouseButtonMiddle);
         hovered = ImGui.isItemHovered();
-        if (ImGui.beginDragDropTarget()) {
-            Object path = ImGui.acceptDragDropPayload("ASSEMBLY_SOURCE");
-            if (path instanceof String p) {
-                Node n = w.addSource(Path.of(p));
-                if (n != null) { n.canvasX = mouseGX - GraphEdits.width(n) / 2; n.canvasY = mouseGY - 10; select(n); }
-            }
-            ImGui.endDragDropTarget();
-        }
         ox = winX + panX; oy = winY + panY;
         float mx = ImGui.getMousePosX(), my = ImGui.getMousePosY();
         mouseGX = (mx - ox) / zoom; mouseGY = (my - oy) / zoom;
+        if (ImGui.beginDragDropTarget()) {
+            Object group = ImGui.acceptDragDropPayload("ASSEMBLY_GROUP");
+            Object source = ImGui.acceptDragDropPayload("ASSEMBLY_SOURCE");
+            Node dropped = group instanceof String groupPath ? w.addGroup(Path.of(groupPath))
+                    : source instanceof String sourcePath ? w.addSource(Path.of(sourcePath)) : null;
+            if (dropped != null) {
+                dropped.canvasX = mouseGX - GraphEdits.width(dropped) / 2;
+                dropped.canvasY = mouseGY - 10;
+                select(dropped);
+                insertNode = dropped.id;
+                confirmMove();
+            }
+            ImGui.endDragDropTarget();
+        }
         picked.removeIf(id -> node(id) == null);
 
         mouse(mx, my);
@@ -291,6 +383,8 @@ final class NodeEditor {
                 }
             }
         }
+        if (mode == Mode.LAZY_LINK || mode == Mode.LAZY_MERGE)
+            wire(dl, pressX, pressY, mx, my, Ui.c(MubTheme.ACCENT), 2.4f);
         for (Node n : drawOrder()) node(dl, n);
         if (mode == Mode.BOX) {
             float x0 = sx(pressGX), y0 = sy(pressGY);
@@ -304,8 +398,10 @@ final class NodeEditor {
             case BOX_ARMED -> "Box select: drag a rectangle";
             case KNIFE -> "Cut links: release to cut the wires the line crosses";
             case WIRE -> "Drop on a socket or node to wire it; on empty canvas to add a node";
-            default -> "Shift A add   G move   Shift D duplicate   X delete   Ctrl X dissolve   F link   H collapse   Ctrl G group   Tab enter/exit   "
-                    + "Ctrl RMB cut   Ctrl Shift click preview   Home frame   MMB pan   Wheel zoom";
+            case KNIFE_ARMED -> "Drag across wires to cut";
+            case LAZY_LINK -> "Drag to a node to connect";
+            case LAZY_MERGE -> "Drag to a node to combine outputs";
+            default -> "Shift A add   Alt RMB connect   Ctrl RMB cut   R preview   Home frame";
         };
         float bar = ImGui.getFontSize() + 10;
         dl.addRectFilled(winX, winY + winH - bar, winX + winW, winY + winH, Ui.c(MubTheme.BG, .92f));
@@ -370,7 +466,8 @@ final class NodeEditor {
         }
         if (text) {
             dl.pushClipRect(x + 6 * zoom, y + top, x + W - 18 * zoom, y + H, true);
-            dl.addText(ImGui.getFont(), Math.round(font), x + 10 * zoom, y + top + (n.collapsed ? 7 : 6) * zoom, Ui.c(flagged ? MubTheme.OK : MubTheme.FG), n.name);
+            EditorIcons.draw(dl, icon(n.op), x + 17 * zoom, y + top + 14 * zoom, 14 * zoom, Ui.c(type));
+            dl.addText(ImGui.getFont(), Math.round(font), x + 30 * zoom, y + top + (n.collapsed ? 7 : 6) * zoom, Ui.c(flagged ? MubTheme.OK : MubTheme.FG), n.name);
             if (!n.collapsed) dl.addText(ImGui.getFont(), Math.round(font * .85f), x + 10 * zoom, y + top + 26 * zoom, Ui.c(MubTheme.DIM), summary(n));
             dl.popClipRect();
         }
@@ -382,9 +479,35 @@ final class NodeEditor {
         }
     }
 
+    private static String icon(Op op) {
+        return switch (op) {
+            case SHAPE -> "shape";
+            case BLOCK -> "object";
+            case ASSEMBLY -> "assembly";
+            case GEOMETRY_INPUT, NUMBER_INPUT, VECTOR_INPUT, SURFACE_INPUT, POINTS_INPUT -> "input";
+            case OUTPUT -> "export";
+            case NUMBER -> "number";
+            case ADD -> "plus";
+            case SUBTRACT -> "minus";
+            case MULTIPLY -> "close";
+            case DIVIDE -> "divide";
+            case TRANSFORM, VECTOR, COMPONENT -> "move";
+            case SOURCE -> "folder";
+            case EDIT -> "brush";
+            case ARRAY -> "array";
+            case ALIGN_TOP -> "align";
+            case MERGE -> "link";
+            case CUT -> "cutter";
+            case BOUNDS, SURFACE -> "areas";
+            case SCATTER -> "loose";
+            case INSTANCE -> "instance";
+        };
+    }
+
     private static String summary(Node n) {
         String op = WorkbenchWindow.label(n.op);
         String detail = switch (n.op) {
+            case SHAPE -> n.shape.displayName;
             case BLOCK -> n.block.replace("minecraft:", "");
             case SOURCE -> Path.of(n.path.isEmpty() ? "?" : n.path).getFileName().toString();
             case ARRAY -> n.count + " x " + n.vector.x() + " " + n.vector.y() + " " + n.vector.z();
@@ -420,15 +543,32 @@ final class NodeEditor {
         switch (mode) {
             case GRAB -> {
                 applyMove();
-                if (ImGui.isMouseClicked(0)) mode = Mode.IDLE;
+                if (ImGui.isMouseClicked(0)) confirmMove();
                 else if (ImGui.isMouseClicked(1)) cancelMove();
             }
             case IDLE, BOX_ARMED -> {
                 if (hovered && ImGui.isMouseClicked(0)) leftPress(mx, my, ctrl, shift, alt);
                 else if (hovered && ImGui.isMouseClicked(1)) {
                     pressX = mx; pressY = my; pressGX = mouseGX; pressGY = mouseGY;
-                    if (ctrl) { knife.clear(); knife.add(new float[]{mx, my}); mode = Mode.KNIFE; }
+                    Node start = nodeAt(mouseGX, mouseGY);
+                    if (start != null && (alt || ctrl && shift)) {
+                        pressNode = start.id;
+                        pressShift = shift;
+                        mode = alt ? Mode.LAZY_LINK : Mode.LAZY_MERGE;
+                    } else if (ctrl) beginKnife(mx, my, false);
                     else mode = Mode.RIGHT;
+                }
+            }
+            case KNIFE_ARMED -> { if (hovered && ImGui.isMouseClicked(0)) beginKnife(mx, my, true); }
+            case LAZY_LINK, LAZY_MERGE -> {
+                if (!ImGui.isMouseDown(1)) {
+                    Node from = node(pressNode), to = nodeAt(mouseGX, mouseGY);
+                    if (hovered && from != null && to != null && from != to) {
+                        if (mode == Mode.LAZY_MERGE) merge(from, to);
+                        else if (pressShift) { choiceFrom = from.id; choiceTo = to.id; chooseInput = true; }
+                        else connect(from, to, GraphEdits.socketFor(to, from.op.type));
+                    }
+                    mode = Mode.IDLE;
                 }
             }
             case PRESS -> {
@@ -465,7 +605,7 @@ final class NodeEditor {
             case KNIFE -> {
                 float[] last = knife.getLast();
                 if (Math.hypot(mx - last[0], my - last[1]) > 6) knife.add(new float[]{mx, my});
-                if (!ImGui.isMouseDown(1)) { cut(); mode = Mode.IDLE; }
+                if (!ImGui.isMouseDown(knifeLeft ? 0 : 1)) { cut(); mode = Mode.IDLE; }
             }
             case RIGHT -> {
                 if (!ImGui.isMouseDown(1)) {
@@ -480,6 +620,29 @@ final class NodeEditor {
                 }
             }
         }
+    }
+
+    private void beginKnife(float x, float y, boolean leftButton) {
+        knife.clear();
+        knife.add(new float[]{x, y});
+        knifeLeft = leftButton;
+        mode = Mode.KNIFE;
+    }
+
+    private void merge(Node from, Node to) {
+        if (from.op == Op.OUTPUT || to.op == Op.OUTPUT || from.op.type != to.op.type
+                || from.op.type != Type.GEOMETRY && from.op.type != Type.NUMBER) {
+            w.message("Combine two geometry or two number outputs");
+            return;
+        }
+        boolean geometry = from.op.type == Type.GEOMETRY;
+        w.edit(geometry ? "Merge geometry" : "Add numbers", () -> {
+            Node combined = g().add(geometry ? Op.MERGE : Op.ADD, geometry ? "Merge" : "Add");
+            combined.wire(geometry ? "upper" : "a", from).wire(geometry ? "lower" : "b", to);
+            combined.canvasX = (GraphEdits.outputX(from) + GraphEdits.outputX(to) - GraphEdits.width(combined)) / 2;
+            combined.canvasY = Math.max(GraphEdits.outputY(from), GraphEdits.outputY(to)) + 42;
+            select(combined);
+        });
     }
 
     private void leftPress(float mx, float my, boolean ctrl, boolean shift, boolean alt) {
@@ -606,6 +769,17 @@ final class NodeEditor {
     }
 
     private void menus() {
+        if (chooseInput) { ImGui.openPopup("Choose input"); chooseInput = false; }
+        if (ImGui.beginPopup("Choose input")) {
+            Node from = node(choiceFrom), to = node(choiceTo);
+            if (from != null && to != null) {
+                var compatible = to.sockets().stream().filter(socket -> to.inputType(socket) == from.op.type).toList();
+                if (compatible.isEmpty()) ImGui.textDisabled("No compatible inputs");
+                for (String socket : compatible)
+                    if (ImGui.menuItem(to.socketLabel(socket)+"##"+socket)) connect(from, to, socket);
+            }
+            ImGui.endPopup();
+        }
         if (openAdd) { ImGui.openPopup("##wb-add"); search.set(""); openAdd = false; }
         if (openNodeMenu) { ImGui.openPopup("##wb-node"); openNodeMenu = false; }
         if (openRename) { ImGui.openPopup("##wb-rename"); openRename = false; }
@@ -681,6 +855,9 @@ final class NodeEditor {
             select(n);
         });
         mouseGX = addGX; mouseGY = addGY;
-        if (from == null && into == null) beginMove(Mode.GRAB, false);       // Blender: a new node follows the pointer
+        if (from == null && into == null) {
+            insertNode = w.active().id;
+            beginMove(Mode.GRAB, false);
+        }
     }
 }

@@ -1,7 +1,7 @@
 # Shape generator
 
 The Shape generator builds a solid or hollow shape out of blocks inside the [editor](editor.md). Open it with
-**Add** → **Shape generator...** or **Windows** → **Shape generator**. Each side is 1 to 256 blocks.
+**Windows → Assembly workbench → Shape Generator → Open sketch and palette editor**. Each side is 1 to 256 blocks. Use **Add procedural shape node** in the same menu to drive a shape from the assembly network.
 
 The shape is a real object in the scene from the start. Every change regenerates it, so you judge it in the 3D viewport
 while you fly around it. Drag its handles to resize it. Select a generated shape later and the window edits it again.

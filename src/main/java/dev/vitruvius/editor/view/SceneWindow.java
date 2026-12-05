@@ -1,5 +1,8 @@
 package dev.vitruvius.editor.view;
 
+import dev.vitruvius.editor.EditorUiTest;
+import dev.vitruvius.editor.EditorUiTest.Target;
+
 import dev.liskov.ui.theme.MubTheme;
 import dev.liskov.ui.host.LiskovUiHost;
 import dev.vitruvius.editor.EditorSession;
@@ -117,8 +120,8 @@ public final class SceneWindow {
         drawProjectTabs(s, tree);
 
         // ---- search
-        float clearW = SEARCH.isEmpty() ? 0 : 25 * sc;
-        ImGui.setNextItemWidth(-1);
+        float clearW = SEARCH.isEmpty() ? 0 : 26 * sc;
+        ImGui.setNextItemWidth(-1 - clearW);
         if (s.focusFilter) {
             ImGui.setKeyboardFocusHere();
             s.focusFilter = false;
@@ -126,18 +129,20 @@ public final class SceneWindow {
         float sx = ImGui.getCursorScreenPosX(), sy = ImGui.getCursorScreenPosY();
         ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 22 * sc, 4.5f * sc);
         if (ImGui.inputTextWithHint("##filter", "filter... (Ctrl+F)", SEARCH)) tree.setSearch(SEARCH.get());
+        EditorUiTest.item(Target.FILTER);
         ImGui.popStyleVar();
         float fh = ImGui.getItemRectSizeY(), fw = ImGui.getItemRectSizeX();
         MubTheme.push(MubTheme.mono());
         ImGui.getWindowDrawList().addText(sx + 8 * sc, sy + (fh - ImGui.getFontSize()) * 0.5f, Ui.c(MubTheme.ACCENT), ">");
         ImGui.popFont();
-        if (!SEARCH.isEmpty()) {
-            float bx = sx + fw - 26 * sc;
+        if (clearW > 0 && !SEARCH.isEmpty()) {
+            float bx = sx + fw + 2 * sc;
             ImGui.setCursorScreenPos(bx, sy + 2 * sc);
             if (ImGui.invisibleButton("##clearsearch", 24 * sc, fh - 4 * sc)) {
                 SEARCH.set("");
                 tree.setSearch("");
             }
+            EditorUiTest.item(Target.CLEAR);
             MubTheme.push(MubTheme.monoS());
             ImGui.getWindowDrawList().addText(bx + 2 * sc, sy + (fh - ImGui.getFontSize()) * 0.5f, Ui.c(ImGui.isItemHovered() ? MubTheme.ERR : MubTheme.GUTTER), "[×]");
             ImGui.popFont();
@@ -220,12 +225,14 @@ public final class SceneWindow {
             focusNewName = true;
             ImGui.openPopup("New project##modal");
         }
+        EditorUiTest.item(Target.NEW);
         ImGui.sameLine();
         if (ImGui.button("Open project…", bw, 0) || s.openProjectRequest) {
             s.openProjectRequest = false;
             projectChoices = listProjects(s);
             ImGui.openPopup("Open project##modal");
         }
+        EditorUiTest.item(Target.OPEN);
         if (s.addSchematicParent != null) {
             addParent = s.addSchematicParent;
             s.addSchematicParent = null;
@@ -589,6 +596,7 @@ public final class SceneWindow {
         ImGui.pushID(n.id().toString());
         ImGui.setNextItemAllowOverlap();
         ImGui.invisibleButton("##row", w, rowH);
+        EditorUiTest.projectItem(Target.ROW, n.id());
         boolean hovered = ImGui.isItemHovered();
         float mx = ImGui.getMousePosX(), my = ImGui.getMousePosY();
         float indent = r.depth() * 14 * sc;
@@ -697,13 +705,14 @@ public final class SceneWindow {
             ImGui.pushStyleColor(ImGuiCol.FrameBg, Ui.c(MubTheme.PANEL2));
             ImGui.pushStyleColor(ImGuiCol.Border, Ui.c(MubTheme.ACCENT));
             ImGui.pushStyleVar(ImGuiStyleVar.FrameBorderSize, 1f);
-            boolean enter = ImGui.inputText("##rename", RENAME, ImGuiInputTextFlags.EnterReturnsTrue | ImGuiInputTextFlags.AutoSelectAll);
+            ImGui.inputText("##rename", RENAME, ImGuiInputTextFlags.AutoSelectAll);
+            EditorUiTest.projectItem(Target.RENAME, n.id());
             boolean lost = ImGui.isItemDeactivated();
             ImGui.popStyleVar(2);
             ImGui.popStyleColor(2);
             if (ImGui.isKeyPressed(ImGuiKey.Escape)) {
                 renaming = null;
-            } else if (enter || lost) {
+            } else if (lost || textEnterPressed()) {
                 commitRename(s, n);
             }
         } else {
@@ -937,6 +946,7 @@ public final class SceneWindow {
                 sync.receive(r);
                 ImGui.closeCurrentPopup();
             }
+            EditorUiTest.entryItem(Target.SHARED_ENTRY, r.relativePath());
         }
         ImGui.endChild();
     }
@@ -953,12 +963,16 @@ public final class SceneWindow {
             // focus the field until it is active (the first frame of a modal is hidden and swallows a one-shot request),
             // and select the proposed name so typing replaces it instead of appending to "New project"
             if (focusNewName) ImGui.setKeyboardFocusHere();
-            boolean enter = ImGui.inputText("##pname", NEW_NAME, ImGuiInputTextFlags.EnterReturnsTrue | ImGuiInputTextFlags.AutoSelectAll);
+            // Keep the Java buffer updated while typing so a mouse click can submit the current text.
+            ImGui.inputText("##pname", NEW_NAME, ImGuiInputTextFlags.AutoSelectAll);
+            EditorUiTest.item(Target.NAME);
             if (ImGui.isItemActive()) focusNewName = false;
+            boolean enter = textEnterPressed();
+            String name = NEW_NAME.get().strip();
             Ui.smallDim("The project is created in schematics/Projects and becomes the active project.");
-            if (Ui.button("Create", true, !NEW_NAME.get().isBlank(), 100 * sc, "Give it a name") || (enter && !NEW_NAME.get().isBlank())) {
+            if (Ui.button("Create", true, !name.isEmpty(), 100 * sc, "Give it a name") || (enter && !name.isEmpty())) {
                 try {
-                    ProjectNode p = s.projects().newProject(NEW_NAME.get().strip());
+                    ProjectNode p = s.projects().newProject(name);
                     s.projects().setActive(p.id());
                     s.selection.set(p.id());
                     s.toast(ToastQueue.Level.INFO, "Created project \"" + p.name() + "\"");
@@ -967,8 +981,11 @@ public final class SceneWindow {
                 }
                 ImGui.closeCurrentPopup();
             }
+            EditorUiTest.item(Target.CREATE);
             ImGui.sameLine();
             if (ImGui.button("Cancel", 100 * sc, 0) || ImGui.isKeyPressed(ImGuiKey.Escape)) ImGui.closeCurrentPopup();
+            EditorUiTest.item(Target.CANCEL_NEW);
+            if (enter && name.isEmpty()) focusNewName = true;
             ImGui.endPopup();
         }
         ImGui.setNextWindowSizeConstraints(340 * sc, 0, 600 * sc, 600 * sc);
@@ -988,6 +1005,7 @@ public final class SceneWindow {
                     }
                     ImGui.closeCurrentPopup();
                 }
+                EditorUiTest.entryItem(Target.LOCAL_ENTRY, name);
             }
             ImGui.endChild();
             drawSharedProjects(s);
@@ -1065,6 +1083,12 @@ public final class SceneWindow {
             if (ImGui.button("Cancel", 100 * sc, 0) || ImGui.isKeyPressed(ImGuiKey.Escape)) ImGui.closeCurrentPopup();
             ImGui.endPopup();
         }
+    }
+
+    /** Enter can deactivate an input before the widget returns. */
+    private static boolean textEnterPressed() {
+        return (ImGui.isItemActive() || ImGui.isItemDeactivated())
+                && (ImGui.isKeyPressed(ImGuiKey.Enter, false) || ImGui.isKeyPressed(ImGuiKey.KeypadEnter, false));
     }
 
     private static UUID activeOrLoose(EditorSession s) {

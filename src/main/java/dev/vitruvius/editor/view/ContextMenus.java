@@ -3,6 +3,7 @@ package dev.vitruvius.editor.view;
 import dev.liskov.ui.theme.MubTheme;
 import dev.liskov.ui.host.LiskovUiHost;
 import dev.vitruvius.editor.EditorSession;
+import dev.vitruvius.editor.EditorUiTest;
 import dev.vitruvius.editor.core.Node;
 import dev.vitruvius.editor.ui.EditorActions;
 import dev.vitruvius.editor.ui.MenuModel;
@@ -137,6 +138,9 @@ public final class ContextMenus {
                 float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
                 if (it.danger()) ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(MubTheme.ERR));
                 boolean hit = ImGui.menuItem(pad(it.label()) + "##" + it.id(), it.shortcut(), false, enabled);
+                if (it.id().equals("rename")) EditorUiTest.item(EditorUiTest.Target.RENAME_MENU);
+                if (it.id().equals("proj.close")) EditorUiTest.item(EditorUiTest.Target.CLOSE_MENU);
+                if (it.id().equals("proj.share")) EditorUiTest.item(EditorUiTest.Target.SHARE);
                 if (it.danger()) ImGui.popStyleColor();
                 icon(it, x, y, ImGui.getItemRectSizeY());
                 if (!enabled) {

@@ -282,13 +282,13 @@ See [File formats](../reference/file-formats.md) for details.
 
 - **New project** creates one and makes it active. **Open project...** lists the folders in `schematics/Projects`.
 - **Make active** changes where new objects go. Front order works across all open projects.
-- **Add** (toolbar, `Shift A`, or the right-click menu) offers **Schematic...**, **Shape generator...**, **Assembly (.lasm)...**,
+- **Add** (toolbar, `Shift A`, or the right-click menu) offers **Schematic...**, **Assembly (.lasm)...**,
   **Link project as assembly...**, any object type another mod registered, and **Folder**.
 - **Convert to project...** (on Loose or on a folder) turns existing placements into a new project.
 - **Close project** removes its placements from the world; the files stay on disk.
 - Open projects are remembered per world and open again when you rejoin it. A project records the world and dimension it was made in.
 
-**Shape generator** (Add menu, or Windows) opens the shape builder as a window in the editor: pick a shape, sizes and block patterns, and the result shows as a ghost at the camera target while you fly around it. The shape is an ordinary object from the start, saved in `schematics/Shapes`, so you can move, rotate, array and cut it. See the [Shape generator guide](shape-generator.md).
+Open **Windows → Assembly workbench → Shape Generator** to add a procedural shape node or open the sketch and palette editor. In the sketch and palette editor, pick a shape, sizes and block patterns. The result appears at the camera target while you fly around it. The shape is saved in `schematics/Shapes` by default, so you can move, rotate, array and cut it. See the [Shape generator guide](shape-generator.md).
 
 When you add a schematic, its file is **copied into the project's `files/` folder**, so the project is self-contained.
 

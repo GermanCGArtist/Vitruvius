@@ -49,9 +49,13 @@ public final class GraphEdits {
                 for (String src : n.inputs.values()) if (placed.containsKey(src)) { sum += placed.get(src); count++; }
                 return count == 0 ? n.canvasX : sum / count;
             }));
-            for (int i = 0; i < line.size(); i++) {
-                Node n = line.get(i);
-                float center = (i - (line.size() - 1) / 2f) * COLUMN;
+            float span = 0;
+            for (Node n : line) span += Math.max(COLUMN, width(n) + 32);
+            float left = -span / 2;
+            for (Node n : line) {
+                float slot = Math.max(COLUMN, width(n) + 32);
+                float center = left + slot / 2;
+                left += slot;
                 n.canvasX = center - width(n) / 2;
                 n.canvasY = row * ROW;
                 placed.put(n.id, center);
@@ -162,6 +166,44 @@ public final class GraphEdits {
         return copies;
     }
 
+    /** Exposes a socket with the same fallback the operator had before it was wired. */
+    static Node expose(AssemblyGraph graph, Node target, String socket) {
+        if (target.inputs.containsKey(socket)) throw new IllegalArgumentException("Disconnect the socket first");
+        Node port = graph.add(parameterOp(target.inputType(socket)), target.socketLabel(socket));
+        if (target.assembly != null) {
+            Node original = target.assembly.find(socket);
+            port.value = original.value;
+            port.vector = original.vector;
+        } else {
+            port.value = switch (socket) {
+                case "count" -> target.count;
+                case "seed" -> target.seed;
+                case "turns" -> target.turns;
+                case "thickness" -> target.thickness;
+                case "param1" -> target.param1;
+                case "param2" -> target.param2;
+                case "b" -> target.value;
+                case "x" -> target.vector.x();
+                case "y" -> target.vector.y();
+                case "z" -> target.vector.z();
+                default -> 0;
+            };
+            port.vector = target.vector;
+        }
+        port.canvasX = target.canvasX;
+        port.canvasY = target.canvasY - ROW;
+        var neighbors = graph.nodes.stream().filter(n -> n != port
+                && n.canvasY < port.canvasY + height(port) && n.canvasY + height(n) > port.canvasY)
+                .sorted(Comparator.comparingDouble(n -> n.canvasX)).toList();
+        for (Node neighbor : neighbors) {
+            if (port.canvasX < neighbor.canvasX + width(neighbor) + 24
+                    && port.canvasX + width(port) + 24 > neighbor.canvasX)
+                port.canvasX = neighbor.canvasX + width(neighbor) + 24;
+        }
+        target.wire(socket, port);
+        return port;
+    }
+
     private static Op parameterOp(Type type) {
         return switch (type) {
             case GEOMETRY -> Op.GEOMETRY_INPUT;
@@ -241,11 +283,28 @@ public final class GraphEdits {
             ids.put(n.id, UUID.randomUUID().toString());
             moved.add(n);
         }
+        Map<String,String> defaults = new HashMap<>();
         java.util.function.Function<String,String> outside = src -> {
             if (src == null) return null;
             if (ids.containsKey(src)) return ids.get(src);
             Node inner = sub.nodes.stream().filter(n -> n.id.equals(src)).findFirst().orElse(null);
-            return inner != null && inner.parameter() ? group.inputs.get(src) : null;
+            if (inner == null || !inner.parameter()) return null;
+            if (group.inputs.containsKey(src)) return group.inputs.get(src);
+            return defaults.computeIfAbsent(src, key -> {
+                Op op = switch (inner.op) {
+                    case NUMBER_INPUT -> Op.NUMBER;
+                    case VECTOR_INPUT -> Op.VECTOR;
+                    case GEOMETRY_INPUT -> Op.EDIT;
+                    default -> null;
+                };
+                if (op == null) return null;
+                Node node = g.add(op, inner.name);
+                node.value = inner.value;
+                node.vector = inner.vector;
+                node.canvasX = group.canvasX;
+                node.canvasY = group.canvasY - ROW;
+                return node.id;
+            });
         };
         String published = outside.apply(sub.find(sub.output).inputs.get("geometry"));
         float cx = 0, cy = 0;

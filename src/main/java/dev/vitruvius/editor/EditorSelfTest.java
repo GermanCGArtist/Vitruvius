@@ -92,7 +92,11 @@ public final class EditorSelfTest {
         ticks++;
         try {
             if (mc.level == null) {
-                if (!worldRequested && mc.gui.screen() instanceof TitleScreen && ticks > 40) openWorld(mc);
+                if (!worldRequested && mc.gui.screen() instanceof TitleScreen && ticks > 40) {
+                    worldRequested = true;
+                    log("creating world " + WORLD);
+                    openWorld(mc, WORLD);
+                }
                 if (ticks > 20 * 240) fail("world", "no world after 4 minutes");
                 return;
             }
@@ -130,16 +134,14 @@ public final class EditorSelfTest {
         steps.get(index).action().run();
     }
 
-    private static void openWorld(Minecraft mc) {
-        worldRequested = true;
-        log("creating world " + WORLD);
-        if (mc.getLevelSource().levelExists(WORLD)) {
-            mc.createWorldOpenFlows().openWorld(WORLD, () -> mc.gui.setScreen(new TitleScreen()));
+    static void openWorld(Minecraft mc, String world) {
+        if (mc.getLevelSource().levelExists(world)) {
+            mc.createWorldOpenFlows().openWorld(world, () -> mc.gui.setScreen(new TitleScreen()));
             return;
         }
-        LevelSettings settings = new LevelSettings(WORLD, GameType.CREATIVE,
+        LevelSettings settings = new LevelSettings(world, GameType.CREATIVE,
                 new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT);
-        mc.createWorldOpenFlows().createFreshLevel(WORLD, settings, new WorldOptions(20261201L, false, false),
+        mc.createWorldOpenFlows().createFreshLevel(world, settings, new WorldOptions(20261201L, false, false),
                 WorldPresets::createTestWorldDimensions, new TitleScreen());
     }
 

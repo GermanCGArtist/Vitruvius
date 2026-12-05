@@ -96,6 +96,48 @@ class GraphEditsTest {
         assertTrue(out.inputs.isEmpty());
     }
 
+    @Test void groupAssetRetainsExposedShapeDefaultsAcrossSaveAndUngroup() throws Exception {
+        var g=new AssemblyGraph();
+        var shape=g.add(Op.SHAPE,"Shape");
+        shape.vector=new Vec3i(3,3,3);
+        shape.fill="";
+        g.output=g.add(Op.OUTPUT,"Output").wire("geometry",shape).id;
+        assertEquals(26,eval(g).geometry(g.output).blocks.size());
+
+        var group=GraphEdits.group(g,List.of(shape));
+        var port=GraphEdits.expose(group.assembly,shape,"size");
+        assertEquals(new Vec3i(3,3,3),port.vector);
+        assertEquals(26,eval(g).geometry(g.output).blocks.size());
+        var asset=new AssemblyIo.Lasm("Hollow shape");
+        asset.graph=group.assembly;
+        var imported=AssemblyIo.fromJson(AssemblyIo.toJson(asset)).graph;
+        assertEquals(26,eval(imported).geometry(imported.output).blocks.size());
+        group.assembly=imported;
+        imported.find(port.id).vector=new Vec3i(4,3,3);
+        assertEquals(34,eval(g).geometry(g.output).blocks.size());
+
+        GraphEdits.ungroup(g,group);
+        assertEquals(34,eval(g).geometry(g.output).blocks.size());
+    }
+
+    @Test void saveAsAndGroupImportKeepNestedSourceTargets() {
+        var g=new AssemblyGraph();
+        var group=g.add(Op.ASSEMBLY,"Group");
+        var source=group.assembly.add(Op.SOURCE,"Source");
+        source.path="../blocks/shelf.litematic";
+        var oldDir=java.nio.file.Path.of("original","assembly").toAbsolutePath().normalize();
+        var groupDir=java.nio.file.Path.of("library","groups").toAbsolutePath().normalize();
+        var newDir=java.nio.file.Path.of("output").toAbsolutePath().normalize();
+        var expected=oldDir.resolve(source.path).normalize();
+
+        var exported=group.assembly.copy();
+        exported.rebaseSources(oldDir,groupDir);
+        assertEquals(expected,groupDir.resolve(exported.find(source.id).path).normalize());
+        exported.rebaseSources(groupDir,newDir);
+        assertEquals(expected,newDir.resolve(exported.find(source.id).path).normalize());
+        assertEquals("../blocks/shelf.litematic",source.path);
+    }
+
     @Test void linkRefusesCycles() {
         var g=chain();
         assertFalse(GraphEdits.link(g,named(g,"Move"),named(g,"Array")));

@@ -119,6 +119,7 @@ public final class EditorInputLayer implements UiLayer {
         WorldOverlay.drawOverlapLabels();
         Toasts.draw(s);
         s.popupOpen = ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopupId | imgui.flag.ImGuiPopupFlags.AnyPopupLevel);
+        EditorUiTest.frame(s);
     }
 
     // ------------------------------------------------------------------ keyboard

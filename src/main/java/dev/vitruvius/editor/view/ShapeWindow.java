@@ -611,7 +611,8 @@ public final class ShapeWindow {
 
     private static void number(String label, ImInt v, int lo, int hi, float sc) {
         ImGui.setNextItemWidth(130 * sc);
-        if (ImGui.inputInt(label, v, 1, 8)) v.set(Math.max(lo, Math.min(hi, v.get())));
+        int[] field = {v.get()};
+        if (ImGui.dragInt(label, field, 0.2f, lo, hi)) v.set(Math.clamp(field[0], lo, hi));
     }
 
     private static void slot(String id, SlotState st, String hint, float sc) {

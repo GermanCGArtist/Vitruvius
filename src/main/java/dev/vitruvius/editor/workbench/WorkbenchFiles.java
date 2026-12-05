@@ -2,6 +2,9 @@ package dev.vitruvius.editor.workbench;
 
 import com.google.gson.*;
 import dev.vitruvius.Compat;
+import dev.vitruvius.editor.assets.ThumbFile;
+import dev.vitruvius.editor.assets.ThumbnailCache;
+import dev.vitruvius.editor.assets.ThumbnailRaster;
 import dev.vitruvius.editor.core.*;
 import dev.vitruvius.editor.io.AssemblyIo;
 import dev.vitruvius.editor.mc.*;
@@ -75,6 +78,42 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
         }
         return g;
     }
+    /** Downsample an evaluated asset to a bounded grid for the library tile. */
+    static ThumbFile.Thumb thumbnail(Path file,String name) {
+        Geometry geometry=new WorkbenchFiles(file.getParent()).load(file.toAbsolutePath().toString());
+        Box bounds=geometry.bounds();
+        if (geometry.blocks.isEmpty() && geometry.regions.isEmpty()) return null;
+        Vec3i size=bounds.size();
+        int scale=Math.max(1,Math.ceilDiv(Math.max(size.x(),Math.max(size.y(),size.z())),32));
+        int gx=Math.ceilDiv(size.x(),scale), gy=Math.ceilDiv(size.y(),scale), gz=Math.ceilDiv(size.z(),scale);
+        Map<Vec3i,Integer> cells=new LinkedHashMap<>();
+        Map<String,Integer> palette=new HashMap<>();
+        for (var entry:geometry.blocks.entrySet()) {
+            Vec3i p=entry.getKey().sub(bounds.min());
+            int rgb=palette.computeIfAbsent(entry.getValue().state(), state->{
+                BlockState block=BlockParsing.parse(state);
+                return block==null?0x9ca3af:block.getMapColor(net.minecraft.world.level.EmptyBlockGetter.INSTANCE,BlockPos.ZERO).col;
+            });
+            cells.putIfAbsent(new Vec3i(p.x()/scale,p.y()/scale,p.z()/scale),0xff000000|rgb);
+        }
+        if (cells.isEmpty()) for (Region region:geometry.regions) {
+            Vec3i min=region.box().min().sub(bounds.min());
+            Vec3i max=region.box().maxExclusive().sub(bounds.min()).sub(ONE);
+            for (int y=min.y()/scale;y<=max.y()/scale;y++)
+                for (int z=min.z()/scale;z<=max.z()/scale;z++)
+                    for (int x=min.x()/scale;x<=max.x()/scale;x++)
+                        cells.put(new Vec3i(x,y,z),0xff659cba);
+        }
+        var cubes=cells.entrySet().stream().map(entry->{
+            Vec3i p=entry.getKey();
+            return new ThumbnailRaster.Cube(p.x(),p.y(),p.z(),entry.getValue(),63);
+        }).toList();
+        int pixels=ThumbnailCache.SIZE;
+        int[] image=ThumbnailRaster.render(cubes,gx,gy,gz,pixels,pixels,Math.toRadians(225),Math.toRadians(32),0);
+        return new ThumbFile.Thumb(new ThumbFile.Info(name,"","",size.x(),size.y(),size.z(),geometry.blocks.size()),
+                pixels,pixels,image);
+    }
+
     public static Geometry readRegions(String json) {
         var root = JsonParser.parseString(json).getAsJsonObject();
         if (root.get("version").getAsInt() != 1) throw new IllegalArgumentException("Unsupported heavymatic version");

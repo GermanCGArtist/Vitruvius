@@ -457,7 +457,7 @@ public final class LiskovShare implements MenuModel.SyncHook {
         ProjectManager pm = pm();
         Path local = dirOf(p);
         Path projects = drive.rootDir().resolve(ProjectLayout.PROJECTS_DIR);
-        Set<String> taken = new HashSet<>();
+        Set<String> taken = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (SyncWire.FolderSummary f : client().foldersOf(client().activeServerId())) {
             if (f.entries == null) continue;
             for (SyncWire.RepoEntry e : f.entries) {
@@ -465,11 +465,11 @@ public final class LiskovShare implements MenuModel.SyncHook {
                 if (n != null) taken.add(n);
             }
         }
-        String folder = ProjectLayout.uniqueName(local.getFileName().toString(), n -> taken.contains(n) || Files.exists(projects.resolve(n)));
+        String folder = ProjectLayout.uniqueName(p.name(), n -> taken.contains(n) || Files.exists(projects.resolve(n)));
         Path target = projects.resolve(folder);
         boolean wasActive = pm.scene().activeProject() == p;
         try {
-            pm.save(p.id());
+            if (!pm.save(p.id())) throw new IOException("could not save the local project");
             ShareCore.writeBundle(target, ShareCore.bundle(local));
         } catch (IOException | RuntimeException e) {
             toast(ToastQueue.Level.ERROR, "Cannot copy \"" + p.name() + "\" to the server drive: " + e.getMessage());

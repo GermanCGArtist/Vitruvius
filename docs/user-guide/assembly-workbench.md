@@ -1,6 +1,6 @@
 # Assembly Workbench
 
-Press **F6**, open **Windows → Assembly workbench**, and start with the shelf graph. To edit an existing schematic, select its object and choose **Edit in assembly workbench** in Properties. The source remains available to other placements.
+Press **F6** and open **Windows → Assembly workbench** to start with a procedural shape. Choose **File → New shelf example** to follow the walkthrough below. The viewport is on the left, with Parameters over the network on the right. Drag the pane dividers to resize them. To start from an existing schematic, select its object and choose **Edit in assembly workbench** in Properties.
 
 [Open the clickable shelf mockup](../prototypes/assembly-workbench.html). The mockup stores its settings in the browser. Schematic export is available inside Minecraft.
 
@@ -10,7 +10,7 @@ Press **F6**, open **Windows → Assembly workbench**, and start with the shelf 
 2. Double-click **Shelf Row** or select it in the assembly tree. Its named **Payload** input receives geometry from the parent. **Align Top** puts the bottom of the payload on the shelf’s exclusive upper Y plane and centers its footprint on X and Z. **Merge** combines the shelf and payload.
 3. Select **Shelf** and Ctrl Shift click it (or click **Preview** in the inspector) to inspect the bare shelf in isolation. **Preview output** shows the current assembly’s published branch. Tab or **Up one assembly** returns to the parent graph.
 4. Drag from the output dot at the bottom of a node onto a named input on top of another, or onto the node itself to use its first free input that takes it. Drop a wire on empty canvas to add a node that takes it. The inspector also lists compatible inputs. **Shift A → assembly** creates a subnet. Inside it, add and rename input nodes to expose sockets on the parent.
-5. For a different payload, open **Asset library** and drag a schematic, saved capture, heavymatic preset or procedural assembly into the graph. Wire its output to the shelf row’s **Payload** input. Editable source paths resolve relative to the containing assembly file.
+5. For a different payload, open **Assets → Sources** and drag a schematic, saved capture, heavymatic preset or procedural assembly into the graph. Wire its output to the shelf row’s **Payload** input. Editable source paths resolve relative to the containing assembly file.
 
 ## Node graph
 
@@ -25,11 +25,16 @@ The graph uses Blender's node editor keys while the pointer is over it. The keys
 | Ctrl Shift click | Preview this node in the 3D view |
 | Double click, Tab | Enter an assembly node; Tab or Ctrl Tab leaves it |
 | Drag from an input | Pull its wire off to move it elsewhere or drop it |
-| Ctrl RMB drag | Cut every wire the stroke crosses |
+| Ctrl RMB drag, or Y then LMB drag | Cut every wire the stroke crosses |
+| Alt RMB drag | Connect two nodes using the first free compatible input |
+| Shift Alt RMB drag | Connect two nodes and choose the input |
+| Ctrl Shift RMB drag | Combine two geometry outputs with Merge or two number outputs with Add |
 | RMB | Node menu (on a node) or Add menu (on the canvas) |
 | Shift A | Add menu with search: type, Enter takes the first match; the new node follows the pointer |
 | G | Move the selection (LMB or Enter confirms, RMB or Esc cancels, Ctrl snaps to the grid) |
 | Shift D | Duplicate the selection and move the copies |
+| Ctrl C / Ctrl V | Copy and paste selected nodes with their internal wires |
+| Drop a new node onto a compatible wire | Insert the node into the existing connection |
 | X, Delete | Delete the selection |
 | Ctrl X | Dissolve: delete and join what fed the nodes to what they fed |
 | F | Make links from each selected node into the next one below it |
@@ -39,10 +44,18 @@ The graph uses Blender's node editor keys while the pointer is over it. The keys
 | A / Alt A / B | Select all / none / box select |
 | Home / Num . | Frame all nodes / the selection |
 | MMB drag, Wheel | Pan, zoom (Ctrl wheel scrolls sideways, Shift wheel up and down) |
-| N | Show or hide the inspector |
+| R / L | Preview the selected node / arrange the network |
+| N or P | Show or hide Parameters |
 | Ctrl Z, Ctrl Shift Z | Undo, redo (moves included) |
 
 The 3D preview keeps its camera while you edit: changing or moving the model never moves the view. It frames the model when an assembly opens, when another node is previewed, and on Home or Num . with the pointer over it. MMB drag orbits (right drag too), Shift MMB drag pans and the wheel zooms about the pointer. Num 1, 3 and 7 give the front, right and top views (Ctrl for the opposite side), Num 9 turns around, Num 4, 6, 8 and 2 orbit in steps.
+
+## Shapes and group assets
+
+- **Shape Generator** on the workbench toolbar adds procedural geometry with editable size, shell, axis and block states. Clear **Fill block** for a hollow shape. The same toolbar menu opens the sketch and palette editor for patterned shapes and custom 2D sketches.
+- Drag a numeric field left or right to adjust it. Ctrl-click to type a value. One drag makes one undo step.
+- Select nodes and press **Ctrl G**, then enter the group with **Tab**. In Parameters, click **Expose** next to a free input to give the parent group a named socket with the same default. Back in the parent, edit exposed number and vector defaults on the group or connect them to another node. Rename a port by renaming its input node inside the group.
+- Select a group and choose **Save to group library** in Parameters. **Assets → Groups** shows reusable `.lasm` assets with thumbnails. Drag one into a graph to add an editable copy with its own parameter values.
 
 ## Blocks, surfaces and overlap
 
@@ -54,9 +67,9 @@ The 3D preview keeps its camera while you edit: changing or moving the model nev
 
 ## Save, link and bake
 
-**Save assembly** stores the graph and its inline subassemblies in a version 2 `.lasm`. Older grouped assemblies retain their version 1 format and scene editing workflow. **Link to scene** inserts the graph’s published output into the active project. Vitruvius generates the placement schematic under a sibling `.workbench` directory when resolving a link. The graph and its source files are the editable originals.
+**File → Save as** lets you choose the assembly name and destination folder. The first save also asks for a destination. The file is a version 2 `.lasm` containing the graph and its inline groups. Save As keeps source links aimed at their original files. Use **File → New scene project** to create a scene project from scratch or **File → New assembly** to start a graph. **Link to scene** inserts the graph’s published output into the active project. Vitruvius generates the placement schematic in a sibling `.workbench` directory when resolving a link.
 
-**Bake assembly** uses the root Assembly Output, including while another node or subnet is flagged. **Bake this node** exports a selected geometry branch. The dialog identifies the source and shows its block and region counts. Choose a new name to write the blocks as a `.litematic` or the role volumes as a `.heavymatic`. Bake each format for a mixed result. Sources and existing exports are protected from accidental replacement.
+**Bake** uses the root Assembly Output, including while another node or subnet is flagged. **Bake this node** exports a selected geometry branch. The dialog identifies the source and shows its block and region counts. Choose an export folder and a new name to write the blocks as a `.litematic` or the role volumes as a `.heavymatic`. Bake each format for a mixed result. Sources and existing exports are protected from accidental replacement.
 
 Baking carries block states and block-entity data. Loose entities, scheduled ticks and simulation state are outside the workbench format. **Refresh sources** rereads the preview after a source file changes. Use **Reload** in the linked assembly’s Properties to refresh its scene placement.
 

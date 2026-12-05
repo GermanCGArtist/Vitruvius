@@ -673,10 +673,10 @@ public final class PropertiesWindow {
         @Override
         public int intField(String label, int value) {
             labelRow(label);
-            imgui.type.ImInt v = new imgui.type.ImInt(value);
-            if (ImGui.inputInt("##" + label, v) && v.get() != value) {
+            int[] field = {value};
+            if (ImGui.dragInt("##" + label, field, 0.2f) && field[0] != value) {
                 changed = true;
-                return v.get();
+                return field[0];
             }
             return value;
         }
@@ -928,7 +928,7 @@ public final class PropertiesWindow {
                 if (ImGui.isItemHovered()) ImGui.setTooltip("Push by itself a moment after you stop editing, and merge the changes of other players as they arrive");
                 ImGui.sameLine();
             }
-            if (Ui.button(shared ? "Stop sharing" : "Share", false, shared || sync.usable(), 0, sync.reason())) s.actions.run("proj.share");
+            if (Ui.button(shared ? "Stop sharing" : "Share", false, shared || sync.connected(), 0, sync.reason())) s.actions.run("proj.share");
         }
         ImGui.sameLine();
         if (ImGui.button("Export ▸")) ImGui.openPopup("##projexport");

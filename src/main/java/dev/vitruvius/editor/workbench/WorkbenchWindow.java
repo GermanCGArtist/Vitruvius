@@ -1,6 +1,13 @@
 package dev.vitruvius.editor.workbench;
 
 import dev.vitruvius.editor.EditorSession;
+import dev.vitruvius.editor.assets.AssetBrowserWindow;
+import dev.vitruvius.editor.mc.LinkPaths;
+import dev.vitruvius.editor.view.EditorIcons;
+import dev.vitruvius.editor.view.ShapeWindow;
+import dev.vitruvius.editor.view.Ui;
+import dev.vitruvius.shape.ShapeSpec;
+import dev.vitruvius.shape.ShapeType;
 import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.io.*;
 import dev.vitruvius.editor.ui.Keymap;
@@ -19,16 +26,16 @@ public final class WorkbenchWindow {
     public boolean open;
     private final SolidView view=new SolidView();
     private final NodeEditor nodes=new NodeEditor(this);
-    private AssemblyGraph graph=AssemblyGraph.shelf();
+    private AssemblyGraph graph=emptyGraph();
     private AssemblyGraph root=graph;
     private final List<String> scope=new ArrayList<>();
     private record Camera(float x,float y,float zoom,String selected,String flag,Set<String> picked) {}
     private final Deque<Camera> cameras=new ArrayDeque<>();
-    private Node selected=graph.nodes.stream().filter(n->n.name.equals("Rows")).findFirst().orElseThrow();
+    private Node selected=graph.nodes.getFirst();
     private String flag=graph.output, message="", brush="minecraft:oak_planks", tool="Inspect", bakeId;
-    private final ImString name=new ImString("Shelving",128), exportName=new ImString(128);
+    private final ImString name=new ImString("Assembly",128), exportName=new ImString(128);
     private Path file, directory;
-    private AssemblyIo.Lasm document=new AssemblyIo.Lasm("Shelving");
+    private AssemblyIo.Lasm document=new AssemblyIo.Lasm("Assembly");
     private final Deque<AssemblyGraph> undo=new ArrayDeque<>(), redo=new ArrayDeque<>();
     private boolean dirty, changed=true;
     private boolean strokeActive, showInspector=true;
@@ -42,7 +49,15 @@ public final class WorkbenchWindow {
     private String lastSaved;
     private GraphEvaluator.Geometry bakeResult;
     private List<Path> assets=List.of();
-    private boolean library;
+    private List<Path> groups=List.of();
+    private final ImString assetFilter=new ImString(128), openPath=new ImString(2048), saveName=new ImString(128);
+    private final WorkbenchFolder saveFolder=new WorkbenchFolder(), bakeFolder=new WorkbenchFolder();
+    private boolean library, groupsTab, saveRequest, saveDialogOpen, linkAfterSave, documentDialogOpen;
+    private Boolean newRequest;
+    private Path openRequest;
+    private boolean numericEdited;
+    private float viewerFraction=.54f, parameterFraction=.36f;
+    private int thumbnailRevision;
     private EditorSession session;
     /** Keys arrive between frames: they run at the start of the next frame, in the panel the pointer was over. */
     private final Deque<int[]> keys=new ArrayDeque<>();
@@ -60,6 +75,7 @@ public final class WorkbenchWindow {
     boolean flagged(Node n) { return n.id.equals(flag); }
     boolean inSubnet() { return !scope.isEmpty(); }
     void message(String text) { message=text; }
+    void graphUpdated() { dirty=true; changed=true; }
     void showLibrary() { if (!library) toggleLibrary(); }
     void bake(Node n) { bakeDialog(n.id); }
     void preview(Node n) {
@@ -81,7 +97,7 @@ public final class WorkbenchWindow {
     /** An undoable graph change; on an error nothing changes and the message says why. */
     void edit(String what,Runnable change) {
         AssemblyGraph before=root.copy();
-        try { change.run(); }
+        try { change.run(); cleanGroupInputs(); }
         catch (RuntimeException e) {
             restore(before);
             message=what+": "+Objects.toString(e.getMessage(),e.getClass().getSimpleName());
@@ -99,16 +115,20 @@ public final class WorkbenchWindow {
     }
     void layoutEdit(Runnable change) { snapshot(); change.run(); }
     void removeNodes(List<Node> doomed) {
-        if (doomed.isEmpty()) return;
-        edit("Delete",()->{
-            GraphEdits.remove(graph,doomed);
-            if (!scope.isEmpty()) {                                          // removed inputs leave the parent's assembly node too
-                AssemblyGraph parent=root;
-                for (int i=0;i<scope.size()-1;i++) parent=parent.find(scope.get(i)).assembly;
-                Node owner=parent.find(scope.getLast());
-                for (Node n:doomed) if (n.parameter()) owner.inputs.remove(n.id);
-            }
-        });
+        if (!doomed.isEmpty()) edit("Delete",()->GraphEdits.remove(graph,doomed));
+    }
+
+    private Node owner() {
+        AssemblyGraph parent=root;
+        for (int i=0;i<scope.size()-1;i++) parent=parent.find(scope.get(i)).assembly;
+        return parent.find(scope.getLast());
+    }
+
+    private void cleanGroupInputs() {
+        if (!scope.isEmpty()) {
+            Node group=owner();
+            group.inputs.keySet().retainAll(group.sockets());
+        }
     }
 
     // ------------------------------------------------------------------ self-test hooks (EditorSelfTest)
@@ -138,16 +158,18 @@ public final class WorkbenchWindow {
 
     // ------------------------------------------------------------------ documents
 
+    private static AssemblyGraph emptyGraph() {
+        AssemblyGraph graph=new AssemblyGraph();
+        Node shape=graph.add(Op.SHAPE,"Shape Generator");
+        graph.output=graph.add(Op.OUTPUT,"Assembly Output").wire("geometry",shape).id;
+        GraphEdits.arrange(graph);
+        return graph;
+    }
+
     private void newAssembly(EditorSession session,boolean example) {
         var project=session.scene().activeProject();
         directory=project==null?session.schematicsDir():session.projectDir(project);
-        root=graph=example?AssemblyGraph.shelf():new AssemblyGraph();
-        if (!example) {
-            Node edit=graph.add(Op.EDIT,"Paint");
-            Node out=graph.add(Op.OUTPUT,"Assembly Output").wire("geometry",edit);
-            graph.output=out.id;
-            GraphEdits.arrange(graph);
-        }
+        root=graph=example?AssemblyGraph.shelf():emptyGraph();
         name.set(example?"Shelving":"Assembly");
         document=new AssemblyIo.Lasm(name.get()); file=null; lastSaved=null;
         selected=graph.nodes.getFirst(); flag=graph.output; changed=true; dirty=false;
@@ -155,7 +177,7 @@ public final class WorkbenchWindow {
         tool="Inspect"; message="";
         reset();
     }
-    private void reset() { nodes.select(selected); nodes.frame(); view.fit(); }
+    private void reset() { nodes.resetDocument(); nodes.select(selected); nodes.frame(); view.fit(); }
     public void editSchematic(EditorSession s,Path source) {
         open=true;
         if (dirty) { message="Save your graph before opening another schematic."; return; }
@@ -175,15 +197,26 @@ public final class WorkbenchWindow {
     }
     public boolean previewReady() { return preview!=null && !changed && pending==null; }
     public void openFile(Path target) {
+        requestOpen(target);
+    }
+
+    private void requestOpen(Path target) {
         open=true;
-        if (dirty) { message="Save your current graph before opening another assembly."; return; }
+        if (dirty) { openRequest=target; newRequest=null; return; }
+        loadFile(target);
+    }
+
+    private void loadFile(Path target) {
         try {
+            if (!target.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".lasm"))
+                throw new IOException("Choose a .lasm assembly");
             var next=AssemblyIo.read(target);
             if (next.graph==null) throw new IOException("This assembly uses the scene hierarchy. Open it in the Scene window.");
+            String saved=Files.readString(target);
             file=target.toAbsolutePath().normalize(); directory=file.getParent();
             document=next; root=graph=next.graph; scope.clear(); cameras.clear(); selected=graph.find(graph.output); flag=graph.output;
             name.set(next.name); undo.clear(); redo.clear(); dirty=false; changed=true; tool="Inspect"; message="";
-            lastSaved=Files.readString(file);
+            lastSaved=saved;
             relayoutLegacy(root);
             reset();
         } catch (Exception e) { message=e.getMessage(); }
@@ -195,7 +228,7 @@ public final class WorkbenchWindow {
     }
     private void openLinked(Node n) {
         Path parent=file, child=directory.resolve(n.path).normalize();
-        openFile(child); if (parent!=null && child.equals(file)) parents.push(parent);
+        requestOpen(child); if (parent!=null && child.equals(file)) parents.push(parent);
     }
 
     // ------------------------------------------------------------------ undo
@@ -227,9 +260,11 @@ public final class WorkbenchWindow {
     public void key(EditorSession s,int key,int mods) { key(s,key,mods,Keymap.DEFAULT_LOOKUP); }
     public void key(EditorSession s,int key,int mods,Keymap.Lookup keys) {
         lookup=keys;
+        if (documentDialogOpen || saveDialogOpen || bakeId!=null) return;
         if (keys.matches("undo",key,mods)) { history(false); return; }
         if (keys.matches("redo",key,mods) || keys.matches("redo.alt",key,mods)) { history(true); return; }
-        if (keys.matches("save",key,mods)) { safely(()->save(s)); return; }
+        if (keys.matches("node.save.as",key,mods)) { promptSave(false); return; }
+        if (keys.matches("save",key,mods)) { saveOrPrompt(s,false); return; }
         this.keys.add(new int[]{key,mods});
     }
     private static final List<String> VIEW_KEYS=List.of("view.front","view.back","view.right","view.left","view.top","view.bottom",
@@ -244,7 +279,7 @@ public final class WorkbenchWindow {
                 String id=VIEW_KEYS.stream().filter(v->lookup.matches(v,key,mods)).findFirst().orElse(null);
                 if (id!=null) { view.view(id); continue; }
             }
-            if (lookup.matches("panel.properties",key,mods)) showInspector=!showInspector;
+            if (lookup.matches("panel.properties",key,mods) || area==Area.GRAPH && lookup.matches("node.parameters",key,mods)) showInspector=!showInspector;
         }
     }
 
@@ -252,18 +287,92 @@ public final class WorkbenchWindow {
     private void safely(Action action) {
         try { action.run(); } catch (Exception e) { message=Objects.toString(e.getMessage(),e.getClass().getSimpleName()); }
     }
-    private Path target(String stem,String extension) throws IOException {
+    private static Path target(Path folder,String stem,String extension) throws IOException {
         if (stem.isBlank() || !ProjectLayout.safeName(stem).equals(stem)) throw new IOException("Choose a valid file name");
-        return directory.resolve(stem+extension);
+        return folder.toAbsolutePath().normalize().resolve(stem+extension);
     }
-    private void save(EditorSession session) throws IOException {
-        Path target=target(name.get(),".lasm");
+
+    private void promptSave(boolean link) {
+        saveFolder.set(file==null?directory:file.getParent());
+        saveName.set(name.get());
+        linkAfterSave=link;
+        saveRequest=true;
+        message="";
+    }
+
+    private void saveOrPrompt(EditorSession session,boolean link) {
+        if (file==null) promptSave(link);
+        else safely(()->{
+            String filename=file.getFileName().toString();
+            save(session,file.getParent(),filename.substring(0,filename.length()-".lasm".length()),link);
+        });
+    }
+
+    private void save(EditorSession session,Path folder,String stem,boolean link) throws IOException {
+        Path target=target(folder,stem,".lasm");
         if (Files.exists(target) && (!target.equals(file) || !Objects.equals(lastSaved,Files.readString(target))))
             throw new IOException("Name exists or changed on disk. Save under a new name.");
-        GraphEdits.markVertical(root);
-        document.name=name.get(); document.graph=root;
+        AssemblyGraph savedGraph=root.copy();
+        savedGraph.rebaseSources(directory,target.getParent());
+        GraphEdits.markVertical(savedGraph);
+        savedGraph.validate();
+        String title=target.equals(file)?name.get():stem;
+        document.name=title;
+        document.graph=savedGraph;
         AssemblyIo.write(document,target);
-        file=target; lastSaved=Files.readString(file); dirty=false; session.reloadLinks(); message="Saved "+file.getFileName();
+        name.set(title);
+        file=target;
+        lastSaved=Files.readString(file);
+        dirty=false;
+        session.reloadLinks();
+        message="Saved "+file;
+        if (link) {
+            var project=session.scene().activeProject();
+            if (project==null) throw new IOException("Create or open a scene project before linking");
+            if (!session.linkAssembly(project.id(),file)) throw new IOException("Saved "+file+" but could not link it to the scene");
+        }
+    }
+
+    private void drawSaveDialog(EditorSession session) {
+        if (saveRequest) { ImGui.openPopup("Save assembly"); saveRequest=false; }
+        saveDialogOpen=ImGui.beginPopupModal("Save assembly",ImGuiWindowFlags.AlwaysAutoResize);
+        if (!saveDialogOpen) return;
+        ImGui.inputText("File name",saveName);
+        saveFolder.draw("Save folder");
+        if (ImGui.button("Save .lasm")) safely(()->{
+            save(session,saveFolder.path(),saveName.get(),linkAfterSave);
+            ImGui.closeCurrentPopup();
+        });
+        ImGui.sameLine();
+        if (ImGui.button("Cancel") || ImGui.isKeyPressed(ImGuiKey.Escape)) ImGui.closeCurrentPopup();
+        ImGui.textWrapped(message);
+        ImGui.endPopup();
+    }
+
+    private void requestNew(EditorSession session,boolean example) {
+        if (dirty) { newRequest=example; openRequest=null; }
+        else newAssembly(session,example);
+    }
+
+    private void drawDocumentDialog(EditorSession session) {
+        if ((newRequest!=null || openRequest!=null) && !documentDialogOpen) ImGui.openPopup("Unsaved assembly");
+        documentDialogOpen=ImGui.beginPopupModal("Unsaved assembly",ImGuiWindowFlags.AlwaysAutoResize);
+        if (!documentDialogOpen) return;
+        ImGui.text("Discard unsaved changes to "+name.get()+"?");
+        if (ImGui.button("Discard changes")) {
+            if (newRequest!=null) newAssembly(session,newRequest);
+            else { loadFile(openRequest); if (!dirty) parents.clear(); }
+            newRequest=null;
+            openRequest=null;
+            ImGui.closeCurrentPopup();
+        }
+        ImGui.sameLine();
+        if (ImGui.button("Cancel") || ImGui.isKeyPressed(ImGuiKey.Escape)) {
+            newRequest=null;
+            openRequest=null;
+            ImGui.closeCurrentPopup();
+        }
+        ImGui.endPopup();
     }
     private void refresh() {
         if (changed) {
@@ -297,37 +406,24 @@ public final class WorkbenchWindow {
         ImGui.begin("Assembly workbench",ImGuiWindowFlags.NoTitleBar|ImGuiWindowFlags.NoMove|ImGuiWindowFlags.NoResize|ImGuiWindowFlags.NoDocking);
         toolbar(session);
         drawBake();
+        drawSaveDialog(session);
+        drawDocumentDialog(session);
 
         float w=ImGui.getContentRegionAvailX(), h=ImGui.getContentRegionAvailY();
-        float side=library?Math.min(240,w*.2f):Math.min(180,w*.14f);
+        float side=Math.min(210,w*.19f);
         ImGui.beginChild("##side",side,h,true);
         ImGui.textDisabled("ASSEMBLIES");
         if (ImGui.selectable(name.get()+"##root",scope.isEmpty())) while (!scope.isEmpty()) leave();
         hierarchy(root,new ArrayList<>(),0);
-        if (library) {
-            ImGui.separator();
-            ImGui.textDisabled("ASSET LIBRARY");
-            ImGui.textWrapped("Drag into the graph, or click to add.");
-            for (Path asset:assets) {
-                ImGui.pushID(asset.toString());
-                if (ImGui.selectable(asset.getFileName().toString())) { Node n=addSource(asset); if (n!=null) nodes.select(n); }
-                if (ImGui.beginDragDropSource()) {
-                    ImGui.setDragDropPayload("ASSEMBLY_SOURCE",asset.toString());
-                    ImGui.text(asset.getFileName().toString()); ImGui.endDragDropSource();
-                }
-                ImGui.popID();
-            }
-        }
-        ImGui.endChild(); ImGui.sameLine();
-
-        float rest=ImGui.getContentRegionAvailX();
-        float graphW=Math.max(200,rest*.5f);
-        nodes.draw(graphW,h);
+        if (library) drawLibrary();
+        ImGui.endChild();
         ImGui.sameLine();
 
-        ImGui.beginGroup();
-        float viewH=showInspector?Math.max(120,h*.58f):h;
-        ImGui.beginChild("##solid",0,viewH,true,ImGuiWindowFlags.NoScrollbar|ImGuiWindowFlags.NoScrollWithMouse);
+        float mainWidth=ImGui.getContentRegionAvailX();
+        float viewerWidth=Math.max(1,mainWidth*viewerFraction);
+        ImGui.beginChild("##viewer",viewerWidth,h,false);
+        ImGui.textDisabled("VIEWPORT");
+        ImGui.beginChild("##solid",0,0,true,ImGuiWindowFlags.NoScrollbar|ImGuiWindowFlags.NoScrollWithMouse);
         SolidView.Hit hit=view.draw(preview,Math.max(1,ImGui.getContentRegionAvailX()),Math.max(1,ImGui.getContentRegionAvailY()-ImGui.getFrameHeightWithSpacing()));
         if (!ImGui.isMouseDown(0)) { strokeActive=false; painted.clear(); }
         if (hit!=null && ImGui.isMouseClicked(0) && selected.op==Op.EDIT && !tool.equals("Inspect")) strokeActive=true;
@@ -335,51 +431,112 @@ public final class WorkbenchWindow {
         String status=!previewError.isEmpty()?previewError:preview==null?"Evaluating...":hit!=null && preview.blocks.containsKey(hit.block())?
                 hit.block()+"   "+preview.blocks.get(hit.block()).state()+winner(hit.block()):
                 preview.blocks.size()+" blocks   /   "+preview.regions.size()+" region boxes   /   "+preview.overlaps+" overlaps"
-                        +(pending!=null?"   /   updating...":"")+"   /   MMB orbit   Shift MMB pan   Wheel zoom   Home frame   Numpad views";
+                        +(pending!=null?"   /   updating...":"");
         ImGui.textDisabled(status);
         ImGui.endChild();
+        ImGui.endChild();
+        ImGui.sameLine(0,0);
+        if (splitter("Resize viewport",5,h,ImGuiMouseCursor.ResizeEW))
+            viewerFraction=Math.clamp(viewerFraction+ImGui.getIO().getMouseDelta().x/mainWidth,.28f,.72f);
+        ImGui.sameLine();
+        ImGui.beginChild("##workspace",0,h,false);
+        float inspectorH=Math.max(1,h*parameterFraction);
+        if (showInspector) {
+            ImGui.beginChild("##inspector",0,inspectorH,true);
+            ImGui.textDisabled("PARAMETERS");
+            inspector();
+            ImGui.endChild();
+            if (splitter("Resize parameters",ImGui.getContentRegionAvailX(),4,ImGuiMouseCursor.ResizeNS))
+                parameterFraction=Math.clamp(parameterFraction+ImGui.getIO().getMouseDelta().y/h,.15f,.7f);
+        }
+        ImGui.alignTextToFramePadding();
+        ImGui.textDisabled(scopeName());
+        ImGui.sameLine();
+        if (ImGui.smallButton("Arrange")) layoutEdit(()->{ GraphEdits.arrange(graph); nodes.frame(); });
+        ImGui.sameLine();
+        if (ImGui.smallButton("Preview output")) preview(graph.find(graph.output));
+        nodes.draw(0,0);
+        ImGui.endChild();
         area=nodes.hovered?Area.GRAPH:view.hovered?Area.VIEW:Area.NONE;
-        if (showInspector) { ImGui.beginChild("##inspector",0,0,true); inspector(); ImGui.endChild(); }
-        ImGui.endGroup();
         ImGui.end();
+    }
+
+    private static boolean splitter(String label,float width,float height,int cursor) {
+        ImGui.invisibleButton("##"+label,Math.max(1,width),Math.max(1,height));
+        boolean active=ImGui.isItemActive();
+        if (active || ImGui.isItemHovered()) {
+            ImGui.setMouseCursor(cursor);
+            ImGui.getWindowDrawList().addRectFilled(ImGui.getItemRectMinX(),ImGui.getItemRectMinY(),
+                    ImGui.getItemRectMaxX(),ImGui.getItemRectMaxY(),ImGui.getColorU32(ImGuiCol.SeparatorHovered));
+        }
+        return active;
     }
 
     private void toolbar(EditorSession session) {
         if (ImGui.button("Back to scene")) open=false;
-        ImGui.sameLine(); ImGui.setNextItemWidth(150);
-        if (ImGui.inputText("##assembly-name",name)) dirty=true;
-        ImGui.sameLine(); if (ImGui.button("Save assembly")) safely(()->save(session));
-        ImGui.sameLine(); if (ImGui.button("Open...")) { choices=session.listLasm(); ImGui.openPopup("Open assembly"); }
-        if (ImGui.beginPopup("Open assembly")) {
-            if (ImGui.menuItem("New empty assembly") && !dirty) newAssembly(session,false);
-            if (ImGui.menuItem("New shelf example") && !dirty) newAssembly(session,true);
-            if (dirty) ImGui.text("Save current edits before opening a new assembly.");
+        ImGui.sameLine();
+        if (ImGui.button("File")) { choices=session.listLasm(); ImGui.openPopup("Assembly file"); }
+        if (ImGui.beginPopup("Assembly file")) {
+            if (ImGui.menuItem("New assembly")) requestNew(session,false);
+            if (ImGui.menuItem("New shelf example")) requestNew(session,true);
+            if (ImGui.menuItem("New scene project")) {
+                open=false; session.showScene=true; session.windowsHidden=false; session.newProjectRequest=true;
+            }
             ImGui.separator();
-            for (Path p:choices) if (ImGui.selectable(p.toString())) { parents.clear(); openFile(p); }
+            if (ImGui.menuItem("Save","Ctrl S")) saveOrPrompt(session,false);
+            if (ImGui.menuItem("Save as...")) promptSave(false);
+            if (ImGui.beginMenu("Open assembly")) {
+                ImGui.inputTextWithHint("##open-path","Path to a .lasm file",openPath);
+                if (ImGui.button("Open file")) safely(()->{
+                    Path path=Path.of(openPath.get());
+                    requestOpen((file==null?directory:file.getParent()).resolve(path));
+                    ImGui.closeCurrentPopup();
+                });
+                for (Path path:choices) if (ImGui.menuItem(path.toString())) requestOpen(path);
+                ImGui.endMenu();
+            }
             ImGui.endPopup();
         }
-        ImGui.sameLine(); if (ImGui.button("Bake assembly...")) bakeDialog(root.output);
+        ImGui.sameLine();
+        if (ImGui.button("Shape Generator")) ImGui.openPopup("Shape tools");
+        if (ImGui.beginPopup("Shape tools")) {
+            if (ImGui.menuItem("Add procedural shape node")) nodes.select(addShape());
+            if (ImGui.menuItem("Open sketch and palette editor")) { open=false; ShapeWindow.open(session,null); }
+            ImGui.endPopup();
+        }
+        ImGui.sameLine(); if (ImGui.button("Bake...")) bakeDialog(root.output);
         ImGui.sameLine(); if (ImGui.button("Link to scene")) safely(()->{
-            var project=session.scene().activeProject();
-            if (project==null) throw new IOException("Open a project first");
+            if (session.scene().activeProject()==null) throw new IOException("Create or open a scene project before linking");
             evaluate(root.output);
-            save(session); session.linkAssembly(project.id(),file);
+            saveOrPrompt(session,true);
         });
-        ImGui.sameLine(); ImGui.textDisabled("|");
-        ImGui.sameLine(); if (ImGui.button("Asset library")) toggleLibrary();
-        ImGui.sameLine(); if (ImGui.button("Arrange")) layoutEdit(()->{ GraphEdits.arrange(graph); nodes.frame(); });
-        ImGui.sameLine(); if (ImGui.button("Undo")) history(false);
-        ImGui.sameLine(); if (ImGui.button("Redo")) history(true);
-        ImGui.sameLine(); if (ImGui.button("Preview output")) preview(graph.find(graph.output));
-        ImGui.sameLine(); if (ImGui.button("Refresh sources")) changed=true;
-        ImGui.sameLine(); if (ImGui.button(showInspector?"Hide inspector":"Show inspector")) showInspector=!showInspector;
+        ImGui.sameLine(); if (ImGui.button("Assets")) toggleLibrary();
+        ImGui.sameLine(); if (ImGui.button("Edit")) ImGui.openPopup("Assembly edit");
+        if (ImGui.beginPopup("Assembly edit")) {
+            if (ImGui.menuItem("Undo","Ctrl Z",false,!undo.isEmpty())) history(false);
+            if (ImGui.menuItem("Redo","Ctrl Shift Z",false,!redo.isEmpty())) history(true);
+            if (ImGui.menuItem("Show parameters","N",showInspector)) showInspector=!showInspector;
+            if (ImGui.menuItem("Refresh sources")) { changed=true; refreshLibrary(); }
+            ImGui.endPopup();
+        }
         if (!parents.isEmpty()) {
             ImGui.sameLine();
-            if (ImGui.button("Parent assembly")) { Path p=parents.peek(); openFile(p); if (p.equals(file)) parents.pop(); }
+            if (ImGui.button("Parent assembly")) { Path p=parents.peek(); requestOpen(p); if (p.equals(file)) parents.pop(); }
         }
         if (!scope.isEmpty()) { ImGui.sameLine(); if (ImGui.button("Up one assembly")) leave(); }
-        ImGui.text((dirty?"* ":"")+name.get()+"   /   "+scopeName()+"   /   preview: "+graph.find(flag).name);
+        ImGui.text((dirty?"* ":"")+name.get()+"   /   "+graph.find(flag).name);
         if (!message.isEmpty()) { ImGui.sameLine(); ImGui.textColored(MubThemeColors.WARN,message); }
+    }
+
+    private Node addShape() {
+        edit("Add shape",()->{
+            selected=graph.add(Op.SHAPE,"Shape Generator");
+            Node output=graph.find(graph.output);
+            if (!output.inputs.containsKey("geometry")) output.wire("geometry",selected);
+            GraphEdits.arrange(graph);
+        });
+        nodes.frame();
+        return selected;
     }
 
     /** ImGui colours for text (ImGui wants float RGBA here). */
@@ -388,22 +545,109 @@ public final class WorkbenchWindow {
         private static ImVec4 rgba(int rgb) { return new ImVec4(((rgb>>16)&255)/255f,((rgb>>8)&255)/255f,(rgb&255)/255f,1); }
     }
 
+    private Path groupLibrary() { return session.schematicsDir().resolve(".vitruvius-groups"); }
+
     private void toggleLibrary() {
+        library=!library;
+        if (library) refreshLibrary();
+    }
+
+    private void refreshLibrary() {
+        thumbnailRevision++;
         safely(()->{
-            library=!library;
-            if (library) {
-                var roots=new LinkedHashSet<Path>();
-                roots.add(session.schematicsDir());
-                roots.add(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("heavymatica/presets"));
-                List<Path> found=new ArrayList<>();
-                for (Path base:roots) if (Files.isDirectory(base)) try (var files=Files.walk(base)) {
-                    files.filter(Files::isRegularFile).filter(p->!p.toString().contains(".workbench"))
-                         .filter(p->p.toString().endsWith(".litematic") || p.toString().endsWith(".lasm") || p.toString().endsWith(".heavymatic")).forEach(found::add);
-                }
-                found.sort(Comparator.naturalOrder()); assets=found;
+            Path presets=net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("heavymatica/presets");
+            var found=new LinkedHashSet<Path>();
+            for (Path base:List.of(session.schematicsDir(),presets)) if (Files.isDirectory(base)) try (var files=Files.walk(base)) {
+                files.filter(Files::isRegularFile)
+                     .filter(p->java.util.stream.StreamSupport.stream(base.relativize(p).spliterator(),false)
+                             .noneMatch(part->part.toString().startsWith(".")))
+                     .filter(p->p.toString().endsWith(".litematic") || p.toString().endsWith(".lasm") || p.toString().endsWith(".heavymatic"))
+                     .forEach(found::add);
+            }
+            assets=found.stream().sorted().toList();
+            groups=List.of();
+            if (Files.isDirectory(groupLibrary())) try (var files=Files.list(groupLibrary())) {
+                groups=files.filter(Files::isRegularFile).filter(p->p.toString().endsWith(".lasm")).sorted().toList();
             }
         });
     }
+
+    private void drawLibrary() {
+        ImGui.separator();
+        if (ImGui.smallButton("Sources")) groupsTab=false;
+        ImGui.sameLine();
+        if (ImGui.smallButton("Groups")) groupsTab=true;
+        ImGui.setNextItemWidth(-1);
+        ImGui.inputTextWithHint("##asset-filter","Filter assets",assetFilter);
+        var cache=AssetBrowserWindow.cache(session);
+        var list=groupsTab?groups:assets;
+        if (list.isEmpty()) ImGui.textWrapped(groupsTab?"Select a group and choose Save to group library.":"No source assets found.");
+        String query=assetFilter.get().strip().toLowerCase(Locale.ROOT);
+        for (Path asset:list) {
+            String title=asset.getFileName().toString();
+            if (!title.toLowerCase(Locale.ROOT).contains(query)) continue;
+            ImGui.pushID(asset.toString());
+            float x=ImGui.getCursorScreenPosX(), y=ImGui.getCursorScreenPosY();
+            float size=ImGui.getTextLineHeight()*2.5f;
+            boolean clicked=ImGui.selectable("##asset",false,0,0,size);
+            if (ImGui.isItemVisible()) {
+                var thumbnail=title.endsWith(".litematic")?cache.get(asset):cache.remote(
+                        asset.toAbsolutePath()+"#"+thumbnailRevision,()->WorkbenchFiles.thumbnail(asset,title));
+                long texture=cache.texture(thumbnail);
+                var draw=ImGui.getWindowDrawList();
+                if (texture!=0) draw.addImage(texture,x,y,x+size,y+size);
+                else EditorIcons.draw(draw,groupsTab?"assembly":"object",x+size/2,y+size/2,size*.65f,Ui.c(NodeEditor.typeColor(Type.GEOMETRY)));
+                draw.addText(x+size+5,y+size/2-ImGui.getFontSize()/2,ImGui.getColorU32(ImGuiCol.Text),title);
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip(title+"\nDrag into the network or click to add");
+            if (ImGui.beginDragDropSource()) {
+                ImGui.setDragDropPayload(groupsTab?"ASSEMBLY_GROUP":"ASSEMBLY_SOURCE",asset.toString());
+                ImGui.text(title);
+                ImGui.endDragDropSource();
+            }
+            if (clicked) {
+                Node made=groupsTab?addGroup(asset):addSource(asset);
+                if (made!=null) { nodes.select(made); nodes.frame(); }
+            }
+            ImGui.popID();
+        }
+    }
+
+    private void publishGroup(Node node) throws IOException {
+        Path target=target(groupLibrary(),node.name,".lasm");
+        if (Files.exists(target)) throw new IOException("A group with that name exists. Rename this group before publishing.");
+        var asset=new AssemblyIo.Lasm(node.name);
+        asset.graph=node.assembly.copy();
+        asset.graph.rebaseSources(directory,target.getParent());
+        GraphEdits.markVertical(asset.graph);
+        asset.graph.validate();
+        AssemblyIo.write(asset,target);
+        library=true;
+        groupsTab=true;
+        refreshLibrary();
+        message="Added "+node.name+" to the group library";
+    }
+
+    Node addGroup(Path asset) {
+        try {
+            var group=AssemblyIo.read(asset);
+            if (group.graph==null) throw new IOException("This file has no procedural graph");
+            group.graph.rebaseSources(asset.getParent(),directory);
+            relayoutLegacy(group.graph);
+            edit("Add group",()->{
+                Node node=new Node(Op.ASSEMBLY,group.name);
+                node.assembly=group.graph;
+                node.canvasY=graph.nodes.size()*6;
+                graph.nodes.add(node);
+                selected=node;
+            });
+            return selected;
+        } catch (IOException | RuntimeException e) {
+            message=e.getMessage();
+            return null;
+        }
+    }
+
     private void hierarchy(AssemblyGraph level,List<String> path,int depth) {
         for (Node node:level.nodes) if (node.assembly!=null) {
             path.add(node.id);
@@ -415,7 +659,7 @@ public final class WorkbenchWindow {
             path.removeLast();
         }
     }
-    static String label(Op op) { return op.name().replace('_',' ').toLowerCase(Locale.ROOT); }
+    static String label(Op op) { if (op==Op.SHAPE) return "shape generator"; return op.name().replace('_',' ').toLowerCase(Locale.ROOT); }
     /** A new node's name: "Align top", "Geometry input". */
     static String title(Op op) { String l=label(op); return Character.toUpperCase(l.charAt(0))+l.substring(1); }
     Node addSource(Path asset) {
@@ -456,6 +700,7 @@ public final class WorkbenchWindow {
     private void bakeDialog(String id) {
         safely(()->{
             bakeResult=evaluate(id); bakeId=id;
+            bakeFolder.set(file==null?directory:file.getParent());
             exportName.set(ProjectLayout.safeName(id.equals(root.output)?name.get():selected.name));
             message="";
         });
@@ -467,8 +712,9 @@ public final class WorkbenchWindow {
         ImGui.text("Source   "+(bakeId.equals(root.output)?root:graph).find(bakeId).name);
         ImGui.text(bakeResult.blocks.size()+" blocks   /   "+bakeResult.regions.size()+" role boxes");
         ImGui.inputText("File name",exportName);
+        bakeFolder.draw("Export folder");
         if (ImGui.button("Write .litematic")) safely(()->{
-            Path p=target(exportName.get(),".litematic");
+            Path p=target(bakeFolder.path(),exportName.get(),".litematic");
             if (Files.exists(p)) throw new IOException("Choose a new file name");
             WorkbenchFiles.bake(bakeResult,p); message="Wrote "+p; bakeId=null; ImGui.closeCurrentPopup();
         });
@@ -476,7 +722,8 @@ public final class WorkbenchWindow {
         if (ImGui.button("Write .heavymatic")) safely(()->{
             var geometry=bakeResult;
             if (geometry.regions.isEmpty()) throw new IOException("This output has no role volumes");
-            Path p=target(exportName.get(),".heavymatic");
+            Path p=target(bakeFolder.path(),exportName.get(),".heavymatic");
+            Files.createDirectories(p.getParent());
             Files.writeString(p,WorkbenchFiles.regionsJson(geometry,exportName.get()),StandardOpenOption.CREATE_NEW);
             message="Wrote "+p; bakeId=null; ImGui.closeCurrentPopup();
         });
@@ -488,32 +735,48 @@ public final class WorkbenchWindow {
         ImGui.text(n.name+"   /   "+label(n.op));
         if (nodes.picked.size()>1) { ImGui.sameLine(); ImGui.textDisabled("("+nodes.picked.size()+" selected)"); }
         string("Name",n.name,v->n.name=v);
-        if (n.assembly!=null && ImGui.button("Enter assembly (Tab)")) { enter(n); return; }
+        if (n.assembly!=null) {
+            if (ImGui.button("Enter assembly (Tab)")) { enter(n); return; }
+            if (ImGui.button("Save to group library")) safely(()->publishGroup(n));
+        }
+        if (n.op==Op.SHAPE) drawShape(n);
         if (n.op.type==Type.GEOMETRY) {
             if (ImGui.button(flag.equals(n.id)?"Previewing":"Preview (Ctrl Shift click)")) preview(n);
             ImGui.sameLine(); if (ImGui.button("Bake this node...")) bakeDialog(n.id);
         }
         for (String socket:n.sockets()) {
             String id=n.inputs.get(socket);
+            Type type=n.inputType(socket);
+            if (!scope.isEmpty() && id==null && ImGui.smallButton("Expose##"+socket)) {
+                edit("Expose parameter",()->GraphEdits.expose(graph,n,socket));
+                id=n.inputs.get(socket);
+            }
+            if (!scope.isEmpty() && id!=null && graph.find(id).parameter()) {
+                ImGui.textDisabled("Exposed: "+n.socketLabel(socket));
+            }
             if (ImGui.beginCombo(n.socketLabel(socket)+"##"+socket,id==null?"Default":graph.find(id).name)) {
                 if (ImGui.selectable("Disconnect")) edit("Disconnect",()->n.inputs.remove(socket));
                 for (Node source:graph.nodes) if (source!=n && source.op!=Op.OUTPUT && !graph.dependsOn(source,n.id) && source.op.type==n.inputType(socket)
                         && ImGui.selectable(source.name+"##"+source.id)) edit("Connect",()->n.wire(socket,source));
                 ImGui.endCombo();
             }
+            if (id==null && n.assembly!=null) {
+                Node port=n.assembly.find(socket);
+                if (type==Type.NUMBER) integer(port.name+"##default"+port.id,port.value,v->port.value=v);
+                if (type==Type.VECTOR) vector(port.name+"##default"+port.id,port.vector,v->port.vector=v);
+            }
         }
         if (n.op==Op.MERGE && n.inputs.containsKey("upper") && n.inputs.containsKey("lower") && ImGui.button("Swap priority"))
             edit("Swap priority",()->{String upper=n.inputs.get("upper"); n.inputs.put("upper",n.inputs.get("lower")); n.inputs.put("lower",upper);});
-        if (n.op==Op.NUMBER || n.op==Op.ADD || n.op==Op.MULTIPLY || n.op==Op.SUBTRACT || n.op==Op.DIVIDE || n.op==Op.SURFACE)
+        if (n.op==Op.NUMBER_INPUT || n.op==Op.NUMBER || n.op==Op.ADD || n.op==Op.MULTIPLY || n.op==Op.SUBTRACT || n.op==Op.DIVIDE || n.op==Op.SURFACE)
             integer("Value",n.value,v->n.value=v);
-        if (n.op==Op.ARRAY || n.op==Op.SCATTER) integer("Count",n.count,v->n.count=v);
-        if (n.op==Op.SCATTER) integer("Seed",n.seed,v->n.seed=v);
+        if ((n.op==Op.ARRAY || n.op==Op.SCATTER) && !n.inputs.containsKey("count")) integer("Count",n.count,v->n.count=v);
+        if (n.op==Op.SCATTER && !n.inputs.containsKey("seed")) integer("Seed",n.seed,v->n.seed=v);
         if (n.op==Op.COMPONENT || n.op==Op.SURFACE) integer("Axis (0 X, 1 Y, 2 Z)",n.axis,v->n.axis=Math.clamp(v,0,2));
-        if (n.op==Op.TRANSFORM) integer("Quarter turns",n.turns,v->n.turns=v);
-        if (n.op==Op.ARRAY || n.op==Op.TRANSFORM || n.op==Op.VECTOR) {
-            int[] xyz={n.vector.x(),n.vector.y(),n.vector.z()};
-            if (ImGui.inputInt3("XYZ",xyz)) edit("Vector",()->n.vector=new Vec3i(xyz[0],xyz[1],xyz[2]));
-        }
+        if (n.op==Op.TRANSFORM && !n.inputs.containsKey("turns")) integer("Quarter turns",n.turns,v->n.turns=v);
+        if (n.op==Op.ARRAY && !n.inputs.containsKey("step") || n.op==Op.TRANSFORM && !n.inputs.containsKey("offset")
+                || n.op==Op.VECTOR || n.op==Op.VECTOR_INPUT)
+            vector("XYZ",n.vector,v->n.vector=v);
         if (n.op==Op.BOUNDS && ImGui.beginCombo("Measure",n.measure)) {
             for (String mode:List.of("min","max","size")) if (ImGui.selectable(mode)) edit("Measure",()->n.measure=mode);
             ImGui.endCombo();
@@ -537,9 +800,56 @@ public final class WorkbenchWindow {
         ImString field=new ImString(current,512);
         if (ImGui.inputText(label,field)) edit(label,()->setter.accept(field.get()));
     }
+    private void drawShape(Node node) {
+        if (ImGui.beginCombo("Shape",node.shape.displayName)) {
+            for (ShapeType type:ShapeType.values()) if (type!=ShapeType.CUSTOM && ImGui.selectable(type.displayName,type==node.shape))
+                edit("Change shape",()->node.shape=type);
+            ImGui.endCombo();
+        }
+        if (!node.inputs.containsKey("size")) vector("Size",node.vector,v->node.vector=v);
+        if (node.shape.usesAxis() && ImGui.beginCombo("Axis",String.valueOf("XYZ".charAt(Math.clamp(node.axis,0,2))))) {
+            for (int axis=0;axis<3;axis++) {
+                int selectedAxis=axis;
+                if (ImGui.selectable(String.valueOf("XYZ".charAt(axis)),axis==node.axis))
+                    edit("Axis",()->node.axis=selectedAxis);
+            }
+            ImGui.endCombo();
+        }
+        if (!node.inputs.containsKey("thickness"))
+            integer("Shell thickness",node.thickness,v->node.thickness=Math.clamp(v,1,ShapeSpec.MAX_SIZE));
+        if (node.shape.param1Label!=null && !node.inputs.containsKey("param1"))
+            integer(node.shape.param1Label,node.param1,v->node.param1=Math.clamp(v,0,ShapeSpec.MAX_SIZE));
+        if (node.shape.param2Label!=null && !node.inputs.containsKey("param2"))
+            integer(node.shape.param2Label,node.param2,v->node.param2=Math.clamp(v,0,ShapeSpec.MAX_SIZE));
+        string("Outline block",node.block,v->node.block=v);
+        string("Fill block",node.fill,v->node.fill=v);
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Clear the fill block for a hollow shape.");
+    }
+
     private void integer(String label,int value,java.util.function.IntConsumer setter) {
-        imgui.type.ImInt field=new imgui.type.ImInt(value);
-        if (ImGui.inputInt(label,field)) edit(label,()->setter.accept(field.get()));
+        int[] field={value};
+        boolean edited=ImGui.dragInt(label,field,0.2f);
+        if (ImGui.isItemActivated()) numericEdited=false;
+        if (edited) numericChange(()->setter.accept(field[0]));
+        if (ImGui.isItemDeactivated()) numericEdited=false;
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Drag left or right. Ctrl-click to type.");
+    }
+
+    private void vector(String label,Vec3i value,java.util.function.Consumer<Vec3i> setter) {
+        ImGui.text(label.split("##",2)[0]);
+        ImGui.pushID(label);
+        for (int axis=0;axis<3;axis++) {
+            int component=axis;
+            integer(String.valueOf("XYZ".charAt(axis)),value.get(axis),v->setter.accept(value.with(component,v)));
+        }
+        ImGui.popID();
+    }
+
+    private void numericChange(Runnable change) {
+        if (!numericEdited) snapshot();
+        numericEdited=true;
+        change.run();
+        changed=true;
     }
     private void stroke(Vec3i p,String block) {
         if (!block.isEmpty() && BlockParsing.error(block)!=null) throw new IllegalArgumentException("Invalid brush block");

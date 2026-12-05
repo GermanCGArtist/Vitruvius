@@ -6,6 +6,10 @@ import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.core.Rot;
 import dev.vitruvius.editor.core.Mirror;
 import dev.vitruvius.editor.core.Transform;
+import dev.vitruvius.shape.Axis;
+import dev.vitruvius.shape.BlockSlot;
+import dev.vitruvius.shape.ShapeGenerator;
+import dev.vitruvius.shape.ShapeSpec;
 import java.util.*;
 import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
 
@@ -42,13 +46,16 @@ public final class GraphEvaluator {
     private java.util.function.Function<Node,Object> parameter;
     public GraphEvaluator child(Node node) {
         var child=new GraphEvaluator(node.assembly,sources);
-        child.parameter=port->input(node,port.id,switch(port.op.type) {
+        child.parameter=port->input(node,port.id,defaultParameter(port));
+        return child;
+    }
+    private static Object defaultParameter(Node port) {
+        return switch(port.op.type) {
             case NUMBER -> port.value;
             case VECTOR -> port.vector;
             case GEOMETRY -> new Geometry();
             default -> new Locations(List.of());
-        });
-        return child;
+        };
     }
     public GraphEvaluator(AssemblyGraph graph, Sources sources) { graph.validate(); this.graph = graph; this.sources = sources; }
     public Geometry geometry(String id) { return (Geometry)evaluate(id); }
@@ -95,11 +102,23 @@ public final class GraphEvaluator {
         switch (n.op) {
             case ASSEMBLY -> { return child(n).geometry(n.assembly.output); }
             case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT -> {
-                if (parameter == null) throw new IllegalArgumentException("Input belongs inside an assembly");
-                return parameter.apply(n);
+                return parameter == null ? defaultParameter(n) : parameter.apply(n);
             }
             case SOURCE -> { return sources.load(n.path); }
             case BLOCK -> result.put(Vec3i.ZERO,new Cell(n.block,null));
+            case SHAPE -> {
+                Vec3i size = (Vec3i) input(n, "size", n.vector);
+                ShapeSpec spec = new ShapeSpec(n.shape, size.x(), size.y(), size.z(),
+                        Axis.values()[Math.clamp(n.axis, 0, 2)], number(n, "thickness", n.thickness),
+                        number(n, "param1", n.param1), number(n, "param2", n.param2), false).clamped();
+                budget((long) spec.sizeX() * spec.sizeY() * spec.sizeZ());
+                var voxels = ShapeGenerator.generate(spec, shapeSlot(n.block), shapeSlot(n.fill), () -> false);
+                var palette = voxels.palette().stream().map(state -> new Cell(state, null)).toList();
+                for (int y=0;y<voxels.sizeY();y++) for (int z=0;z<voxels.sizeZ();z++) for (int x=0;x<voxels.sizeX();x++) {
+                    int index = voxels.get(x, y, z);
+                    if (index != 0) result.put(new Vec3i(x, y, z), palette.get(index - 1));
+                }
+            }
             case NUMBER -> { return n.value; }
             case ADD, SUBTRACT, MULTIPLY, DIVIDE -> {
                 int a = number(n,"a",0), b = number(n,"b",n.value);
@@ -116,7 +135,7 @@ public final class GraphEvaluator {
                 Box b = geo(n,"geometry").bounds();
                 return switch(n.measure) { case "min" -> b.min(); case "max" -> b.maxExclusive(); default -> b.size(); };
             }
-            case TRANSFORM -> overlay(result,geo(n,"geometry"),new Transform((Vec3i)input(n,"offset",n.vector),Rot.NONE.rotate(n.turns),Mirror.NONE));
+            case TRANSFORM -> overlay(result,geo(n,"geometry"),new Transform((Vec3i)input(n,"offset",n.vector),Rot.NONE.rotate(number(n,"turns",n.turns)),Mirror.NONE));
             case ALIGN_TOP -> {
                 Geometry asset = geo(n,"asset");
                 Box a = asset.bounds(), b = geo(n,"support").bounds();
@@ -178,5 +197,8 @@ public final class GraphEvaluator {
             case OUTPUT -> { return geo(n,"geometry"); }
         }
         return result;
+    }
+    private static BlockSlot shapeSlot(String state) {
+        return state.isBlank() ? BlockSlot.air() : BlockSlot.single(state);
     }
 }
