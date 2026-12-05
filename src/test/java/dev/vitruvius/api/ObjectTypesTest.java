@@ -86,7 +86,7 @@ class ObjectTypesTest {
         assertEquals(1, ObjectTypes.all().size());
         VitruviusApi.registerObjectType(new AreaType());     // the public entry point replaces, not duplicates
         assertEquals(1, ObjectTypes.all().size());
-        assertEquals(2, VitruviusApi.API_VERSION);
+        assertEquals(4, VitruviusApi.API_VERSION);
     }
 
     @Test

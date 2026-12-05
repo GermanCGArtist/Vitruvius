@@ -15,7 +15,7 @@ import java.util.function.Consumer;
 public final class VitruviusApi {
     private VitruviusApi() {}
 
-    public static final int API_VERSION = 2;
+    public static final int API_VERSION = 4;
 
     /** A button on the Shape Generator screen next to the save controls. */
     public record ShapeAction(String label, String hover, Consumer<ShapeActionContext> action) {}
@@ -212,5 +212,57 @@ public final class VitruviusApi {
         dev.vitruvius.editor.EditorSession s = dev.vitruvius.editor.EditorMode.isActive() ? dev.vitruvius.editor.EditorSession.get() : null;
         if (s == null) return List.of();
         return ObjectTypes.viewsUnder(typeId, s.selection.ids());
+    }
+
+    // ---- (API 4) lightweight scene graph browsing & lazy node resolution (works with or without F6 Editor Mode) ----
+
+    /** True when the Vitruvius editor session is initialized and has an active scene graph. */
+    public static boolean sceneAvailable() {
+        dev.vitruvius.editor.EditorSession s = dev.vitruvius.editor.EditorSession.get();
+        return s != null && s.scene() != null;
+    }
+
+    /** ImGui drag-and-drop payload type emitted by Vitruvius's Scene window ({@code List<UUID>}). */
+    public static String dragPayloadType() {
+        return SceneGraphApi.DRAG_PAYLOAD_TYPE;
+    }
+
+    /** Metadata-only flat tree of the current scene graph. Performs zero {@code .litematic} loading. */
+    public static List<SceneGraphApi.SceneNodeSummary> sceneTree() {
+        dev.vitruvius.editor.EditorSession s = dev.vitruvius.editor.EditorSession.get();
+        if (s == null || s.scene() == null) return List.of();
+        return SceneGraphApi.listTree(s.scene());
+    }
+
+    /** Currently selected node UUIDs in Vitruvius's Scene window (works even if F6 was recently exited). */
+    public static List<java.util.UUID> selectedNodeIds() {
+        dev.vitruvius.editor.EditorSession s = dev.vitruvius.editor.EditorSession.get();
+        if (s == null || s.selection == null) return List.of();
+        return List.copyOf(s.selection.ids());
+    }
+
+    /**
+     * Lazily resolves only the given scene node UUIDs (schematics, arrays, assemblies, folders, Heavymatics)
+     * into lightweight placement descriptors and world-transformed Heavymatic boxes. Never loads {@code .litematic} block data.
+     */
+    public static SceneGraphApi.ResolvedBundle resolveNodes(java.util.Collection<java.util.UUID> nodeIds) {
+        dev.vitruvius.editor.EditorSession s = dev.vitruvius.editor.EditorSession.get();
+        if (s == null || s.scene() == null || nodeIds == null || nodeIds.isEmpty()) {
+            return new SceneGraphApi.ResolvedBundle(List.of(), List.of(), List.of());
+        }
+        return SceneGraphApi.resolve(
+                s.scene(),
+                s.boundsEnv(),
+                s::fileOf,
+                id -> dev.vitruvius.editor.mc.DerivedFiles.shared().readyFile(id),
+                nodeIds
+        );
+    }
+
+    /** Metadata-only fingerprint for a single scene node, or {@code null} if it no longer exists. */
+    public static String nodeFingerprint(java.util.UUID nodeId) {
+        dev.vitruvius.editor.EditorSession s = dev.vitruvius.editor.EditorSession.get();
+        if (s == null || s.scene() == null || nodeId == null) return null;
+        return SceneGraphApi.fingerprint(s.scene(), s.boundsEnv(), nodeId);
     }
 }
