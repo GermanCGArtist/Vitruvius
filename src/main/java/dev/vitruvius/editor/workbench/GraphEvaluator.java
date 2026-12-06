@@ -36,8 +36,8 @@ public final class GraphEvaluator {
     public interface Sources {
         Geometry load(String path);
         default UnaryOperator<String> blockRotation(GridRotation rotation) { return state -> state; }
-        default void completeBed(Geometry geometry, Cell anchor) {}
-        default void connectPanes(Geometry geometry) {}
+        default void completeBlock(Geometry geometry, Cell anchor, boolean beds, boolean doors) {}
+        default void connectNeighbors(Geometry geometry) {}
     }
     private final AssemblyGraph graph;
     private final Sources sources;
@@ -123,7 +123,7 @@ public final class GraphEvaluator {
             case BLOCK -> {
                 Cell block = new Cell((String)input(n,"block",n.block),null);
                 result.put(Vec3i.ZERO,block);
-                if (n.completeBeds) sources.completeBed(result,block);
+                if (n.completeBeds || !n.singleDoorHalf) sources.completeBlock(result,block,n.completeBeds,!n.singleDoorHalf);
             }
             case SHAPE -> {
                 Vec3i size = (Vec3i) input(n, "size", n.vector);
@@ -164,7 +164,14 @@ public final class GraphEvaluator {
             case ALIGN_TOP -> {
                 Geometry asset = geo(n,"asset");
                 Box a = asset.bounds(), b = geo(n,"support").bounds();
-                Vec3i offset = b.min().sub(a.min()).add(new Vec3i(Math.floorDiv(b.size().x()-a.size().x(),2),b.size().y(),Math.floorDiv(b.size().z()-a.size().z(),2)));
+                AlignmentSide side = n.alignmentSide == null ? AlignmentSide.TOP : n.alignmentSide;
+                Vec3i delta = b.size().sub(a.size());
+                Vec3i centered = b.min().sub(a.min()).add(new Vec3i(
+                        Math.floorDiv(delta.x(),2),Math.floorDiv(delta.y(),2),Math.floorDiv(delta.z(),2)));
+                int axis = side.axis;
+                int flush = side.positive ? b.maxExclusive().get(axis)-a.min().get(axis)
+                        : b.min().get(axis)-a.maxExclusive().get(axis);
+                Vec3i offset = centered.with(axis,flush);
                 overlay(result,asset,offset);
             }
             case MERGE -> {
@@ -225,10 +232,10 @@ public final class GraphEvaluator {
             }
             case OUTPUT -> { return geo(n,"geometry"); }
         }
-        if (n.connectPanes && supportsPaneConnections(n.op)) sources.connectPanes(result);
+        if (n.connectPanes && supportsNeighborConnections(n.op)) sources.connectNeighbors(result);
         return result;
     }
-    static boolean supportsPaneConnections(Op op) {
+    static boolean supportsNeighborConnections(Op op) {
         return op == Op.MERGE || op == Op.ARRAY || op == Op.INSTANCE || op == Op.CUT || op == Op.EDIT;
     }
     private static BlockSlot shapeSlot(String state) {

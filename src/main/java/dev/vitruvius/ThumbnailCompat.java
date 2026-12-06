@@ -1,20 +1,26 @@
 package dev.vitruvius;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import dev.vitruvius.shape.gui.ThumbnailMesh;
 import dev.vitruvius.shape.mc.BlockParsing;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.builders.UVPair;
+import net.minecraft.client.model.object.bell.BellModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.BellBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import org.joml.Vector3f;
 
 /**
  * Reads block models into {@link ThumbnailMesh.Block}s (for the editor's block icons); the version-specific part of
@@ -53,9 +59,39 @@ public final class ThumbnailCompat {
             count += culled[d].length;
         }
         ThumbnailMesh.Quad[] unculled = convert(parts, null, name, mapColor);
+        if (state.getBlock() instanceof BellBlock) {
+            List<ThumbnailMesh.Quad> wholeBell = new ArrayList<>(List.of(unculled));
+            appendBellBody(wholeBell,mapColor);
+            unculled = wholeBell.toArray(ThumbnailMesh.Quad[]::new);
+        }
         // fluids and other blocks without a baked model: show their map colour as a cube
         if (count + unculled.length == 0) return ThumbnailMesh.cubeBlock(mapColor, false);
         return new ThumbnailMesh.Block(opaque, mapColor, culled, unculled);
+    }
+
+    /** The baked block model has the mount. Vanilla renders the bell itself as a separate entity model. */
+    private static void appendBellBody(List<ThumbnailMesh.Quad> quads, int color) {
+        var texture = Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
+        if (!(texture instanceof TextureAtlas atlas)) return;
+        var sprite = atlas.getSprite(Identifier.withDefaultNamespace("entity/bell/bell_body"));
+        BellModel.createBodyLayer().bakeRoot().visit(new PoseStack(), (pose, part, index, cube) -> {
+            var pos = new Vector3f();
+            for (var polygon : cube.polygons) {
+                float[] xyz = new float[12], uv = new float[8];
+                for (int i=0;i<4;i++) {
+                    var vertex = polygon.vertices()[i];
+                    pose.pose().transformPosition(vertex.worldX(),vertex.worldY(),vertex.worldZ(),pos);
+                    xyz[i*3] = pos.x;
+                    xyz[i*3+1] = pos.y;
+                    xyz[i*3+2] = pos.z;
+                    uv[i*2] = sprite.getU(vertex.u());
+                    uv[i*2+1] = sprite.getV(vertex.v());
+                }
+                var normal = polygon.normal();
+                Direction face = Direction.getApproximateNearest(normal.x(),normal.y(),normal.z());
+                quads.add(new ThumbnailMesh.Quad(xyz,uv,0xFFFFFFFF,DIR_SHADE[face.ordinal()],color));
+            }
+        });
     }
 
     private static ThumbnailMesh.Quad[] convert(List<BlockStateModelPart> parts, Direction side, String blockName, int mapColor) {

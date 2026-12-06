@@ -37,18 +37,35 @@ public final class AssemblyGraph {
         }
     }
     public record Stroke(Vec3i position, String block) {}
+    public enum AlignmentSide {
+        TOP("Top (+Y)",1,true), BOTTOM("Bottom (-Y)",1,false),
+        EAST("East (+X)",0,true), WEST("West (-X)",0,false),
+        SOUTH("South (+Z)",2,true), NORTH("North (-Z)",2,false);
+
+        final String label;
+        final int axis;
+        final boolean positive;
+
+        AlignmentSide(String label, int axis, boolean positive) {
+            this.label = label;
+            this.axis = axis;
+            this.positive = positive;
+        }
+    }
+
     public static final class Node {
         public String id = UUID.randomUUID().toString();
         public Op op;
         public String name, block = "minecraft:oak_planks", path = "", measure = "size";
         public int value = 1, axis = 1, turns, turnsX, turnsZ, count = 3, seed;
+        public AlignmentSide alignmentSide = AlignmentSide.TOP;
         public ShapeType shape;
         public String fill;
         public int thickness, param1, param2;
         public float canvasX, canvasY;
         /** Drawn as its title bar only (H in the node editor). */
         public boolean collapsed;
-        public boolean connectPanes, completeBeds, invertMask;
+        public boolean connectPanes, completeBeds, singleDoorHalf, invertMask;
         public Vec3i vector = Vec3i.ZERO;
         public Map<String,String> inputs = new LinkedHashMap<>();
         public List<Stroke> edits = new ArrayList<>();

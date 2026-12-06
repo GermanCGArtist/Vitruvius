@@ -1,13 +1,16 @@
 package dev.vitruvius.editor.workbench;
 
 import dev.vitruvius.ThumbnailCompat;
+import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.view.BlockIcons;
 import dev.vitruvius.shape.gui.ThumbnailMesh;
 import dev.vitruvius.shape.mc.BlockParsing;
 import imgui.ImDrawList;
 import imgui.ImGui;
-import net.minecraft.world.level.block.AbstractBedBlock;
-import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.CarvedPumpkinBlock;
+import net.minecraft.world.level.block.CropBlock;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -56,12 +59,14 @@ final class BlockModelIcon {
     private static Icon build(String id) {
         List<Face> faces = new ArrayList<>();
         var state = BlockParsing.parse(id);
-        if (state != null && state.getBlock() instanceof AbstractBedBlock) {
-            var other = AbstractBedBlock.getConnectedDirection(state);
-            String part = state.getValue(AbstractBedBlock.PART) == BedPart.HEAD ? "foot" : "head";
-            collect(faces,ThumbnailCompat.resolveBlock(id),0,0);
-            collect(faces,ThumbnailCompat.resolveBlock(id+"[part="+part+"]"),other.getStepX(),other.getStepZ());
-        } else collect(faces,ThumbnailCompat.resolveBlock(id),0,0);
+        if (state != null) {
+            if (state.getBlock() instanceof CropBlock crop) state = crop.getStateForAge(crop.getMaxAge());
+            if (state.getBlock() instanceof CarvedPumpkinBlock) state = state.setValue(CarvedPumpkinBlock.FACING,Direction.SOUTH);
+            id = BlockStateParser.serialize(state);
+            var other = BlockParts.companion(state);
+            if (other != null) collect(faces,ThumbnailCompat.resolveBlock(BlockStateParser.serialize(other.state())),other.offset());
+        }
+        collect(faces,ThumbnailCompat.resolveBlock(id),Vec3i.ZERO);
         if (faces.isEmpty()) return new Icon(List.of(),0,0,1);
         faces.sort(Comparator.comparingDouble(Face::depth));
         float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY;
@@ -77,16 +82,16 @@ final class BlockModelIcon {
         return new Icon(faces,(minX+maxX)/2,(minY+maxY)/2,Math.max(1,Math.max(maxX-minX,maxY-minY)));
     }
 
-    private static void collect(List<Face> faces, ThumbnailMesh.Block model, int x, int z) {
-        for (int side : VISIBLE_FACES) for (var quad : model.culled()[side]) faces.add(project(quad,x,z));
-        for (var quad : model.unculled()) faces.add(project(quad,x,z));
+    private static void collect(List<Face> faces, ThumbnailMesh.Block model, Vec3i offset) {
+        for (int side : VISIBLE_FACES) for (var quad : model.culled()[side]) faces.add(project(quad,offset));
+        for (var quad : model.unculled()) faces.add(project(quad,offset));
     }
 
-    private static Face project(ThumbnailMesh.Quad quad, int x, int z) {
+    private static Face project(ThumbnailMesh.Quad quad, Vec3i offset) {
         float[] xy = new float[8];
         float depth = 0;
         for (int i=0;i<4;i++) {
-            float px = quad.pos()[i*3]+x, py = quad.pos()[i*3+1], pz = quad.pos()[i*3+2]+z;
+            float px = quad.pos()[i*3]+offset.x(), py = quad.pos()[i*3+1]+offset.y(), pz = quad.pos()[i*3+2]+offset.z();
             float along = (px+pz)*AXIS;
             xy[i*2] = (px-pz)*AXIS;
             xy[i*2+1] = along*TILT-py*VERTICAL;

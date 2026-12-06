@@ -455,7 +455,8 @@ public final class WorkbenchWindow {
         ImGui.alignTextToFramePadding();
         ImGui.textDisabled(scopeName());
         ImGui.sameLine();
-        if (ImGui.smallButton("Arrange")) layoutEdit(()->{ GraphEdits.arrange(graph); nodes.frame(); });
+        if (ImGui.button("Clean up graph")) layoutEdit(()->{ GraphEdits.arrange(graph); nodes.frame(); });
+        Ui.tooltip("Arrange and frame the nodes in this graph (L).");
         ImGui.sameLine();
         if (ImGui.smallButton("Preview output")) preview(graph.find(graph.output));
         nodes.draw(0,0);
@@ -527,6 +528,13 @@ public final class WorkbenchWindow {
             if (ImGui.button("Parent assembly")) { Path p=parents.peek(); requestOpen(p); if (p.equals(file)) parents.pop(); }
         }
         if (!scope.isEmpty()) { ImGui.sameLine(); if (ImGui.button("Up one assembly")) leave(); }
+        if (Ui.button("Undo",false,!undo.isEmpty(),0,null)) history(false);
+        Ui.tooltip("Undo · Cmd Z / Ctrl Z");
+        ImGui.sameLine();
+        if (Ui.button("Redo",false,!redo.isEmpty(),0,null)) history(true);
+        Ui.tooltip("Redo · Cmd Shift Z / Ctrl Shift Z");
+        ImGui.sameLine();
+        ImGui.alignTextToFramePadding();
         ImGui.text((dirty?"* ":"")+name.get()+"   /   "+graph.find(flag).name);
         if (!message.isEmpty()) { ImGui.sameLine(); ImGui.textColored(MubThemeColors.WARN,message); }
     }
@@ -662,8 +670,14 @@ public final class WorkbenchWindow {
             path.removeLast();
         }
     }
-    static String label(Op op) { if (op==Op.SHAPE) return "shape generator"; return op.name().replace('_',' ').toLowerCase(Locale.ROOT); }
-    /** A new node's name: "Align top", "Geometry input". */
+    static String label(Op op) {
+        return switch (op) {
+            case SHAPE -> "shape generator";
+            case ALIGN_TOP -> "align to side";
+            default -> op.name().replace('_',' ').toLowerCase(Locale.ROOT);
+        };
+    }
+    /** A new node's name, such as "Align to side" or "Geometry input". */
     static String title(Op op) { String l=label(op); return Character.toUpperCase(l.charAt(0))+l.substring(1); }
     Node addSource(Path asset) {
         Node[] made={null};
@@ -804,15 +818,29 @@ public final class WorkbenchWindow {
             for (String mode:List.of("min","max","size")) if (ImGui.selectable(mode)) edit("Measure",()->n.measure=mode);
             ImGui.endCombo();
         }
+        if (n.op==Op.ALIGN_TOP) {
+            AlignmentSide side = n.alignmentSide == null ? AlignmentSide.TOP : n.alignmentSide;
+            if (ImGui.beginCombo("Side",side.label)) {
+                for (AlignmentSide option : AlignmentSide.values()) {
+                    if (ImGui.selectable(option.label,option==side))
+                        edit("Align to side",()->n.alignmentSide=option);
+                }
+                ImGui.endCombo();
+            }
+        }
         if (n.op==Op.BLOCK_STATE || n.op==Op.BLOCK_STATE_INPUT || n.op==Op.BLOCK && !n.inputs.containsKey("block"))
             blockState("Block state",n);
         if (n.op==Op.BLOCK) {
             if (ImGui.checkbox("Complete beds",n.completeBeds)) edit("Complete beds",()->n.completeBeds=!n.completeBeds);
             if (ImGui.isItemHovered()) ImGui.setTooltip("Generate the matching head or foot beside the bed block.");
+            var state = n.inputs.containsKey("block") ? null : BlockParsing.parse(n.block);
+            if ((n.inputs.containsKey("block") || state != null && state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)
+                    && ImGui.checkbox("Single door half",n.singleDoorHalf))
+                edit("Single door half",()->n.singleDoorHalf=!n.singleDoorHalf);
         }
-        if (GraphEvaluator.supportsPaneConnections(n.op)) {
-            if (ImGui.checkbox("Connect panes and iron bars",n.connectPanes))
-                edit("Connect panes and iron bars",()->n.connectPanes=!n.connectPanes);
+        if (GraphEvaluator.supportsNeighborConnections(n.op)) {
+            if (ImGui.checkbox("Connect panes, bars, and fences",n.connectPanes))
+                edit("Connect panes, bars, and fences",()->n.connectPanes=!n.connectPanes);
             if (ImGui.isItemHovered()) ImGui.setTooltip("Recalculate connections from neighboring blocks in this node's output.");
         }
         if (n.op==Op.SOURCE) {

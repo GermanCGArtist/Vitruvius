@@ -7,14 +7,14 @@ Press **F6** and open **Windows → Assembly workbench** to start with a procedu
 ## Build a shelf
 
 1. Select **Rows** and set **Count** to five. The parent graph measures the complete shelf row, adds the clear gap and wires the resulting vector into the vertical array.
-2. Double-click **Shelf Row** or select it in the assembly tree. Its named **Payload** input receives geometry from the parent. **Align Top** puts the bottom of the payload on the shelf’s exclusive upper Y plane and centers its footprint on X and Z. **Merge** combines the shelf and payload.
+2. Double-click **Shelf Row** or select it in the assembly tree. Its named **Payload** input receives geometry from the parent. **Align to side**, set to **Top (+Y)**, puts the bottom of the payload against the top of the shelf and centers its footprint on X and Z. **Merge** combines the shelf and payload.
 3. Select **Shelf** and Ctrl Shift click it (or click **Preview** in the inspector) to inspect the bare shelf in isolation. **Preview output** shows the current assembly’s published branch. Tab or **Up one assembly** returns to the parent graph.
 4. Drag from the output dot at the bottom of a node onto a named input on top of another, or onto the node itself to use its first free input that takes it. Drop a wire on empty canvas to add a node that takes it. The inspector also lists compatible inputs. **Shift A → Assembly → Assembly** creates a subnet. Inside it, add and rename input nodes to expose sockets on the parent.
 5. For a different payload, open **Assets → Sources** and drag a schematic, saved capture, heavymatic preset or procedural assembly into the graph. Wire its output to the shelf row’s **Payload** input. Editable source paths resolve relative to the containing assembly file.
 
 ## Node graph
 
-Nodes flow top to bottom: inputs sit along a node's top edge, its output dot on the bottom edge. Wire colours show the type (geometry teal, number grey, vector blue, surface yellow, points pink). Graphs saved before this layout are laid out top to bottom once when opened; **Arrange** does it again at any time.
+Nodes flow top to bottom: inputs sit along a node's top edge, its output dot on the bottom edge. Wire colours show the type (geometry teal, number grey, vector blue, surface yellow, points pink). **Clean up graph** above the canvas arranges and frames the current graph without changing any wires.
 
 The graph uses Blender's node editor keys while the pointer is over it. The keys under *Assembly workbench* and *Editor* in Liskov's Shortcuts window can be rebound.
 
@@ -30,7 +30,7 @@ The graph uses Blender's node editor keys while the pointer is over it. The keys
 | Shift Alt RMB drag | Connect two nodes and choose the input |
 | Ctrl Shift RMB drag | Combine two geometry outputs with Merge or two number outputs with Add |
 | RMB | Node menu (on a node) or Add menu (on the canvas) |
-| Shift A | Open Add submenus or search by typing. Enter takes the first match. The new node follows the pointer. |
+| Shift A | Open Add submenus or type to see live matches. Click a result or press Enter to add the top match. The new node follows the pointer. |
 | G | Move the selection (LMB or Enter confirms, RMB or Esc cancels, Ctrl snaps to the grid) |
 | Shift D | Duplicate the selection and move the copies |
 | Ctrl C / Ctrl V | Copy and paste selected nodes with their internal wires |
@@ -46,7 +46,7 @@ The graph uses Blender's node editor keys while the pointer is over it. The keys
 | MMB drag, Wheel | Pan, zoom (Ctrl wheel scrolls sideways, Shift wheel up and down) |
 | R / L | Preview the selected node / arrange the network |
 | N or P | Show or hide Parameters |
-| Ctrl Z, Ctrl Shift Z | Undo, redo (moves included) |
+| Cmd Z / Ctrl Z, Cmd Shift Z / Ctrl Shift Z | Undo and redo (moves included). The Workbench also has Undo and Redo buttons. |
 
 The 3D preview keeps its camera while you edit: changing or moving the model never moves the view. It frames the model when an assembly opens, when another node is previewed, and on Home or Num . with the pointer over it. MMB drag orbits (right drag too), Shift MMB drag pans and the wheel zooms about the pointer. Num 1, 3 and 7 give the front, right and top views (Ctrl for the opposite side), Num 9 turns around, Num 4, 6, 8 and 2 orbit in steps.
 
@@ -61,13 +61,20 @@ The 3D preview keeps its camera while you edit: changing or moving the model nev
 
 - Click **Browse blocks…** on a Block node, Block State node or exposed assembly block-state parameter to pick from model thumbnails, search by name or ID, or filter by category. The **Block state** field accepts properties such as `minecraft:cobblestone_stairs[facing=east,half=top]`. Disconnect a wired block-state input to edit the local value.
 - New Block nodes have **Complete beds** enabled. A bed produces both the foot and head, with the selected part at the node origin. Disable the option to place a single half. Older Block nodes retain their saved behavior until enabled. Imported multi-block structures keep the cells saved in the schematic. Transform and Array move or copy both halves, and Merge or Cut can still affect each cell independently. Use a schematic source for other multi-block structures you want to bring in as a unit.
+- A door Block node generates matching upper and lower halves. Enable **Single door half** when you want to place just the selected half.
 - **Paint** is a Block Edit node. Select Add, Replace or Erase and paint directly on its flagged preview. **Place at origin** can start an empty shape. Undo reverses a stroke.
 - **Bounds** exposes the minimum, exclusive maximum or size. **Component** extracts one axis. Add, Subtract, Multiply and Divide operate on block-grid integers. In **Transform**, choose 0, 90, 180 or 270 degrees for each axis. The node rotates positions and block states around X, then Y, then Z about the origin, and applies the offset last. Connected **turnsX**, **turns** and **turnsZ** inputs override the corresponding pickers in quarter turns. Minecraft supports upside-down stairs and some stair quarter turns. If any block in a structure has no state for the requested orientation, Transform identifies the block in its error. Beds can rotate around Y.
 - Connect geometry to **Surface**, choose axis and direction, and wire it to **Scatter**. Count and seed select distinct exposed face locations. Connect these points and an asset to **Instance**. Use **Transform** to adjust the asset origin before instancing.
 - **Merge** gives its upper input priority at occupied cells. Chain merges for more layers. **Swap priority** reverses the order. Hover over a contested block to inspect its winning input. Air passes through. Painted erasures and **Cut** explicitly remove blocks.
 - To use a schematic as a mask, add it as a Source and connect it to Merge's **mask** socket. Occupied cells in the mask let upper-layer blocks and erasures through at matching positions. Enable **Invert mask** to apply the upper layer only where the mask is empty. Mask materials and role volumes do not contribute to the output, and upper and lower role volumes pass through independently.
-- **Connect panes and iron bars** is available on Array, Merge, Instance, Cut and Block Edit. Enable it where neighbors are added or removed to rebuild the horizontal connections for glass panes, stained panes and iron bars in that node's output. Preview and bake use the resulting states. With the option off, each cell keeps its authored state.
+- **Connect panes, bars, and fences** is available on Array, Merge, Instance, Cut and Block Edit. Enable it where neighbors are added or removed to rebuild horizontal connections for glass panes, stained panes, iron bars, and fences. Preview and bake use the resulting states. With the option off, each cell keeps its authored state.
 - A heavymatic carries its regions, roles and colors through transforms, arrays and merges. Volumes draw as outlines in the workbench. Wire a region into **Cut** to use it as a block cutter.
+
+## Align to a bounding-box face
+
+Connect the geometry you want to move to **asset** and the fixed geometry to **support**. Choose **Side** in **Align to side**. It puts the asset against that outside face and centers it on the other two axes. The node outputs the moved asset. Use **Merge** with the support if you want to keep both. Existing **Align Top** nodes default to **Top (+Y)**.
+
+For custom alignment, build a translation with **Bounds**, **Component**, **Subtract**, **Vector**, and **Transform**. To place the asset against **East (+X)** and line up the minimum Y and Z edges, subtract the asset’s Bounds **min** from the support’s Bounds **max** on X and from the support’s Bounds **min** on Y and Z. Use a Component node for each coordinate, subtract the asset coordinate using input **b**, and connect the three results to Vector’s X, Y, and Z inputs. Wire Vector to Transform’s **offset** and the asset to **geometry**. Bounds **max** is exclusive, so the two faces touch without sharing a cell. Measure the rotated asset if you apply rotation before alignment.
 
 ## Save, link and bake
 

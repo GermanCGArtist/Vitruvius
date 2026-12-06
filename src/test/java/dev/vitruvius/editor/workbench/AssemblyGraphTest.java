@@ -98,6 +98,34 @@ class AssemblyGraphTest {
         assertEquals(new Vec3i(0,1,0),moved.regions.getFirst().box().min());
         assertTrue(original.blocks.containsKey(p));
     }
+    @Test void alignsFlushAndCentersOnAllSixSides() {
+        var g = new AssemblyGraph();
+        var asset = g.add(Op.SOURCE,"Asset"); asset.path = "asset";
+        var support = g.add(Op.SOURCE,"Support"); support.path = "support";
+        var align = g.add(Op.ALIGN_TOP,"Align").wire("asset",asset).wire("support",support);
+        g.output = g.add(Op.OUTPUT,"Output").wire("geometry",align).id;
+        var assetGeometry = new Geometry();
+        var supportGeometry = new Geometry();
+        var metadata = new JsonObject();
+        var size = new Vec3i(4,3,2);
+        assetGeometry.regions.add(new Region(metadata,new Box(new Vec3i(-3,2,4),new Vec3i(1,5,6))));
+        supportGeometry.regions.add(new Region(metadata,new Box(new Vec3i(7,-2,-5),new Vec3i(10,4,0))));
+        var expected = Map.of(
+                AlignmentSide.TOP,new Vec3i(6,4,-4),
+                AlignmentSide.BOTTOM,new Vec3i(6,-5,-4),
+                AlignmentSide.EAST,new Vec3i(10,-1,-4),
+                AlignmentSide.WEST,new Vec3i(3,-1,-4),
+                AlignmentSide.SOUTH,new Vec3i(6,-1,0),
+                AlignmentSide.NORTH,new Vec3i(6,-1,-7));
+        Sources sources = path -> path.equals("asset") ? assetGeometry : supportGeometry;
+        for (var entry : expected.entrySet()) {
+            align.alignmentSide = entry.getKey();
+            Box bounds = new GraphEvaluator(g.copy(),sources).geometry(g.output).bounds();
+            assertEquals(new Box(entry.getValue(),entry.getValue().add(size)),bounds,entry.getKey().name());
+        }
+        align.alignmentSide = null; // older files have no side field
+        assertEquals(expected.get(AlignmentSide.TOP),new GraphEvaluator(g.copy(),sources).geometry(g.output).bounds().min());
+    }
     @Test void threeAxisTransformMovesBlocksCutsAndRegionBoundsBeforeOffset() {
         var g = new AssemblyGraph();
         var source = g.add(Op.SOURCE,"Source");

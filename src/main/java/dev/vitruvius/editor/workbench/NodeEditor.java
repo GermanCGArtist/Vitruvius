@@ -1,6 +1,7 @@
 package dev.vitruvius.editor.workbench;
 
 import dev.liskov.ui.theme.MubTheme;
+import dev.vitruvius.editor.ui.CommandSearch;
 import dev.vitruvius.editor.ui.Keymap;
 import dev.vitruvius.editor.view.Ui;
 import dev.vitruvius.editor.view.EditorIcons;
@@ -513,6 +514,7 @@ final class NodeEditor {
             case SOURCE -> Path.of(n.path.isEmpty() ? "?" : n.path).getFileName().toString();
             case ARRAY -> n.count + " x " + n.vector.x() + " " + n.vector.y() + " " + n.vector.z();
             case TRANSFORM -> transformSummary(n);
+            case ALIGN_TOP -> (n.alignmentSide == null ? AlignmentSide.TOP : n.alignmentSide).label;
             case NUMBER, ADD, SUBTRACT, MULTIPLY, DIVIDE -> n.inputs.size() < 2 ? String.valueOf(n.value) : "";
             case VECTOR -> n.vector.x() + " " + n.vector.y() + " " + n.vector.z();
             case BOUNDS -> n.measure;
@@ -777,6 +779,47 @@ final class NodeEditor {
         return true;
     }
 
+    private void addPopup() {
+        ImGui.textDisabled(addFrom != null || addInto != null ? "Add and wire" : "Add");
+        if (ImGui.isWindowAppearing()) ImGui.setKeyboardFocusHere();
+        ImGui.setNextItemWidth(250 * Ui.s());
+        ImGui.inputTextWithHint("##wb-search", "Search nodes…", search);
+        boolean submit = (ImGui.isItemActive() || ImGui.isItemDeactivated())
+                && (ImGui.isKeyPressed(ImGuiKey.Enter) || ImGui.isKeyPressed(ImGuiKey.KeypadEnter));
+        String query = search.get().strip();
+        boolean showAssets = addFrom == null && addInto == null;
+        if (query.isEmpty()) {
+            for (var category : CATEGORIES) {
+                var options = category.getValue().stream().filter(this::offered).toList();
+                if (options.isEmpty() || !ImGui.beginMenu(category.getKey())) continue;
+                for (Op op : options) if (ImGui.menuItem(WorkbenchWindow.title(op))) add(op);
+                ImGui.endMenu();
+            }
+            if (showAssets && ImGui.beginMenu("Assets")) {
+                if (ImGui.menuItem("Asset library...")) w.showLibrary();
+                ImGui.endMenu();
+            }
+            return;
+        }
+
+        var entries = new ArrayList<CommandSearch.Entry>();
+        for (var category : CATEGORIES) {
+            for (Op op : category.getValue()) if (offered(op))
+                entries.add(new CommandSearch.Entry(WorkbenchWindow.title(op), category.getKey(), "", () -> add(op)));
+        }
+        if (showAssets) entries.add(new CommandSearch.Entry("Asset library...", "Assets", "", w::showLibrary));
+        var matches = CommandSearch.rank(query, entries, 10);
+        if (matches.isEmpty()) ImGui.textDisabled("No matching nodes");
+        CommandSearch.Entry chosen = submit && !matches.isEmpty() ? matches.getFirst() : null;
+        for (var match : matches) {
+            if (ImGui.selectable(match.label(), match == matches.getFirst())) chosen = match;
+        }
+        if (chosen != null) {
+            chosen.run().run();
+            ImGui.closeCurrentPopup();
+        }
+    }
+
     private void menus() {
         if (chooseInput) { ImGui.openPopup("Choose input"); chooseInput = false; }
         if (ImGui.beginPopup("Choose input")) {
@@ -793,32 +836,7 @@ final class NodeEditor {
         if (openNodeMenu) { ImGui.openPopup("##wb-node"); openNodeMenu = false; }
         if (openRename) { ImGui.openPopup("##wb-rename"); openRename = false; }
         if (ImGui.beginPopup("##wb-add")) {
-            ImGui.textDisabled(addFrom != null || addInto != null ? "Add and wire" : "Add");
-            if (ImGui.isWindowAppearing()) ImGui.setKeyboardFocusHere();
-            boolean enter = ImGui.inputTextWithHint("##wb-search", "Search", search, ImGuiInputTextFlags.EnterReturnsTrue);
-            String q = search.get().trim().toLowerCase(Locale.ROOT);
-            Op chosen = null;
-            Op first = null;
-            for (var category : CATEGORIES) {
-                List<Op> ops = category.getValue().stream().filter(this::offered)
-                        .filter(op -> q.isEmpty() || WorkbenchWindow.label(op).contains(q) || category.getKey().toLowerCase(Locale.ROOT).contains(q)).toList();
-                if (ops.isEmpty()) continue;
-                if (first == null) first = ops.getFirst();
-                if (!q.isEmpty()) {
-                    for (Op op : ops) if (ImGui.menuItem(WorkbenchWindow.title(op))) chosen = op;
-                } else if (ImGui.beginMenu(category.getKey())) {
-                    for (Op op : ops) if (ImGui.menuItem(WorkbenchWindow.title(op))) chosen = op;
-                    ImGui.endMenu();
-                }
-            }
-            if (addFrom == null && addInto == null && q.isEmpty()) {
-                if (ImGui.beginMenu("Assets")) {
-                    if (ImGui.menuItem("Asset library...")) w.showLibrary();
-                    ImGui.endMenu();
-                }
-            }
-            if (enter && first != null) chosen = first;
-            if (chosen != null) { add(chosen); ImGui.closeCurrentPopup(); }
+            addPopup();
             ImGui.endPopup();
         }
         if (ImGui.beginPopup("##wb-node")) {

@@ -18,9 +18,10 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.AbstractBedBlock;
 import net.minecraft.world.level.block.CrossCollisionBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BedPart;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -57,28 +58,34 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
         var orientation = new BlockOrientation(rotation);
         return id -> BlockStateParser.serialize(orientation.apply(state(id)));
     }
-    @Override public void completeBed(Geometry geometry, Cell anchor) {
-        BlockState bed = BlockParsing.parse(anchor.state());
-        if (bed == null || !(bed.getBlock() instanceof AbstractBedBlock)) return;
-        BedPart part = bed.getValue(AbstractBedBlock.PART);
-        Direction towardOther = AbstractBedBlock.getConnectedDirection(bed);
-        BlockState other = bed.setValue(AbstractBedBlock.PART, part == BedPart.FOOT ? BedPart.HEAD : BedPart.FOOT);
-        geometry.put(offset(Vec3i.ZERO,towardOther),new Cell(BlockStateParser.serialize(other),null));
+    @Override public void completeBlock(Geometry geometry, Cell anchor, boolean beds, boolean doors) {
+        BlockState state = BlockParsing.parse(anchor.state());
+        if (state == null) return;
+        if ((beds && state.getBlock() instanceof AbstractBedBlock) || (doors && state.getBlock() instanceof DoorBlock)) {
+            BlockParts other = BlockParts.companion(state);
+            geometry.put(other.offset(),new Cell(BlockStateParser.serialize(other.state()),null));
+        }
     }
-    @Override public void connectPanes(Geometry geometry) {
+    @Override public void connectNeighbors(Geometry geometry) {
         Map<String,Optional<BlockState>> palette = new HashMap<>();
         Map<BlockState,String> serialized = new HashMap<>();
         for (var entry : geometry.blocks.entrySet()) {
             Cell cell = entry.getValue();
             BlockState original = parsed(cell,palette);
-            if (original == null || !(original.getBlock() instanceof IronBarsBlock pane)) continue;
+            if (original == null || !(original.getBlock() instanceof IronBarsBlock || original.getBlock() instanceof FenceBlock)) continue;
             BlockState connected = original;
             for (var side : CrossCollisionBlock.PROPERTY_BY_DIRECTION.entrySet()) {
                 Direction direction = side.getKey();
                 Vec3i neighborPos = offset(entry.getKey(),direction);
                 BlockState neighbor = parsed(geometry.blocks.get(neighborPos),palette);
-                boolean attaches = neighbor != null && pane.attachsTo(neighbor,
-                        neighbor.isFaceSturdy(EmptyBlockGetter.INSTANCE,pos(neighborPos),direction.getOpposite()));
+                boolean attaches = false;
+                if (neighbor != null) {
+                    Direction face = direction.getOpposite();
+                    boolean sturdy = neighbor.isFaceSturdy(EmptyBlockGetter.INSTANCE,pos(neighborPos),face);
+                    attaches = original.getBlock() instanceof FenceBlock fence
+                            ? neighbor.is(fence) || fence.connectsTo(neighbor,sturdy,face)
+                            : ((IronBarsBlock)original.getBlock()).attachsTo(neighbor,sturdy);
+                }
                 connected = connected.setValue(side.getValue(),attaches);
             }
             if (connected != original)

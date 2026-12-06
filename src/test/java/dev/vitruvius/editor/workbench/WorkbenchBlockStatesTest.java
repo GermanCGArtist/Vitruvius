@@ -7,10 +7,12 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.AbstractBedBlock;
 import net.minecraft.world.level.block.CrossCollisionBlock;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import org.junit.jupiter.api.BeforeAll;
@@ -137,5 +139,40 @@ class WorkbenchBlockStatesTest {
         var unmerged = evaluate(graph,array);
         assertFalse(at(unmerged,new Vec3i(1,0,0)).getValue(CrossCollisionBlock.EAST));
         assertFalse(at(evaluate(graph,pane),Vec3i.ZERO).getValue(CrossCollisionBlock.EAST));
+    }
+
+    @Test void doorPreviewIncludesMatchingTopAndBottom() {
+        var graph = new AssemblyGraph();
+        var door = graph.add(Op.BLOCK,"Door");
+        door.block = "minecraft:acacia_door[facing=east,open=true,hinge=right]";
+        var result = evaluate(graph,door);
+        assertEquals(2,result.blocks.size());
+        var lower = at(result,Vec3i.ZERO);
+        var upper = at(result,new Vec3i(0,1,0));
+        assertEquals(DoubleBlockHalf.LOWER,lower.getValue(DoorBlock.HALF));
+        assertSame(lower.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER),upper);
+
+        door.singleDoorHalf = true;
+        assertEquals(1,evaluate(graph,door).blocks.size());
+    }
+
+    @Test void arrayConnectsTouchingFencesAndLeavesGaps() {
+        var graph = new AssemblyGraph();
+        var fence = graph.add(Op.BLOCK,"Fence");
+        fence.block = "minecraft:cherry_fence[waterlogged=true]";
+        var array = graph.add(Op.ARRAY,"Row").wire("geometry",fence);
+        array.connectPanes = true;
+        array.vector = new Vec3i(1,0,0);
+        var result = evaluate(graph,array);
+        var first = at(result,Vec3i.ZERO);
+        var middle = at(result,new Vec3i(1,0,0));
+        assertFalse(first.getValue(CrossCollisionBlock.WEST));
+        assertTrue(first.getValue(CrossCollisionBlock.EAST));
+        assertTrue(middle.getValue(CrossCollisionBlock.WEST));
+        assertTrue(middle.getValue(CrossCollisionBlock.EAST));
+        assertTrue(middle.getValue(CrossCollisionBlock.WATERLOGGED));
+
+        array.vector = new Vec3i(2,0,0);
+        assertFalse(at(evaluate(graph,array),Vec3i.ZERO).getValue(CrossCollisionBlock.EAST));
     }
 }

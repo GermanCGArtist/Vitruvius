@@ -58,6 +58,7 @@ class KeymapTest {
     @Test
     void superCountsAsCtrlAndCapsLockIsIgnored() {
         assertEquals("undo", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_Z, 0x8));
+        assertEquals("redo", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_Z, 0x8 | Keymap.SHIFT));
         assertEquals("undo", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_Z, Keymap.CTRL | 0x10));
     }
 
