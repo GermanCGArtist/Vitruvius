@@ -11,6 +11,7 @@
     "issues": "https://github.com/GermanCGArtist/Vitruvius/issues"
   },
   "license": "MIT",
+  "icon": "assets/vitruvius/icon.png",
   "environment": "client",
   "entrypoints": { "client": ["dev.vitruvius.VitruviusMod"] },
   "mixins": ["vitruvius.mixins.json", "vitruvius-editor.mixins.json"],
