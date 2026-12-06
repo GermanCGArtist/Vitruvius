@@ -37,6 +37,8 @@ public final class GraphEvaluator {
     public interface Sources {
         Geometry load(String path);
         default Cell rotate(Cell cell, Rot rot) { return cell; }
+        default void completeBed(Geometry geometry, Cell anchor) {}
+        default void connectPanes(Geometry geometry) {}
     }
     private final AssemblyGraph graph;
     private final Sources sources;
@@ -86,15 +88,22 @@ public final class GraphEvaluator {
         work += (int)cells;
     }
     private void overlay(Geometry dest, Geometry source, Transform t) {
+        overlay(dest,source,t,null);
+    }
+    private void overlay(Geometry dest, Geometry source, Transform t, Geometry mask) {
         budget((long)source.blocks.size() + source.cuts.size() + source.regions.size());
         for (var entry : source.blocks.entrySet()) {
             Vec3i p = t.apply(entry.getKey());
+            if (mask != null && !mask.blocks.containsKey(p)) continue;
             if (dest.blocks.containsKey(p)) dest.overlaps++;
             dest.put(p,t.rot() == Rot.NONE ? entry.getValue() : sources.rotate(entry.getValue(),t.rot()));
             String winner=source.winners.get(entry.getKey());
             if (winner!=null) dest.winners.put(p,winner);
         }
-        for (Vec3i p : source.cuts) dest.erase(t.apply(p));
+        for (Vec3i p : source.cuts) {
+            Vec3i target = t.apply(p);
+            if (mask == null || mask.blocks.containsKey(target)) dest.erase(target);
+        }
         for (Region r : source.regions) dest.regions.add(new Region(r.metadata,r.box.transformed(t)));
     }
     private record Locations(List<Vec3i> points) {}
@@ -107,7 +116,11 @@ public final class GraphEvaluator {
             }
             case SOURCE -> { return sources.load(n.path); }
             case BLOCK_STATE -> { return n.block; }
-            case BLOCK -> result.put(Vec3i.ZERO,new Cell((String) input(n,"block",n.block),null));
+            case BLOCK -> {
+                Cell block = new Cell((String)input(n,"block",n.block),null);
+                result.put(Vec3i.ZERO,block);
+                if (n.completeBeds) sources.completeBed(result,block);
+            }
             case SHAPE -> {
                 Vec3i size = (Vec3i) input(n, "size", n.vector);
                 ShapeSpec spec = new ShapeSpec(n.shape, size.x(), size.y(), size.z(),
@@ -148,10 +161,13 @@ public final class GraphEvaluator {
             }
             case MERGE -> {
                 Geometry lower=geo(n,"lower"), upper=geo(n,"upper");
+                Geometry mask = n.inputs.containsKey("mask") ? geo(n,"mask") : null;
                 overlay(result,lower,Transform.IDENTITY);
-                overlay(result,upper,Transform.IDENTITY);
+                overlay(result,upper,Transform.IDENTITY,mask);
                 String winner=graph.find(n.inputs.get("upper")).name;
-                for (Vec3i p:upper.blocks.keySet()) if (lower.blocks.containsKey(p)) result.winners.put(p,winner);
+                for (Vec3i p:upper.blocks.keySet())
+                    if (lower.blocks.containsKey(p) && (mask == null || mask.blocks.containsKey(p)))
+                        result.winners.put(p,winner);
             }
             case CUT -> {
                 overlay(result,geo(n,"geometry"),Transform.IDENTITY);
@@ -200,7 +216,11 @@ public final class GraphEvaluator {
             }
             case OUTPUT -> { return geo(n,"geometry"); }
         }
+        if (n.connectPanes && supportsPaneConnections(n.op)) sources.connectPanes(result);
         return result;
+    }
+    static boolean supportsPaneConnections(Op op) {
+        return op == Op.MERGE || op == Op.ARRAY || op == Op.INSTANCE || op == Op.CUT || op == Op.EDIT;
     }
     private static BlockSlot shapeSlot(String state) {
         return state.isBlank() ? BlockSlot.air() : BlockSlot.single(state);

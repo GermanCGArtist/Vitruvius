@@ -15,7 +15,7 @@ public final class AssemblyGraph {
         SHAPE(Type.GEOMETRY, "size", "thickness", "param1", "param2", "block", "fill"),
         SOURCE(Type.GEOMETRY), EDIT(Type.GEOMETRY, "geometry"),
         TRANSFORM(Type.GEOMETRY, "geometry", "offset", "turns"), ARRAY(Type.GEOMETRY, "geometry", "step", "count"),
-        ALIGN_TOP(Type.GEOMETRY, "asset", "support"), MERGE(Type.GEOMETRY, "upper", "lower"),
+        ALIGN_TOP(Type.GEOMETRY, "asset", "support"), MERGE(Type.GEOMETRY, "upper", "lower", "mask"),
         CUT(Type.GEOMETRY, "geometry", "cutter"), BOUNDS(Type.VECTOR, "geometry"),
         NUMBER(Type.NUMBER), ADD(Type.NUMBER, "a", "b"), SUBTRACT(Type.NUMBER, "a", "b"),
         MULTIPLY(Type.NUMBER, "a", "b"), DIVIDE(Type.NUMBER, "a", "b"),
@@ -48,6 +48,7 @@ public final class AssemblyGraph {
         public float canvasX, canvasY;
         /** Drawn as its title bar only (H in the node editor). */
         public boolean collapsed;
+        public boolean connectPanes, completeBeds;
         public Vec3i vector = Vec3i.ZERO;
         public Map<String,String> inputs = new LinkedHashMap<>();
         public List<Stroke> edits = new ArrayList<>();
@@ -71,6 +72,7 @@ public final class AssemblyGraph {
         public Node(Op op, String name) {
             this.op = op;
             this.name = name;
+            completeBeds = op == Op.BLOCK;
             if (op == Op.SHAPE) {
                 shape = ShapeType.BOX;
                 vector = new Vec3i(9, 9, 9);

@@ -338,12 +338,7 @@ public final class LitematicaAdapter implements PlacementPort {
     // ------------------------------------------------------------------------------------------ mapping
 
     public static Rotation toMc(Rot r) {
-        return switch (r) {
-            case NONE -> Rotation.NONE;
-            case CW_90 -> Rotation.CLOCKWISE_90;
-            case CW_180 -> Rotation.CLOCKWISE_180;
-            case CCW_90 -> Rotation.COUNTERCLOCKWISE_90;
-        };
+        return dev.vitruvius.Compat.blockRotation(r);
     }
 
     static Rot fromMc(Rotation r) {

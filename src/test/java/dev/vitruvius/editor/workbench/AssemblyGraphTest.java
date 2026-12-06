@@ -42,6 +42,35 @@ class AssemblyGraphTest {
         m.wire("upper",edit);assertTrue(eval(g).geometry(g.output).blocks.isEmpty());
         edit.edits.clear();assertEquals(1,eval(g).geometry(g.output).blocks.size());
     }
+    @Test void sourceMaskClipsUpperBlocksAndErasuresInAssemblyCoordinates() {
+        var g = new AssemblyGraph();
+        var lower = g.add(Op.SOURCE,"Lower schematic"); lower.path = "lower";
+        var upper = g.add(Op.EDIT,"Upper edits");
+        var mask = g.add(Op.SOURCE,"Mask schematic"); mask.path = "mask";
+        var merge = g.add(Op.MERGE,"Merge").wire("lower",lower).wire("upper",upper).wire("mask",mask);
+        g.output = g.add(Op.OUTPUT,"Output").wire("geometry",merge).id;
+        var foundation = new Geometry();
+        var stencil = new Geometry();
+        var lowerCell = new Cell("minecraft:stone",null);
+        var inside = new Vec3i(-1,0,0);
+        var outside = new Vec3i(1,0,0);
+        var eraseInside = Vec3i.ZERO;
+        var eraseOutside = new Vec3i(2,0,0);
+        for (var p : List.of(inside,outside,eraseInside,eraseOutside)) foundation.put(p,lowerCell);
+        stencil.put(inside,new Cell("minecraft:glass",null));
+        stencil.put(eraseInside,new Cell("minecraft:glass",null));
+        upper.edits.add(new Stroke(inside,"minecraft:gold_block"));
+        upper.edits.add(new Stroke(outside,"minecraft:gold_block"));
+        upper.edits.add(new Stroke(eraseInside,""));
+        upper.edits.add(new Stroke(eraseOutside,""));
+        var output = new GraphEvaluator(g.copy(),path -> path.equals("mask") ? stencil : foundation).geometry(g.output);
+        assertEquals("minecraft:gold_block",output.blocks.get(inside).state());
+        assertEquals(lowerCell,output.blocks.get(outside));
+        assertEquals(lowerCell,output.blocks.get(eraseOutside));
+        assertEquals(Set.of(eraseInside),output.cuts);
+        assertEquals(Map.of(inside,"Upper edits"),output.winners);
+        assertEquals(1,output.overlaps);
+    }
     @Test void offsetAlignmentKeepsTileAndRegionRole() {
         var g=new AssemblyGraph();var asset=g.add(Op.SOURCE,"Capture");var support=g.add(Op.BLOCK,"Shelf");
         var align=g.add(Op.ALIGN_TOP,"Align").wire("asset",asset).wire("support",support);

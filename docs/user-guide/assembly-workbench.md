@@ -59,10 +59,14 @@ The 3D preview keeps its camera while you edit: changing or moving the model nev
 
 ## Blocks, surfaces and overlap
 
-- **Block** accepts a Minecraft block state, including properties. **Paint** is a Block Edit node. Select Add, Replace or Erase and paint directly on its flagged preview. **Place at origin** can start an empty shape. Undo reverses a stroke.
-- **Bounds** exposes the minimum, exclusive maximum or size. **Component** extracts one axis. Add, Subtract, Multiply and Divide operate on block-grid integers. **Transform** supports offsets and quarter turns about Y.
+- In **Block**, click **Browse blocks…** to pick a block from its thumbnail, search by name or ID, or filter by category. The **Block state** field accepts properties such as `minecraft:cobblestone_stairs[facing=east,half=top]`. Disconnect a wired block-state input to edit the local value.
+- New Block nodes have **Complete beds** enabled. A bed produces both the foot and head, with the selected part at the node origin. Disable the option to place a single half. Older Block nodes retain their saved behavior until enabled. Imported multi-block structures keep the cells saved in the schematic. Transform and Array move or copy both halves, and Merge or Cut can still affect each cell independently. Use a schematic source for other multi-block structures you want to bring in as a unit.
+- **Paint** is a Block Edit node. Select Add, Replace or Erase and paint directly on its flagged preview. **Place at origin** can start an empty shape. Undo reverses a stroke.
+- **Bounds** exposes the minimum, exclusive maximum or size. **Component** extracts one axis. Add, Subtract, Multiply and Divide operate on block-grid integers. In **Transform**, choose **Y rotation** to turn block positions and states about the origin. A connected **turns** input overrides the picker in clockwise quarter turns.
 - Connect geometry to **Surface**, choose axis and direction, and wire it to **Scatter**. Count and seed select distinct exposed face locations. Connect these points and an asset to **Instance**. Use **Transform** to adjust the asset origin before instancing.
 - **Merge** gives its upper input priority at occupied cells. Chain merges for more layers. **Swap priority** reverses the order. Hover over a contested block to inspect its winning input. Air passes through. Painted erasures and **Cut** explicitly remove blocks.
+- To use a schematic as a mask, add it as a Source and connect it to Merge's **mask** socket. Occupied cells in the mask let upper-layer blocks and erasures through at matching positions. Empty mask cells leave the lower layer in place. Mask materials and role volumes do not contribute to the output, and upper and lower role volumes pass through independently.
+- **Connect panes and iron bars** is available on Array, Merge, Instance, Cut and Block Edit. Enable it where neighbors are added or removed to rebuild the horizontal connections for glass panes, stained panes and iron bars in that node's output. Preview and bake use the resulting states. With the option off, each cell keeps its authored state.
 - A heavymatic carries its regions, roles and colors through transforms, arrays and merges. Volumes draw as outlines in the workbench. Wire a region into **Cut** to use it as a block cutter.
 
 ## Save, link and bake

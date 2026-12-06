@@ -90,6 +90,7 @@ public final class GraphEdits {
     public static String socketFor(Node to, Type type) {
         String any = null;
         for (String s : to.sockets()) if (to.inputType(s) == type) {
+            if (to.op == Op.MERGE && s.equals("mask")) continue;
             if (!to.inputs.containsKey(s)) return s;
             if (any == null) any = s;
         }

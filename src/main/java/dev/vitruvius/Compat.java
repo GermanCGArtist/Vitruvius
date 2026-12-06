@@ -3,12 +3,14 @@ package dev.vitruvius;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
+import dev.vitruvius.editor.core.Rot;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import org.lwjgl.glfw.GLFW;
 
@@ -19,6 +21,15 @@ import org.lwjgl.glfw.GLFW;
  */
 public final class Compat {
     private Compat() {}
+
+    public static Rotation blockRotation(Rot rot) {
+        return switch (rot) {
+            case NONE -> Rotation.NONE;
+            case CW_90 -> Rotation.CLOCKWISE_90;
+            case CW_180 -> Rotation.CLOCKWISE_180;
+            case CCW_90 -> Rotation.COUNTERCLOCKWISE_90;
+        };
+    }
 
     /** The screen that is open right now, or null. */
     public static Screen screen() {

@@ -14,7 +14,13 @@ import fi.dy.masa.litematica.selection.AreaSelection;
 import fi.dy.masa.malilib.util.data.tag.CompoundData;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.AbstractBedBlock;
+import net.minecraft.world.level.block.CrossCollisionBlock;
+import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -47,7 +53,42 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
         } catch (IOException e) { throw new IllegalArgumentException(e.getMessage(),e); }
     }
     @Override public Cell rotate(Cell cell,Rot rot) {
-        return new Cell(BlockStateParser.serialize(state(cell.state()).rotate(LitematicaAdapter.toMc(rot))),cell.blockEntity());
+        return new Cell(BlockStateParser.serialize(state(cell.state()).rotate(Compat.blockRotation(rot))),cell.blockEntity());
+    }
+    @Override public void completeBed(Geometry geometry, Cell anchor) {
+        BlockState bed = BlockParsing.parse(anchor.state());
+        if (bed == null || !(bed.getBlock() instanceof AbstractBedBlock)) return;
+        BedPart part = bed.getValue(AbstractBedBlock.PART);
+        Direction towardOther = AbstractBedBlock.getConnectedDirection(bed);
+        BlockState other = bed.setValue(AbstractBedBlock.PART, part == BedPart.FOOT ? BedPart.HEAD : BedPart.FOOT);
+        geometry.put(offset(Vec3i.ZERO,towardOther),new Cell(BlockStateParser.serialize(other),null));
+    }
+    @Override public void connectPanes(Geometry geometry) {
+        Map<String,Optional<BlockState>> palette = new HashMap<>();
+        Map<BlockState,String> serialized = new HashMap<>();
+        for (var entry : geometry.blocks.entrySet()) {
+            Cell cell = entry.getValue();
+            BlockState original = parsed(cell,palette);
+            if (original == null || !(original.getBlock() instanceof IronBarsBlock pane)) continue;
+            BlockState connected = original;
+            for (var side : CrossCollisionBlock.PROPERTY_BY_DIRECTION.entrySet()) {
+                Direction direction = side.getKey();
+                Vec3i neighborPos = offset(entry.getKey(),direction);
+                BlockState neighbor = parsed(geometry.blocks.get(neighborPos),palette);
+                boolean attaches = neighbor != null && pane.attachsTo(neighbor,
+                        neighbor.isFaceSturdy(EmptyBlockGetter.INSTANCE,pos(neighborPos),direction.getOpposite()));
+                connected = connected.setValue(side.getValue(),attaches);
+            }
+            if (connected != original)
+                entry.setValue(new Cell(serialized.computeIfAbsent(connected,BlockStateParser::serialize),cell.blockEntity()));
+        }
+    }
+    private static BlockState parsed(Cell cell, Map<String,Optional<BlockState>> palette) {
+        return cell == null ? null : palette.computeIfAbsent(cell.state(),
+                id -> Optional.ofNullable(BlockParsing.parse(id))).orElse(null);
+    }
+    private static Vec3i offset(Vec3i position, Direction direction) {
+        return position.add(new Vec3i(direction.getStepX(),direction.getStepY(),direction.getStepZ()));
     }
     private static BlockState state(String id) {
         BlockState s = BlockParsing.parse(id);
