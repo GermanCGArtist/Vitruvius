@@ -157,7 +157,7 @@ public final class GraphEdits {
         List<Node> copies = new ArrayList<>();
         for (Node n : nodes) {
             if (n.op == Op.OUTPUT) continue;
-            Node copy = AssemblyGraph.JSON.fromJson(AssemblyGraph.JSON.toJson(n), Node.class);
+            Node copy = n.copy();
             copy.id = UUID.randomUUID().toString();
             ids.put(n.id, copy.id);
             copies.add(copy);

@@ -26,7 +26,15 @@ public final class GraphEvaluator {
         public int overlaps;
         public Box bounds() {
             Box bounds = Box.ofSize(Vec3i.ZERO);
-            for (Vec3i p : blocks.keySet()) bounds = bounds.union(new Box(p,p.add(ONE)));
+            if (!blocks.isEmpty()) {
+                int minX=Integer.MAX_VALUE,minY=Integer.MAX_VALUE,minZ=Integer.MAX_VALUE;
+                int maxX=Integer.MIN_VALUE,maxY=Integer.MIN_VALUE,maxZ=Integer.MIN_VALUE;
+                for (Vec3i p : blocks.keySet()) {
+                    minX=Math.min(minX,p.x()); minY=Math.min(minY,p.y()); minZ=Math.min(minZ,p.z());
+                    maxX=Math.max(maxX,p.x()); maxY=Math.max(maxY,p.y()); maxZ=Math.max(maxZ,p.z());
+                }
+                bounds = new Box(new Vec3i(minX,minY,minZ),new Vec3i(maxX+1,maxY+1,maxZ+1));
+            }
             for (Region r : regions) bounds = bounds.union(r.box);
             return bounds;
         }

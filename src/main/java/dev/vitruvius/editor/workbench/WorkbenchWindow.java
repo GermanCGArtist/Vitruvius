@@ -58,6 +58,8 @@ public final class WorkbenchWindow {
     private Boolean newRequest;
     private Path openRequest;
     private boolean numericEdited;
+    private long lastNumericChange;
+    private static final long NUMERIC_PREVIEW_DELAY = TimeUnit.MILLISECONDS.toNanos(75);
     private float viewerFraction=.54f, parameterFraction=.36f;
     private int thumbnailRevision;
     private EditorSession session;
@@ -385,7 +387,8 @@ public final class WorkbenchWindow {
             }
             pending=null;
         }
-        if (changed && pending==null) {
+        if (changed && pending==null
+                && (lastNumericChange==0 || System.nanoTime()-lastNumericChange>=NUMERIC_PREVIEW_DELAY)) {
             AssemblyGraph snapshot=root.copy(); String id=flag; Path base=directory; var path=List.copyOf(scope);
             pending=CompletableFuture.supplyAsync(()->evaluate(snapshot,path,base,id),WORKER);
             changed=false; previewError="";                                  // the last preview stays up until the new one is ready
@@ -960,6 +963,7 @@ public final class WorkbenchWindow {
         if (!numericEdited) snapshot();
         numericEdited=true;
         change.run();
+        lastNumericChange=System.nanoTime();
         changed=true;
     }
     private void stroke(Vec3i p,String block) {

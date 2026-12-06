@@ -31,7 +31,8 @@ class AssemblyGraphTest {
         var move = g.add(Op.TRANSFORM,"Move").wire("geometry",block).wire("offset",combined);
         g.output = g.add(Op.OUTPUT,"Output").wire("geometry",move).id;
         var expected = Set.of(new Vec3i(-14,10,-8));
-        assertEquals(expected,eval(g.copy()).geometry(g.output).blocks.keySet());
+        var saved = AssemblyGraph.JSON.fromJson(AssemblyGraph.JSON.toJson(g),AssemblyGraph.class);
+        assertEquals(expected,eval(saved).geometry(g.output).blocks.keySet());
         var copies = GraphEdits.duplicate(g,List.of(offset,math,separate,difference,combined));
         assertEquals(new Vec3i(-14,10,-8),eval(g).evaluate(copies.getLast().id));
         var group = GraphEdits.group(g,List.of(difference,combined,block,move));
@@ -41,6 +42,24 @@ class AssemblyGraphTest {
         assertEquals(expected,eval(g.copy()).geometry(g.output).blocks.keySet());
         GraphEdits.remove(g,List.of(separate));
         g.validate();
+    }
+
+    @Test void graphSnapshotsKeepNestedNodesWiresAndStrokesIndependent() {
+        var original = AssemblyGraph.shelf();
+        var copy = original.copy();
+        assertEquals(AssemblyGraph.JSON.toJson(original),AssemblyGraph.JSON.toJson(copy));
+
+        var originalRow = named(original,"Shelf Row");
+        var copyRow = named(copy,"Shelf Row");
+        copyRow.inputs.clear();
+        named(copyRow.assembly,"Shelf").count = 9;
+        named(copy,"Paint").edits.add(new Stroke(Vec3i.ZERO,"minecraft:stone"));
+        copy.nodes.remove(copyRow);
+
+        assertEquals(1,originalRow.inputs.size());
+        assertEquals(5,named(originalRow.assembly,"Shelf").count);
+        assertTrue(named(original,"Paint").edits.isEmpty());
+        assertTrue(original.nodes.contains(originalRow));
     }
 
     @Test void vectorMeasuresAndScalarModesUseBlockGridIntegers() {
@@ -174,7 +193,8 @@ class AssemblyGraphTest {
             assertEquals(new Box(entry.getValue(),entry.getValue().add(size)),bounds,entry.getKey().name());
         }
         align.alignmentSide = null; // older files have no side field
-        assertEquals(expected.get(AlignmentSide.TOP),new GraphEvaluator(g.copy(),sources).geometry(g.output).bounds().min());
+        var legacy = AssemblyGraph.JSON.fromJson(AssemblyGraph.JSON.toJson(g),AssemblyGraph.class);
+        assertEquals(expected.get(AlignmentSide.TOP),new GraphEvaluator(legacy,sources).geometry(g.output).bounds().min());
     }
     @Test void threeAxisTransformMovesBlocksCutsAndRegionBoundsBeforeOffset() {
         var g = new AssemblyGraph();

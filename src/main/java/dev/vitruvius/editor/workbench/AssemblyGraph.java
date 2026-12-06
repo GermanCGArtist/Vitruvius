@@ -55,7 +55,7 @@ public final class AssemblyGraph {
         }
     }
 
-    public static final class Node {
+    public static final class Node implements Cloneable {
         public String id = UUID.randomUUID().toString();
         public Op op;
         public String name, block = "minecraft:oak_planks", path = "", measure = "size";
@@ -117,6 +117,17 @@ public final class AssemblyGraph {
             }
         }
         private Node() {}
+        Node copy() {
+            try {
+                Node copy = (Node)super.clone();
+                copy.inputs = new LinkedHashMap<>(inputs);
+                copy.edits = new ArrayList<>(edits);
+                copy.assembly = assembly == null ? null : assembly.copy();
+                return copy;
+            } catch (CloneNotSupportedException impossible) {
+                throw new AssertionError(impossible);
+            }
+        }
         public Node wire(String socket, Node from) { return wire(socket,from,0); }
         public Node wire(String socket, Node from, int output) {
             inputs.put(socket,outputWire(from.id,output));
@@ -163,7 +174,15 @@ public final class AssemblyGraph {
         return nodes.stream().filter(n -> n.id.equals(source)).findFirst().orElseThrow(() -> new IllegalArgumentException("Missing node " + id));
     }
     public static final Gson JSON = new Gson();
-    public AssemblyGraph copy() { return JSON.fromJson(JSON.toJson(this), AssemblyGraph.class); }
+    public AssemblyGraph copy() {
+        AssemblyGraph copy = new AssemblyGraph();
+        copy.version = version;
+        copy.layout = layout;
+        copy.output = output;
+        copy.nodes = new ArrayList<>(nodes.size());
+        for (Node node : nodes) copy.nodes.add(node.copy());
+        return copy;
+    }
     /** Retarget relative paths when a graph or group is copied to another directory. */
     public void rebaseSources(java.nio.file.Path from, java.nio.file.Path to) {
         if (from.equals(to)) return;

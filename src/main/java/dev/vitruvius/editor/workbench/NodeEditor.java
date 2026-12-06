@@ -148,7 +148,7 @@ final class NodeEditor {
         }
         if (is(keys, key, mods, "node.copy")) {
             clipboard = pickedNodes().stream().filter(n -> n.op != Op.OUTPUT)
-                    .map(n -> AssemblyGraph.JSON.fromJson(AssemblyGraph.JSON.toJsonTree(n), Node.class)).toList();
+                    .map(Node::copy).toList();
             return true;
         }
         if (is(keys, key, mods, "node.paste")) {
@@ -308,9 +308,9 @@ final class NodeEditor {
     private void applyMove() {
         float dx = mouseGX - pressGX, dy = mouseGY - pressGY;
         if (ImGui.getIO().getKeyCtrl()) { dx = Math.round(dx / GRID) * GRID; dy = Math.round(dy / GRID) * GRID; }   // Ctrl snaps to the grid
-        for (var e : moveStart.entrySet()) {
-            Node n = node(e.getKey());
-            if (n != null) { n.canvasX = e.getValue()[0] + dx; n.canvasY = e.getValue()[1] + dy; }
+        for (Node n : g().nodes) {
+            float[] start = moveStart.get(n.id);
+            if (start != null) { n.canvasX = start[0] + dx; n.canvasY = start[1] + dy; }
         }
     }
 
@@ -364,21 +364,27 @@ final class NodeEditor {
             }
             ImGui.endDragDropTarget();
         }
-        picked.removeIf(id -> node(id) == null);
-
         mouse(mx, my);
         ox = winX + panX; oy = winY + panY;                                  // the pan may have changed
 
         ImDrawList dl = ImGui.getWindowDrawList();
         dl.pushClipRect(winX, winY, winX + winW, winY + winH, true);
         grid(dl);
-        for (Node n : g().nodes) for (var wire : n.inputs.entrySet()) {
-            Node src = node(wire.getValue());
-            int index = n.sockets().indexOf(wire.getKey());
-            if (src == null || index < 0) continue;
-            boolean lit = picked.contains(n.id) || picked.contains(src.id);
-            wire(dl, sx(GraphEdits.outputX(src,wire.getValue())), sy(GraphEdits.outputY(src)), sx(GraphEdits.inputX(n, index)), sy(n.canvasY),
-                    Ui.c(typeColor(src.op.type), lit ? 1f : .6f), lit ? 2.6f : 1.8f);
+        Map<String,Node> byId = HashMap.newHashMap(g().nodes.size());
+        for (Node n : g().nodes) byId.put(n.id,n);
+        picked.retainAll(byId.keySet());
+        for (Node n : g().nodes) {
+            if (n.inputs.isEmpty()) continue;
+            var sockets = n.sockets();
+            for (var link : n.inputs.entrySet()) {
+                String source = link.getValue();
+                Node src = byId.get(sourceId(source));
+                int index = sockets.indexOf(link.getKey());
+                if (src == null || index < 0) continue;
+                boolean lit = picked.contains(n.id) || picked.contains(src.id);
+                wire(dl, sx(GraphEdits.outputX(src,source)), sy(GraphEdits.outputY(src)), sx(GraphEdits.inputX(n,index)),
+                        sy(n.canvasY), Ui.c(typeColor(src.op.type), lit ? 1f : .6f), lit ? 2.6f : 1.8f);
+            }
         }
         if (mode == Mode.WIRE) {
             if (wireFrom != null) {
@@ -388,7 +394,8 @@ final class NodeEditor {
                 Node dst = node(wireTo);
                 if (dst != null) {
                     int index = dst.sockets().indexOf(wireSocket);
-                    wire(dl, mx, my, sx(GraphEdits.inputX(dst, index)), sy(dst.canvasY), Ui.c(typeColor(dst.inputType(wireSocket))), 2.4f);
+                    if (index >= 0)
+                        wire(dl, mx, my, sx(GraphEdits.inputX(dst, index)), sy(dst.canvasY), Ui.c(typeColor(dst.inputType(wireSocket))), 2.4f);
                 }
             }
         }
@@ -432,7 +439,13 @@ final class NodeEditor {
     /** A wire leaves an output downwards and enters an input from above. */
     private void wire(ImDrawList dl, float ax, float ay, float bx, float by, int color, float thickness) {
         float d = Math.max(30 * zoom, Math.abs(by - ay) * .5f);
+        if (!visible(Math.min(ax,bx),Math.min(ay,by-d),Math.max(ax,bx),Math.max(ay+d,by),4*zoom+2)) return;
         dl.addBezierCubic(ax, ay, ax, ay + d, bx, by - d, bx, by, color, thickness * Math.max(.6f, zoom));
+    }
+
+    private boolean visible(float left, float top, float right, float bottom, float padding) {
+        return right + padding >= winX && bottom + padding >= winY
+                && left - padding <= winX + winW && top - padding <= winY + winH;
     }
 
     private static float[] bezier(float ax, float ay, float bx, float by, float d, float t) {
@@ -444,6 +457,7 @@ final class NodeEditor {
 
     private void node(ImDrawList dl, Node n) {
         float x = sx(n.canvasX), y = sy(n.canvasY), W = GraphEdits.width(n) * zoom, H = GraphEdits.height(n) * zoom;
+        if (!visible(x,y,x+W,y+H,6*zoom+2)) return;
         boolean isPicked = picked.contains(n.id), active = n == w.active(), flagged = w.flagged(n);
         float r = 5 * zoom;
         int type = typeColor(n.op.type);

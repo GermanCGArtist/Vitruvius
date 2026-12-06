@@ -12,12 +12,15 @@ import java.util.*;
 /** Isolated orthographic model viewport. The same projected polygons drive drawing and face picking. */
 final class SolidView {
     record Hit(Vec3i block, Vec3i normal) {}
-    private record Face(Vec3i block,Vec3i normal,ThumbnailMesh.Quad quad,double depth) {}
+    private record ProjectedQuad(double[] u, double[] v, double minU, double maxU, double minV, double maxV,
+                                 double depth, Vec3i normal, float[] uv, int color) {}
+    private record Face(Vec3i block, Vec3i normal, ProjectedQuad quad, double u, double v, double depth) {}
     private final Map<String,ThumbnailMesh.Block> models = new HashMap<>();
     private List<Face> faces = List.of();
     private double yaw=.65, pitch=.48, cy,sy,cp,sp,scale,ox,oy;
     private GraphEvaluator.Geometry previous;
     private Box bounds;
+    private boolean projectionDirty = true;
     private long texture;
     private static final Vec3i[] NORMALS = {new Vec3i(0,-1,0),new Vec3i(0,1,0),new Vec3i(0,0,-1),
             new Vec3i(0,0,1),new Vec3i(-1,0,0),new Vec3i(1,0,0)};
@@ -26,40 +29,64 @@ final class SolidView {
     private double depth(double x,double y,double z) { return (x*sy+z*cy)*cp+y*sp; }
     private float px(double x,double z) { return (float)(ox+scale*u(x,z)); }
     private float py(double x,double y,double z) { return (float)(oy-scale*v(x,y,z)); }
-    private void collect(List<Face> list,Vec3i block,Vec3i normal,ThumbnailMesh.Quad[] group) {
-        for (var q : group) {
-            float[] p=q.pos();
-            double d=0;
-            for (int i=0;i<12;i+=3) d+=depth(block.x()+p[i],block.y()+p[i+1],block.z()+p[i+2]);
-            Vec3i side=normal;
-            if (side==null) {
-                double ax=p[3]-p[0], ay=p[4]-p[1], az=p[5]-p[2];
-                double bx=p[6]-p[0], by=p[7]-p[1], bz=p[8]-p[2];
-                double nx=ay*bz-az*by, ny=az*bx-ax*bz,nz=ax*by-ay*bx;
-                side=Math.abs(nx)>Math.max(Math.abs(ny),Math.abs(nz)) ? NORMALS[nx>0?5:4] :
-                        Math.abs(ny)>Math.abs(nz) ? NORMALS[ny>0?1:0] : NORMALS[nz>0?3:2];
-            }
-            list.add(new Face(block,side,q,d/4));
+    private ProjectedQuad project(ThumbnailMesh.Quad quad) {
+        float[] p = quad.pos();
+        double[] us = new double[4], vs = new double[4];
+        double minU = Double.POSITIVE_INFINITY, maxU = Double.NEGATIVE_INFINITY;
+        double minV = Double.POSITIVE_INFINITY, maxV = Double.NEGATIVE_INFINITY;
+        double d = 0;
+        for (int i=0;i<4;i++) {
+            double x = p[3*i], y = p[3*i+1], z = p[3*i+2];
+            us[i] = u(x,z);
+            vs[i] = v(x,y,z);
+            minU = Math.min(minU,us[i]); maxU = Math.max(maxU,us[i]);
+            minV = Math.min(minV,vs[i]); maxV = Math.max(maxV,vs[i]);
+            d += depth(x,y,z);
         }
+        double ax=p[3]-p[0], ay=p[4]-p[1], az=p[5]-p[2];
+        double bx=p[6]-p[0], by=p[7]-p[1], bz=p[8]-p[2];
+        double nx=ay*bz-az*by, ny=az*bx-ax*bz,nz=ax*by-ay*bx;
+        Vec3i normal = Math.abs(nx)>Math.max(Math.abs(ny),Math.abs(nz)) ? NORMALS[nx>0?5:4] :
+                Math.abs(ny)>Math.abs(nz) ? NORMALS[ny>0?1:0] : NORMALS[nz>0?3:2];
+        float[] uv = texture == 0 ? null : quad.uv();
+        int rgb = uv == null ? quad.flatColor() : quad.tint();
+        float shade = quad.shade()/255;
+        int color = ImGui.getColorU32(((rgb>>16)&255)*shade,((rgb>>8)&255)*shade,(rgb&255)*shade,1f);
+        return new ProjectedQuad(us,vs,minU,maxU,minV,maxV,d/4,normal,uv,color);
     }
+
     private void rebuild(GraphEvaluator.Geometry g) {
+        if (previous != g) bounds = g.bounds();
         List<Face> visible = new ArrayList<>();
+        Map<ThumbnailMesh.Quad,ProjectedQuad> projection = new IdentityHashMap<>();
+        boolean[] front = new boolean[NORMALS.length];
+        for (int i=0;i<front.length;i++) {
+            Vec3i n = NORMALS[i];
+            front[i] = depth(n.x(),n.y(),n.z()) > 0;
+        }
         for (var entry : g.blocks.entrySet()) {
-            var model=models.computeIfAbsent(entry.getValue().state(),ThumbnailCompat::resolveBlock);
-            Vec3i p=entry.getKey();
-            for (int i=0;i<6;i++) {
-                Vec3i n=NORMALS[i];
-                if (depth(n.x(),n.y(),n.z())<=0) continue;
-                var neighbor=g.blocks.get(p.add(n));
+            var model = models.computeIfAbsent(entry.getValue().state(),ThumbnailCompat::resolveBlock);
+            Vec3i p = entry.getKey();
+            double blockU = u(p.x(),p.z()), blockV = v(p.x(),p.y(),p.z()), blockDepth = depth(p.x(),p.y(),p.z());
+            for (int i=0;i<front.length;i++) {
+                if (!front[i] || model.culled()[i].length == 0) continue;
+                Vec3i normal = NORMALS[i];
+                var neighbor = g.blocks.get(p.add(normal));
                 if (neighbor!=null && models.computeIfAbsent(neighbor.state(),ThumbnailCompat::resolveBlock).opaque()) continue;
-                collect(visible,p,n,model.culled()[i]);
+                for (var quad : model.culled()[i]) {
+                    var q = projection.computeIfAbsent(quad,this::project);
+                    visible.add(new Face(p,normal,q,blockU,blockV,blockDepth+q.depth));
+                }
             }
-            collect(visible,p,null,model.unculled());
+            for (var quad : model.unculled()) {
+                var q = projection.computeIfAbsent(quad,this::project);
+                visible.add(new Face(p,q.normal,q,blockU,blockV,blockDepth+q.depth));
+            }
         }
         visible.sort(Comparator.comparingDouble(Face::depth));
-        faces=visible;
-        bounds=g.bounds();
-        previous=g;
+        faces = visible;
+        previous = g;
+        projectionDirty = false;
     }
     /** True while the pointer is over the view (its keys: Home, Num . and the numpad views). */
     boolean hovered;
@@ -91,7 +118,7 @@ final class SolidView {
             case "view.orbit.down" -> pitch = Math.clamp(pitch - step, -Math.PI / 2, Math.PI / 2);
             default -> { return; }
         }
-        previous = null;
+        projectionDirty = true;
     }
 
     private void fitTo(Box b, float w, float h) {
@@ -117,7 +144,7 @@ final class SolidView {
         boolean pan=active && ImGui.isMouseDragging(2) && shift;
         if (orbit && (delta.x!=0 || delta.y!=0)) {
             yaw+=delta.x*.012; pitch=Math.clamp(pitch+delta.y*.012,-Math.PI/2,Math.PI/2);
-            previous=null;
+            projectionDirty=true;
         }
         cy=Math.cos(yaw); sy=Math.sin(yaw); cp=Math.cos(pitch); sp=Math.sin(pitch);
         if (pan && pixels>0) {
@@ -130,8 +157,8 @@ final class SolidView {
         dl.addRectFilled(x,y,x+w,y+h,Ui.c(MubTheme.BG));
         if (g==null) return null;
         long atlas=BlockIcons.atlas();
-        if (atlas!=texture) { texture=atlas; models.clear(); previous=null; }
-        if (previous!=g) rebuild(g);
+        if (atlas!=texture) { texture=atlas; models.clear(); projectionDirty=true; }
+        if (previous!=g || projectionDirty) rebuild(g);
         if (fitPending || pixels<=0) { fitTo(bounds,w,h); fitPending=false; }
         else if (lastW>0 && (w!=lastW || h!=lastH)) pixels*=Math.min(w/lastW,h/lastH);   // a resized panel keeps the framing
         lastW=w; lastH=h;
@@ -153,21 +180,29 @@ final class SolidView {
         Hit hit=null;
         float[] sx=new float[4],syScreen=new float[4];
         float mx=ImGui.getMousePosX(),my=ImGui.getMousePosY();
+        boolean usingAtlas = false;
         for (Face f : faces) {
-            var q=f.quad; var p=q.pos();
+            var q = f.quad;
+            double left = ox+scale*(f.u+q.minU), right = ox+scale*(f.u+q.maxU);
+            double top = oy-scale*(f.v+q.maxV), bottom = oy-scale*(f.v+q.minV);
+            if (right < x || left > x+w || bottom < y || top > y+h) continue;
             for (int i=0;i<4;i++) {
-                double vx=f.block.x()+p[i*3], vy=f.block.y()+p[i*3+1], vz=f.block.z()+p[i*3+2];
-                sx[i]=px(vx,vz); syScreen[i]=py(vx,vy,vz);
+                sx[i] = (float)(ox+scale*(f.u+q.u[i]));
+                syScreen[i] = (float)(oy-scale*(f.v+q.v[i]));
             }
-            int rgb=q.uv()==null || atlas==0 ? q.flatColor() : q.tint();
-            float shade=q.shade();
-            int color=ImGui.getColorU32(((rgb>>16)&255)*shade/255,((rgb>>8)&255)*shade/255,(rgb&255)*shade/255,1f);
-            float[] uv=q.uv();
-            if (uv!=null && atlas!=0) dl.addImageQuad(atlas,sx[0],syScreen[0],sx[1],syScreen[1],sx[2],syScreen[2],sx[3],syScreen[3],
-                    uv[0],uv[1],uv[2],uv[3],uv[4],uv[5],uv[6],uv[7],color);
-            else dl.addQuadFilled(sx[0],syScreen[0],sx[1],syScreen[1],sx[2],syScreen[2],sx[3],syScreen[3],color);
-            if (hovered && inside(sx,syScreen,mx,my)) hit=new Hit(f.block,f.normal);
+            float[] uv = q.uv;
+            boolean textured = uv != null;
+            if (usingAtlas != textured) {
+                if (textured) dl.pushTextureID(atlas);
+                else dl.popTextureID();
+                usingAtlas = textured;
+            }
+            if (uv!=null) dl.addImageQuad(atlas,sx[0],syScreen[0],sx[1],syScreen[1],sx[2],syScreen[2],sx[3],syScreen[3],
+                    uv[0],uv[1],uv[2],uv[3],uv[4],uv[5],uv[6],uv[7],q.color);
+            else dl.addQuadFilled(sx[0],syScreen[0],sx[1],syScreen[1],sx[2],syScreen[2],sx[3],syScreen[3],q.color);
+            if (hovered && mx>=left && mx<=right && my>=top && my<=bottom && inside(sx,syScreen,mx,my)) hit=new Hit(f.block,f.normal);
         }
+        if (usingAtlas) dl.popTextureID();
         for (var r : g.regions) {
             var box=r.box();
             for (int i=0;i<8;i++) {
