@@ -6,6 +6,7 @@ import dev.vitruvius.editor.ui.Keymap;
 import dev.vitruvius.editor.view.Ui;
 import dev.vitruvius.editor.view.EditorIcons;
 import dev.vitruvius.editor.workbench.AssemblyGraph.*;
+import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
 import imgui.ImDrawList;
 import imgui.ImGui;
 import imgui.flag.*;
@@ -58,7 +59,11 @@ final class NodeEditor {
     private float sx(float gx) { return ox + gx * zoom; }
     private float sy(float gy) { return oy + gy * zoom; }
     private AssemblyGraph g() { return w.graph(); }
-    private Node node(String id) { return g().nodes.stream().filter(n -> n.id.equals(id)).findFirst().orElse(null); }
+    private Node node(String wire) {
+        if (wire == null) return null;
+        String id = sourceId(wire);
+        return g().nodes.stream().filter(n -> n.id.equals(id)).findFirst().orElse(null);
+    }
     List<Node> pickedNodes() {
         List<Node> out = new ArrayList<>();
         for (Node n : g().nodes) if (picked.contains(n.id)) out.add(n);
@@ -98,11 +103,13 @@ final class NodeEditor {
         return null;
     }
 
-    private Node outputAt(float gx, float gy) {
+    private String outputAt(float gx, float gy) {
         float r = 10 / Math.min(1, zoom);
         for (Node n : drawOrder().reversed()) {
-            if (n.op == Op.OUTPUT) continue;
-            if (Math.hypot(gx - GraphEdits.outputX(n), gy - GraphEdits.outputY(n)) <= r) return n;
+            for (int i = 0; i < outputCount(n); i++) {
+                String wire = outputWire(n.id,i);
+                if (Math.hypot(gx - GraphEdits.outputX(n,wire), gy - GraphEdits.outputY(n)) <= r) return wire;
+            }
         }
         return null;
     }
@@ -254,7 +261,7 @@ final class NodeEditor {
         mode = Mode.IDLE;
     }
 
-    private record WireHit(Node from, Node to, String input, String newInput) {}
+    private record WireHit(String from, Node to, String input, String newInput) {}
 
     private WireHit insertTarget(Node inserted) {
         WireHit closest = null;
@@ -268,7 +275,7 @@ final class NodeEditor {
                         || target.inputType(link.getKey()) != inserted.op.type) continue;
                 String input = GraphEdits.socketFor(inserted, source.op.type);
                 if (input == null || inserted.inputs.containsKey(input)) continue;
-                float ax = sx(GraphEdits.outputX(source)), ay = sy(GraphEdits.outputY(source));
+                float ax = sx(GraphEdits.outputX(source,link.getValue())), ay = sy(GraphEdits.outputY(source));
                 float bx = sx(GraphEdits.inputX(target, target.sockets().indexOf(link.getKey()))), by = sy(target.canvasY);
                 float bend = Math.max(30 * zoom, Math.abs(by - ay) * .5f);
                 for (int step = 0; step <= 24; step++) {
@@ -276,7 +283,7 @@ final class NodeEditor {
                     float gap = (float) Math.hypot(point[0] - mx, point[1] - my);
                     if (gap < distance) {
                         distance = gap;
-                        closest = new WireHit(source, target, link.getKey(), input);
+                        closest = new WireHit(link.getValue(), target, link.getKey(), input);
                     }
                 }
             }
@@ -289,7 +296,7 @@ final class NodeEditor {
         if (inserted != null) {
             WireHit wire = insertTarget(inserted);
             if (wire != null) {
-                inserted.wire(wire.newInput, wire.from);
+                inserted.inputs.put(wire.newInput, wire.from);
                 wire.to.wire(wire.input, inserted);
                 w.graphUpdated();
             }
@@ -370,13 +377,13 @@ final class NodeEditor {
             int index = n.sockets().indexOf(wire.getKey());
             if (src == null || index < 0) continue;
             boolean lit = picked.contains(n.id) || picked.contains(src.id);
-            wire(dl, sx(GraphEdits.outputX(src)), sy(GraphEdits.outputY(src)), sx(GraphEdits.inputX(n, index)), sy(n.canvasY),
+            wire(dl, sx(GraphEdits.outputX(src,wire.getValue())), sy(GraphEdits.outputY(src)), sx(GraphEdits.inputX(n, index)), sy(n.canvasY),
                     Ui.c(typeColor(src.op.type), lit ? 1f : .6f), lit ? 2.6f : 1.8f);
         }
         if (mode == Mode.WIRE) {
             if (wireFrom != null) {
                 Node src = node(wireFrom);
-                if (src != null) wire(dl, sx(GraphEdits.outputX(src)), sy(GraphEdits.outputY(src)), mx, my, Ui.c(typeColor(src.op.type)), 2.4f);
+                if (src != null) wire(dl, sx(GraphEdits.outputX(src,wireFrom)), sy(GraphEdits.outputY(src)), mx, my, Ui.c(typeColor(src.op.type)), 2.4f);
             } else {
                 Node dst = node(wireTo);
                 if (dst != null) {
@@ -474,10 +481,15 @@ final class NodeEditor {
             dl.popClipRect();
         }
         if (flagged) dl.addCircleFilled(x + W - 10 * zoom, y + top + 13 * zoom, 4 * zoom, Ui.c(MubTheme.OK));
-        if (n.op != Op.OUTPUT) {
-            float cx = sx(GraphEdits.outputX(n)), cy = sy(GraphEdits.outputY(n));
+        for (int i = 0; i < outputCount(n); i++) {
+            float cx = sx(GraphEdits.outputX(n,outputWire(n.id,i))), cy = sy(GraphEdits.outputY(n));
             dl.addCircleFilled(cx, cy, 5.5f * zoom, Ui.c(MubTheme.BG));
             dl.addCircleFilled(cx, cy, 4.5f * zoom, Ui.c(type));
+            if (n.op == Op.SEPARATE_XYZ && text && !n.collapsed) {
+                String axis = "XYZ".substring(i,i+1);
+                int size = Math.round(font*.85f);
+                dl.addText(ImGui.getFont(),size,cx-size*.3f,cy-17*zoom,Ui.c(MubTheme.DIM),axis);
+            }
         }
     }
 
@@ -489,11 +501,11 @@ final class NodeEditor {
             case GEOMETRY_INPUT, NUMBER_INPUT, VECTOR_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT -> "input";
             case OUTPUT -> "export";
             case NUMBER -> "number";
-            case ADD -> "plus";
+            case ADD, MATH -> "plus";
             case SUBTRACT -> "minus";
             case MULTIPLY -> "close";
             case DIVIDE -> "divide";
-            case TRANSFORM, VECTOR, COMPONENT -> "move";
+            case TRANSFORM, VECTOR, COMPONENT, SEPARATE_XYZ, VECTOR_MATH, VECTOR_MEASURE -> "move";
             case SOURCE -> "folder";
             case EDIT -> "brush";
             case ARRAY -> "array";
@@ -515,6 +527,9 @@ final class NodeEditor {
             case ARRAY -> n.count + " x " + n.vector.x() + " " + n.vector.y() + " " + n.vector.z();
             case TRANSFORM -> transformSummary(n);
             case ALIGN_TOP -> (n.alignmentSide == null ? AlignmentSide.TOP : n.alignmentSide).label;
+            case MATH -> NodeMath.label(n.math);
+            case VECTOR_MATH -> NodeMath.label(n.vectorMath);
+            case VECTOR_MEASURE -> NodeMath.label(n.vectorMeasure);
             case NUMBER, ADD, SUBTRACT, MULTIPLY, DIVIDE -> n.inputs.size() < 2 ? String.valueOf(n.value) : "";
             case VECTOR -> n.vector.x() + " " + n.vector.y() + " " + n.vector.z();
             case BOUNDS -> n.measure;
@@ -664,8 +679,8 @@ final class NodeEditor {
             w.preview(hit);
             return;
         }
-        Node out = outputAt(mouseGX, mouseGY);
-        if (out != null) { wireFrom = out.id; wireTo = null; mode = Mode.WIRE; return; }
+        String out = outputAt(mouseGX, mouseGY);
+        if (out != null) { wireFrom = out; wireTo = null; mode = Mode.WIRE; return; }
         String[] in = inputAt(mouseGX, mouseGY);
         if (in != null) {
             Node dst = node(in[0]);
@@ -701,31 +716,36 @@ final class NodeEditor {
             String[] in = inputAt(mouseGX, mouseGY);
             Node target = in != null ? node(in[0]) : nodeAt(mouseGX, mouseGY);
             if (target == null) {
-                if (hovered) addMenu(from.id, null, null);
+                if (hovered) addMenu(wireFrom, null, null);
                 return;
             }
             if (target == from) return;
             String socket = in != null ? in[1] : GraphEdits.socketFor(target, from.op.type);
-            connect(from, target, socket);
+            connect(wireFrom, target, socket);
         } else {
             Node to = node(wireTo);
             if (to == null) return;
-            Node from = outputAt(mouseGX, mouseGY);
-            if (from == null) from = nodeAt(mouseGX, mouseGY);
+            String wire = outputAt(mouseGX, mouseGY);
+            Node from = wire == null ? nodeAt(mouseGX, mouseGY) : node(wire);
             if (from == null) {
                 if (hovered) addMenu(null, to.id, wireSocket);
                 return;
             }
-            if (from != to) connect(from, to, wireSocket);
+            if (from != to) connect(wire == null ? from.id : wire, to, wireSocket);
         }
     }
 
     private void connect(Node from, Node to, String socket) {
+        connect(from.id,to,socket);
+    }
+
+    private void connect(String wire, Node to, String socket) {
+        Node from = node(wire);
         if (socket == null) { w.message("No input of " + to.name + " takes " + from.op.type.name().toLowerCase(Locale.ROOT)); return; }
         if (from.op == Op.OUTPUT) { w.message("The assembly output has no output socket"); return; }
         if (g().dependsOn(from, to.id)) { w.message("That wire would create a cycle."); return; }
         if (from.op.type != to.inputType(socket)) { w.message(to.socketLabel(socket) + " needs " + to.inputType(socket).name().toLowerCase(Locale.ROOT)); return; }
-        w.edit("Connect", () -> to.wire(socket, from));
+        w.edit("Connect", () -> to.inputs.put(socket,wire));
     }
 
     /** Ctrl right drag: removes every wire the stroke crosses. */
@@ -735,7 +755,7 @@ final class NodeEditor {
             Node src = node(wire.getValue());
             int index = n.sockets().indexOf(wire.getKey());
             if (src == null || index < 0) continue;
-            float ax = sx(GraphEdits.outputX(src)), ay = sy(GraphEdits.outputY(src)), bx = sx(GraphEdits.inputX(n, index)), by = sy(n.canvasY);
+            float ax = sx(GraphEdits.outputX(src,wire.getValue())), ay = sy(GraphEdits.outputY(src)), bx = sx(GraphEdits.inputX(n, index)), by = sy(n.canvasY);
             float d = Math.max(30 * zoom, Math.abs(by - ay) * .5f);
             float[] prev = bezier(ax, ay, bx, by, d, 0);
             outer:
@@ -765,10 +785,11 @@ final class NodeEditor {
 
     private static final List<Map.Entry<String,List<Op>>> CATEGORIES = List.of(
             Map.entry("Generate", List.of(Op.BLOCK, Op.SHAPE)),
-            Map.entry("Input", List.of(Op.NUMBER, Op.VECTOR, Op.BLOCK_STATE)),
+            Map.entry("Input", List.of(Op.NUMBER, Op.BLOCK_STATE)),
             Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.INSTANCE)),
-            Map.entry("Measure", List.of(Op.BOUNDS, Op.COMPONENT)),
-            Map.entry("Math", List.of(Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE)),
+            Map.entry("Measure", List.of(Op.BOUNDS)),
+            Map.entry("Math", List.of(Op.MATH, Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE)),
+            Map.entry("Vector", List.of(Op.VECTOR_MATH, Op.VECTOR_MEASURE, Op.SEPARATE_XYZ, Op.VECTOR, Op.COMPONENT)),
             Map.entry("Points", List.of(Op.SURFACE, Op.SCATTER)),
             Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT, Op.BLOCK_STATE_INPUT)));
 
@@ -883,7 +904,14 @@ final class NodeEditor {
             Node n = g().add(op, WorkbenchWindow.title(op));
             n.canvasX = gx - GraphEdits.width(n) / 2;
             n.canvasY = gy - 12;
-            if (from != null) { Node src = node(from); if (src != null) GraphEdits.link(g(), src, n); }
+            if (from != null) {
+                Node src = node(from);
+                if (src != null) {
+                    if (op == Op.VECTOR_MATH && src.op.type == Type.NUMBER) n.vectorMath = NodeMath.Vector.SCALE;
+                    String newInput = GraphEdits.socketFor(n,src.op.type);
+                    if (newInput != null) n.inputs.put(newInput,from);
+                }
+            }
             if (into != null) { Node dst = node(into); if (dst != null) dst.wire(socket, n); }
             select(n);
         });

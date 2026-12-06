@@ -1,11 +1,12 @@
 package dev.vitruvius.editor.workbench;
 
 import dev.vitruvius.editor.workbench.AssemblyGraph.*;
+import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
 import java.util.*;
 
 /**
  * Pure node-editor edits on one graph level: layout, linking, delete, dissolve, duplicate, group and ungroup.
- * Nodes flow top to bottom: inputs sit on a node's top edge, its single output on the bottom edge.
+ * Nodes flow top to bottom: inputs sit on a node's top edge, outputs sit on the bottom edge.
  */
 public final class GraphEdits {
     private GraphEdits() {}
@@ -14,10 +15,10 @@ public final class GraphEdits {
     public static final float COLUMN = 230, ROW = 120;
 
     /** Canvas size of a node: wide enough for a labelled slot per input socket. */
-    public static float width(Node n) { return Math.max(160, 24 + n.sockets().size() * 62); }
+    public static float width(Node n) { return Math.max(160, 24 + Math.max(n.sockets().size(),outputCount(n)) * 62); }
     public static float height(Node n) {
         if (n.collapsed) return 30;
-        return (n.sockets().isEmpty() ? 0 : SOCKET_ROW) + 48;
+        return (n.sockets().isEmpty() ? 0 : SOCKET_ROW) + 48 + (outputCount(n) > 1 ? SOCKET_ROW : 0);
     }
     /** Height of the socket label row along the top edge. */
     public static final float SOCKET_ROW = 18;
@@ -25,6 +26,9 @@ public final class GraphEdits {
     /** Canvas position of an input socket (top edge) and of the output (bottom edge). */
     public static float inputX(Node n, int index) { return n.canvasX + width(n) * (index + .5f) / Math.max(1, n.sockets().size()); }
     public static float outputX(Node n) { return n.canvasX + width(n) / 2; }
+    public static float outputX(Node n, String wire) {
+        return n.canvasX + width(n) * (sourceIndex(wire) + .5f) / Math.max(1,outputCount(n));
+    }
     public static float outputY(Node n) { return n.canvasY + height(n); }
 
     /** Every level of this graph, its subnets included, laid out top to bottom. */
@@ -46,7 +50,7 @@ public final class GraphEdits {
             List<Node> line = new ArrayList<>(g.nodes.stream().filter(n -> level.get(n.id) == r).toList());
             line.sort(Comparator.comparingDouble((Node n) -> {
                 double sum = 0; int count = 0;
-                for (String src : n.inputs.values()) if (placed.containsKey(src)) { sum += placed.get(src); count++; }
+                for (String src : n.inputs.values()) if (placed.containsKey(sourceId(src))) { sum += placed.get(sourceId(src)); count++; }
                 return count == 0 ? n.canvasX : sum / count;
             }));
             float span = 0;
@@ -70,7 +74,7 @@ public final class GraphEdits {
         if (!visiting.add(n.id)) return 0;                                  // a cycle (never saved): stop here
         int l = 0;
         for (String src : n.inputs.values()) {
-            Node s = g.nodes.stream().filter(o -> o.id.equals(src)).findFirst().orElse(null);
+            Node s = g.nodes.stream().filter(o -> o.id.equals(sourceId(src))).findFirst().orElse(null);
             if (s != null) l = Math.max(l, level(g, s, memo, visiting) + 1);
         }
         memo.put(n.id, l);
@@ -128,7 +132,7 @@ public final class GraphEdits {
         Set<String> ids = new HashSet<>();
         for (Node n : nodes) if (n.op != Op.OUTPUT) ids.add(n.id);
         g.nodes.removeIf(n -> ids.contains(n.id));
-        for (Node n : g.nodes) n.inputs.values().removeIf(ids::contains);
+        for (Node n : g.nodes) n.inputs.values().removeIf(wire -> ids.contains(sourceId(wire)));
     }
 
     /** Blender's Ctrl X: removes the nodes and joins what fed them to what they fed, where the types allow. */
@@ -136,7 +140,7 @@ public final class GraphEdits {
         for (Node n : nodes) {
             if (n.op == Op.OUTPUT || !g.nodes.contains(n)) continue;
             for (Node o : g.nodes) for (var wire : o.inputs.entrySet()) {
-                if (!wire.getValue().equals(n.id)) continue;
+                if (!sourceId(wire.getValue()).equals(n.id)) continue;
                 Type need = o.inputType(wire.getKey());
                 String through = null;
                 for (String src : n.inputs.values()) if (g.find(src).op.type == need) { through = src; break; }
@@ -160,7 +164,11 @@ public final class GraphEdits {
         }
         for (Node copy : copies) {
             Map<String,String> wires = new LinkedHashMap<>();
-            for (var wire : copy.inputs.entrySet()) if (ids.containsKey(wire.getValue())) wires.put(wire.getKey(), ids.get(wire.getValue()));
+            for (var wire : copy.inputs.entrySet()) {
+                String original = wire.getValue();
+                String replacement = ids.get(sourceId(original));
+                if (replacement != null) wires.put(wire.getKey(),outputWire(replacement,sourceIndex(original)));
+            }
             copy.inputs = wires;
             g.nodes.add(copy);
         }
@@ -199,13 +207,15 @@ public final class GraphEdits {
                 case "thickness" -> target.thickness;
                 case "param1" -> target.param1;
                 case "param2" -> target.param2;
-                case "b" -> target.value;
+                case "a" -> target.op == Op.MATH ? target.mathA : 0;
+                case "b", "factor" -> target.value;
+                case "c" -> target.mathC;
                 case "x" -> target.vector.x();
                 case "y" -> target.vector.y();
                 case "z" -> target.vector.z();
                 default -> 0;
             };
-            port.vector = target.vector;
+            port.vector = socket.equals("other") ? target.otherVector : target.vector;
             if (port.op == Op.BLOCK_STATE_INPUT) port.block = socket.equals("fill") ? target.fill : target.block;
         }
         port.canvasX = target.canvasX;
@@ -245,7 +255,7 @@ public final class GraphEdits {
             ids.add(n.id);
         }
         Set<String> used = new LinkedHashSet<>();
-        for (Node o : g.nodes) if (!ids.contains(o.id)) for (String src : o.inputs.values()) if (ids.contains(src)) used.add(src);
+        for (Node o : g.nodes) if (!ids.contains(o.id)) for (String src : o.inputs.values()) if (ids.contains(sourceId(src))) used.add(src);
         if (used.size() > 1) throw new IllegalArgumentException("A group publishes one geometry, but " + used.size() + " of these nodes feed the rest of the graph");
         String published = used.isEmpty() ? lowestUnused(g, nodes, ids) : used.iterator().next();
         if (published == null || g.find(published).op.type != Type.GEOMETRY)
@@ -264,10 +274,10 @@ public final class GraphEdits {
             sub.nodes.add(n);
             for (var wire : n.inputs.entrySet()) {
                 String src = wire.getValue();
-                if (ids.contains(src)) continue;
+                if (ids.contains(sourceId(src))) continue;
                 Node outside = g.find(src);
                 Node p = parameters.computeIfAbsent(src, k -> {
-                    Node param = new Node(parameterOp(outside.op.type), outside.name);
+                    Node param = new Node(parameterOp(outside.op.type), outputLabel(outside,src));
                     sub.nodes.add(param);
                     group.inputs.put(param.id, k);
                     return param;
@@ -287,7 +297,7 @@ public final class GraphEdits {
 
     private static String lowestUnused(AssemblyGraph g, Collection<Node> nodes, Set<String> ids) {
         Set<String> consumed = new HashSet<>();
-        for (Node n : nodes) for (String src : n.inputs.values()) if (ids.contains(src)) consumed.add(src);
+        for (Node n : nodes) for (String src : n.inputs.values()) if (ids.contains(sourceId(src))) consumed.add(sourceId(src));
         return nodes.stream().filter(n -> !consumed.contains(n.id) && n.op.type == Type.GEOMETRY)
                 .max(Comparator.comparingDouble(n -> n.canvasY)).map(n -> n.id).orElse(null);
     }
@@ -305,7 +315,8 @@ public final class GraphEdits {
         Map<String,String> defaults = new HashMap<>();
         java.util.function.Function<String,String> outside = src -> {
             if (src == null) return null;
-            if (ids.containsKey(src)) return ids.get(src);
+            String replacement = ids.get(sourceId(src));
+            if (replacement != null) return outputWire(replacement,sourceIndex(src));
             Node inner = sub.nodes.stream().filter(n -> n.id.equals(src)).findFirst().orElse(null);
             if (inner == null || !inner.parameter()) return null;
             if (group.inputs.containsKey(src)) return group.inputs.get(src);

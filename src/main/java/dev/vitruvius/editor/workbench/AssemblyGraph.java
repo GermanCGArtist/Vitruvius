@@ -5,7 +5,7 @@ import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.shape.ShapeType;
 import java.util.*;
 
-/** Saved wires address a node by stable ID and a socket by its operator-defined name. */
+/** Saved wires address a stable source node and output, and a named input socket on the destination. */
 public final class AssemblyGraph {
     public enum Type { GEOMETRY, NUMBER, VECTOR, SURFACE, POINTS, BLOCK_STATE }
     public enum Op {
@@ -19,7 +19,9 @@ public final class AssemblyGraph {
         CUT(Type.GEOMETRY, "geometry", "cutter"), BOUNDS(Type.VECTOR, "geometry"),
         NUMBER(Type.NUMBER), ADD(Type.NUMBER, "a", "b"), SUBTRACT(Type.NUMBER, "a", "b"),
         MULTIPLY(Type.NUMBER, "a", "b"), DIVIDE(Type.NUMBER, "a", "b"),
-        VECTOR(Type.VECTOR, "x", "y", "z"), COMPONENT(Type.NUMBER, "vector"),
+        MATH(Type.NUMBER, "a", "b", "c"), VECTOR_MATH(Type.VECTOR, "vector", "other", "factor"),
+        VECTOR_MEASURE(Type.NUMBER, "vector", "other"),
+        VECTOR(Type.VECTOR, "x", "y", "z"), COMPONENT(Type.NUMBER, "vector"), SEPARATE_XYZ(Type.NUMBER, "vector"),
         SURFACE(Type.SURFACE, "geometry"), SCATTER(Type.POINTS, "surface", "count", "seed"),
         INSTANCE(Type.GEOMETRY, "asset", "points"), OUTPUT(Type.GEOMETRY, "geometry");
         public final Type type;
@@ -27,8 +29,8 @@ public final class AssemblyGraph {
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
         public Type input(String socket) {
             return switch (socket) {
-                case "a", "b", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2" -> Type.NUMBER;
-                case "offset", "step", "vector", "size" -> Type.VECTOR;
+                case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2" -> Type.NUMBER;
+                case "offset", "step", "vector", "other", "size" -> Type.VECTOR;
                 case "surface" -> Type.SURFACE;
                 case "points" -> Type.POINTS;
                 case "block", "fill" -> Type.BLOCK_STATE;
@@ -67,17 +69,31 @@ public final class AssemblyGraph {
         public boolean collapsed;
         public boolean connectPanes, completeBeds, singleDoorHalf, invertMask;
         public Vec3i vector = Vec3i.ZERO;
+        public Vec3i otherVector = Vec3i.ZERO;
+        public int mathA, mathC = 1;
+        public NodeMath.Scalar math = NodeMath.Scalar.ADD;
+        public NodeMath.Vector vectorMath = NodeMath.Vector.ADD;
+        public NodeMath.Measure vectorMeasure = NodeMath.Measure.DOT_PRODUCT;
         public Map<String,String> inputs = new LinkedHashMap<>();
         public List<Stroke> edits = new ArrayList<>();
         public AssemblyGraph assembly;
         public boolean parameter() { return op.name().endsWith("_INPUT"); }
         public List<String> sockets() {
-            return assembly == null ? op.sockets : assembly.nodes.stream().filter(Node::parameter).map(n->n.id).toList();
+            if (assembly != null) return assembly.nodes.stream().filter(Node::parameter).map(n->n.id).toList();
+            return switch (op) {
+                case MATH -> op.sockets.subList(0,math.arity);
+                case VECTOR_MATH -> vectorMath.sockets;
+                case VECTOR_MEASURE -> vectorMeasure == NodeMath.Measure.LENGTH ? List.of("vector") : op.sockets;
+                default -> op.sockets;
+            };
         }
         public Type inputType(String key) { return assembly==null ? op.input(key) : assembly.find(key).op.type; }
         public String socketLabel(String key) {
             if (assembly != null) return assembly.find(key).name;
             if (op == Op.BLOCK && key.equals("block")) return "Block state";
+            if (op == Op.MATH) return key.toUpperCase(Locale.ROOT);
+            if (op == Op.VECTOR_MATH || op == Op.VECTOR_MEASURE)
+                return switch (key) { case "vector" -> "A"; case "other" -> "B"; default -> "Scale"; };
             if (op == Op.SHAPE && shape != null) {
                 if (key.equals("block")) return "Outline block";
                 if (key.equals("fill")) return "Fill block";
@@ -90,6 +106,7 @@ public final class AssemblyGraph {
             this.op = op;
             this.name = name;
             completeBeds = op == Op.BLOCK;
+            if (op == Op.MATH) value = 0;
             if (op == Op.SHAPE) {
                 shape = ShapeType.BOX;
                 vector = new Vec3i(9, 9, 9);
@@ -100,7 +117,28 @@ public final class AssemblyGraph {
             }
         }
         private Node() {}
-        public Node wire(String socket, Node from) { inputs.put(socket, from.id); return this; }
+        public Node wire(String socket, Node from) { return wire(socket,from,0); }
+        public Node wire(String socket, Node from, int output) {
+            inputs.put(socket,outputWire(from.id,output));
+            return this;
+        }
+    }
+
+    // The first output keeps the old plain node ID. Additional outputs use an index on that same wire.
+    static String sourceId(String wire) {
+        int separator = wire.indexOf('#');
+        return separator < 0 ? wire : wire.substring(0,separator);
+    }
+
+    static int sourceIndex(String wire) {
+        int separator = wire.indexOf('#');
+        return separator < 0 ? 0 : Integer.parseInt(wire.substring(separator+1));
+    }
+
+    static String outputWire(String id, int index) { return index == 0 ? id : id + "#" + index; }
+    static int outputCount(Node n) { return n.op == Op.OUTPUT ? 0 : n.op == Op.SEPARATE_XYZ ? 3 : 1; }
+    static String outputLabel(Node n, String wire) {
+        return n.op == Op.SEPARATE_XYZ ? n.name + " · " + "XYZ".charAt(sourceIndex(wire)) : n.name;
     }
     public int version = 1;
     /** "vertical" once the nodes are laid out top to bottom; null in older graphs, which flowed left to right (Gson keeps it null). */
@@ -119,7 +157,11 @@ public final class AssemblyGraph {
         nodes.add(node);
         return node;
     }
-    public Node find(String id) { return nodes.stream().filter(n -> n.id.equals(id)).findFirst().orElseThrow(() -> new IllegalArgumentException("Missing node " + id)); }
+    public Node find(String id) {
+        if (id == null) throw new IllegalArgumentException("Missing node ID");
+        String source = sourceId(id);
+        return nodes.stream().filter(n -> n.id.equals(source)).findFirst().orElseThrow(() -> new IllegalArgumentException("Missing node " + id));
+    }
     public static final Gson JSON = new Gson();
     public AssemblyGraph copy() { return JSON.fromJson(JSON.toJson(this), AssemblyGraph.class); }
     /** Retarget relative paths when a graph or group is copied to another directory. */
@@ -135,15 +177,22 @@ public final class AssemblyGraph {
         if (version != 1 || nodes == null || nodes.size() > 1024) throw new IllegalArgumentException("Unsupported graph version or size");
         Set<String> ids = new HashSet<>();
         for (Node n : nodes) {
-            if (n == null || n.op == null || n.id == null || n.inputs==null || n.edits==null || n.vector==null ||
+            if (n == null || n.op == null || n.id == null || n.id.contains("#") || n.inputs==null || n.edits==null || n.vector==null ||
                 n.name==null || n.block==null || n.path==null || !ids.add(n.id)) throw new IllegalArgumentException("Invalid graph node");
             if ((n.op==Op.ASSEMBLY)!=(n.assembly!=null)) throw new IllegalArgumentException("Invalid assembly at "+n.name);
             if (n.op==Op.SHAPE && (n.shape==null || n.shape==ShapeType.CUSTOM || n.fill==null))
                 throw new IllegalArgumentException("Invalid procedural shape at "+n.name);
+            if ((n.op==Op.MATH && n.math==null) || (n.op==Op.VECTOR_MATH && (n.vectorMath==null || n.otherVector==null))
+                    || (n.op==Op.VECTOR_MEASURE && (n.vectorMeasure==null || n.otherVector==null)))
+                throw new IllegalArgumentException("Invalid math settings at "+n.name);
             if (n.assembly!=null) n.assembly.validate();
         }
         for (Node n:nodes) for (var input:n.inputs.entrySet()) {
-            if (!n.sockets().contains(input.getKey()) || find(input.getValue()).op.type!=n.inputType(input.getKey()))
+            String wire = input.getValue();
+            Node from = find(wire);
+            int index = sourceIndex(wire);
+            if (!n.sockets().contains(input.getKey()) || index < 0 || index >= Math.max(1,outputCount(from))
+                    || from.op.type!=n.inputType(input.getKey()))
                 throw new IllegalArgumentException(n.name+": invalid wire "+input.getKey());
         }
         if (find(output).op != Op.OUTPUT) throw new IllegalArgumentException("Missing Assembly Output");
@@ -152,7 +201,7 @@ public final class AssemblyGraph {
         Set<String> seen=new HashSet<>();
         Deque<String> pending=new ArrayDeque<>(List.of(node.id));
         while (!pending.isEmpty()) {
-            String next=pending.pop();
+            String next=sourceId(pending.pop());
             if (next.equals(id)) return true;
             if (seen.add(next)) pending.addAll(find(next).inputs.values());
         }

@@ -61,9 +61,16 @@ public final class GraphEvaluator {
     }
     public GraphEvaluator(AssemblyGraph graph, Sources sources) { graph.validate(); this.graph = graph; this.sources = sources; }
     public Geometry geometry(String id) { return (Geometry)evaluate(id); }
-    public Object evaluate(String id) {
-        if (memo.containsKey(id)) return memo.get(id);
+    public Object evaluate(String wire) {
+        String id = sourceId(wire);
         Node n = graph.find(id);
+        Object value = evaluateNode(n);
+        return n.op == Op.SEPARATE_XYZ ? ((Vec3i)value).get(sourceIndex(wire)) : value;
+    }
+
+    private Object evaluateNode(Node n) {
+        String id = n.id;
+        if (memo.containsKey(id)) return memo.get(id);
         if (!visiting.add(id)) throw new IllegalArgumentException("Cycle at " + n.name);
         try {
             Object value = compute(n);
@@ -150,8 +157,28 @@ public final class GraphEvaluator {
                     default -> a / b;
                 };
             }
+            case MATH -> {
+                var mode = n.math;
+                int a = number(n,"a",n.mathA);
+                int b = mode.arity > 1 ? number(n,"b",n.value) : 0;
+                int c = mode.arity > 2 ? number(n,"c",n.mathC) : 0;
+                return mode.apply(a,b,c);
+            }
+            case VECTOR_MATH -> {
+                var mode = n.vectorMath;
+                Vec3i a = (Vec3i)input(n,"vector",n.vector);
+                Vec3i b = mode.sockets.contains("other") ? (Vec3i)input(n,"other",n.otherVector) : Vec3i.ZERO;
+                int scale = mode == NodeMath.Vector.SCALE ? number(n,"factor",n.value) : 1;
+                return mode.apply(a,b,scale);
+            }
+            case VECTOR_MEASURE -> {
+                Vec3i a = (Vec3i)input(n,"vector",n.vector);
+                Vec3i b = n.vectorMeasure == NodeMath.Measure.LENGTH ? Vec3i.ZERO : (Vec3i)input(n,"other",n.otherVector);
+                return n.vectorMeasure.apply(a,b);
+            }
             case VECTOR -> { return new Vec3i(number(n,"x",n.vector.x()),number(n,"y",n.vector.y()),number(n,"z",n.vector.z())); }
             case COMPONENT -> { return ((Vec3i)input(n,"vector",Vec3i.ZERO)).get(n.axis); }
+            case SEPARATE_XYZ -> { return input(n,"vector",n.vector); }
             case BOUNDS -> {
                 Box b = geo(n,"geometry").bounds();
                 return switch(n.measure) { case "min" -> b.min(); case "max" -> b.maxExclusive(); default -> b.size(); };

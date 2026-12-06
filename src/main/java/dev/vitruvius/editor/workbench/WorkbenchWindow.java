@@ -674,6 +674,7 @@ public final class WorkbenchWindow {
         return switch (op) {
             case SHAPE -> "shape generator";
             case ALIGN_TOP -> "align to side";
+            case VECTOR -> "combine xyz";
             default -> op.name().replace('_',' ').toLowerCase(Locale.ROOT);
         };
     }
@@ -759,6 +760,9 @@ public final class WorkbenchWindow {
         if (inSubnet() && GraphEdits.canPromote(n) && ImGui.button("Expose on parent assembly"))
             edit("Expose parameter",()->GraphEdits.promote(n));
         if (n.op==Op.SHAPE) drawShape(n);
+        if (n.op==Op.MATH) mathMode(n,n.math,NodeMath.Scalar.values(),value->n.math=value);
+        if (n.op==Op.VECTOR_MATH) mathMode(n,n.vectorMath,NodeMath.Vector.values(),value->n.vectorMath=value);
+        if (n.op==Op.VECTOR_MEASURE) mathMode(n,n.vectorMeasure,NodeMath.Measure.values(),value->n.vectorMeasure=value);
         if (n.op.type==Type.GEOMETRY) {
             if (ImGui.button(flag.equals(n.id)?"Previewing":"Preview (Ctrl Shift click)")) preview(n);
             ImGui.sameLine(); if (ImGui.button("Bake this node...")) bakeDialog(n.id);
@@ -782,10 +786,16 @@ public final class WorkbenchWindow {
                 default -> label;
             };
             String unwired = n.op == Op.MERGE && socket.equals("mask") ? "None" : "Default";
-            if (ImGui.beginCombo(label+"##"+socket,id==null?unwired:graph.find(id).name)) {
+            if (ImGui.beginCombo(label+"##"+socket,id==null?unwired:outputLabel(graph.find(id),id))) {
                 if (ImGui.selectable("Disconnect")) edit("Disconnect",()->n.inputs.remove(socket));
-                for (Node source:graph.nodes) if (source!=n && source.op!=Op.OUTPUT && !graph.dependsOn(source,n.id) && source.op.type==n.inputType(socket)
-                        && ImGui.selectable(source.name+"##"+source.id)) edit("Connect",()->n.wire(socket,source));
+                for (Node source:graph.nodes) {
+                    if (source==n || source.op.type!=type || graph.dependsOn(source,n.id)) continue;
+                    for (int i=0;i<outputCount(source);i++) {
+                        String wire = outputWire(source.id,i);
+                        if (ImGui.selectable(outputLabel(source,wire)+"##"+wire,wire.equals(id)))
+                            edit("Connect",()->n.inputs.put(socket,wire));
+                    }
+                }
                 ImGui.endCombo();
             }
             if (id==null && n.assembly!=null) {
@@ -803,6 +813,16 @@ public final class WorkbenchWindow {
             edit("Swap priority",()->{String upper=n.inputs.get("upper"); n.inputs.put("upper",n.inputs.get("lower")); n.inputs.put("lower",upper);});
         if (n.op==Op.NUMBER_INPUT || n.op==Op.NUMBER || n.op==Op.ADD || n.op==Op.MULTIPLY || n.op==Op.SUBTRACT || n.op==Op.DIVIDE || n.op==Op.SURFACE)
             integer("Value",n.value,v->n.value=v);
+        if (n.op==Op.MATH) {
+            if (!n.inputs.containsKey("a")) integer("A",n.mathA,v->n.mathA=v);
+            if (n.math.arity>1 && !n.inputs.containsKey("b")) integer(n.math==NodeMath.Scalar.CLAMP ? "Min" : "B",n.value,v->n.value=v);
+            if (n.math.arity>2 && !n.inputs.containsKey("c")) integer(n.math==NodeMath.Scalar.CLAMP ? "Max" : "C",n.mathC,v->n.mathC=v);
+        }
+        if (n.op==Op.VECTOR_MATH || n.op==Op.VECTOR_MEASURE || n.op==Op.SEPARATE_XYZ) {
+            if (!n.inputs.containsKey("vector")) vector(n.op==Op.SEPARATE_XYZ ? "Vector" : "A",n.vector,v->n.vector=v);
+            if (n.sockets().contains("other") && !n.inputs.containsKey("other")) vector("B",n.otherVector,v->n.otherVector=v);
+            if (n.sockets().contains("factor") && !n.inputs.containsKey("factor")) integer("Scale",n.value,v->n.value=v);
+        }
         if ((n.op==Op.ARRAY || n.op==Op.SCATTER) && !n.inputs.containsKey("count")) integer("Count",n.count,v->n.count=v);
         if (n.op==Op.SCATTER && !n.inputs.containsKey("seed")) integer("Seed",n.seed,v->n.seed=v);
         if (n.op==Op.COMPONENT || n.op==Op.SURFACE) integer("Axis (0 X, 1 Y, 2 Z)",n.axis,v->n.axis=Math.clamp(v,0,2));
@@ -866,6 +886,17 @@ public final class WorkbenchWindow {
         ImGui.pushID(node.id);
         blockBrowser.draw(node.block,id->edit("Choose block",()->node.block=id));
         ImGui.popID();
+    }
+    private <E extends Enum<E>> void mathMode(Node n,E current,E[] options,java.util.function.Consumer<E> setter) {
+        if (!ImGui.beginCombo("Operation",NodeMath.label(current))) return;
+        for (E option : options) {
+            if (!ImGui.selectable(NodeMath.label(option),option==current) || option==current) continue;
+            edit("Change operation",()->{
+                setter.accept(option);
+                n.inputs.keySet().retainAll(n.sockets());
+            });
+        }
+        ImGui.endCombo();
     }
     private void rotation(String label,int turns,java.util.function.IntConsumer setter) {
         int current = Math.floorMod(turns,4);

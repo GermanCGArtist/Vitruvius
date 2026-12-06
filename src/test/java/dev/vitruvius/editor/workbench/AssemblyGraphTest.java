@@ -17,6 +17,56 @@ class AssemblyGraphTest {
     private static Node named(AssemblyGraph g,String name) {
         return g.nodes.stream().filter(n->n.name.equals(name)).findFirst().orElseThrow();
     }
+    @Test void mathAndSeparateXyzDriveGeometryAfterSaveAndGroupEdits() {
+        var g = new AssemblyGraph();
+        var offset = g.add(Op.VECTOR,"Offset"); offset.vector = new Vec3i(5,3,-4);
+        var math = g.add(Op.VECTOR_MATH,"Scale").wire("vector",offset);
+        math.vectorMath = NodeMath.Vector.SCALE;
+        math.value = 2;
+        var separate = g.add(Op.SEPARATE_XYZ,"Separate XYZ").wire("vector",math);
+        var difference = g.add(Op.MATH,"Difference").wire("a",separate,2).wire("b",separate,1);
+        difference.math = NodeMath.Scalar.SUBTRACT;
+        var combined = g.add(Op.VECTOR,"Combine XYZ").wire("x",difference).wire("y",separate).wire("z",separate,2);
+        var block = g.add(Op.BLOCK,"Block");
+        var move = g.add(Op.TRANSFORM,"Move").wire("geometry",block).wire("offset",combined);
+        g.output = g.add(Op.OUTPUT,"Output").wire("geometry",move).id;
+        var expected = Set.of(new Vec3i(-14,10,-8));
+        assertEquals(expected,eval(g.copy()).geometry(g.output).blocks.keySet());
+        var copies = GraphEdits.duplicate(g,List.of(offset,math,separate,difference,combined));
+        assertEquals(new Vec3i(-14,10,-8),eval(g).evaluate(copies.getLast().id));
+        var group = GraphEdits.group(g,List.of(difference,combined,block,move));
+        assertEquals(3,group.inputs.size());
+        assertEquals(expected,eval(g.copy()).geometry(g.output).blocks.keySet());
+        GraphEdits.ungroup(g,group);
+        assertEquals(expected,eval(g.copy()).geometry(g.output).blocks.keySet());
+        GraphEdits.remove(g,List.of(separate));
+        g.validate();
+    }
+
+    @Test void vectorMeasuresAndScalarModesUseBlockGridIntegers() {
+        var g = AssemblyGraph.shelf();
+        var measure = g.add(Op.VECTOR_MEASURE,"Measure");
+        measure.vector = new Vec3i(3,4,0);
+        measure.otherVector = new Vec3i(2,0,9);
+        assertEquals(6,eval(g).evaluate(measure.id));
+        measure.vectorMeasure = NodeMath.Measure.LENGTH;
+        assertEquals(5,eval(g).evaluate(measure.id));
+        measure.vectorMeasure = NodeMath.Measure.DISTANCE;
+        assertEquals(9,eval(g).evaluate(measure.id));
+        var cross = g.add(Op.VECTOR_MATH,"Cross");
+        cross.vectorMath = NodeMath.Vector.CROSS_PRODUCT;
+        cross.vector = new Vec3i(2,0,0);
+        cross.otherVector = new Vec3i(0,3,0);
+        assertEquals(new Vec3i(0,0,6),eval(g).evaluate(cross.id));
+        var math = g.add(Op.MATH,"Math");
+        math.mathA = -3; math.value = 2;
+        math.math = NodeMath.Scalar.DIVIDE;
+        assertEquals(-1,eval(g).evaluate(math.id));
+        math.math = NodeMath.Scalar.FLOOR_DIVIDE;
+        assertEquals(-2,eval(g).evaluate(math.id));
+        math.value = 0;
+        assertThrows(IllegalArgumentException.class,()->eval(g).evaluate(math.id));
+    }
     @Test void nestedShelfSurvivesReopenAndBranchPreview() throws Exception {
         var g=AssemblyGraph.shelf();
         named(g,"Rows").count=5;
