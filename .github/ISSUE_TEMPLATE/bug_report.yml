@@ -1,0 +1,33 @@
+name: Bug report
+description: Report a crash, rendering glitch, or unexpected behavior in Vitruvius
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Vitruvius (F6)
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Mod & game versions
+      description: Vitruvius, Liskov, Litematica, malilib, Fabric Loader, and Minecraft versions
+      placeholder: "Vitruvius 2.0.0-alpha.75+mc26.3, Liskov 0.3.1+mc26.3, MC 26.3"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste relevant lines from latest.log or attach screenshots/project files.

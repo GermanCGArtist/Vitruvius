@@ -4,11 +4,7 @@ A client-side Fabric mod that turns [Litematica](https://modrinth.com/mod/litema
 schematic builds. Place, move, rotate, mirror, array, trim and group schematics in a Blender-style 3D editor, share
 whole projects on a server (through Liskov), and generate shapes from blocks, all on top of Litematica's own placements.
 
-> **Naming.** The repository is called Vitruvius. The mod itself is still named **Vitruvius**, with the mod id
-> `vitruvius` and the Java package `dev.vitruvius`. The mod id is kept on purpose so that mods built against it
-> (Heavymatica) keep working.
->
-> **Status.** This is the **2.0 line, currently alpha** (`2.0.0-alpha.46+`, Minecraft 26.3, powered by [Liskov](https://github.com/GermanCGArtist/Liskov)).
+> **Status.** This is the **2.0 line, currently alpha** (`2.0.0-alpha.75+`, Minecraft 26.3, powered by [Liskov](https://github.com/GermanCGArtist/Liskov)). Mod id: `vitruvius`, package: `dev.vitruvius`.
 
 ## What it does
 

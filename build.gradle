@@ -7,7 +7,7 @@ group = project.maven_group
 base { archivesName = project.archives_base_name }
 
 repositories {
-    mavenLocal()   // Liskov: publish it first with ..\Liskovuild.bat publishToMavenLocal
+    mavenLocal()   // Liskov: publish it first with ..\Liskov\build.bat publishToMavenLocal
     mavenCentral()
     exclusiveContent {
         forRepository { maven { name = 'Modrinth'; url = 'https://api.modrinth.com/maven' } }

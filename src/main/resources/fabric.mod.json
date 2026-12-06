@@ -3,9 +3,13 @@
   "id": "vitruvius",
   "version": "${version}",
   "name": "Vitruvius",
-  "description": "Arrays Litematica placements: copies and gaps along X, Y and Z right in the placement configuration (under Rotate), shown live as linked placements that follow the original. Also adds a Shape Generator (Litematica main menu) that builds boxes, spheres, domes, cylinders, arches and more as schematics, with a live in-world preview.",
+  "description": "A Blender-style 3D scene editor for Litematica: organize schematics into projects and assemblies, build procedural assemblies in the Assembly Workbench, apply arrays and Booleans, generate shapes, and share projects over Liskov.",
   "authors": ["GermanCGArtist"],
-  "contact": { "sources": "https://github.com/GermanCGArtist/Vitruvius" },
+  "contact": {
+    "homepage": "https://github.com/GermanCGArtist/Vitruvius",
+    "sources": "https://github.com/GermanCGArtist/Vitruvius",
+    "issues": "https://github.com/GermanCGArtist/Vitruvius/issues"
+  },
   "license": "MIT",
   "environment": "client",
   "entrypoints": { "client": ["dev.vitruvius.VitruviusMod"] },
@@ -14,7 +18,7 @@
     "fabricloader": ">=0.19.3",
     "fabric-api": "*",
     "minecraft": "${minecraft_dep}",
-    "liskov": ">=0.2.0",
+    "liskov": ">=0.2.3",
     "litematica": "*",
     "malilib": "*",
     "java": ">=25"

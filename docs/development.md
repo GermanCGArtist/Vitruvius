@@ -37,7 +37,7 @@ unobfuscated, so no mappings are used.
 
 ### Liskov
 
-Vitruvius runs on [Liskov](../../Liskov/README.md), a separate mod the player installs (`compileOnly` here):
+Vitruvius runs on [Liskov](https://github.com/GermanCGArtist/Liskov), a separate mod the player installs (`compileOnly` here):
 
 - **UI host**: `LiskovUiHost.register(UiLayer)`, the theme `MubTheme` (colour tokens, fonts, presets). It replaced the
   `cg-uihost` subproject that used to be nested in this jar; one ImGui context is shared by every mod.

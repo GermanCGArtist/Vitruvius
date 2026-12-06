@@ -1,6 +1,7 @@
 # Vitruvius API v2: scene objects of your own
 
-For the author of Heavymatica (or any mod that has things with a position and a size). `VitruviusApi.API_VERSION` is `2`.
+For the author of Heavymatica (or any mod that has things with a position and a size). Scene object types were added in
+API 2 (`VitruviusApi.API_VERSION` is currently `4`; see [API reference](../reference/api.md) for API 3 and 4 additions).
 The 1.x API (list entries, folder actions) keeps working. Shape actions are no longer shown; see [shape outputs](../reference/api.md#shape-outputs).
 
 ## What you get
@@ -60,7 +61,7 @@ Every widget returns the (possibly edited) value and sets `changed()` when it di
 
 ```java
 VitruviusApi.registerObjectType(SceneObjectType type);          // client thread, at startup
-List<SceneObjectView> VitruviusApi.objectsOfType(String typeId); // for your Manhattan export
+List<SceneObjectView> VitruviusApi.objectsOfType(String typeId); // for your export
 ```
 
 `SceneObjectView(UUID id, String name, String cell, Transform world, JsonObject data, boolean hidden)`: one entry per placed

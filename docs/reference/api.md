@@ -1,7 +1,7 @@
 # API for other mods
 
 The package `dev.vitruvius.api` (mod id `vitruvius`) lets another mod extend the mod. `VitruviusApi.API_VERSION`
-is `2`. Call everything from the **client thread**.
+is `4`. Call everything from the **client thread**.
 
 | API | Version | For |
 |---|---|---|
@@ -9,8 +9,10 @@ is `2`. Call everything from the **client thread**.
 | [Shape outputs](#shape-outputs) | 2 | Another output in the editor's Shape generator (with a live preview). |
 | [Folder actions](#folder-actions) | 1 | An action on folders (`registerFolderAction`, `FolderActionContext`). |
 | [Scene object types](../editor-2.0/API-v2.md) | 2 | Full objects in the 2.0 editor (areas, markers). |
+| [External object bridge](#external-object-bridge) | 3 | Programmatically create, move, update and remove your scene objects. |
+| [Scene graph browsing & lazy resolution](#scene-graph-browsing-api-4) | 4 | Read the scene tree, drag-and-drop payloads, selection and lazy node resolution without loading `.litematic` data. |
 
-API 1 is unchanged in 2.0. API 2 only adds to it. Your 1.x list entries keep working; in the editor they show under **Loose**
+Each API version is additive. Your 1.x list entries keep working; in the editor they show under **Loose**
 as read-only rows.
 
 ## Depending on it
@@ -24,7 +26,7 @@ if (FabricLoader.getInstance().isModLoaded("vitruvius")) {
 }
 ```
 
-If you need a feature of API 2, compare `VitruviusApi.API_VERSION` with `2` first.
+If you need a feature added in a newer API version, check `VitruviusApi.API_VERSION >= <needed>` first.
 
 ## List entries
 
@@ -75,7 +77,30 @@ entries inside it.
 
 For things that have a position and a size (areas, markers) and should be full citizens of the editor, see
 [API v2](../editor-2.0/API-v2.md): register a `SceneObjectType` and read your objects back with
-`VitruviusApi.objectsOfType(typeId)`.
+`VitruviusApi.objectsOfType(typeId)` (or `selectedObjectsOfType(typeId)`), and register context-menu entries with
+`registerSelectionAction(typeId, label, hover, action)`.
+
+## External object bridge
+
+Added in API 3 for keeping scene objects of your own `SceneObjectType` in sync with external mod state (none of these
+push undo steps):
+
+- `editorReady()` — true while the editor session is active.
+- `addObject(typeId, name, data, x, y, z)` — adds an object under **Loose** and returns its `UUID`.
+- `objectExists(id)`, `setObjectPose(id, x, y, z, rotSteps, mirror)`, `setObjectData(id, data)`, `removeObject(id)`.
+
+## Scene graph browsing (API 4)
+
+Added in API 4 for lightweight external browsing and lazy resolution (works even when F6 Editor Mode is not currently
+open, and never loads `.litematic` block data):
+
+- `sceneAvailable()` — true when an editor session has an initialized scene graph.
+- `sceneTree()` — metadata-only flat tree (`List<SceneGraphApi.SceneNodeSummary>`).
+- `selectedNodeIds()` — currently selected node UUIDs in Vitruvius's Scene window.
+- `dragPayloadType()` — ImGui drag-and-drop payload type emitted by the Scene window (`List<UUID>`).
+- `resolveNodes(nodeIds)` — lazily resolves only the requested nodes into placement descriptors and world-transformed
+  external boxes (`SceneGraphApi.ResolvedBundle`).
+- `nodeFingerprint(nodeId)` — metadata-only fingerprint for change detection, or `null` if the node no longer exists.
 
 ## Rules
 
