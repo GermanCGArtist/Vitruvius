@@ -53,6 +53,7 @@ public final class GraphEvaluator {
         return switch(port.op.type) {
             case NUMBER -> port.value;
             case VECTOR -> port.vector;
+            case BLOCK_STATE -> port.block;
             case GEOMETRY -> new Geometry();
             default -> new Locations(List.of());
         };
@@ -101,18 +102,21 @@ public final class GraphEvaluator {
         Geometry result = new Geometry();
         switch (n.op) {
             case ASSEMBLY -> { return child(n).geometry(n.assembly.output); }
-            case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT -> {
+            case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT -> {
                 return parameter == null ? defaultParameter(n) : parameter.apply(n);
             }
             case SOURCE -> { return sources.load(n.path); }
-            case BLOCK -> result.put(Vec3i.ZERO,new Cell(n.block,null));
+            case BLOCK_STATE -> { return n.block; }
+            case BLOCK -> result.put(Vec3i.ZERO,new Cell((String) input(n,"block",n.block),null));
             case SHAPE -> {
                 Vec3i size = (Vec3i) input(n, "size", n.vector);
                 ShapeSpec spec = new ShapeSpec(n.shape, size.x(), size.y(), size.z(),
                         Axis.values()[Math.clamp(n.axis, 0, 2)], number(n, "thickness", n.thickness),
                         number(n, "param1", n.param1), number(n, "param2", n.param2), false).clamped();
                 budget((long) spec.sizeX() * spec.sizeY() * spec.sizeZ());
-                var voxels = ShapeGenerator.generate(spec, shapeSlot(n.block), shapeSlot(n.fill), () -> false);
+                String outline = (String) input(n, "block", n.block);
+                String fill = (String) input(n, "fill", n.fill);
+                var voxels = ShapeGenerator.generate(spec, shapeSlot(outline), shapeSlot(fill), () -> false);
                 var palette = voxels.palette().stream().map(state -> new Cell(state, null)).toList();
                 for (int y=0;y<voxels.sizeY();y++) for (int z=0;z<voxels.sizeZ();z++) for (int x=0;x<voxels.sizeX();x++) {
                     int index = voxels.get(x, y, z);

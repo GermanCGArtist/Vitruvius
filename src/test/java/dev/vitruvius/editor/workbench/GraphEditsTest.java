@@ -120,6 +120,56 @@ class GraphEditsTest {
         assertEquals(34,eval(g).geometry(g.output).blocks.size());
     }
 
+    @Test void exposedMaterialsKeepDefaultsAndAcceptWiredOverrides() throws Exception {
+        var g = new AssemblyGraph();
+        var shape = g.add(Op.SHAPE, "Shape");
+        shape.vector = new Vec3i(3, 3, 3);
+        shape.fill = "";
+        g.output = g.add(Op.OUTPUT, "Output").wire("geometry", shape).id;
+        var group = GraphEdits.group(g, List.of(shape));
+        var fill = GraphEdits.expose(group.assembly, shape, "fill");
+        assertEquals("Fill block", fill.name);
+        assertEquals("", fill.block);
+        assertEquals(26, eval(g).geometry(g.output).blocks.size());
+
+        var material = g.add(Op.BLOCK_STATE, "Fill material");
+        material.block = "minecraft:stone";
+        group.wire(fill.id, material);
+        var doc = new AssemblyIo.Lasm("Shape");
+        doc.graph = g;
+        var reopened = AssemblyIo.fromJson(AssemblyIo.toJson(doc)).graph;
+        assertEquals("minecraft:stone", eval(reopened).geometry(reopened.output).blocks.get(new Vec3i(1, 1, 1)).state());
+
+        group.inputs.remove(fill.id);
+        fill.block = "minecraft:bricks";
+        GraphEdits.ungroup(g, group);
+        assertEquals("minecraft:bricks", eval(g).geometry(g.output).blocks.get(new Vec3i(1, 1, 1)).state());
+    }
+
+    @Test void promotingConstantPreservesFanOutAndKeepsGroupCopiesIndependent() {
+        var g = chain();
+        var array = named(g, "Array");
+        var move = named(g, "Move");
+        var count = g.add(Op.NUMBER, "Repetitions");
+        count.value = 6;
+        array.wire("count", count);
+        move.wire("turns", count);
+        var group = GraphEdits.group(g, List.of(count, array, move));
+        var before = eval(g).geometry(g.output).blocks.keySet();
+
+        GraphEdits.promote(count);
+        assertEquals(Op.NUMBER_INPUT, count.op);
+        assertEquals(count.id, array.inputs.get("count"));
+        assertEquals(count.id, move.inputs.get("turns"));
+        assertEquals(before, eval(g).geometry(g.output).blocks.keySet());
+
+        var duplicate = GraphEdits.duplicate(g, List.of(group)).getFirst();
+        duplicate.inputs.putAll(group.inputs);
+        duplicate.assembly.find(count.id).value = 2;
+        assertEquals(2, eval(g).geometry(duplicate.id).blocks.size());
+        assertEquals(6, eval(g).geometry(group.id).blocks.size());
+    }
+
     @Test void saveAsAndGroupImportKeepNestedSourceTargets() {
         var g=new AssemblyGraph();
         var group=g.add(Op.ASSEMBLY,"Group");

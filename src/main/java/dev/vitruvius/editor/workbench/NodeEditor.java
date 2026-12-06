@@ -72,6 +72,7 @@ final class NodeEditor {
     static int typeColor(Type t) {
         return switch (t) {
             case GEOMETRY -> 0x4FC3A1;
+            case BLOCK_STATE -> 0xE3A86F;
             case NUMBER -> 0xA3A3A3;
             case VECTOR -> 0x7D8CE0;
             case SURFACE -> 0xE0B84F;
@@ -482,9 +483,9 @@ final class NodeEditor {
     private static String icon(Op op) {
         return switch (op) {
             case SHAPE -> "shape";
-            case BLOCK -> "object";
+            case BLOCK, BLOCK_STATE -> "object";
             case ASSEMBLY -> "assembly";
-            case GEOMETRY_INPUT, NUMBER_INPUT, VECTOR_INPUT, SURFACE_INPUT, POINTS_INPUT -> "input";
+            case GEOMETRY_INPUT, NUMBER_INPUT, VECTOR_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT -> "input";
             case OUTPUT -> "export";
             case NUMBER -> "number";
             case ADD -> "plus";
@@ -508,7 +509,7 @@ final class NodeEditor {
         String op = WorkbenchWindow.label(n.op);
         String detail = switch (n.op) {
             case SHAPE -> n.shape.displayName;
-            case BLOCK -> n.block.replace("minecraft:", "");
+            case BLOCK, BLOCK_STATE, BLOCK_STATE_INPUT -> n.inputs.containsKey("block") ? "" : n.block.replace("minecraft:", "");
             case SOURCE -> Path.of(n.path.isEmpty() ? "?" : n.path).getFileName().toString();
             case ARRAY -> n.count + " x " + n.vector.x() + " " + n.vector.y() + " " + n.vector.z();
             case TRANSFORM -> n.vector.x() + " " + n.vector.y() + " " + n.vector.z() + (n.turns != 0 ? "  " + n.turns * 90 + "°" : "");
@@ -754,12 +755,12 @@ final class NodeEditor {
     }
 
     private static final List<Map.Entry<String,List<Op>>> CATEGORIES = List.of(
-            Map.entry("Input", List.of(Op.BLOCK, Op.NUMBER, Op.VECTOR)),
+            Map.entry("Input", List.of(Op.BLOCK, Op.NUMBER, Op.VECTOR, Op.BLOCK_STATE)),
             Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.INSTANCE)),
             Map.entry("Measure", List.of(Op.BOUNDS, Op.COMPONENT)),
             Map.entry("Math", List.of(Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE)),
             Map.entry("Points", List.of(Op.SURFACE, Op.SCATTER)),
-            Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT)));
+            Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT, Op.BLOCK_STATE_INPUT)));
 
     private boolean offered(Op op) {
         if (op.name().endsWith("_INPUT") && !w.inSubnet()) return false;

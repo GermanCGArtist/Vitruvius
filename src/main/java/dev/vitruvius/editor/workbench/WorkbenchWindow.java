@@ -739,6 +739,8 @@ public final class WorkbenchWindow {
             if (ImGui.button("Enter assembly (Tab)")) { enter(n); return; }
             if (ImGui.button("Save to group library")) safely(()->publishGroup(n));
         }
+        if (inSubnet() && GraphEdits.canPromote(n) && ImGui.button("Expose on parent assembly"))
+            edit("Expose parameter",()->GraphEdits.promote(n));
         if (n.op==Op.SHAPE) drawShape(n);
         if (n.op.type==Type.GEOMETRY) {
             if (ImGui.button(flag.equals(n.id)?"Previewing":"Preview (Ctrl Shift click)")) preview(n);
@@ -764,6 +766,7 @@ public final class WorkbenchWindow {
                 Node port=n.assembly.find(socket);
                 if (type==Type.NUMBER) integer(port.name+"##default"+port.id,port.value,v->port.value=v);
                 if (type==Type.VECTOR) vector(port.name+"##default"+port.id,port.vector,v->port.vector=v);
+                if (type==Type.BLOCK_STATE) string(port.name+"##default"+port.id,port.block,v->port.block=v);
             }
         }
         if (n.op==Op.MERGE && n.inputs.containsKey("upper") && n.inputs.containsKey("lower") && ImGui.button("Swap priority"))
@@ -781,7 +784,8 @@ public final class WorkbenchWindow {
             for (String mode:List.of("min","max","size")) if (ImGui.selectable(mode)) edit("Measure",()->n.measure=mode);
             ImGui.endCombo();
         }
-        if (n.op==Op.BLOCK) string("Block state",n.block,v->n.block=v);
+        if (n.op==Op.BLOCK_STATE || n.op==Op.BLOCK_STATE_INPUT || n.op==Op.BLOCK && !n.inputs.containsKey("block"))
+            string("Block state",n.block,v->n.block=v);
         if (n.op==Op.SOURCE) {
             string("Asset path",n.path,v->n.path=v);
             if (n.path.endsWith(".lasm") && ImGui.button("Enter assembly")) openLinked(n);
@@ -821,9 +825,11 @@ public final class WorkbenchWindow {
             integer(node.shape.param1Label,node.param1,v->node.param1=Math.clamp(v,0,ShapeSpec.MAX_SIZE));
         if (node.shape.param2Label!=null && !node.inputs.containsKey("param2"))
             integer(node.shape.param2Label,node.param2,v->node.param2=Math.clamp(v,0,ShapeSpec.MAX_SIZE));
-        string("Outline block",node.block,v->node.block=v);
-        string("Fill block",node.fill,v->node.fill=v);
-        if (ImGui.isItemHovered()) ImGui.setTooltip("Clear the fill block for a hollow shape.");
+        if (!node.inputs.containsKey("block")) string("Outline block",node.block,v->node.block=v);
+        if (!node.inputs.containsKey("fill")) {
+            string("Fill block",node.fill,v->node.fill=v);
+            if (ImGui.isItemHovered()) ImGui.setTooltip("Clear the fill block for a hollow shape.");
+        }
     }
 
     private void integer(String label,int value,java.util.function.IntConsumer setter) {

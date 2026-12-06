@@ -7,11 +7,12 @@ import java.util.*;
 
 /** Saved wires address a node by stable ID and a socket by its operator-defined name. */
 public final class AssemblyGraph {
-    public enum Type { GEOMETRY, NUMBER, VECTOR, SURFACE, POINTS }
+    public enum Type { GEOMETRY, NUMBER, VECTOR, SURFACE, POINTS, BLOCK_STATE }
     public enum Op {
         ASSEMBLY(Type.GEOMETRY), GEOMETRY_INPUT(Type.GEOMETRY), NUMBER_INPUT(Type.NUMBER),
-        VECTOR_INPUT(Type.VECTOR), SURFACE_INPUT(Type.SURFACE), POINTS_INPUT(Type.POINTS),
-        BLOCK(Type.GEOMETRY), SHAPE(Type.GEOMETRY, "size", "thickness", "param1", "param2"),
+        VECTOR_INPUT(Type.VECTOR), BLOCK_STATE_INPUT(Type.BLOCK_STATE), SURFACE_INPUT(Type.SURFACE), POINTS_INPUT(Type.POINTS),
+        BLOCK_STATE(Type.BLOCK_STATE), BLOCK(Type.GEOMETRY, "block"),
+        SHAPE(Type.GEOMETRY, "size", "thickness", "param1", "param2", "block", "fill"),
         SOURCE(Type.GEOMETRY), EDIT(Type.GEOMETRY, "geometry"),
         TRANSFORM(Type.GEOMETRY, "geometry", "offset", "turns"), ARRAY(Type.GEOMETRY, "geometry", "step", "count"),
         ALIGN_TOP(Type.GEOMETRY, "asset", "support"), MERGE(Type.GEOMETRY, "upper", "lower"),
@@ -30,6 +31,7 @@ public final class AssemblyGraph {
                 case "offset", "step", "vector", "size" -> Type.VECTOR;
                 case "surface" -> Type.SURFACE;
                 case "points" -> Type.POINTS;
+                case "block", "fill" -> Type.BLOCK_STATE;
                 default -> Type.GEOMETRY;
             };
         }
@@ -57,7 +59,10 @@ public final class AssemblyGraph {
         public Type inputType(String key) { return assembly==null ? op.input(key) : assembly.find(key).op.type; }
         public String socketLabel(String key) {
             if (assembly != null) return assembly.find(key).name;
+            if (op == Op.BLOCK && key.equals("block")) return "Block state";
             if (op == Op.SHAPE && shape != null) {
+                if (key.equals("block")) return "Outline block";
+                if (key.equals("fill")) return "Fill block";
                 if (key.equals("param1") && shape.param1Label != null) return shape.param1Label;
                 if (key.equals("param2") && shape.param2Label != null) return shape.param2Label;
             }

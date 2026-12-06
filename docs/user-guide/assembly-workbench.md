@@ -54,7 +54,7 @@ The 3D preview keeps its camera while you edit: changing or moving the model nev
 
 - **Shape Generator** on the workbench toolbar adds procedural geometry with editable size, shell, axis and block states. Clear **Fill block** for a hollow shape. The same toolbar menu opens the sketch and palette editor for patterned shapes and custom 2D sketches.
 - Drag a numeric field left or right to adjust it. Ctrl-click to type a value. One drag makes one undo step.
-- Select nodes and press **Ctrl G**, then enter the group with **Tab**. In Parameters, click **Expose** next to a free input to give the parent group a named socket with the same default. Back in the parent, edit exposed number and vector defaults on the group or connect them to another node. Rename a port by renaming its input node inside the group.
+- Select nodes and press **Ctrl G**, then enter the group with **Tab**. In Parameters, click **Expose** next to a free input to give the parent group a named socket with the same default. You can also select an unwired Number, Vector, or Block State node and click **Expose on parent assembly**. This keeps its value and all outgoing wires. Back in the parent, edit number, vector, and block-state values directly on the group or connect their sockets to other nodes. Block-state inputs can drive a Block node or a Shape generator’s outline and fill. Rename a control by renaming its input node inside the group.
 - Select a group and choose **Save to group library** in Parameters. **Assets → Groups** shows reusable `.lasm` assets with thumbnails. Drag one into a graph to add an editable copy with its own parameter values.
 
 ## Blocks, surfaces and overlap

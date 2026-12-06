@@ -166,6 +166,19 @@ public final class GraphEdits {
         return copies;
     }
 
+    static boolean canPromote(Node node) {
+        return node.inputs.isEmpty() && switch (node.op) {
+            case NUMBER, VECTOR, BLOCK_STATE -> true;
+            default -> false;
+        };
+    }
+
+    /** Turns a constant into a group input without changing its ID, defaults or outgoing wires. */
+    static void promote(Node node) {
+        if (!canPromote(node)) throw new IllegalArgumentException("Select an unwired constant");
+        node.op = parameterOp(node.op.type);
+    }
+
     /** Exposes a socket with the same fallback the operator had before it was wired. */
     static Node expose(AssemblyGraph graph, Node target, String socket) {
         if (target.inputs.containsKey(socket)) throw new IllegalArgumentException("Disconnect the socket first");
@@ -174,6 +187,7 @@ public final class GraphEdits {
             Node original = target.assembly.find(socket);
             port.value = original.value;
             port.vector = original.vector;
+            port.block = original.block;
         } else {
             port.value = switch (socket) {
                 case "count" -> target.count;
@@ -189,6 +203,7 @@ public final class GraphEdits {
                 default -> 0;
             };
             port.vector = target.vector;
+            if (port.op == Op.BLOCK_STATE_INPUT) port.block = socket.equals("fill") ? target.fill : target.block;
         }
         port.canvasX = target.canvasX;
         port.canvasY = target.canvasY - ROW;
@@ -211,6 +226,7 @@ public final class GraphEdits {
             case VECTOR -> Op.VECTOR_INPUT;
             case SURFACE -> Op.SURFACE_INPUT;
             case POINTS -> Op.POINTS_INPUT;
+            case BLOCK_STATE -> Op.BLOCK_STATE_INPUT;
         };
     }
 
@@ -294,6 +310,7 @@ public final class GraphEdits {
                 Op op = switch (inner.op) {
                     case NUMBER_INPUT -> Op.NUMBER;
                     case VECTOR_INPUT -> Op.VECTOR;
+                    case BLOCK_STATE_INPUT -> Op.BLOCK_STATE;
                     case GEOMETRY_INPUT -> Op.EDIT;
                     default -> null;
                 };
@@ -301,6 +318,7 @@ public final class GraphEdits {
                 Node node = g.add(op, inner.name);
                 node.value = inner.value;
                 node.vector = inner.vector;
+                node.block = inner.block;
                 node.canvasX = group.canvasX;
                 node.canvasY = group.canvasY - ROW;
                 return node.id;
