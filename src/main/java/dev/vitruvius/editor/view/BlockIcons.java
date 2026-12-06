@@ -71,8 +71,7 @@ public final class BlockIcons {
     }
 
     /** Draws the block's texture in the rectangle; returns false (nothing drawn) when it has none. */
-    public static boolean draw(ImDrawList dl, String block, float x0, float y0, float x1, float y1) {
-        long tex = atlas();
+    public static boolean draw(ImDrawList dl, long tex, String block, float x0, float y0, float x1, float y1) {
         if (tex == 0L) return false;
         Icon i = icon(block);
         if (i == NONE) return false;

@@ -1,6 +1,5 @@
 package dev.vitruvius.editor.workbench;
 
-import dev.vitruvius.editor.view.BlockIcons;
 import imgui.ImGui;
 import imgui.ImGuiListClipper;
 import imgui.flag.ImGuiCond;
@@ -24,13 +23,14 @@ final class BlockBrowser {
 
     private record Entry(String id, String name, String searchable, Category category) {}
 
+    private final BlockModelIcon icons = new BlockModelIcon();
     private final ImString search = new ImString(128);
     private Category category = Category.ALL;
     private List<Entry> catalog = List.of();
     private List<Entry> matches = List.of();
 
-    void draw(String nodeId, String state, Consumer<String> choose) {
-        String popup = "Block browser##" + nodeId;
+    void draw(String state, Consumer<String> choose) {
+        String popup = "Block browser";
         if (ImGui.button("Browse blocks…")) {
             catalog = BuiltInRegistries.BLOCK.stream().filter(block -> !block.defaultBlockState().isAir())
                     .map(block -> {
@@ -64,7 +64,7 @@ final class BlockBrowser {
         ImGui.beginChild("##block-results",0,0,true);
         if (refilter) ImGui.setScrollY(0);
         if (matches.isEmpty()) ImGui.textDisabled("No blocks match your search.");
-        float rowHeight = Math.max(28,ImGui.getTextLineHeight()+6);
+        float rowHeight = Math.max(34,ImGui.getTextLineHeight()+6);
         ImGuiListClipper clipper = new ImGuiListClipper();
         clipper.begin(matches.size(),rowHeight+ImGui.getStyle().getItemSpacingY());
         while (clipper.step()) {
@@ -76,7 +76,7 @@ final class BlockBrowser {
                     ImGui.closeCurrentPopup();
                 }
                 var draw = ImGui.getWindowDrawList();
-                BlockIcons.draw(draw,entry.id(),x+3,y+3,x+rowHeight-3,y+rowHeight-3);
+                icons.draw(draw,entry.id(),x+3,y+3,rowHeight-6);
                 draw.addText(x+rowHeight+6,y+(rowHeight-ImGui.getTextLineHeight())/2,
                         ImGui.getColorU32(imgui.flag.ImGuiCol.Text),entry.name());
                 if (ImGui.isItemHovered()) ImGui.setTooltip(entry.name()+"\n"+entry.id());

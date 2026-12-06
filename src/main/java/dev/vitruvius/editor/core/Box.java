@@ -2,6 +2,7 @@ package dev.vitruvius.editor.core;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 
 /**
  * A block range: blocks with {@code min <= p < maxExclusive} on every axis. A block at x occupies [x, x+1).
@@ -58,6 +59,11 @@ public record Box(Vec3i min, Vec3i maxExclusive) {
      * @throws IllegalArgumentException if this box has no volume
      */
     public Box transformed(Transform t) {
+        return transformed(t::apply);
+    }
+
+    /** Enclosing block range for a transform that permutes and optionally reverses the coordinate axes. */
+    public Box transformed(UnaryOperator<Vec3i> transform) {
         if (volume() == 0) throw new IllegalArgumentException("empty box " + this);
         Vec3i hi = maxExclusive.sub(new Vec3i(1, 1, 1));
         int[] lo = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE};
@@ -66,7 +72,7 @@ public record Box(Vec3i min, Vec3i maxExclusive) {
             int x = (c & 1) == 0 ? min.x() : hi.x();
             int y = (c & 2) == 0 ? min.y() : hi.y();
             int z = (c & 4) == 0 ? min.z() : hi.z();
-            Vec3i p = t.apply(new Vec3i(x, y, z));
+            Vec3i p = transform.apply(new Vec3i(x, y, z));
             for (int a = 0; a < 3; a++) {
                 lo[a] = Math.min(lo[a], p.get(a));
                 up[a] = Math.max(up[a], p.get(a));

@@ -70,6 +70,20 @@ class AssemblyGraphTest {
         assertEquals(Set.of(eraseInside),output.cuts);
         assertEquals(Map.of(inside,"Upper edits"),output.winners);
         assertEquals(1,output.overlaps);
+
+        merge.invertMask = true;
+        var inverted = new GraphEvaluator(g.copy(),path -> path.equals("mask") ? stencil : foundation).geometry(g.output);
+        assertEquals(lowerCell,inverted.blocks.get(inside));
+        assertEquals("minecraft:gold_block",inverted.blocks.get(outside).state());
+        assertEquals(lowerCell,inverted.blocks.get(eraseInside));
+        assertEquals(Set.of(eraseOutside),inverted.cuts);
+        assertEquals(Map.of(outside,"Upper edits"),inverted.winners);
+        assertEquals(1,inverted.overlaps);
+
+        merge.inputs.remove("mask");
+        var disconnected = new GraphEvaluator(g.copy(),path -> foundation).geometry(g.output);
+        assertEquals(Set.of(eraseInside,eraseOutside),disconnected.cuts);
+        assertEquals(2,disconnected.overlaps);
     }
     @Test void offsetAlignmentKeepsTileAndRegionRole() {
         var g=new AssemblyGraph();var asset=g.add(Op.SOURCE,"Capture");var support=g.add(Op.BLOCK,"Shelf");
@@ -83,6 +97,26 @@ class AssemblyGraphTest {
         assertSame(tile,moved.blocks.get(new Vec3i(0,1,0)).blockEntity());
         assertEquals(new Vec3i(0,1,0),moved.regions.getFirst().box().min());
         assertTrue(original.blocks.containsKey(p));
+    }
+    @Test void threeAxisTransformMovesBlocksCutsAndRegionBoundsBeforeOffset() {
+        var g = new AssemblyGraph();
+        var source = g.add(Op.SOURCE,"Source");
+        var turn = g.add(Op.TRANSFORM,"Turn").wire("geometry",source);
+        turn.turnsX = 1;
+        turn.turns = 1;
+        turn.turnsZ = 1;
+        turn.vector = new Vec3i(5,6,7);
+        g.output = g.add(Op.OUTPUT,"Output").wire("geometry",turn).id;
+        var input = new Geometry();
+        var block = new Cell("minecraft:stone",null);
+        input.put(new Vec3i(1,2,3),block);
+        input.erase(new Vec3i(-1,4,0));
+        JsonObject metadata = new JsonObject();
+        input.regions.add(new Region(metadata,new Box(Vec3i.ZERO,new Vec3i(2,3,4))));
+        var output = new GraphEvaluator(g.copy(),path->input).geometry(g.output);
+        assertEquals(Map.of(new Vec3i(8,4,8),block),output.blocks);
+        assertEquals(Set.of(new Vec3i(5,2,6)),output.cuts);
+        assertEquals(new Box(new Vec3i(5,4,7),new Vec3i(9,7,9)),output.regions.getFirst().box());
     }
     @Test void wiredScatterReproducesWithoutReplacement() {
         var g=AssemblyGraph.shelf();var block=named(g,"Payload");

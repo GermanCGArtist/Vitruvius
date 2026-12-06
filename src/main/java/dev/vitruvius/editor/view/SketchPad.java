@@ -763,13 +763,14 @@ public final class SketchPad {
 
         // pixels
         float inset = cs >= 6 * sc ? 1f : 0f;
+        long atlas = BlockIcons.atlas();
         for (var e : px.entrySet()) {
             int c = Sketch.col(e.getKey()), r = Sketch.row(e.getKey());
             float px0 = ox + c * cs, py0 = oy + r * cs;
             if (px0 + cs < x0 || px0 > x0 + cw || py0 + cs < y0 || py0 > y0 + ch) continue;
             String v = e.getValue();
+            if (!v.isEmpty() && BlockIcons.draw(dl, atlas, v, px0 + inset, py0 + inset, px0 + cs - inset, py0 + cs - inset)) continue;
             int rgb = v.isEmpty() ? 0x7f9cbd : blockColor(v);
-            if (!v.isEmpty() && BlockIcons.draw(dl, v, px0 + inset, py0 + inset, px0 + cs - inset, py0 + cs - inset)) continue;
             dl.addRectFilled(px0 + inset, py0 + inset, px0 + cs - inset, py0 + cs - inset, Ui.c(rgb));
             if (!v.isEmpty() && cs >= 18 * sc) {
                 String t = shortName(v);
@@ -777,10 +778,13 @@ public final class SketchPad {
             }
         }
         // selection
+        int tint = Ui.c(MubTheme.ACCENT, 0.28f);
+        int outline = Ui.c(MubTheme.ACCENT);
         for (long k : sel) {
             float px0 = ox + Sketch.col(k) * cs, py0 = oy + Sketch.row(k) * cs;
-            dl.addRectFilled(px0, py0, px0 + cs, py0 + cs, Ui.c(MubTheme.ACCENT, 0.28f));
-            dl.addRect(px0, py0, px0 + cs, py0 + cs, Ui.c(MubTheme.ACCENT), 0f, 0, 1.5f);
+            if (px0 + cs < x0 || px0 > x0 + cw || py0 + cs < y0 || py0 > y0 + ch) continue;
+            dl.addRectFilled(px0, py0, px0 + cs, py0 + cs, tint);
+            dl.addRect(px0, py0, px0 + cs, py0 + cs, outline, 0f, 0, 1.5f);
         }
         // box being dragged
         if (stroking && rectMode) {

@@ -69,11 +69,13 @@ public final class ShapeWindow {
     // the bound shape object and what the controls and the object's file have in common
     private static boolean initialised;
     private static UUID boundId;
-    private static String syncedJson = "";      // the settings the controls had when a regeneration was last asked for
     private static String storedJson = "";      // the settings the object's file holds (as far as we know)
     private static String lastFileRaw = "";     // the file's settings as last read back
+    private static GeneratorSettings lastFileSettings;
+    private static GeneratorSettings lastControlSettings;
+    private static String controlJson;
     private static boolean expectApply;         // our own apply is about to change the file: do not reload the controls
-    private static String requestedJson = "";
+    private static String requestedJson;
     private static VoxelResult result;          // the newest generated result and the settings it is for
     private static String resultJson = "";
     private static String error;
@@ -93,6 +95,9 @@ public final class ShapeWindow {
         final ImInt axis = new ImInt(1), width = new ImInt(1);
         final ImInt seed = new ImInt(0);
         boolean dither;
+        private String parsedText;
+        private List<BlockEntry> parsedEntries = List.of();
+        private String blockError;
 
         void load(BlockSlot s) {
             mode.set(s.mode().ordinal());
@@ -107,18 +112,27 @@ public final class ShapeWindow {
         }
 
         BlockSlot slot() {
-            List<BlockEntry> entries = BlockParsing.parseEntries(blocks.get());
-            return new BlockSlot(PatternMode.values()[mode.get()], entries, cellX.get(), cellY.get(), cellZ.get(),
+            parseBlocks();
+            return new BlockSlot(PatternMode.values()[mode.get()], parsedEntries, cellX.get(), cellY.get(), cellZ.get(),
                     Axis.values()[axis.get()], width.get(), seed.get(), dither);
         }
 
         /** The first invalid block of the field, or null. */
         String error() {
-            for (BlockEntry e : BlockParsing.parseEntries(blocks.get())) {
-                String m = BlockParsing.error(e.blockState());
-                if (m != null) return m;
+            parseBlocks();
+            return blockError;
+        }
+
+        private void parseBlocks() {
+            String text = blocks.get();
+            if (text.equals(parsedText)) return;
+            parsedText = text;
+            parsedEntries = BlockParsing.parseEntries(text);
+            blockError = null;
+            for (BlockEntry entry : parsedEntries) {
+                blockError = BlockParsing.error(entry.blockState());
+                if (blockError != null) break;
             }
-            return null;
         }
     }
 
@@ -147,14 +161,16 @@ public final class ShapeWindow {
 
     /** Removes the output ghost and drops pending work; safe to call at any time (editor exit, window closed). */
     public static void close() {
-        PreviewWorker.cancel();
+        cancelRequest();
         SketchPad.close();
         setHiddenShape(null);
         clearOutputGhost();
         boundId = null;
         result = null;
         resultJson = "";
-        requestedJson = "";
+        lastFileSettings = null;
+        lastControlSettings = null;
+        controlJson = null;
     }
 
     private static UUID hiddenShape;
@@ -248,11 +264,12 @@ public final class ShapeWindow {
         Node n = s.scene().byId(cmd.objectId());
         if (n != null) s.tree.reveal(n);
         s.scrollToRow = cmd.objectId();
+        cancelRequest();
         boundId = cmd.objectId();
-        String json = ShapePresets.toJson(g);
-        syncedJson = storedJson = resultJson = json;
+        storedJson = resultJson = controlJson(g);
         result = r;
         lastFileRaw = "";
+        lastFileSettings = null;
         expectApply = true;       // the first read of the file is what the controls already show
         ShapePresets.setLast(g);
     }
@@ -288,7 +305,9 @@ public final class ShapeWindow {
             Node n = s.scene().byId(ids.get(0));
             if (n instanceof ObjectNode o && dev.vitruvius.editor.world.ShapeHandles.settingsOf(s, o) != null) {
                 boundId = o.id();
+                cancelRequest();
                 lastFileRaw = "";
+                lastFileSettings = null;
                 expectApply = false;
                 result = null;
                 resultJson = "";
@@ -304,6 +323,8 @@ public final class ShapeWindow {
             boundId = null;
             return;
         }
+        if (fg == lastFileSettings) return;
+        lastFileSettings = fg;
         String raw = ShapePresets.toJson(fg);
         if (!raw.equals(lastFileRaw)) {
             lastFileRaw = raw;
@@ -312,11 +333,10 @@ public final class ShapeWindow {
             } else {
                 loadControls(fg);
                 name.set(o.name());
-                String json = ShapePresets.toJson(settings(TYPES[type.get()]));
-                syncedJson = storedJson = json;
+                storedJson = controlJson(settings(TYPES[type.get()]));
                 result = null;
                 resultJson = "";
-                requestedJson = "";
+                cancelRequest();
             }
         }
     }
@@ -396,18 +416,16 @@ public final class ShapeWindow {
         setHiddenShape(out != null && o != null ? o.id() : null);
 
         // the controls changed: regenerate off-thread, then the object takes the new file
-        String blockError = outline.error() != null ? outline.error() : fill.error();
+        String blockError = outline.error();
+        if (blockError == null) blockError = fill.error();
         GeneratorSettings g = settings(t);
-        String json = blockError == null ? ShapePresets.toJson(g) : null;
+        String json = blockError == null && o != null ? controlJson(g) : null;
         error = blockError;
-        if (json != null && o != null) {
-            boolean changed = !json.equals(syncedJson);
-            boolean needResult = !json.equals(resultJson);
-            if ((changed || needResult) && !json.equals(requestedJson)) {
-                requestedJson = json;
-                syncedJson = json;
-                PreviewWorker.request(g, r -> onResult(s, g, json, r));
-            }
+        if (json == null || json.equals(resultJson)) {
+            cancelRequest();
+        } else if (!json.equals(requestedJson)) {
+            requestedJson = json;
+            PreviewWorker.request(g, r -> onResult(s, g, json, r));
         }
 
         // the ghost of an output (Heavymatic wireframes), at the object's position
@@ -455,6 +473,7 @@ public final class ShapeWindow {
     /** A generated result arrived: remember it, and when it differs from the object's file, apply it as one undo step. */
     private static void onResult(EditorSession s, GeneratorSettings g, String json, VoxelResult r) {
         if (r == null) return;
+        requestedJson = null;
         result = r;
         resultJson = json;
         ObjectNode o = bound(s);
@@ -464,6 +483,20 @@ public final class ShapeWindow {
             expectApply = true;
             ShapePresets.setLast(g);
         }
+    }
+
+    private static void cancelRequest() {
+        if (requestedJson == null) return;
+        requestedJson = null;
+        PreviewWorker.cancel();
+    }
+
+    private static String controlJson(GeneratorSettings settings) {
+        if (!settings.equals(lastControlSettings)) {
+            lastControlSettings = settings;
+            controlJson = ShapePresets.toJson(settings);
+        }
+        return controlJson;
     }
 
     private static void createOutput(EditorSession s, dev.vitruvius.api.ShapeOutput out, ObjectNode o) {

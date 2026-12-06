@@ -9,7 +9,7 @@ Press **F6** and open **Windows → Assembly workbench** to start with a procedu
 1. Select **Rows** and set **Count** to five. The parent graph measures the complete shelf row, adds the clear gap and wires the resulting vector into the vertical array.
 2. Double-click **Shelf Row** or select it in the assembly tree. Its named **Payload** input receives geometry from the parent. **Align Top** puts the bottom of the payload on the shelf’s exclusive upper Y plane and centers its footprint on X and Z. **Merge** combines the shelf and payload.
 3. Select **Shelf** and Ctrl Shift click it (or click **Preview** in the inspector) to inspect the bare shelf in isolation. **Preview output** shows the current assembly’s published branch. Tab or **Up one assembly** returns to the parent graph.
-4. Drag from the output dot at the bottom of a node onto a named input on top of another, or onto the node itself to use its first free input that takes it. Drop a wire on empty canvas to add a node that takes it. The inspector also lists compatible inputs. **Shift A → assembly** creates a subnet. Inside it, add and rename input nodes to expose sockets on the parent.
+4. Drag from the output dot at the bottom of a node onto a named input on top of another, or onto the node itself to use its first free input that takes it. Drop a wire on empty canvas to add a node that takes it. The inspector also lists compatible inputs. **Shift A → Assembly → Assembly** creates a subnet. Inside it, add and rename input nodes to expose sockets on the parent.
 5. For a different payload, open **Assets → Sources** and drag a schematic, saved capture, heavymatic preset or procedural assembly into the graph. Wire its output to the shelf row’s **Payload** input. Editable source paths resolve relative to the containing assembly file.
 
 ## Node graph
@@ -30,7 +30,7 @@ The graph uses Blender's node editor keys while the pointer is over it. The keys
 | Shift Alt RMB drag | Connect two nodes and choose the input |
 | Ctrl Shift RMB drag | Combine two geometry outputs with Merge or two number outputs with Add |
 | RMB | Node menu (on a node) or Add menu (on the canvas) |
-| Shift A | Add menu with search: type, Enter takes the first match; the new node follows the pointer |
+| Shift A | Open Add submenus or search by typing. Enter takes the first match. The new node follows the pointer. |
 | G | Move the selection (LMB or Enter confirms, RMB or Esc cancels, Ctrl snaps to the grid) |
 | Shift D | Duplicate the selection and move the copies |
 | Ctrl C / Ctrl V | Copy and paste selected nodes with their internal wires |
@@ -52,20 +52,20 @@ The 3D preview keeps its camera while you edit: changing or moving the model nev
 
 ## Shapes and group assets
 
-- **Shape Generator** on the workbench toolbar adds procedural geometry with editable size, shell, axis and block states. Clear **Fill block** for a hollow shape. The same toolbar menu opens the sketch and palette editor for patterned shapes and custom 2D sketches.
+- **Shift A → Generate → Shape Generator** adds procedural geometry with editable size, shell, axis and block states. Clear **Fill block** for a hollow shape. The workbench toolbar also opens the sketch and palette editor for patterned shapes and custom 2D sketches.
 - Drag a numeric field left or right to adjust it. Ctrl-click to type a value. One drag makes one undo step.
 - Select nodes and press **Ctrl G**, then enter the group with **Tab**. In Parameters, click **Expose** next to a free input to give the parent group a named socket with the same default. You can also select an unwired Number, Vector, or Block State node and click **Expose on parent assembly**. This keeps its value and all outgoing wires. Back in the parent, edit number, vector, and block-state values directly on the group or connect their sockets to other nodes. Block-state inputs can drive a Block node or a Shape generator’s outline and fill. Rename a control by renaming its input node inside the group.
 - Select a group and choose **Save to group library** in Parameters. **Assets → Groups** shows reusable `.lasm` assets with thumbnails. Drag one into a graph to add an editable copy with its own parameter values.
 
 ## Blocks, surfaces and overlap
 
-- In **Block**, click **Browse blocks…** to pick a block from its thumbnail, search by name or ID, or filter by category. The **Block state** field accepts properties such as `minecraft:cobblestone_stairs[facing=east,half=top]`. Disconnect a wired block-state input to edit the local value.
+- Click **Browse blocks…** on a Block node, Block State node or exposed assembly block-state parameter to pick from model thumbnails, search by name or ID, or filter by category. The **Block state** field accepts properties such as `minecraft:cobblestone_stairs[facing=east,half=top]`. Disconnect a wired block-state input to edit the local value.
 - New Block nodes have **Complete beds** enabled. A bed produces both the foot and head, with the selected part at the node origin. Disable the option to place a single half. Older Block nodes retain their saved behavior until enabled. Imported multi-block structures keep the cells saved in the schematic. Transform and Array move or copy both halves, and Merge or Cut can still affect each cell independently. Use a schematic source for other multi-block structures you want to bring in as a unit.
 - **Paint** is a Block Edit node. Select Add, Replace or Erase and paint directly on its flagged preview. **Place at origin** can start an empty shape. Undo reverses a stroke.
-- **Bounds** exposes the minimum, exclusive maximum or size. **Component** extracts one axis. Add, Subtract, Multiply and Divide operate on block-grid integers. In **Transform**, choose **Y rotation** to turn block positions and states about the origin. A connected **turns** input overrides the picker in clockwise quarter turns.
+- **Bounds** exposes the minimum, exclusive maximum or size. **Component** extracts one axis. Add, Subtract, Multiply and Divide operate on block-grid integers. In **Transform**, choose 0, 90, 180 or 270 degrees for each axis. The node rotates positions and block states around X, then Y, then Z about the origin, and applies the offset last. Connected **turnsX**, **turns** and **turnsZ** inputs override the corresponding pickers in quarter turns. Minecraft supports upside-down stairs and some stair quarter turns. If any block in a structure has no state for the requested orientation, Transform identifies the block in its error. Beds can rotate around Y.
 - Connect geometry to **Surface**, choose axis and direction, and wire it to **Scatter**. Count and seed select distinct exposed face locations. Connect these points and an asset to **Instance**. Use **Transform** to adjust the asset origin before instancing.
 - **Merge** gives its upper input priority at occupied cells. Chain merges for more layers. **Swap priority** reverses the order. Hover over a contested block to inspect its winning input. Air passes through. Painted erasures and **Cut** explicitly remove blocks.
-- To use a schematic as a mask, add it as a Source and connect it to Merge's **mask** socket. Occupied cells in the mask let upper-layer blocks and erasures through at matching positions. Empty mask cells leave the lower layer in place. Mask materials and role volumes do not contribute to the output, and upper and lower role volumes pass through independently.
+- To use a schematic as a mask, add it as a Source and connect it to Merge's **mask** socket. Occupied cells in the mask let upper-layer blocks and erasures through at matching positions. Enable **Invert mask** to apply the upper layer only where the mask is empty. Mask materials and role volumes do not contribute to the output, and upper and lower role volumes pass through independently.
 - **Connect panes and iron bars** is available on Array, Merge, Instance, Cut and Block Edit. Enable it where neighbors are added or removed to rebuild the horizontal connections for glass panes, stained panes and iron bars in that node's output. Preview and bake use the resulting states. With the option off, each cell keeps its authored state.
 - A heavymatic carries its regions, roles and colors through transforms, arrays and merges. Volumes draw as outlines in the workbench. Wire a region into **Cut** to use it as a block cutter.
 

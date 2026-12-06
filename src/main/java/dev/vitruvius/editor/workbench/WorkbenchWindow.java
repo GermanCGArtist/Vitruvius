@@ -27,7 +27,7 @@ public final class WorkbenchWindow {
     private final SolidView view=new SolidView();
     private final NodeEditor nodes=new NodeEditor(this);
     private final BlockBrowser blockBrowser=new BlockBrowser();
-    private static final List<String> Y_ROTATIONS=List.of("0°","90° clockwise","180°","90° counterclockwise");
+    private static final List<String> ROTATIONS=List.of("0","90","180","270");
     private AssemblyGraph graph=emptyGraph();
     private AssemblyGraph root=graph;
     private final List<String> scope=new ArrayList<>();
@@ -377,17 +377,18 @@ public final class WorkbenchWindow {
         ImGui.endPopup();
     }
     private void refresh() {
-        if (changed) {
-            if (pending!=null) pending.cancel(false);
+        if (pending!=null && pending.isDone()) {
+            if (!changed) {
+                try { preview=pending.join(); }
+                catch (CompletionException e) { previewError=e.getCause().getMessage(); }
+                catch (CancellationException ignored) { }
+            }
+            pending=null;
+        }
+        if (changed && pending==null) {
             AssemblyGraph snapshot=root.copy(); String id=flag; Path base=directory; var path=List.copyOf(scope);
             pending=CompletableFuture.supplyAsync(()->evaluate(snapshot,path,base,id),WORKER);
             changed=false; previewError="";                                  // the last preview stays up until the new one is ready
-        }
-        if (pending!=null && pending.isDone()) {
-            try { preview=pending.join(); }
-            catch (CompletionException e) { previewError=e.getCause().getMessage(); }
-            catch (CancellationException ignored) { }
-            pending=null;
         }
     }
 
@@ -760,7 +761,12 @@ public final class WorkbenchWindow {
             }
             String label = n.socketLabel(socket);
             if (n.op == Op.MERGE && socket.equals("mask")) label = "Upper layer mask";
-            if (n.op == Op.TRANSFORM && socket.equals("turns")) label = "Rotation input (quarter turns)";
+            if (n.op == Op.TRANSFORM) label = switch (socket) {
+                case "turnsX" -> "X turns input";
+                case "turns" -> "Y turns input";
+                case "turnsZ" -> "Z turns input";
+                default -> label;
+            };
             String unwired = n.op == Op.MERGE && socket.equals("mask") ? "None" : "Default";
             if (ImGui.beginCombo(label+"##"+socket,id==null?unwired:graph.find(id).name)) {
                 if (ImGui.selectable("Disconnect")) edit("Disconnect",()->n.inputs.remove(socket));
@@ -772,8 +778,12 @@ public final class WorkbenchWindow {
                 Node port=n.assembly.find(socket);
                 if (type==Type.NUMBER) integer(port.name+"##default"+port.id,port.value,v->port.value=v);
                 if (type==Type.VECTOR) vector(port.name+"##default"+port.id,port.vector,v->port.vector=v);
-                if (type==Type.BLOCK_STATE) string(port.name+"##default"+port.id,port.block,v->port.block=v);
+                if (type==Type.BLOCK_STATE) blockState(port.name+"##default"+port.id,port);
             }
+        }
+        if (n.op==Op.MERGE && n.inputs.containsKey("mask")) {
+            if (ImGui.checkbox("Invert mask",n.invertMask)) edit("Invert mask",()->n.invertMask=!n.invertMask);
+            if (ImGui.isItemHovered()) ImGui.setTooltip("Apply the upper layer only where the mask has no block.");
         }
         if (n.op==Op.MERGE && n.inputs.containsKey("upper") && n.inputs.containsKey("lower") && ImGui.button("Swap priority"))
             edit("Swap priority",()->{String upper=n.inputs.get("upper"); n.inputs.put("upper",n.inputs.get("lower")); n.inputs.put("lower",upper);});
@@ -782,16 +792,10 @@ public final class WorkbenchWindow {
         if ((n.op==Op.ARRAY || n.op==Op.SCATTER) && !n.inputs.containsKey("count")) integer("Count",n.count,v->n.count=v);
         if (n.op==Op.SCATTER && !n.inputs.containsKey("seed")) integer("Seed",n.seed,v->n.seed=v);
         if (n.op==Op.COMPONENT || n.op==Op.SURFACE) integer("Axis (0 X, 1 Y, 2 Z)",n.axis,v->n.axis=Math.clamp(v,0,2));
-        if (n.op==Op.TRANSFORM && !n.inputs.containsKey("turns")) {
-            int current = Math.floorMod(n.turns,4);
-            if (ImGui.beginCombo("Y rotation",Y_ROTATIONS.get(current))) {
-                for (int turns=0;turns<Y_ROTATIONS.size();turns++) {
-                    int rotation=turns;
-                    if (ImGui.selectable(Y_ROTATIONS.get(turns),current==turns))
-                        edit("Rotate",()->n.turns=rotation);
-                }
-                ImGui.endCombo();
-            }
+        if (n.op==Op.TRANSFORM) {
+            if (!n.inputs.containsKey("turnsX")) rotation("X rotation",n.turnsX,v->n.turnsX=v);
+            if (!n.inputs.containsKey("turns")) rotation("Y rotation",n.turns,v->n.turns=v);
+            if (!n.inputs.containsKey("turnsZ")) rotation("Z rotation",n.turnsZ,v->n.turnsZ=v);
         }
         if (n.op==Op.ARRAY && !n.inputs.containsKey("step") || n.op==Op.TRANSFORM && !n.inputs.containsKey("offset")
                 || n.op==Op.VECTOR || n.op==Op.VECTOR_INPUT)
@@ -801,10 +805,8 @@ public final class WorkbenchWindow {
             ImGui.endCombo();
         }
         if (n.op==Op.BLOCK_STATE || n.op==Op.BLOCK_STATE_INPUT || n.op==Op.BLOCK && !n.inputs.containsKey("block"))
-            string("Block state",n.block,v->n.block=v);
+            blockState("Block state",n);
         if (n.op==Op.BLOCK) {
-            if (!n.inputs.containsKey("block"))
-                blockBrowser.draw(n.id,n.block,id->edit("Choose block",()->n.block=id));
             if (ImGui.checkbox("Complete beds",n.completeBeds)) edit("Complete beds",()->n.completeBeds=!n.completeBeds);
             if (ImGui.isItemHovered()) ImGui.setTooltip("Generate the matching head or foot beside the bed block.");
         }
@@ -830,6 +832,23 @@ public final class WorkbenchWindow {
     private void string(String label,String current,java.util.function.Consumer<String> setter) {
         ImString field=new ImString(current,512);
         if (ImGui.inputText(label,field)) edit(label,()->setter.accept(field.get()));
+    }
+    private void blockState(String label,Node node) {
+        string(label,node.block,v->node.block=v);
+        ImGui.pushID(node.id);
+        blockBrowser.draw(node.block,id->edit("Choose block",()->node.block=id));
+        ImGui.popID();
+    }
+    private void rotation(String label,int turns,java.util.function.IntConsumer setter) {
+        int current = Math.floorMod(turns,4);
+        if (ImGui.beginCombo(label,ROTATIONS.get(current))) {
+            for (int i=0;i<ROTATIONS.size();i++) {
+                int rotation=i;
+                if (ImGui.selectable(ROTATIONS.get(i),current==i))
+                    edit("Rotate",()->setter.accept(rotation));
+            }
+            ImGui.endCombo();
+        }
     }
     private void drawShape(Node node) {
         if (ImGui.beginCombo("Shape",node.shape.displayName)) {

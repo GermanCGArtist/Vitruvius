@@ -8,8 +8,11 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.AbstractBedBlock;
 import net.minecraft.world.level.block.CrossCollisionBlock;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -64,6 +67,51 @@ class WorkbenchBlockStatesTest {
             assertEquals(Direction.EAST,foot.getValue(HorizontalDirectionalBlock.FACING));
             assertEquals(Direction.EAST,head.getValue(HorizontalDirectionalBlock.FACING));
         }
+    }
+
+    @Test void rotationsAroundHorizontalAxesFlipStairsAndCanExchangeFacingWithHalf() {
+        var graph = new AssemblyGraph();
+        var stair = graph.add(Op.BLOCK,"Stairs");
+        stair.block = "minecraft:cobblestone_stairs[facing=north,waterlogged=true]";
+        var turn = graph.add(Op.TRANSFORM,"Turn").wire("geometry",stair);
+        turn.turnsZ = 2;
+        var upsideDown = at(evaluate(graph,turn),Vec3i.ZERO);
+        assertEquals(Half.TOP,upsideDown.getValue(StairBlock.HALF));
+        assertEquals(Direction.NORTH,upsideDown.getValue(StairBlock.FACING));
+
+        turn.turnsZ = 0;
+        turn.turnsX = 1;
+        var quarterTurn = at(evaluate(graph,turn),Vec3i.ZERO);
+        assertTrue(quarterTurn.getValue(StairBlock.WATERLOGGED));
+        turn.turnsX = 3;
+        var inverse = graph.add(Op.TRANSFORM,"Inverse").wire("geometry",turn);
+        inverse.turnsX = 1;
+        assertSame(BlockParsing.parse(stair.block),at(evaluate(graph,inverse),Vec3i.ZERO));
+
+        stair.block = "minecraft:cobblestone_stairs[facing=east]";
+        turn.turnsX = 0;
+        turn.turnsZ = 1;
+        assertNotNull(at(evaluate(graph,turn),Vec3i.ZERO));
+    }
+
+    @Test void rotatesLogAndCoordinateTogetherAndRejectsSidewaysBeds() {
+        var graph = new AssemblyGraph();
+        var block = graph.add(Op.BLOCK,"Block");
+        block.block = "minecraft:oak_log";
+        var array = graph.add(Op.ARRAY,"Stack").wire("geometry",block);
+        array.count = 2;
+        array.vector = new Vec3i(0,1,0);
+        var turn = graph.add(Op.TRANSFORM,"Turn").wire("geometry",array);
+        var input = graph.add(Op.NUMBER,"Quarter turn");
+        input.value = 1;
+        turn.wire("turnsZ",input);
+        var output = evaluate(graph,turn);
+        assertEquals(2,output.blocks.size());
+        assertEquals(Direction.Axis.X,at(output,new Vec3i(1,0,0)).getValue(BlockStateProperties.AXIS));
+
+        block.block = "minecraft:red_bed";
+        var failure = assertThrows(IllegalArgumentException.class,()->evaluate(graph,turn));
+        assertTrue(failure.getMessage().contains("Minecraft has no block state for this rotation of minecraft:red_bed"));
     }
 
     @Test void paneConnectionsFollowArrayAndMergeNeighborsWithoutChangingInputs() {

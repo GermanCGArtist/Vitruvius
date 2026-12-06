@@ -14,7 +14,7 @@ public final class AssemblyGraph {
         BLOCK_STATE(Type.BLOCK_STATE), BLOCK(Type.GEOMETRY, "block"),
         SHAPE(Type.GEOMETRY, "size", "thickness", "param1", "param2", "block", "fill"),
         SOURCE(Type.GEOMETRY), EDIT(Type.GEOMETRY, "geometry"),
-        TRANSFORM(Type.GEOMETRY, "geometry", "offset", "turns"), ARRAY(Type.GEOMETRY, "geometry", "step", "count"),
+        TRANSFORM(Type.GEOMETRY, "geometry", "offset", "turns", "turnsX", "turnsZ"), ARRAY(Type.GEOMETRY, "geometry", "step", "count"),
         ALIGN_TOP(Type.GEOMETRY, "asset", "support"), MERGE(Type.GEOMETRY, "upper", "lower", "mask"),
         CUT(Type.GEOMETRY, "geometry", "cutter"), BOUNDS(Type.VECTOR, "geometry"),
         NUMBER(Type.NUMBER), ADD(Type.NUMBER, "a", "b"), SUBTRACT(Type.NUMBER, "a", "b"),
@@ -27,7 +27,7 @@ public final class AssemblyGraph {
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
         public Type input(String socket) {
             return switch (socket) {
-                case "a", "b", "x", "y", "z", "seed", "count", "turns", "thickness", "param1", "param2" -> Type.NUMBER;
+                case "a", "b", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2" -> Type.NUMBER;
                 case "offset", "step", "vector", "size" -> Type.VECTOR;
                 case "surface" -> Type.SURFACE;
                 case "points" -> Type.POINTS;
@@ -41,14 +41,14 @@ public final class AssemblyGraph {
         public String id = UUID.randomUUID().toString();
         public Op op;
         public String name, block = "minecraft:oak_planks", path = "", measure = "size";
-        public int value = 1, axis = 1, turns, count = 3, seed;
+        public int value = 1, axis = 1, turns, turnsX, turnsZ, count = 3, seed;
         public ShapeType shape;
         public String fill;
         public int thickness, param1, param2;
         public float canvasX, canvasY;
         /** Drawn as its title bar only (H in the node editor). */
         public boolean collapsed;
-        public boolean connectPanes, completeBeds;
+        public boolean connectPanes, completeBeds, invertMask;
         public Vec3i vector = Vec3i.ZERO;
         public Map<String,String> inputs = new LinkedHashMap<>();
         public List<Stroke> edits = new ArrayList<>();

@@ -194,6 +194,8 @@ public final class GraphEdits {
                 case "count" -> target.count;
                 case "seed" -> target.seed;
                 case "turns" -> target.turns;
+                case "turnsX" -> target.turnsX;
+                case "turnsZ" -> target.turnsZ;
                 case "thickness" -> target.thickness;
                 case "param1" -> target.param1;
                 case "param2" -> target.param2;

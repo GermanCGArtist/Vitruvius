@@ -512,7 +512,7 @@ final class NodeEditor {
             case BLOCK, BLOCK_STATE, BLOCK_STATE_INPUT -> n.inputs.containsKey("block") ? "" : n.block.replace("minecraft:", "");
             case SOURCE -> Path.of(n.path.isEmpty() ? "?" : n.path).getFileName().toString();
             case ARRAY -> n.count + " x " + n.vector.x() + " " + n.vector.y() + " " + n.vector.z();
-            case TRANSFORM -> n.vector.x() + " " + n.vector.y() + " " + n.vector.z() + (n.turns != 0 ? "  " + n.turns * 90 + "°" : "");
+            case TRANSFORM -> transformSummary(n);
             case NUMBER, ADD, SUBTRACT, MULTIPLY, DIVIDE -> n.inputs.size() < 2 ? String.valueOf(n.value) : "";
             case VECTOR -> n.vector.x() + " " + n.vector.y() + " " + n.vector.z();
             case BOUNDS -> n.measure;
@@ -523,6 +523,13 @@ final class NodeEditor {
             default -> "";
         };
         return detail.isEmpty() ? op : op + "  ·  " + detail;
+    }
+
+    private static String transformSummary(Node n) {
+        String offset = n.vector.x() + " " + n.vector.y() + " " + n.vector.z();
+        var rotation = new GridRotation(n.turnsX,n.turns,n.turnsZ);
+        if (rotation.equals(GridRotation.NONE)) return offset;
+        return offset + "  /  " + rotation.x()*90 + "° " + rotation.y()*90 + "° " + rotation.z()*90 + "°";
     }
 
     // ------------------------------------------------------------------ mouse
@@ -755,7 +762,8 @@ final class NodeEditor {
     }
 
     private static final List<Map.Entry<String,List<Op>>> CATEGORIES = List.of(
-            Map.entry("Input", List.of(Op.BLOCK, Op.NUMBER, Op.VECTOR, Op.BLOCK_STATE)),
+            Map.entry("Generate", List.of(Op.BLOCK, Op.SHAPE)),
+            Map.entry("Input", List.of(Op.NUMBER, Op.VECTOR, Op.BLOCK_STATE)),
             Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.INSTANCE)),
             Map.entry("Measure", List.of(Op.BOUNDS, Op.COMPONENT)),
             Map.entry("Math", List.of(Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE)),
@@ -796,12 +804,18 @@ final class NodeEditor {
                         .filter(op -> q.isEmpty() || WorkbenchWindow.label(op).contains(q) || category.getKey().toLowerCase(Locale.ROOT).contains(q)).toList();
                 if (ops.isEmpty()) continue;
                 if (first == null) first = ops.getFirst();
-                ImGui.separatorText(category.getKey());
-                for (Op op : ops) if (ImGui.menuItem(WorkbenchWindow.label(op))) chosen = op;
+                if (!q.isEmpty()) {
+                    for (Op op : ops) if (ImGui.menuItem(WorkbenchWindow.title(op))) chosen = op;
+                } else if (ImGui.beginMenu(category.getKey())) {
+                    for (Op op : ops) if (ImGui.menuItem(WorkbenchWindow.title(op))) chosen = op;
+                    ImGui.endMenu();
+                }
             }
             if (addFrom == null && addInto == null && q.isEmpty()) {
-                ImGui.separatorText("Assets");
-                if (ImGui.menuItem("Asset library...")) w.showLibrary();
+                if (ImGui.beginMenu("Assets")) {
+                    if (ImGui.menuItem("Asset library...")) w.showLibrary();
+                    ImGui.endMenu();
+                }
             }
             if (enter && first != null) chosen = first;
             if (chosen != null) { add(chosen); ImGui.closeCurrentPopup(); }

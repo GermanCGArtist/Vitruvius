@@ -24,6 +24,7 @@ import net.minecraft.world.level.block.state.properties.BedPart;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
+import java.util.function.UnaryOperator;
 import static dev.vitruvius.editor.workbench.GraphEvaluator.*;
 
 /** Asset coordinates stay relative to the source origin, including negative region offsets. */
@@ -52,8 +53,9 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
             } finally { ancestors.remove(file); }
         } catch (IOException e) { throw new IllegalArgumentException(e.getMessage(),e); }
     }
-    @Override public Cell rotate(Cell cell,Rot rot) {
-        return new Cell(BlockStateParser.serialize(state(cell.state()).rotate(Compat.blockRotation(rot))),cell.blockEntity());
+    @Override public UnaryOperator<String> blockRotation(GridRotation rotation) {
+        var orientation = new BlockOrientation(rotation);
+        return id -> BlockStateParser.serialize(orientation.apply(state(id)));
     }
     @Override public void completeBed(Geometry geometry, Cell anchor) {
         BlockState bed = BlockParsing.parse(anchor.state());

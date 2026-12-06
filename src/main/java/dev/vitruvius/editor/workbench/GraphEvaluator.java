@@ -3,14 +3,13 @@ package dev.vitruvius.editor.workbench;
 import com.google.gson.JsonObject;
 import dev.vitruvius.editor.core.Box;
 import dev.vitruvius.editor.core.Vec3i;
-import dev.vitruvius.editor.core.Rot;
-import dev.vitruvius.editor.core.Mirror;
-import dev.vitruvius.editor.core.Transform;
 import dev.vitruvius.shape.Axis;
 import dev.vitruvius.shape.BlockSlot;
 import dev.vitruvius.shape.ShapeGenerator;
 import dev.vitruvius.shape.ShapeSpec;
 import java.util.*;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
 
 /** Memoized, demand-driven evaluation. Cut cells survive composition as explicit erasures. */
@@ -36,7 +35,7 @@ public final class GraphEvaluator {
     }
     public interface Sources {
         Geometry load(String path);
-        default Cell rotate(Cell cell, Rot rot) { return cell; }
+        default UnaryOperator<String> blockRotation(GridRotation rotation) { return state -> state; }
         default void completeBed(Geometry geometry, Cell anchor) {}
         default void connectPanes(Geometry geometry) {}
     }
@@ -87,24 +86,29 @@ public final class GraphEvaluator {
         if (cells < 0 || cells > LIMIT - work) throw new IllegalArgumentException("Assembly exceeds evaluation budget");
         work += (int)cells;
     }
-    private void overlay(Geometry dest, Geometry source, Transform t) {
-        overlay(dest,source,t,null);
+    private void overlay(Geometry dest, Geometry source, Vec3i offset) {
+        overlay(dest,source,offset,GridRotation.NONE,p -> true);
     }
-    private void overlay(Geometry dest, Geometry source, Transform t, Geometry mask) {
+    private void overlay(Geometry dest, Geometry source, Vec3i offset, GridRotation rotation, Predicate<Vec3i> includes) {
         budget((long)source.blocks.size() + source.cuts.size() + source.regions.size());
+        UnaryOperator<Vec3i> move = p -> rotation.apply(p).add(offset);
+        var rotateState = rotation.equals(GridRotation.NONE) ? null : sources.blockRotation(rotation);
+        Map<String,String> states = rotateState == null ? null : new HashMap<>();
         for (var entry : source.blocks.entrySet()) {
-            Vec3i p = t.apply(entry.getKey());
-            if (mask != null && !mask.blocks.containsKey(p)) continue;
+            Vec3i p = move.apply(entry.getKey());
+            if (!includes.test(p)) continue;
             if (dest.blocks.containsKey(p)) dest.overlaps++;
-            dest.put(p,t.rot() == Rot.NONE ? entry.getValue() : sources.rotate(entry.getValue(),t.rot()));
+            Cell cell = entry.getValue();
+            if (states != null) cell = new Cell(states.computeIfAbsent(cell.state(),rotateState),cell.blockEntity());
+            dest.put(p,cell);
             String winner=source.winners.get(entry.getKey());
             if (winner!=null) dest.winners.put(p,winner);
         }
         for (Vec3i p : source.cuts) {
-            Vec3i target = t.apply(p);
-            if (mask == null || mask.blocks.containsKey(target)) dest.erase(target);
+            Vec3i target = move.apply(p);
+            if (includes.test(target)) dest.erase(target);
         }
-        for (Region r : source.regions) dest.regions.add(new Region(r.metadata,r.box.transformed(t)));
+        for (Region r : source.regions) dest.regions.add(new Region(r.metadata,r.box.transformed(move)));
     }
     private record Locations(List<Vec3i> points) {}
     private Object compute(Node n) {
@@ -152,25 +156,30 @@ public final class GraphEvaluator {
                 Box b = geo(n,"geometry").bounds();
                 return switch(n.measure) { case "min" -> b.min(); case "max" -> b.maxExclusive(); default -> b.size(); };
             }
-            case TRANSFORM -> overlay(result,geo(n,"geometry"),new Transform((Vec3i)input(n,"offset",n.vector),Rot.NONE.rotate(number(n,"turns",n.turns)),Mirror.NONE));
+            case TRANSFORM -> {
+                var rotation = new GridRotation(number(n,"turnsX",n.turnsX),number(n,"turns",n.turns),
+                        number(n,"turnsZ",n.turnsZ));
+                overlay(result,geo(n,"geometry"),(Vec3i)input(n,"offset",n.vector),rotation,p -> true);
+            }
             case ALIGN_TOP -> {
                 Geometry asset = geo(n,"asset");
                 Box a = asset.bounds(), b = geo(n,"support").bounds();
                 Vec3i offset = b.min().sub(a.min()).add(new Vec3i(Math.floorDiv(b.size().x()-a.size().x(),2),b.size().y(),Math.floorDiv(b.size().z()-a.size().z(),2)));
-                overlay(result,asset,Transform.IDENTITY.withPos(offset));
+                overlay(result,asset,offset);
             }
             case MERGE -> {
                 Geometry lower=geo(n,"lower"), upper=geo(n,"upper");
                 Geometry mask = n.inputs.containsKey("mask") ? geo(n,"mask") : null;
-                overlay(result,lower,Transform.IDENTITY);
-                overlay(result,upper,Transform.IDENTITY,mask);
+                Predicate<Vec3i> includes = p -> mask == null || mask.blocks.containsKey(p) != n.invertMask;
+                overlay(result,lower,Vec3i.ZERO);
+                overlay(result,upper,Vec3i.ZERO,GridRotation.NONE,includes);
                 String winner=graph.find(n.inputs.get("upper")).name;
                 for (Vec3i p:upper.blocks.keySet())
-                    if (lower.blocks.containsKey(p) && (mask == null || mask.blocks.containsKey(p)))
+                    if (lower.blocks.containsKey(p) && includes.test(p))
                         result.winners.put(p,winner);
             }
             case CUT -> {
-                overlay(result,geo(n,"geometry"),Transform.IDENTITY);
+                overlay(result,geo(n,"geometry"),Vec3i.ZERO);
                 Geometry cutter = geo(n,"cutter");
                 for (Vec3i p : cutter.blocks.keySet()) result.erase(p);
                 for (Region region : cutter.regions) {
@@ -188,7 +197,7 @@ public final class GraphEvaluator {
                 if (count < 0 || count > LIMIT) throw new IllegalArgumentException("Invalid array count");
                 budget(count);
                 Vec3i step = (Vec3i)input(n,"step",n.vector), pos = Vec3i.ZERO;
-                for (int i=0;i<count;i++,pos=pos.add(step)) overlay(result,shape,Transform.IDENTITY.withPos(pos));
+                for (int i=0;i<count;i++,pos=pos.add(step)) overlay(result,shape,pos);
             }
             case SURFACE -> {
                 Geometry g = geo(n,"geometry");
@@ -205,10 +214,10 @@ public final class GraphEvaluator {
             }
             case INSTANCE -> {
                 Geometry asset = geo(n,"asset");
-                for (Vec3i p : ((Locations)input(n,"points",null)).points) overlay(result,asset,Transform.IDENTITY.withPos(p));
+                for (Vec3i p : ((Locations)input(n,"points",null)).points) overlay(result,asset,p);
             }
             case EDIT -> {
-                overlay(result,(Geometry)input(n,"geometry",new Geometry()),Transform.IDENTITY);
+                overlay(result,(Geometry)input(n,"geometry",new Geometry()),Vec3i.ZERO);
                 for (Stroke s : n.edits) {
                     if (s.block().isEmpty()) result.erase(s.position());
                     else result.put(s.position(),new Cell(s.block(),null));
