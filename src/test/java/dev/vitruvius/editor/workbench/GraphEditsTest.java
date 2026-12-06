@@ -23,6 +23,45 @@ class GraphEditsTest {
         return g;
     }
 
+    @Test void driverNodesKeepDefaultsAndCanDriveSeveralInputs() throws Exception {
+        var graph = chain();
+        var array = named(graph,"Array");
+        var move = named(graph,"Move");
+        var block = named(graph,"Block");
+        var before = eval(graph).geometry(graph.output).blocks;
+
+        var count = GraphEdits.drive(graph,array,"count");
+        var offset = GraphEdits.drive(graph,move,"offset");
+        var material = GraphEdits.drive(graph,block,"block");
+        assertEquals(Op.NUMBER,count.op);
+        assertEquals(4,count.value);
+        assertEquals(new Vec3i(0,2,0),offset.vector);
+        assertEquals(block.block,material.block);
+        assertEquals(before,eval(graph).geometry(graph.output).blocks);
+        assertThrows(IllegalArgumentException.class,()->GraphEdits.drive(graph,array,"count"));
+
+        count.value = 6;
+        offset.wire("z",count);
+        material.block = "minecraft:stone";
+        var doc = new AssemblyIo.Lasm("Driven array");
+        doc.graph = graph;
+        var saved = AssemblyIo.fromJson(AssemblyIo.toJson(doc)).graph;
+        var result = eval(saved).geometry(saved.output);
+        assertEquals(6,result.blocks.size());
+        assertEquals("minecraft:stone",result.blocks.get(new Vec3i(5,2,6)).state());
+    }
+
+    @Test void driverCanChangeAnAxisThatUsedToBeInspectorOnly() {
+        var graph = chain();
+        var vector = graph.add(Op.VECTOR,"Vector");
+        vector.vector = new Vec3i(3,5,7);
+        var component = graph.add(Op.COMPONENT,"Axis value").wire("vector",vector);
+        var driver = GraphEdits.drive(graph,component,"axis");
+        assertEquals(5,eval(graph).evaluate(component.id));
+        driver.value = 2;
+        assertEquals(7,eval(graph).evaluate(component.id));
+    }
+
     @Test void arrangeFlowsTopToBottom() {
         var g=AssemblyGraph.shelf();
         assertEquals("vertical",g.layout);

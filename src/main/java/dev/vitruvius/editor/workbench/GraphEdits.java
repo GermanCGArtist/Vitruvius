@@ -1,5 +1,6 @@
 package dev.vitruvius.editor.workbench;
 
+import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.workbench.AssemblyGraph.*;
 import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
 import java.util.*;
@@ -188,16 +189,47 @@ public final class GraphEdits {
         node.op = parameterOp(node.op.type);
     }
 
+    static boolean canDrive(Type type) {
+        return type == Type.NUMBER || type == Type.VECTOR || type == Type.BLOCK_STATE;
+    }
+
+    /** Creates a local driver with the socket's current default and wires it in one edit. */
+    static Node drive(AssemblyGraph graph, Node target, String socket) {
+        Op op = switch (target.inputType(socket)) {
+            case NUMBER -> Op.NUMBER;
+            case VECTOR -> Op.VECTOR;
+            case BLOCK_STATE -> Op.BLOCK_STATE;
+            default -> throw new IllegalArgumentException("Only a value, vector, or block state can be turned into a driver");
+        };
+        return addInputNode(graph,target,socket,op);
+    }
+
     /** Exposes a socket with the same fallback the operator had before it was wired. */
     static Node expose(AssemblyGraph graph, Node target, String socket) {
+        return addInputNode(graph,target,socket,parameterOp(target.inputType(socket)));
+    }
+
+    private static Node addInputNode(AssemblyGraph graph, Node target, String socket, Op op) {
+        if (!target.sockets().contains(socket)) throw new IllegalArgumentException("Unknown input " + socket);
         if (target.inputs.containsKey(socket)) throw new IllegalArgumentException("Disconnect the socket first");
-        Node port = graph.add(parameterOp(target.inputType(socket)), target.socketLabel(socket));
+        String label = target.socketLabel(socket);
+        if (op == Op.NUMBER || op == Op.VECTOR || op == Op.BLOCK_STATE) {
+            label = switch (socket) {
+                case "turns" -> target.op == Op.TRANSFORM ? "Y rotation" : label;
+                case "turnsX" -> target.op == Op.TRANSFORM ? "X rotation" : label;
+                case "turnsZ" -> target.op == Op.TRANSFORM ? "Z rotation" : label;
+                default -> label;
+            };
+            if (target.assembly == null) label = label.substring(0,1).toUpperCase(Locale.ROOT) + label.substring(1);
+        }
+        Node port = graph.add(op,label);
+        Type type = target.inputType(socket);
         if (target.assembly != null) {
             Node original = target.assembly.find(socket);
             port.value = original.value;
             port.vector = original.vector;
             port.block = original.block;
-        } else {
+        } else if (type == Type.NUMBER) {
             port.value = switch (socket) {
                 case "count" -> target.count;
                 case "seed" -> target.seed;
@@ -207,16 +239,23 @@ public final class GraphEdits {
                 case "thickness" -> target.thickness;
                 case "param1" -> target.param1;
                 case "param2" -> target.param2;
+                case "axis" -> target.axis;
+                case "direction", "b", "factor" -> target.value;
                 case "a" -> target.op == Op.MATH ? target.mathA : 0;
-                case "b", "factor" -> target.value;
                 case "c" -> target.mathC;
                 case "x" -> target.vector.x();
                 case "y" -> target.vector.y();
                 case "z" -> target.vector.z();
                 default -> 0;
             };
-            port.vector = socket.equals("other") ? target.otherVector : target.vector;
-            if (port.op == Op.BLOCK_STATE_INPUT) port.block = socket.equals("fill") ? target.fill : target.block;
+        } else if (type == Type.VECTOR) {
+            port.vector = switch (socket) {
+                case "other" -> target.otherVector;
+                case "vector" -> target.op == Op.COMPONENT ? Vec3i.ZERO : target.vector;
+                default -> target.vector;
+            };
+        } else if (type == Type.BLOCK_STATE) {
+            port.block = socket.equals("fill") ? target.fill : target.block;
         }
         port.canvasX = target.canvasX;
         port.canvasY = target.canvasY - ROW;

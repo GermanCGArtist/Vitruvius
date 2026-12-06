@@ -678,6 +678,7 @@ public final class WorkbenchWindow {
             case SHAPE -> "shape generator";
             case ALIGN_TOP -> "align to side";
             case VECTOR -> "combine xyz";
+            case NUMBER -> "value";
             default -> op.name().replace('_',' ').toLowerCase(Locale.ROOT);
         };
     }
@@ -773,9 +774,23 @@ public final class WorkbenchWindow {
         for (String socket:n.sockets()) {
             String id=n.inputs.get(socket);
             Type type=n.inputType(socket);
-            if (!scope.isEmpty() && id==null && ImGui.smallButton("Expose##"+socket)) {
-                edit("Expose parameter",()->GraphEdits.expose(graph,n,socket));
-                id=n.inputs.get(socket);
+            if (id==null && GraphEdits.canDrive(type)) {
+                boolean drive = ImGui.smallButton("Drive##"+socket);
+                Ui.tooltip("Create and connect a node using this input's current value.");
+                if (drive) {
+                    edit("Create parameter driver",()->nodes.select(GraphEdits.drive(graph,n,socket)));
+                    return;
+                }
+                ImGui.sameLine();
+            }
+            if (inSubnet() && id==null) {
+                boolean expose = ImGui.smallButton("Expose##"+socket);
+                Ui.tooltip("Add this input to the parent assembly's interface.");
+                if (expose) {
+                    edit("Expose parameter",()->GraphEdits.expose(graph,n,socket));
+                    id=n.inputs.get(socket);
+                }
+                ImGui.sameLine();
             }
             if (!scope.isEmpty() && id!=null && graph.find(id).parameter()) {
                 ImGui.textDisabled("Exposed: "+n.socketLabel(socket));
@@ -814,8 +829,10 @@ public final class WorkbenchWindow {
         }
         if (n.op==Op.MERGE && n.inputs.containsKey("upper") && n.inputs.containsKey("lower") && ImGui.button("Swap priority"))
             edit("Swap priority",()->{String upper=n.inputs.get("upper"); n.inputs.put("upper",n.inputs.get("lower")); n.inputs.put("lower",upper);});
-        if (n.op==Op.NUMBER_INPUT || n.op==Op.NUMBER || n.op==Op.ADD || n.op==Op.MULTIPLY || n.op==Op.SUBTRACT || n.op==Op.DIVIDE || n.op==Op.SURFACE)
+        if (n.op==Op.NUMBER_INPUT || n.op==Op.NUMBER || n.op==Op.ADD || n.op==Op.MULTIPLY || n.op==Op.SUBTRACT || n.op==Op.DIVIDE)
             integer("Value",n.value,v->n.value=v);
+        if (n.op==Op.SURFACE && !n.inputs.containsKey("direction"))
+            integer("Direction (negative or positive)",n.value,v->n.value=v);
         if (n.op==Op.MATH) {
             if (!n.inputs.containsKey("a")) integer("A",n.mathA,v->n.mathA=v);
             if (n.math.arity>1 && !n.inputs.containsKey("b")) integer(n.math==NodeMath.Scalar.CLAMP ? "Min" : "B",n.value,v->n.value=v);
@@ -828,7 +845,8 @@ public final class WorkbenchWindow {
         }
         if ((n.op==Op.ARRAY || n.op==Op.SCATTER) && !n.inputs.containsKey("count")) integer("Count",n.count,v->n.count=v);
         if (n.op==Op.SCATTER && !n.inputs.containsKey("seed")) integer("Seed",n.seed,v->n.seed=v);
-        if (n.op==Op.COMPONENT || n.op==Op.SURFACE) integer("Axis (0 X, 1 Y, 2 Z)",n.axis,v->n.axis=Math.clamp(v,0,2));
+        if ((n.op==Op.COMPONENT || n.op==Op.SURFACE) && !n.inputs.containsKey("axis"))
+            integer("Axis (0 X, 1 Y, 2 Z)",n.axis,v->n.axis=Math.clamp(v,0,2));
         if (n.op==Op.TRANSFORM) {
             if (!n.inputs.containsKey("turnsX")) rotation("X rotation",n.turnsX,v->n.turnsX=v);
             if (!n.inputs.containsKey("turns")) rotation("Y rotation",n.turns,v->n.turns=v);
@@ -919,7 +937,8 @@ public final class WorkbenchWindow {
             ImGui.endCombo();
         }
         if (!node.inputs.containsKey("size")) vector("Size",node.vector,v->node.vector=v);
-        if (node.shape.usesAxis() && ImGui.beginCombo("Axis",String.valueOf("XYZ".charAt(Math.clamp(node.axis,0,2))))) {
+        if (node.shape.usesAxis() && !node.inputs.containsKey("axis")
+                && ImGui.beginCombo("Axis",String.valueOf("XYZ".charAt(Math.clamp(node.axis,0,2))))) {
             for (int axis=0;axis<3;axis++) {
                 int selectedAxis=axis;
                 if (ImGui.selectable(String.valueOf("XYZ".charAt(axis)),axis==node.axis))

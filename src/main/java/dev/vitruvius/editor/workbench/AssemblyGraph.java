@@ -12,7 +12,7 @@ public final class AssemblyGraph {
         ASSEMBLY(Type.GEOMETRY), GEOMETRY_INPUT(Type.GEOMETRY), NUMBER_INPUT(Type.NUMBER),
         VECTOR_INPUT(Type.VECTOR), BLOCK_STATE_INPUT(Type.BLOCK_STATE), SURFACE_INPUT(Type.SURFACE), POINTS_INPUT(Type.POINTS),
         BLOCK_STATE(Type.BLOCK_STATE), BLOCK(Type.GEOMETRY, "block"),
-        SHAPE(Type.GEOMETRY, "size", "thickness", "param1", "param2", "block", "fill"),
+        SHAPE(Type.GEOMETRY, "size", "thickness", "param1", "param2", "block", "fill", "axis"),
         SOURCE(Type.GEOMETRY), EDIT(Type.GEOMETRY, "geometry"),
         TRANSFORM(Type.GEOMETRY, "geometry", "offset", "turns", "turnsX", "turnsZ"), ARRAY(Type.GEOMETRY, "geometry", "step", "count"),
         ALIGN_TOP(Type.GEOMETRY, "asset", "support"), MERGE(Type.GEOMETRY, "upper", "lower", "mask"),
@@ -21,15 +21,16 @@ public final class AssemblyGraph {
         MULTIPLY(Type.NUMBER, "a", "b"), DIVIDE(Type.NUMBER, "a", "b"),
         MATH(Type.NUMBER, "a", "b", "c"), VECTOR_MATH(Type.VECTOR, "vector", "other", "factor"),
         VECTOR_MEASURE(Type.NUMBER, "vector", "other"),
-        VECTOR(Type.VECTOR, "x", "y", "z"), COMPONENT(Type.NUMBER, "vector"), SEPARATE_XYZ(Type.NUMBER, "vector"),
-        SURFACE(Type.SURFACE, "geometry"), SCATTER(Type.POINTS, "surface", "count", "seed"),
+        VECTOR(Type.VECTOR, "x", "y", "z"), COMPONENT(Type.NUMBER, "vector", "axis"), SEPARATE_XYZ(Type.NUMBER, "vector"),
+        SURFACE(Type.SURFACE, "geometry", "axis", "direction"), SCATTER(Type.POINTS, "surface", "count", "seed"),
         INSTANCE(Type.GEOMETRY, "asset", "points"), OUTPUT(Type.GEOMETRY, "geometry");
         public final Type type;
         public final List<String> sockets;
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
         public Type input(String socket) {
             return switch (socket) {
-                case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2" -> Type.NUMBER;
+                case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ",
+                        "thickness", "param1", "param2", "axis", "direction" -> Type.NUMBER;
                 case "offset", "step", "vector", "other", "size" -> Type.VECTOR;
                 case "surface" -> Type.SURFACE;
                 case "points" -> Type.POINTS;

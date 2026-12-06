@@ -839,8 +839,10 @@ final class NodeEditor {
 
         var entries = new ArrayList<CommandSearch.Entry>();
         for (var category : CATEGORIES) {
-            for (Op op : category.getValue()) if (offered(op))
-                entries.add(new CommandSearch.Entry(WorkbenchWindow.title(op), category.getKey(), "", () -> add(op)));
+            for (Op op : category.getValue()) if (offered(op)) {
+                String searchContext = op == Op.NUMBER ? category.getKey() + " Number" : category.getKey();
+                entries.add(new CommandSearch.Entry(WorkbenchWindow.title(op),searchContext,"",() -> add(op)));
+            }
         }
         if (showAssets) entries.add(new CommandSearch.Entry("Asset library...", "Assets", "", w::showLibrary));
         var matches = CommandSearch.rank(query, entries, 10);

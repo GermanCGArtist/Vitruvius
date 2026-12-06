@@ -97,6 +97,7 @@ public final class GraphEvaluator {
     }
     private Geometry geo(Node n,String key) { return (Geometry) input(n,key,null); }
     private int number(Node n,String key,int fallback) { return (int)input(n,key,fallback); }
+    private int axis(Node n) { return Math.clamp(number(n,"axis",n.axis),0,2); }
     private void budget(long cells) {
         if (cells < 0 || cells > LIMIT - work) throw new IllegalArgumentException("Assembly exceeds evaluation budget");
         work += (int)cells;
@@ -143,7 +144,7 @@ public final class GraphEvaluator {
             case SHAPE -> {
                 Vec3i size = (Vec3i) input(n, "size", n.vector);
                 ShapeSpec spec = new ShapeSpec(n.shape, size.x(), size.y(), size.z(),
-                        Axis.values()[Math.clamp(n.axis, 0, 2)], number(n, "thickness", n.thickness),
+                        Axis.values()[axis(n)], number(n, "thickness", n.thickness),
                         number(n, "param1", n.param1), number(n, "param2", n.param2), false).clamped();
                 budget((long) spec.sizeX() * spec.sizeY() * spec.sizeZ());
                 String outline = (String) input(n, "block", n.block);
@@ -185,7 +186,7 @@ public final class GraphEvaluator {
                 return n.vectorMeasure.apply(a,b);
             }
             case VECTOR -> { return new Vec3i(number(n,"x",n.vector.x()),number(n,"y",n.vector.y()),number(n,"z",n.vector.z())); }
-            case COMPONENT -> { return ((Vec3i)input(n,"vector",Vec3i.ZERO)).get(n.axis); }
+            case COMPONENT -> { return ((Vec3i)input(n,"vector",Vec3i.ZERO)).get(axis(n)); }
             case SEPARATE_XYZ -> { return input(n,"vector",n.vector); }
             case BOUNDS -> {
                 Box b = geo(n,"geometry").bounds();
@@ -243,7 +244,7 @@ public final class GraphEvaluator {
             }
             case SURFACE -> {
                 Geometry g = geo(n,"geometry");
-                Vec3i normal = Vec3i.ZERO.with(n.axis,n.value < 0 ? -1 : 1);
+                Vec3i normal = Vec3i.ZERO.with(axis(n),number(n,"direction",n.value) < 0 ? -1 : 1);
                 List<Vec3i> points = new ArrayList<>();
                 for (Vec3i p : g.blocks.keySet()) if (!g.blocks.containsKey(p.add(normal))) points.add(p.add(normal));
                 points.sort(Comparator.comparingInt(Vec3i::y).thenComparingInt(Vec3i::z).thenComparingInt(Vec3i::x));
