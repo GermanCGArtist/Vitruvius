@@ -1,6 +1,8 @@
 package dev.vitruvius.editor.mixin;
 
 import dev.vitruvius.heavymatica.render.cutaway.CutawayMask;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
@@ -24,5 +26,19 @@ public abstract class SodiumCutawayMixin {
     @Inject(method = "getBlockEntity(III)Lnet/minecraft/world/level/block/entity/BlockEntity;", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
     private void vitruvius$cutBlockEntity(int x, int y, int z, CallbackInfoReturnable<BlockEntity> cir) {
         if (CutawayMask.cut(x, y, z)) cir.setReturnValue(null);
+    }
+
+    @Inject(method = "getBrightness(Lnet/minecraft/world/level/LightLayer;Lnet/minecraft/core/BlockPos;)I", at = @At("RETURN"), cancellable = true, remap = false, require = 0)
+    private void vitruvius$cutBrightness(LightLayer layer, BlockPos pos, CallbackInfoReturnable<Integer> cir) {
+        if (CutawayMask.cut(pos.getX(), pos.getY(), pos.getZ())) {
+            cir.setReturnValue(CutawayMask.cutawayLight(layer, cir.getReturnValueI()));
+        }
+    }
+
+    @Inject(method = "getRawBrightness(Lnet/minecraft/core/BlockPos;I)I", at = @At("RETURN"), cancellable = true, remap = false, require = 0)
+    private void vitruvius$cutRawBrightness(BlockPos pos, int skyDarken, CallbackInfoReturnable<Integer> cir) {
+        if (CutawayMask.cut(pos.getX(), pos.getY(), pos.getZ())) {
+            cir.setReturnValue(CutawayMask.cutawayRawLight(cir.getReturnValueI(), skyDarken));
+        }
     }
 }

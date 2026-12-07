@@ -8,6 +8,7 @@ import dev.vitruvius.heavymatica.place.HeavymaticPlacement;
 import dev.vitruvius.heavymatica.place.PlacementStore;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
@@ -20,6 +21,9 @@ import java.util.List;
  * (ClientLevel / Level#getBlockState) is never touched.
  */
 public final class CutawayMask {
+    public static final int CUTAWAY_SKY_LIGHT = 15;
+    public static final int CUTAWAY_BLOCK_LIGHT = 12;
+
     private static volatile CutawayIndex current = CutawayIndex.EMPTY;
     private static boolean pending;
     private static Object lastLevel;
@@ -39,6 +43,16 @@ public final class CutawayMask {
         if (real == null) return Blocks.AIR.defaultBlockState();
         FluidState f = real.getFluidState();
         return f.isEmpty() ? Blocks.AIR.defaultBlockState() : f.createLegacyBlock();
+    }
+
+    /** Boosted light level inside a cutaway cavity so exposed underground walls stay readable without Fullbright. */
+    public static int cutawayLight(LightLayer layer, int real) {
+        return Math.max(real, layer == LightLayer.SKY ? CUTAWAY_SKY_LIGHT : CUTAWAY_BLOCK_LIGHT);
+    }
+
+    /** Boosted raw brightness inside a cutaway cavity (accounts for skyDarken at night or in caves). */
+    public static int cutawayRawLight(int real, int skyDarken) {
+        return Math.max(real, Math.max(CUTAWAY_SKY_LIGHT - skyDarken, CUTAWAY_BLOCK_LIGHT));
     }
 
     public static void init() {
@@ -71,7 +85,7 @@ public final class CutawayMask {
     private static void rebuild(Minecraft mc) {
         List<Box3i> cuts = new ArrayList<>();
         for (HeavymaticPlacement p : PlacementStore.renderables()) {
-            if (!p.enabled() || p.cutaway() != CutawayMode.ON) continue;
+            if (!p.enabled() || !p.cutaway().cutsTerrain()) continue;
             for (HeavymaticRegion r : p.spec().regions()) {
                 if (!r.role().cutsTerrain() || !p.isRegionVisible(r.name())) continue;
                 cuts.addAll(p.worldBoxes(r.name()));

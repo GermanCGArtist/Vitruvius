@@ -147,4 +147,27 @@ class PlacementTest {
         assertEquals(2, p.allWorldBoxes().size());
         assertEquals(Box3i.of(0, 0, 0, 9, 2, 9), p.worldBounds());
     }
+
+    @Test
+    void cutawayModesAndJsonRoundTrip() {
+        assertEquals(CutawayMode.CUTAWAY_ONLY, CutawayMode.ON.next());
+        assertEquals(CutawayMode.WIREFRAME, CutawayMode.CUTAWAY_ONLY.next());
+        assertEquals(CutawayMode.OFF, CutawayMode.WIREFRAME.next());
+        assertEquals(CutawayMode.ON, CutawayMode.OFF.next());
+
+        assertTrue(CutawayMode.ON.cutsTerrain());
+        assertTrue(CutawayMode.ON.showsWireframe());
+        assertTrue(CutawayMode.CUTAWAY_ONLY.cutsTerrain());
+        assertFalse(CutawayMode.CUTAWAY_ONLY.showsWireframe());
+        assertFalse(CutawayMode.WIREFRAME.cutsTerrain());
+        assertTrue(CutawayMode.WIREFRAME.showsWireframe());
+        assertFalse(CutawayMode.OFF.cutsTerrain());
+        assertFalse(CutawayMode.OFF.showsWireframe());
+
+        HeavymaticPlacement p = HeavymaticPlacement.create(one(), "canal", 0, 0, 0);
+        p.setCutaway(CutawayMode.CUTAWAY_ONLY);
+        List<HeavymaticPlacement> back = PlacementJson.read(PlacementJson.write(List.of(p)));
+        assertEquals(1, back.size());
+        assertEquals(CutawayMode.CUTAWAY_ONLY, back.get(0).cutaway());
+    }
 }

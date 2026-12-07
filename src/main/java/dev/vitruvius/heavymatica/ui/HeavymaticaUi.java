@@ -11,6 +11,7 @@ import dev.vitruvius.heavymatica.export.FolderExport;
 import dev.vitruvius.heavymatica.place.CutawayMode;
 import dev.vitruvius.heavymatica.place.HeavymaticPlacement;
 import dev.vitruvius.heavymatica.place.PlacementStore;
+import dev.vitruvius.heavymatica.render.HeavymaticRender;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
@@ -30,6 +31,7 @@ public final class HeavymaticaUi {
 
     private static KeyMapping openKey;
     private static KeyMapping cutawayKey;
+    private static KeyMapping toggleOutlinesKey;
     private static boolean initialized;
 
     private HeavymaticaUi() {}
@@ -58,6 +60,8 @@ public final class HeavymaticaUi {
                 new KeyMapping("key.vitruvius.heavymatica.open", InputConstants.KEY_H, EditorMode.CATEGORY));
         cutawayKey = KeyMappingHelper.registerKeyMapping(
                 new KeyMapping("key.vitruvius.heavymatica.cycle_cutaway", InputConstants.UNKNOWN.getValue(), EditorMode.CATEGORY));
+        toggleOutlinesKey = KeyMappingHelper.registerKeyMapping(
+                new KeyMapping("key.vitruvius.heavymatica.toggle_outlines", InputConstants.UNKNOWN.getValue(), EditorMode.CATEGORY));
 
         ClientTickEvents.END_CLIENT_TICK.register(HeavymaticaUi::tick);
         int[] counter = {0};
@@ -87,6 +91,12 @@ public final class HeavymaticaUi {
         }
         while (cutawayKey.consumeClick()) {
             if (mc.player != null) cycleCutaway(mc);
+        }
+        while (toggleOutlinesKey.consumeClick()) {
+            if (mc.player != null) {
+                boolean on = HeavymaticRender.toggleOutlines();
+                CreateFromSelection.say("Outlines " + (on ? "ON" : "OFF"));
+            }
         }
     }
 
@@ -124,9 +134,9 @@ public final class HeavymaticaUi {
             return;
         }
         for (HeavymaticPlacement p : targets) {
-            CutawayMode next = HeavymaticWindow.nextCutaway(p.cutaway());
+            CutawayMode next = p.cutaway().next();
             p.setCutaway(next);
-            CreateFromSelection.say(p.presetName() + ": cutaway " + next.name());
+            CreateFromSelection.say(p.presetName() + ": cutaway " + next.label());
         }
     }
 

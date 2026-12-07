@@ -2,6 +2,8 @@ package dev.vitruvius.heavymatica.render;
 
 import dev.vitruvius.heavymatica.core.Box3i;
 import dev.vitruvius.heavymatica.render.cutaway.CutawayIndex;
+import dev.vitruvius.heavymatica.render.cutaway.CutawayMask;
+import net.minecraft.world.level.LightLayer;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
@@ -110,5 +112,15 @@ class CutawayIndexTest {
         assertTrue(set(n).contains(CutawayIndex.sectionKey(-1, -1, 1)));
         // two adjacent sections: 4x3x3 = 36 distinct
         assertEquals(36, CutawayIndex.withNeighbors(new long[]{CutawayIndex.sectionKey(0, 0, 0), CutawayIndex.sectionKey(1, 0, 0)}).length);
+    }
+
+    @Test
+    void cutawayLightingBoostsDarkCavitiesWithoutLoweringRealLight() {
+        assertEquals(15, CutawayMask.cutawayLight(LightLayer.SKY, 0));
+        assertEquals(12, CutawayMask.cutawayLight(LightLayer.BLOCK, 0));
+        assertEquals(15, CutawayMask.cutawayLight(LightLayer.BLOCK, 15));
+        assertEquals(15, CutawayMask.cutawayRawLight(0, 0));
+        assertEquals(12, CutawayMask.cutawayRawLight(0, 11));
+        assertEquals(15, CutawayMask.cutawayRawLight(15, 11));
     }
 }

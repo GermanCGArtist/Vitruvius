@@ -15,7 +15,6 @@ import dev.vitruvius.heavymatica.core.HeavymaticRegion;
 import dev.vitruvius.heavymatica.core.HeavymaticSpec;
 import dev.vitruvius.heavymatica.core.RegionRole;
 import dev.vitruvius.heavymatica.core.Rotation;
-import dev.vitruvius.heavymatica.place.CutawayMode;
 import dev.vitruvius.heavymatica.place.HeavymaticPlacement;
 import dev.vitruvius.heavymatica.place.PlacementStore;
 import dev.vitruvius.heavymatica.render.HeavymaticRender;
@@ -174,7 +173,7 @@ public final class ProxySync {
                 var found = HeavymaticObjectType.placementOf(v.data());
                 if (found.isEmpty()) continue;
                 HeavymaticPlacement p = found.get();
-                if (!p.enabled() || p.cutaway() != CutawayMode.ON) continue;
+                if (!p.enabled() || !p.cutaway().cutsTerrain()) continue;
                 dev.vitruvius.heavymatica.core.Transform ct = copyTransform(p, v.world());
                 for (HeavymaticRegion r : p.spec().regions()) {
                     if (!r.role().cutsTerrain() || !p.isRegionVisible(r.name())) continue;
@@ -194,9 +193,9 @@ public final class ProxySync {
                 var found = HeavymaticObjectType.placementOf(v.data());
                 if (found.isEmpty()) continue;
                 HeavymaticPlacement p = found.get();
-                if (!p.enabled() || p.cutaway() == CutawayMode.OFF) continue;
+                if (!p.enabled() || !p.cutaway().showsWireframe()) continue;
                 dev.vitruvius.heavymatica.core.Transform ct = copyTransform(p, v.world());
-                boolean fill = p.cutaway() != CutawayMode.ON;
+                boolean fill = !p.cutaway().cutsTerrain();
                 for (HeavymaticRegion r : p.spec().regions()) {
                     if (!p.isRegionVisible(r.name())) continue;
                     int rgb = (r.color() != 0 ? r.color() : r.role().defaultColor()) & 0xFFFFFF;
@@ -218,7 +217,7 @@ public final class ProxySync {
                 var found = HeavymaticObjectType.placementOf(v.data());
                 if (found.isEmpty()) continue;
                 HeavymaticPlacement p = found.get();
-                if (!p.enabled() || p.cutaway() == CutawayMode.OFF) continue;
+                if (!p.enabled() || !p.cutaway().showsWireframe()) continue;
                 dev.vitruvius.heavymatica.core.Transform ct = copyTransform(p, v.world());
                 for (HeavymaticRegion r : p.spec().regions()) {
                     if (!p.isRegionVisible(r.name())) continue;
@@ -322,7 +321,7 @@ public final class ProxySync {
             }
             if (snap != null && v.data().has("cutaway")) {
                 try {
-                    p.setCutaway(CutawayMode.valueOf(v.data().get("cutaway").getAsString()));
+                    p.setCutaway(dev.vitruvius.heavymatica.place.CutawayMode.valueOf(v.data().get("cutaway").getAsString()));
                 } catch (IllegalArgumentException ignored) {
                     // keeps ON
                 }

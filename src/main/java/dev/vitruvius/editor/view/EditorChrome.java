@@ -347,6 +347,9 @@ public final class EditorChrome {
         if (ImGui.menuItem("Heavymatica", "", dev.vitruvius.heavymatica.ui.HeavymaticWindow.isWindowOpen())) {
             dev.vitruvius.heavymatica.ui.HeavymaticWindow.toggle();
         }
+        if (ImGui.menuItem("Heavymatic outlines", "", dev.vitruvius.heavymatica.render.HeavymaticRender.showOutlines())) {
+            dev.vitruvius.heavymatica.render.HeavymaticRender.toggleOutlines();
+        }
         ImGui.separator();
         boolean boxes = !dev.vitruvius.editor.mc.ManagedPlacements.hideBoxes();
         if (ImGui.menuItem("Litematica boxes for project objects", "", boxes)) s.setHideLitematicaBoxes(boxes);

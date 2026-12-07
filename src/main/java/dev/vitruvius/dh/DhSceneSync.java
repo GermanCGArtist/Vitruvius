@@ -15,9 +15,9 @@ import dev.vitruvius.editor.core.Scene;
 import dev.vitruvius.editor.ui.LayerView;
 import dev.vitruvius.heavymatica.core.Box3i;
 import dev.vitruvius.heavymatica.core.HeavymaticRegion;
-import dev.vitruvius.heavymatica.place.CutawayMode;
 import dev.vitruvius.heavymatica.place.HeavymaticPlacement;
 import dev.vitruvius.heavymatica.place.PlacementStore;
+import dev.vitruvius.heavymatica.render.HeavymaticRender;
 import dev.vitruvius.heavymatica.ui.ProxySync;
 import dev.vitruvius.render.VitruviusLayerState;
 import dev.vitruvius.scene.LiveScene;
@@ -71,6 +71,7 @@ final class DhSceneSync {
         LiveScene.shared().addChangeListener(() -> lastSceneVersion = -1L);
         VitruviusLayerState.shared().addListener(() -> lastLayers = null);
         PlacementStore.addListener(() -> heavymaticsDirty = true);
+        HeavymaticRender.addOutlineListener(() -> heavymaticsDirty = true);
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.level == null || mc.player == null) {
@@ -255,12 +256,12 @@ final class DhSceneSync {
         HEAVYMATIC_GROUPS.clear();
 
         IDhApiCustomRenderObjectFactory factory = DhApi.Delayed.customRenderObjectFactory;
-        if (factory == null) return;
+        if (factory == null || !HeavymaticRender.showOutlines()) return;
 
         int idx = 0;
         // 1. All enabled Heavymatic placements (base placements) with their exact region colors
         for (HeavymaticPlacement p : PlacementStore.renderables()) {
-            if (!p.enabled() || p.cutaway() == CutawayMode.OFF) continue;
+            if (!p.enabled() || !p.cutaway().showsWireframe()) continue;
             for (HeavymaticRegion r : p.spec().regions()) {
                 if (!p.isRegionVisible(r.name())) continue;
                 List<Box3i> worldBoxes = p.worldBoxes(r.name());

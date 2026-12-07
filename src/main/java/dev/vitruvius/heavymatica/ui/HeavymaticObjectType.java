@@ -17,9 +17,9 @@ import dev.vitruvius.heavymatica.export.GroupExport;
 import dev.vitruvius.heavymatica.export.LlmExport;
 import dev.vitruvius.heavymatica.manhattan.ManhattanBridge;
 import dev.vitruvius.heavymatica.manhattan.SendFlow;
-import dev.vitruvius.heavymatica.place.CutawayMode;
 import dev.vitruvius.heavymatica.place.HeavymaticPlacement;
 import dev.vitruvius.heavymatica.place.PlacementStore;
+import dev.vitruvius.heavymatica.render.HeavymaticRender;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -99,7 +99,7 @@ public final class HeavymaticObjectType implements SceneObjectType {
     public void renderOutline(JsonObject data, Transform world, OverlayDrawer d, boolean selected) {
         // Linked placements & their editor array copies are drawn by HeavymaticRender in the unified pass.
         // Only embedded-spec workbench nodes (without a PlacementStore link) and selected outlines are emitted here.
-        if (placementOf(data).isEmpty()) {
+        if ((selected || HeavymaticRender.showOutlines()) && placementOf(data).isEmpty()) {
             HeavymaticSpec snap = ProxySync.snapshotOf(data);
             if (snap != null) {
                 for (HeavymaticRegion r : snap.regions()) {
@@ -151,9 +151,11 @@ public final class HeavymaticObjectType implements SceneObjectType {
         if (ui.button("Configure regions & settings...")) {
             HeavymaticWindow.openConfig(p);
         }
-        if (ui.button("Slice: " + p.cutaway().name())) {
-            CutawayMode[] all = CutawayMode.values();
-            p.setCutaway(all[(p.cutaway().ordinal() + 1) % all.length]);
+        if (ui.button("Slice: " + p.cutaway().label())) {
+            p.setCutaway(p.cutaway().next());
+        }
+        if (ui.button("Outlines (all): " + (HeavymaticRender.showOutlines() ? "ON" : "OFF"))) {
+            HeavymaticRender.toggleOutlines();
         }
         if (ui.button(p.enabled() ? "Shown in the world" : "Hidden in the world")) p.setEnabled(!p.enabled());
         if (ManhattanBridge.available() && ui.button("Send to Manhattan")) SendFlow.send(p);

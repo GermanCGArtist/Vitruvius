@@ -119,7 +119,7 @@ public final class HazardHighlighter {
         Map<UUID, Scan> next = new HashMap<>();
         for (HeavymaticPlacement p : PlacementStore.renderables()) {
             // With the cutaway ON the mesher shows the real water and lava (see CutawayRegionMixin): no cubes needed.
-            if (!p.enabled() || p.cutaway() == CutawayMode.ON) continue;
+            if (!p.enabled() || p.cutaway().cutsTerrain()) continue;
             List<Box3i> digs = new ArrayList<>();
             long fp = 0xcbf29ce484222325L;
             for (HeavymaticRegion r : p.spec().regions()) {

@@ -9,6 +9,7 @@ import dev.vitruvius.editor.cam.EditorCamera;
 import dev.vitruvius.editor.core.ProjectNode;
 import dev.vitruvius.editor.io.ProjectLayout;
 import dev.vitruvius.editor.mc.Reconciler;
+import dev.vitruvius.heavymatica.render.HeavymaticRender;
 import dev.vitruvius.heavymatica.ui.HeavymaticWindow;
 import dev.vitruvius.heavymatica.ui.HeavymaticaUi;
 import net.minecraft.client.Minecraft;
@@ -45,6 +46,12 @@ public final class LiskovIntegration {
         MubWidgets.CommandPalette.register(new MubWidgets.CommandPalette.Entry(
                 "vitruvius.heavymatica_menu", "Vitruvius: Heavymatica Menu (H)", "Hm", SemanticColor.CF,
                 () -> Minecraft.getInstance().execute(HeavymaticWindow::toggle)));
+        MubWidgets.CommandPalette.register(new MubWidgets.CommandPalette.Entry(
+                "vitruvius.heavymatica_outlines", "Vitruvius: Toggle Heavymatic Outlines", "Hm", SemanticColor.CF,
+                () -> Minecraft.getInstance().execute(() -> {
+                    boolean on = HeavymaticRender.toggleOutlines();
+                    MubWidgets.ToastHost.push("Heavymatica outlines: " + (on ? "ON" : "OFF"), SemanticColor.CF);
+                })));
         MubWidgets.CommandPalette.register(new MubWidgets.CommandPalette.Entry(
                 "vitruvius.projects_folder", "Vitruvius: Show Projects Folder", "Vp", SemanticColor.FOCUS,
                 () -> VitruviusPaths.fs().openInExplorer(ProjectLayout.projectsRoot(VitruviusPaths.schematicsDir()))));

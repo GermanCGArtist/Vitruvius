@@ -2,10 +2,8 @@ package dev.vitruvius.heavymatica.render;
 
 import dev.vitruvius.heavymatica.core.Box3i;
 import dev.vitruvius.heavymatica.core.HeavymaticRegion;
-import dev.vitruvius.heavymatica.place.CutawayMode;
 import dev.vitruvius.heavymatica.place.HeavymaticPlacement;
 import dev.vitruvius.heavymatica.place.PlacementStore;
-import dev.vitruvius.heavymatica.render.cutaway.CutawayIndex;
 import dev.vitruvius.heavymatica.render.cutaway.CutawayMask;
 import dev.vitruvius.heavymatica.ui.ProxySync;
 import net.minecraft.client.renderer.culling.Frustum;
@@ -20,6 +18,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Registers terrain cutaway, hazard highlights, export progress HUD, and provides unified wireframe/hazard
@@ -30,6 +29,8 @@ public final class HeavymaticRender {
     private record Entry(AABB aabb, GizmoStyle style, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {}
 
     private static volatile boolean stale = true;
+    private static volatile boolean showOutlines = true;
+    private static final List<Runnable> OUTLINE_LISTENERS = new CopyOnWriteArrayList<>();
     private static Entry[] entries = new Entry[0];
     private static boolean initialized;
 
@@ -48,6 +49,31 @@ public final class HeavymaticRender {
         stale = true;
     }
 
+    public static boolean showOutlines() {
+        return showOutlines;
+    }
+
+    public static void setShowOutlines(boolean show) {
+        if (showOutlines == show) return;
+        showOutlines = show;
+        for (Runnable r : OUTLINE_LISTENERS) {
+            try {
+                r.run();
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    public static boolean toggleOutlines() {
+        boolean next = !showOutlines;
+        setShowOutlines(next);
+        return next;
+    }
+
+    public static void addOutlineListener(Runnable r) {
+        if (r != null) OUTLINE_LISTENERS.add(r);
+    }
+
     /** Argb for a region: its own color, or the role default when unset. Always opaque. */
     public static int colorOf(HeavymaticRegion r) {
         int c = r.color() != 0 ? r.color() : r.role().defaultColor();
@@ -55,8 +81,11 @@ public final class HeavymaticRender {
     }
 
     public static boolean hasGizmos() {
-        if (stale) rebuild();
-        return entries.length > 0 || HazardHighlighter.hasBoxes();
+        if (showOutlines) {
+            if (stale) rebuild();
+            if (entries.length > 0) return true;
+        }
+        return HazardHighlighter.hasBoxes();
     }
 
     private static void rebuild() {
@@ -66,7 +95,7 @@ public final class HeavymaticRender {
         Map<Integer, GizmoStyle> styles = new HashMap<>();
 
         for (HeavymaticPlacement p : PlacementStore.renderables()) {
-            if (!p.enabled() || p.cutaway() == CutawayMode.OFF) continue;
+            if (!p.enabled() || !p.cutaway().showsWireframe()) continue;
             for (HeavymaticRegion r : p.spec().regions()) {
                 if (!p.isRegionVisible(r.name())) continue;
                 int argb = colorOf(r);
@@ -97,17 +126,19 @@ public final class HeavymaticRender {
 
     /** Emits wireframe and hazard gizmos inside an active {@code collectPerFrameRenderThreadGizmos()} scope. */
     public static void renderGizmos(Vec3 camPos, Frustum frustum, double maxDistSq) {
-        if (stale) rebuild();
-        Entry[] es = entries;
-        if (es.length > 0 && camPos != null) {
-            double px = camPos.x, py = camPos.y, pz = camPos.z;
-            for (Entry e : es) {
-                double dx = px < e.minX ? e.minX - px : Math.max(0, px - e.maxX);
-                double dy = py < e.minY ? e.minY - py : Math.max(0, py - e.maxY);
-                double dz = pz < e.minZ ? e.minZ - pz : Math.max(0, pz - e.maxZ);
-                if (dx * dx + dy * dy + dz * dz > maxDistSq) continue;
-                if (frustum != null && !frustum.isVisible(e.aabb)) continue;
-                Gizmos.cuboid(e.aabb, e.style);
+        if (showOutlines) {
+            if (stale) rebuild();
+            Entry[] es = entries;
+            if (es.length > 0 && camPos != null) {
+                double px = camPos.x, py = camPos.y, pz = camPos.z;
+                for (Entry e : es) {
+                    double dx = px < e.minX ? e.minX - px : Math.max(0, px - e.maxX);
+                    double dy = py < e.minY ? e.minY - py : Math.max(0, py - e.maxY);
+                    double dz = pz < e.minZ ? e.minZ - pz : Math.max(0, pz - e.maxZ);
+                    if (dx * dx + dy * dy + dz * dz > maxDistSq) continue;
+                    if (frustum != null && !frustum.isVisible(e.aabb)) continue;
+                    Gizmos.cuboid(e.aabb, e.style);
+                }
             }
         }
         HazardHighlighter.renderIntoGizmos(frustum);

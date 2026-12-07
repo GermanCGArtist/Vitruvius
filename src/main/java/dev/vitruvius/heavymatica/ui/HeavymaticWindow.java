@@ -22,6 +22,7 @@ import dev.vitruvius.heavymatica.place.CutawayMode;
 import dev.vitruvius.heavymatica.place.HeavymaticPlacement;
 import dev.vitruvius.heavymatica.place.PlacementStore;
 import dev.vitruvius.heavymatica.place.PresetLibrary;
+import dev.vitruvius.heavymatica.render.HeavymaticRender;
 import imgui.ImGui;
 import imgui.ImGuiViewport;
 import imgui.flag.ImGuiCol;
@@ -231,6 +232,16 @@ public final class HeavymaticWindow implements UiLayer {
 
         ImBoolean open = new ImBoolean(true);
         if (Ui.beginWindow("Heavymatica###vitruvius_heavymatica", open, ImGuiWindowFlags.NoDocking, 0.96f)) {
+            boolean outlinesOn = HeavymaticRender.showOutlines();
+            if (ImGui.smallButton("Outlines: " + (outlinesOn ? "ON" : "OFF"))) {
+                HeavymaticRender.toggleOutlines();
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip("Show or hide all Heavymatic wireframe outlines in the world (cuts stay active).");
+            }
+            ImGui.sameLine();
+            Ui.smallDim("Per-placement Slice mode can also hide outlines (CUT ONLY).");
+            ImGui.separator();
             if (ImGui.beginTabBar("##hm_tabs")) {
                 if (ImGui.beginTabItem("Placements (" + PlacementStore.all().size() + ")")) {
                     activeTab = 0;
@@ -306,7 +317,7 @@ public final class HeavymaticWindow implements UiLayer {
 
         if (ImGui.smallButton(p.enabled() ? "Shown" : "Hidden")) p.setEnabled(!p.enabled());
         ImGui.sameLine();
-        if (ImGui.smallButton("Cut: " + p.cutaway().name())) p.setCutaway(nextCutaway(p.cutaway()));
+        if (ImGui.smallButton("Cut: " + p.cutaway().label())) p.setCutaway(p.cutaway().next());
         ImGui.sameLine();
         float prog = LlmExport.progress(p);
         if (ImGui.smallButton(prog >= 0 ? "Export " + Math.round(prog * 100) + "%" : "Export")) LlmExport.start(p);
@@ -381,8 +392,8 @@ public final class HeavymaticWindow implements UiLayer {
             String n = manhattanNameBuf.get().trim();
             if (!n.isEmpty() && !n.equals(p.manhattanName())) p.setManhattanName(n);
         }
-        if (ImGui.button("Cutaway: " + p.cutaway().name())) {
-            p.setCutaway(nextCutaway(p.cutaway()));
+        if (ImGui.button("Cutaway: " + p.cutaway().label())) {
+            p.setCutaway(p.cutaway().next());
         }
         ImGui.sameLine();
         if (ImGui.button(p.enabled() ? "Shown in world" : "Hidden in world")) {
@@ -695,14 +706,6 @@ public final class HeavymaticWindow implements UiLayer {
             case CLOCKWISE_90 -> "90";
             case CLOCKWISE_180 -> "180";
             case COUNTERCLOCKWISE_90 -> "270";
-        };
-    }
-
-    static CutawayMode nextCutaway(CutawayMode m) {
-        return switch (m) {
-            case ON -> CutawayMode.WIREFRAME;
-            case WIREFRAME -> CutawayMode.OFF;
-            case OFF -> CutawayMode.ON;
         };
     }
 
