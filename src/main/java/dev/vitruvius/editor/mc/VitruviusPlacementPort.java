@@ -76,6 +76,14 @@ public final class VitruviusPlacementPort implements PlacementPort {
         PlacementState st = new PlacementState(null, transform.pos(), transform.rot(), transform.mirror(), enabled, render, name);
         states.put(id, st);
         LivePlacement existing = scene.placement(id);
+        if (existing != null
+                && existing.schematic() == schematic
+                && existing.transform().equals(transform)
+                && existing.enabled() == enabled
+                && existing.render() == render
+                && Objects.equals(existing.name(), name)) {
+            return id;
+        }
         int front = existing != null ? existing.frontOrder() : 0;
         UUID owner = existing != null ? existing.ownerId() : null;
         List<LivePlacement.BooleanRule> bools = existing != null ? existing.booleans() : List.of();
@@ -92,6 +100,9 @@ public final class VitruviusPlacementPort implements PlacementPort {
         LivePlacement lp = scene.placement(hashId);
         if (prev == null || lp == null) return;
         Transform transform = new Transform(origin, rot, mirror).canonical();
+        if (lp.transform().equals(transform) && lp.enabled() == enabled && lp.render() == render) {
+            return;
+        }
         states.put(hashId, new PlacementState(prev.file(), transform.pos(), transform.rot(), transform.mirror(), enabled, render, prev.name()));
         scene.putPlacement(lp.withTransform(transform, enabled, render));
     }
@@ -124,10 +135,10 @@ public final class VitruviusPlacementPort implements PlacementPort {
 
     @Override
     public void copySubRegions(String fromId, String toId) {
-        if (fromId == null || toId == null) return;
+        if (fromId == null || toId == null || fromId.equals(toId)) return;
         LivePlacement from = scene.placement(fromId);
         LivePlacement to = scene.placement(toId);
-        if (from != null && to != null) {
+        if (from != null && to != null && !from.disabledRegions().equals(to.disabledRegions())) {
             scene.putPlacement(to.withDisabledRegions(from.disabledRegions()));
         }
     }
