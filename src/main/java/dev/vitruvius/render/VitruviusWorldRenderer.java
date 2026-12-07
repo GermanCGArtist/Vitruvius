@@ -64,8 +64,7 @@ public final class VitruviusWorldRenderer {
         if (initialized) return;
         initialized = true;
 
-        LevelRenderEvents.AFTER_OPAQUE_TERRAIN.register(VitruviusWorldRenderer::onAfterOpaqueTerrain);
-        LevelRenderEvents.AFTER_TRANSLUCENT_TERRAIN.register(VitruviusWorldRenderer::onAfterTranslucentTerrain);
+        LevelRenderEvents.END_MAIN.register(VitruviusWorldRenderer::onEndMain);
         LevelRenderEvents.BEFORE_GIZMOS.register(VitruviusWorldRenderer::onBeforeGizmos);
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> CACHE.invalidateAll());
@@ -131,7 +130,7 @@ public final class VitruviusWorldRenderer {
         CACHE.invalidateAll();
     }
 
-    private static void onAfterOpaqueTerrain(LevelTerrainRenderContext ctx) {
+    private static void onEndMain(LevelRenderContext ctx) {
         LiveScene scene = LiveScene.shared();
         if (!scene.isRenderingEnabled()) return;
 
@@ -139,55 +138,6 @@ public final class VitruviusWorldRenderer {
         if (mc.level == null) return;
 
         CACHE.sync(scene, VitruviusLayerState.shared(), mc.level, showDiffOverlays);
-
-        if (ghostAlpha < 0.99f) {
-            // Ghosted mode draws all layers in the translucent pass instead
-            return;
-        }
-
-        var camState = ctx.levelState().cameraRenderState;
-        if (camState == null || camState.pos == null || camState.viewRotationMatrix == null) return;
-        Vec3 camPos = camState.pos;
-        var frustum = camState.cullFrustum;
-
-        int renderDistBlocks = (mc.options.renderDistance().get() + 1) * 16;
-        double maxDistSq = (double) renderDistBlocks * renderDistBlocks;
-
-        List<DrawItem> solids = new ArrayList<>();
-        List<DrawItem> cutouts = new ArrayList<>();
-        int maxIndices = 0;
-
-        for (SectionMeshCache.GpuSection sec : CACHE.sections()) {
-            if (sec.solid == null && sec.cutout == null) continue;
-            if (!isSectionVisible(sec, camPos, frustum, maxDistSq)) continue;
-
-            float ox = (float) ((sec.sx << 4) - camPos.x);
-            float oy = (float) ((sec.sy << 4) - camPos.y);
-            float oz = (float) ((sec.sz << 4) - camPos.z);
-
-            if (sec.solid != null) {
-                solids.add(new DrawItem(sec.solid, ox, oy, oz));
-                maxIndices = Math.max(maxIndices, sec.solid.indexCount);
-            }
-            if (sec.cutout != null) {
-                cutouts.add(new DrawItem(sec.cutout, ox, oy, oz));
-                maxIndices = Math.max(maxIndices, sec.cutout.indexCount);
-            }
-        }
-
-        if (solids.isEmpty() && cutouts.isEmpty()) return;
-
-        drawBatches(mc, camState.viewRotationMatrix, WHITE, maxIndices,
-                solids.isEmpty() ? null : new Batch(RenderTypes.solidMovingBlock(), solids),
-                cutouts.isEmpty() ? null : new Batch(RenderTypes.cutoutMovingBlock(), cutouts));
-    }
-
-    private static void onAfterTranslucentTerrain(LevelTerrainRenderContext ctx) {
-        LiveScene scene = LiveScene.shared();
-        if (!scene.isRenderingEnabled()) return;
-
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) return;
 
         var camState = ctx.levelState().cameraRenderState;
         if (camState == null || camState.pos == null || camState.viewRotationMatrix == null) return;
@@ -201,12 +151,14 @@ public final class VitruviusWorldRenderer {
         float alpha = ghostAlpha;
         boolean ghosted = alpha < 0.99f;
 
+        List<DrawItem> solids = new ArrayList<>();
+        List<DrawItem> cutouts = new ArrayList<>();
         List<DrawItem> translucents = new ArrayList<>();
         List<DrawItem> diffs = new ArrayList<>();
         int maxIndices = 0;
 
         for (SectionMeshCache.GpuSection sec : CACHE.sections()) {
-            boolean wantBlocks = ghosted ? sec.hasBlocks() : sec.translucent != null;
+            boolean wantBlocks = sec.hasBlocks();
             boolean wantDiffs = showDiffOverlays && sec.diffs != null;
             if (!wantBlocks && !wantDiffs) continue;
 
@@ -237,9 +189,19 @@ public final class VitruviusWorldRenderer {
                     translucents.add(new DrawItem(sec.translucent, ox, oy, oz));
                     maxIndices = Math.max(maxIndices, sec.translucent.indexCount);
                 }
-            } else if (sec.translucent != null) {
-                translucents.add(new DrawItem(sec.translucent, ox, oy, oz));
-                maxIndices = Math.max(maxIndices, sec.translucent.indexCount);
+            } else {
+                if (sec.solid != null) {
+                    solids.add(new DrawItem(sec.solid, ox, oy, oz));
+                    maxIndices = Math.max(maxIndices, sec.solid.indexCount);
+                }
+                if (sec.cutout != null) {
+                    cutouts.add(new DrawItem(sec.cutout, ox, oy, oz));
+                    maxIndices = Math.max(maxIndices, sec.cutout.indexCount);
+                }
+                if (sec.translucent != null) {
+                    translucents.add(new DrawItem(sec.translucent, ox, oy, oz));
+                    maxIndices = Math.max(maxIndices, sec.translucent.indexCount);
+                }
             }
 
             if (wantDiffs && distSq <= maxDiffDistSq) {
@@ -248,11 +210,16 @@ public final class VitruviusWorldRenderer {
             }
         }
 
-        if (translucents.isEmpty() && diffs.isEmpty()) return;
+        if (maxIndices <= 0) return;
 
         Matrix4f modelView = camState.viewRotationMatrix;
-        Vector4f blockColor = ghosted ? new Vector4f(1f, 1f, 1f, alpha) : WHITE;
+        if (!solids.isEmpty() || !cutouts.isEmpty()) {
+            drawBatches(mc, modelView, WHITE, maxIndices,
+                    solids.isEmpty() ? null : new Batch(RenderTypes.solidMovingBlock(), solids),
+                    cutouts.isEmpty() ? null : new Batch(RenderTypes.cutoutMovingBlock(), cutouts));
+        }
         if (!translucents.isEmpty()) {
+            Vector4f blockColor = ghosted ? new Vector4f(1f, 1f, 1f, alpha) : WHITE;
             drawBatches(mc, modelView, blockColor, maxIndices,
                     new Batch(RenderTypes.translucentMovingBlock(), translucents));
         }
