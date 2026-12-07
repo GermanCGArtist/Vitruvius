@@ -157,23 +157,6 @@ public final class EditorExports {
         if (!base.isBlank() && !file.toLowerCase().startsWith(base.toLowerCase())) file = base + ProjectLayout.SCHEMATIC_EXT;
         Path out = dir().resolve(ZipExport.uniqueName(dir(), stripExt(file), ProjectLayout.SCHEMATIC_EXT));
         // a trimmed or cut object exports its derived variant (what Litematica shows), built first when needed
-        var plan = s.planOf(o, dev.vitruvius.editor.core.MaskPlan.Filter.ALL);
-        var proj = s.scene().projectOf(o);
-        if (!plan.isEmpty() && proj != null) {
-            s.toast(ToastQueue.Level.INFO, "Building the trimmed file for \"" + o.name() + "\"…");
-            dev.vitruvius.editor.mc.DerivedFiles.shared().build(plan, src, s.projectDir(proj), b -> {
-                if (!b.ok() || b.file() == null) {
-                    s.toast(ToastQueue.Level.ERROR, "Export failed: " + (b.error() == null ? "no file" : b.error()));
-                    return;
-                }
-                async("litematic " + o.name(), () -> {
-                    Files.createDirectories(out.getParent());
-                    Files.copy(b.file(), out);
-                    return "Exported to " + shown(out) + " (with trims and Booleans applied)";
-                }, ToastQueue.Level.INFO);
-            });
-            return;
-        }
         async("litematic " + o.name(), () -> {
             Files.createDirectories(out.getParent());
             Files.copy(src, out);
@@ -197,19 +180,9 @@ public final class EditorExports {
         String file = ZipExport.uniqueName(dir(), name == null || name.isBlank() ? "Bake" : name, ProjectLayout.SCHEMATIC_EXT);
         String stem = stripExt(file);
         Path out = dir();
-        // parts whose base cell has a ready derived file bake that one (trims and Booleans applied); read here on the client thread
-        java.util.Map<java.util.UUID, Path> derivedOf = new java.util.HashMap<>();
-        for (BakeParts.Part p : parts) {
-            if (p.base() != null || !p.cell().isEmpty()) continue;
-            Path d = dev.vitruvius.editor.mc.DerivedFiles.shared().readyFile(p.object().id());
-            if (d != null) derivedOf.put(p.object().id(), d);
-        }
         async("bake " + stem, () -> {
             Files.createDirectories(out);
-            Bake.Result r = Bake.bake(parts, p -> {
-                Path d = p.base() == null && p.cell().isEmpty() ? derivedOf.get(p.object().id()) : null;
-                return d != null ? d : s.fileOf(p.object(), p.base());
-            }, out, stem, Compat.playerName());
+            Bake.Result r = Bake.bake(parts, p -> s.fileOf(p.object(), p.base()), out, stem, Compat.playerName());
             if (!r.ok()) throw new IOException(r.error());
             return "Baked " + r.regions() + " sub-regions, " + r.blocks() + " blocks to " + shown(r.file())
                     + (r.skippedParts() > 0 ? " (" + r.skippedParts() + " parts skipped: file missing)" : "");
@@ -254,9 +227,10 @@ public final class EditorExports {
         }
         java.util.Set<java.util.UUID> roots = new java.util.HashSet<>();
         for (Node n : nodes) roots.add(n.id());
-        var ad = dev.vitruvius.editor.mc.LitematicaAdapter.shared();
+        var port = dev.vitruvius.editor.mc.VitruviusPlacementPort.shared();
+        var live = dev.vitruvius.scene.LiveScene.shared();
         record Pending(dev.vitruvius.editor.mc.PlacementState st, String object, String cell, String project,
-                       dev.vitruvius.editor.core.Box world, fi.dy.masa.litematica.schematic.LitematicaSchematic loaded) {}
+                       dev.vitruvius.editor.core.Box world, dev.vitruvius.schematic.Schematic loaded) {}
         List<Pending> todo = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         int notPlaced = 0;
@@ -264,20 +238,24 @@ public final class EditorExports {
             boolean inScene = s.scene().byId(r.object().id()) == r.object();
             if (!under(inScene ? r.object() : r.owner(), roots)) continue;
             String id = r.placementId();
-            var st = id == null ? null : ad.read(id);
-            if (st == null || st.file() == null) {
+            var st = id == null ? null : port.read(id);
+            var lp = id == null ? null : live.placement(id);
+            if (st == null || (st.file() == null && lp == null)) {
                 notPlaced++;
                 continue;
             }
             if (!seen.add(id)) continue;
-            dev.vitruvius.editor.core.Vec3i size = dev.vitruvius.editor.mc.SchematicInfo.shared().size(st.file());
+            dev.vitruvius.schematic.Schematic sch = lp != null ? lp.schematic() : null;
+            dev.vitruvius.editor.core.Vec3i size = sch != null
+                    ? new dev.vitruvius.editor.core.Vec3i(sch.sizeX(), sch.sizeY(), sch.sizeZ())
+                    : dev.vitruvius.editor.mc.SchematicInfo.shared().size(st.file());
             if (size == null) size = new dev.vitruvius.editor.core.Vec3i(1, 1, 1);
             todo.add(new Pending(st, r.object().name(), r.cell(), r.project() == null ? null : r.project().name(),
                     dev.vitruvius.editor.core.Box.ofSize(size).transformed(r.world()),
-                    st.enabled() ? ad.placementSchematic(id) : null));
+                    st.enabled() ? sch : null));
         }
         if (todo.isEmpty()) {
-            s.toast(ToastQueue.Level.INFO, notPlaced > 0 ? "The schematics are not placed in Litematica yet (wrong world or dimension?)"
+            s.toast(ToastQueue.Level.INFO, notPlaced > 0 ? "The schematics are not placed in LiveScene yet (wrong world or dimension?)"
                     : "No schematics in the selection");
             return;
         }
@@ -287,17 +265,20 @@ public final class EditorExports {
         async("build job " + label, () -> {
             java.util.Map<Path, java.util.Optional<java.util.Map<String, Long>>> counts = new java.util.HashMap<>();
             java.util.function.Function<Pending, dev.vitruvius.editor.io.BuildJobText.Entry> toEntry = p -> {
-                java.util.Map<String, Long> blocks = !p.st().enabled() ? java.util.Map.of() : counts.computeIfAbsent(p.st().file(), f -> {
-                    var sc = p.loaded();
-                    if (sc == null) {
-                        Path dir = f.getParent();
-                        sc = dir == null ? null : fi.dy.masa.litematica.schematic.LitematicaSchematic.createFromFile(dir, f.getFileName().toString());
-                    }
-                    return java.util.Optional.ofNullable(sc == null ? null : dev.vitruvius.editor.mc.LitematicaAdapter.blockCounts(sc));
-                }).orElse(null);
+                java.util.Map<String, Long> blocks;
+                if (!p.st().enabled()) {
+                    blocks = java.util.Map.of();
+                } else if (p.st().file() != null) {
+                    blocks = counts.computeIfAbsent(p.st().file(), f -> {
+                        var sc = p.loaded() != null ? p.loaded() : dev.vitruvius.schematic.SchematicCache.shared().getOrNull(f);
+                        return java.util.Optional.ofNullable(sc == null ? null : countBlocks(sc));
+                    }).orElse(null);
+                } else {
+                    blocks = p.loaded() == null ? null : countBlocks(p.loaded());
+                }
+                String fileLabel = p.st().file() != null ? shown(p.st().file()) : "(in-memory HDA)";
                 return new dev.vitruvius.editor.io.BuildJobText.Entry(p.st().name(), p.object(), p.cell(), p.project(),
-                        shown(p.st().file()), dev.vitruvius.editor.mc.LitematicaAdapter.toMc(p.st().rot()).name(),
-                        dev.vitruvius.editor.mc.LitematicaAdapter.toMc(p.st().mirror()).name(), p.st().enabled(), p.world(), blocks);
+                        fileLabel, mcRotName(p.st().rot()), mcMirrorName(p.st().mirror()), p.st().enabled(), p.world(), blocks);
             };
             Files.createDirectories(outDir);
             if (todo.size() <= BUILD_JOB_PART_SIZE) {
@@ -373,5 +354,43 @@ public final class EditorExports {
             ToastQueue.Level lv = level;
             Minecraft.getInstance().execute(() -> s.toast(lv, text));
         });
+    }
+
+    private static java.util.Map<String, Long> countBlocks(dev.vitruvius.schematic.Schematic sc) {
+        java.util.Map<String, Long> out = new java.util.LinkedHashMap<>();
+        for (var reg : sc.regions().values()) {
+            var g = reg.blocks();
+            for (int y = 0; y < g.sizeY(); y++) {
+                for (int z = 0; z < g.sizeZ(); z++) {
+                    for (int x = 0; x < g.sizeX(); x++) {
+                        String st = g.get(x, y, z);
+                        if (dev.vitruvius.schematic.BlockPaletteGrid.isAir(st)) continue;
+                        int br = st.indexOf('[');
+                        String id = br >= 0 ? st.substring(0, br) : st;
+                        out.merge(id, 1L, Long::sum);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static String mcRotName(dev.vitruvius.editor.core.Rot r) {
+        if (r == null) return "NONE";
+        return switch (r) {
+            case NONE -> "NONE";
+            case CW_90 -> "CLOCKWISE_90";
+            case CW_180 -> "CLOCKWISE_180";
+            case CCW_90 -> "COUNTERCLOCKWISE_90";
+        };
+    }
+
+    private static String mcMirrorName(dev.vitruvius.editor.core.Mirror m) {
+        if (m == null) return "NONE";
+        return switch (m) {
+            case NONE -> "NONE";
+            case LEFT_RIGHT -> "LEFT_RIGHT";
+            case FRONT_BACK -> "FRONT_BACK";
+        };
     }
 }

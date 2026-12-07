@@ -1,7 +1,11 @@
 package dev.vitruvius;
 
+import dev.vitruvius.build.BuildingTools;
+import dev.vitruvius.compat.litematica.LitematicaShortcutBridge;
+import dev.vitruvius.dh.DhBridge;
 import dev.vitruvius.editor.EditorMode;
 import dev.vitruvius.editor.mc.Reconciler;
+import dev.vitruvius.render.VitruviusWorldRenderer;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -11,10 +15,20 @@ public final class VitruviusMod implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         migrateOldConfig();   // the mod used to be called Litematica Array (id schemarray)
-        VitruviusPaths.fs();   // Liskov's filesystem (and its one-time copy of the old folders) before any setting is read
-        EditorMode.init();   // F6 editor mode; needs no Litematica
-        if (!FabricLoader.getInstance().isModLoaded("litematica")) return;
+        VitruviusPaths.fs();   // Liskov's filesystem before any setting is read
+        EditorMode.init();   // F6 editor mode
         LiskovIntegration.init();
+
+        VitruviusWorldRenderer.init();
+        BuildingTools.init();
+        if (FabricLoader.getInstance().isModLoaded("litematica")
+                && FabricLoader.getInstance().isModLoaded("malilib")) {
+            LitematicaShortcutBridge.init();
+        }
+        if (FabricLoader.getInstance().isModLoaded("distanthorizons")) {
+            DhBridge.init();
+        }
+
         dev.vitruvius.api.VitruviusApi.registerObjectType(new dev.vitruvius.editor.capture.CaptureType());   // Add > Capture area
         dev.vitruvius.editor.world.WorldOverlay.init();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -32,9 +46,8 @@ public final class VitruviusMod implements ClientModInitializer {
             }
             try {
                 LiskovIntegration.tick(mc);
-                Folders.tick(mc);
             } catch (Throwable t) {
-                System.out.println("[Vitruvius] folders failed: " + t);
+                System.out.println("[Vitruvius] integration failed: " + t);
             }
         });
     }

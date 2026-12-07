@@ -7,14 +7,10 @@ import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.pick.PickMath;
 import dev.vitruvius.editor.pick.ViewMath;
 import dev.vitruvius.editor.pick.WorldBoxes;
-import fi.dy.masa.litematica.world.SchematicWorldHandler;
-import fi.dy.masa.litematica.world.WorldSchematic;
+import dev.vitruvius.scene.LiveScene;
+import dev.vitruvius.schematic.BlockPaletteGrid;
 import net.minecraft.client.Minecraft;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.CollisionContext;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.List;
@@ -69,19 +65,25 @@ public final class Picking {
         return new double[] {o[0], o[1], o[2], d[0], d[1], d[2]};
     }
 
-    /** The first block of Litematica's schematic world along a ray, or null. */
+    /** The first non-air block in {@link LiveScene} along a ray, or null. */
     static Vec3i raycastSchematic(double[] ray) {
-        WorldSchematic world = SchematicWorldHandler.getSchematicWorld();
-        if (world == null) return null;
-        Vec3 from = new Vec3(ray[0], ray[1], ray[2]);
-        Vec3 to = from.add(ray[3] * MAX_DIST, ray[4] * MAX_DIST, ray[5] * MAX_DIST);
-        try {
-            BlockHitResult hit = world.clip(new ClipContext(from, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, CollisionContext.empty()));
-            if (hit == null || hit.getType() != HitResult.Type.BLOCK) return null;
-            return new Vec3i(hit.getBlockPos().getX(), hit.getBlockPos().getY(), hit.getBlockPos().getZ());
-        } catch (RuntimeException e) {
-            return null;
+        LiveScene live = LiveScene.shared();
+        if (!live.isRenderingEnabled() || live.populatedSections().isEmpty()) return null;
+        double ox = ray[0], oy = ray[1], oz = ray[2];
+        double dx = ray[3], dy = ray[4], dz = ray[5];
+        double step = 0.25;
+        int prevX = Integer.MIN_VALUE, prevY = Integer.MIN_VALUE, prevZ = Integer.MIN_VALUE;
+        for (double t = 0; t <= MAX_DIST; t += step) {
+            int bx = (int) Math.floor(ox + dx * t);
+            int by = (int) Math.floor(oy + dy * t);
+            int bz = (int) Math.floor(oz + dz * t);
+            if (bx == prevX && by == prevY && bz == prevZ) continue;
+            prevX = bx; prevY = by; prevZ = bz;
+            if (!BlockPaletteGrid.isAir(live.blockStateAt(bx, by, bz))) {
+                return new Vec3i(bx, by, bz);
+            }
         }
+        return null;
     }
 
     /** The owner under a window position, plus the cycle order for Alt. {@code null} when nothing is there. */

@@ -171,7 +171,7 @@ public final class LitematicaAdapter implements PlacementPort {
      */
     public static java.util.Map<String, Long> blockCounts(LitematicaSchematic s) {
         java.util.Map<String, Long> out = new java.util.HashMap<>();
-        for (SchematicInfo.Region r : SchematicInfo.regionsOf(s)) {
+        for (SchematicInfo.Region r : regionsOf(s)) {
             fi.dy.masa.litematica.schematic.container.LitematicaBlockStateContainer c = s.getSubRegionContainer(r.name());
             if (c == null) continue;
             net.minecraft.core.Vec3i sz = c.getSize();
@@ -204,13 +204,32 @@ public final class LitematicaAdapter implements PlacementPort {
         net.minecraft.core.Vec3i t = h.schematic.getTotalSize();
         if (t != null && t.getX() != 0 && t.getY() != 0 && t.getZ() != 0) return new Vec3i(Math.abs(t.getX()), Math.abs(t.getY()), Math.abs(t.getZ()));
         int[] min = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE}, max = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
-        for (SchematicInfo.Region r : SchematicInfo.regionsOf(h.schematic)) {
+        for (SchematicInfo.Region r : regionsOf(h.schematic)) {
             min[0] = Math.min(min[0], r.box().min().x()); max[0] = Math.max(max[0], r.box().maxExclusive().x());
             min[1] = Math.min(min[1], r.box().min().y()); max[1] = Math.max(max[1], r.box().maxExclusive().y());
             min[2] = Math.min(min[2], r.box().min().z()); max[2] = Math.max(max[2], r.box().maxExclusive().z());
         }
         if (min[0] == Integer.MAX_VALUE) return new Vec3i(1, 1, 1);
         return new Vec3i(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+    }
+
+    public static java.util.List<SchematicInfo.Region> regionsOf(LitematicaSchematic s) {
+        if (s == null) return java.util.List.of();
+        java.util.List<SchematicInfo.Region> out = new java.util.ArrayList<>();
+        Map<String, BlockPos> sizes = s.getAreaSizes();
+        for (var a : s.getAreaPositions().entrySet()) {
+            BlockPos p = a.getValue(), sz = sizes.get(a.getKey());
+            if (sz == null) continue;
+            int[] pp = {p.getX(), p.getY(), p.getZ()}, ss = {sz.getX(), sz.getY(), sz.getZ()};
+            int[] lo = new int[3], hi = new int[3];
+            for (int i = 0; i < 3; i++) {
+                int end = ss[i] >= 0 ? pp[i] + ss[i] - 1 : pp[i] + ss[i] + 1;
+                lo[i] = Math.min(pp[i], end);
+                hi[i] = Math.max(pp[i], end) + 1;
+            }
+            out.add(new SchematicInfo.Region(a.getKey(), new dev.vitruvius.editor.core.Box(new Vec3i(lo[0], lo[1], lo[2]), new Vec3i(hi[0], hi[1], hi[2]))));
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------------------------------ placements

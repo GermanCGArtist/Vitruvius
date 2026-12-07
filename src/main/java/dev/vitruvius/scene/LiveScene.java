@@ -1,0 +1,331 @@
+package dev.vitruvius.scene;
+
+import dev.vitruvius.editor.core.*;
+import dev.vitruvius.schematic.BlockPaletteGrid;
+import dev.vitruvius.schematic.SchematicRegion;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+
+import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Live in-memory scene composition engine. Evaluates transforms, arrays, Booleans
+ * ({@code difference} / {@code intersect}), front-order priority trims, linked assemblies,
+ * and HDA procedural assemblies directly in memory with incremental {@code 16x16x16} section
+ * dirty tracking — never writing derived {@code .litematic} files to disk.
+ */
+public final class LiveScene {
+    @FunctionalInterface
+    public interface BlockConsumer {
+        void accept(int wx, int wy, int wz, String blockState);
+    }
+
+    private static final LiveScene SHARED = new LiveScene();
+
+    public static LiveScene shared() {
+        return SHARED;
+    }
+
+    private final Map<String, LivePlacement> placements = new LinkedHashMap<>();
+    private final SectionGrid grid = new SectionGrid();
+    private final AtomicLong version = new AtomicLong(1L);
+    private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private volatile boolean renderingEnabled = true;
+
+    public LiveScene() {}
+
+    public long version() {
+        return version.get();
+    }
+
+    public boolean isRenderingEnabled() {
+        return renderingEnabled;
+    }
+
+    public void setRenderingEnabled(boolean enabled) {
+        if (this.renderingEnabled == enabled) return;
+        this.renderingEnabled = enabled;
+        synchronized (this) {
+            for (long key : grid.populatedSections()) {
+                grid.markDirty(key);
+            }
+            version.incrementAndGet();
+        }
+        notifyListeners();
+    }
+
+    public void addChangeListener(Runnable listener) {
+        if (listener != null) listeners.addIfAbsent(listener);
+    }
+
+    public void removeChangeListener(Runnable listener) {
+        listeners.remove(listener);
+    }
+
+    public static long sectionKey(int sx, int sy, int sz) {
+        return SectionGrid.sectionKey(sx, sy, sz);
+    }
+
+    public Set<Long> dirtySections() {
+        return grid.dirtySections();
+    }
+
+    public void clearDirtySection(long sectionKey) {
+        grid.clearDirty(sectionKey);
+    }
+
+    public Set<Long> populatedSections() {
+        if (!renderingEnabled) return Set.of();
+        return grid.populatedSections();
+    }
+
+    public String blockStateAt(int x, int y, int z) {
+        if (!renderingEnabled) return BlockPaletteGrid.AIR;
+        return grid.get(x, y, z);
+    }
+
+    public void forEachBlockInSection(int sx, int sy, int sz, BlockConsumer consumer) {
+        if (!renderingEnabled || consumer == null) return;
+        grid.forEachBlock(sx, sy, sz, consumer);
+    }
+
+    public synchronized LivePlacement placement(String id) {
+        return placements.get(id);
+    }
+
+    public synchronized Collection<LivePlacement> placements() {
+        return List.copyOf(placements.values());
+    }
+
+    public synchronized Set<String> placementIds() {
+        return Set.copyOf(placements.keySet());
+    }
+
+    public void putPlacement(LivePlacement placement) {
+        Objects.requireNonNull(placement, "placement");
+        synchronized (this) {
+            LivePlacement prev = placements.put(placement.id(), placement);
+            Box affected = prev == null ? placement.worldBox() : prev.worldBox().union(placement.worldBox());
+            reevaluateBox(affected);
+            version.incrementAndGet();
+        }
+        notifyListeners();
+    }
+
+    public void removePlacement(String id) {
+        if (id == null) return;
+        synchronized (this) {
+            LivePlacement prev = placements.remove(id);
+            if (prev == null) return;
+            reevaluateBox(prev.worldBox());
+            version.incrementAndGet();
+        }
+        notifyListeners();
+    }
+
+    public void clear() {
+        synchronized (this) {
+            placements.clear();
+            grid.clear();
+            version.incrementAndGet();
+        }
+        notifyListeners();
+    }
+
+    /**
+     * Atomically replaces all placements (used by {@code Scene} / {@code Reconciler} sync)
+     * and only marks/re-evaluates sections whose bounds changed or whose placements changed.
+     */
+    public void replaceAll(Collection<LivePlacement> nextPlacements) {
+        synchronized (this) {
+            Box affected = new Box(Vec3i.ZERO, Vec3i.ZERO);
+            for (LivePlacement p : placements.values()) {
+                affected = affected.union(p.worldBox());
+            }
+            placements.clear();
+            if (nextPlacements != null) {
+                for (LivePlacement p : nextPlacements) {
+                    placements.put(p.id(), p);
+                    affected = affected.union(p.worldBox());
+                }
+            }
+            reevaluateBox(affected);
+            version.incrementAndGet();
+        }
+        notifyListeners();
+    }
+
+    /**
+     * Updates Boolean/front-order rules for an existing placement and re-evaluates its box.
+     */
+    public void updatePlacementRules(String id, int frontOrder, UUID ownerId, List<LivePlacement.BooleanRule> booleans) {
+        synchronized (this) {
+            LivePlacement prev = placements.get(id);
+            if (prev == null) return;
+            LivePlacement next = prev.withRules(frontOrder, ownerId, booleans);
+            placements.put(id, next);
+            reevaluateBox(next.worldBox());
+            version.incrementAndGet();
+        }
+        notifyListeners();
+    }
+
+    public LiveBlockView view(Box bounds) {
+        Box b = bounds == null ? new Box(Vec3i.ZERO, Vec3i.ZERO) : bounds;
+        long ver = version();
+        return new LiveBlockView() {
+            @Override
+            public String blockStateAt(int x, int y, int z) {
+                return LiveScene.this.blockStateAt(x, y, z);
+            }
+
+            @Override
+            public Box bounds() {
+                return b;
+            }
+
+            @Override
+            public long version() {
+                return ver;
+            }
+        };
+    }
+
+    public synchronized List<Box> blockEntityPlaceholders() {
+        if (!renderingEnabled) return List.of();
+        List<Box> out = new ArrayList<>();
+        for (LivePlacement p : placements.values()) {
+            if (!p.isActive()) continue;
+            for (SchematicRegion region : p.schematic().regions().values()) {
+                if (p.disabledRegions().contains(region.name())) continue;
+                for (CompoundTag be : region.blockEntities()) {
+                    int lx = be.getIntOr("x", 0) + region.posX();
+                    int ly = be.getIntOr("y", 0) + region.posY();
+                    int lz = be.getIntOr("z", 0) + region.posZ();
+                    Vec3i w = p.transform().apply(new Vec3i(lx, ly, lz));
+                    out.add(new Box(w, w.add(new Vec3i(1, 1, 1))));
+                }
+            }
+        }
+        return out;
+    }
+
+    public synchronized List<Box> entityPlaceholders() {
+        if (!renderingEnabled) return List.of();
+        List<Box> out = new ArrayList<>();
+        for (LivePlacement p : placements.values()) {
+            if (!p.isActive()) continue;
+            for (SchematicRegion region : p.schematic().regions().values()) {
+                if (p.disabledRegions().contains(region.name())) continue;
+                for (CompoundTag entity : region.entities()) {
+                    ListTag pos = entity.getListOrEmpty("Pos");
+                    if (pos.size() < 3) continue;
+                    int lx = (int) Math.floor(pos.getDoubleOr(0, 0.0)) + region.posX();
+                    int ly = (int) Math.floor(pos.getDoubleOr(1, 0.0)) + region.posY();
+                    int lz = (int) Math.floor(pos.getDoubleOr(2, 0.0)) + region.posZ();
+                    Vec3i w = p.transform().apply(new Vec3i(lx, ly, lz));
+                    out.add(new Box(w, w.add(new Vec3i(1, 1, 1))));
+                }
+            }
+        }
+        return out;
+    }
+
+    private void reevaluateBox(Box box) {
+        if (box == null || box.volume() <= 0) return;
+        int minSx = Math.floorDiv(box.min().x(), 16);
+        int minSy = Math.floorDiv(box.min().y(), 16);
+        int minSz = Math.floorDiv(box.min().z(), 16);
+        int maxSx = Math.floorDiv(box.maxExclusive().x() - 1, 16);
+        int maxSy = Math.floorDiv(box.maxExclusive().y() - 1, 16);
+        int maxSz = Math.floorDiv(box.maxExclusive().z() - 1, 16);
+
+        List<LivePlacement> activeSorted = new ArrayList<>();
+        for (LivePlacement p : placements.values()) {
+            if (p.isActive()) activeSorted.add(p);
+        }
+        activeSorted.sort((a, b) -> FrontOrder.compare(a.frontOrder(), a.ownerId(), b.frontOrder(), b.ownerId()));
+
+        for (int sy = minSy; sy <= maxSy; sy++) {
+            for (int sz = minSz; sz <= maxSz; sz++) {
+                for (int sx = minSx; sx <= maxSx; sx++) {
+                    evaluateSection(sx, sy, sz, activeSorted);
+                }
+            }
+        }
+    }
+
+    private void evaluateSection(int sx, int sy, int sz, List<LivePlacement> activeSorted) {
+        long key = SectionGrid.sectionKey(sx, sy, sz);
+        int baseX = sx << 4;
+        int baseY = sy << 4;
+        int baseZ = sz << 4;
+        Box secBox = new Box(new Vec3i(baseX, baseY, baseZ), new Vec3i(baseX + 16, baseY + 16, baseZ + 16));
+
+        List<LivePlacement> candidates = new ArrayList<>();
+        for (LivePlacement p : activeSorted) {
+            if (p.worldBox().intersect(secBox).isPresent()) {
+                candidates.add(p);
+            }
+        }
+        if (candidates.isEmpty()) {
+            grid.setSection(key, null);
+            return;
+        }
+
+        String[] result = null;
+        for (int ly = 0; ly < 16; ly++) {
+            int wy = baseY + ly;
+            for (int lz = 0; lz < 16; lz++) {
+                int wz = baseZ + lz;
+                for (int lx = 0; lx < 16; lx++) {
+                    int wx = baseX + lx;
+                    String chosen = evaluateVoxel(wx, wy, wz, candidates);
+                    if (chosen != null) {
+                        if (result == null) result = new String[4096];
+                        result[(ly << 8) | (lz << 4) | lx] = chosen;
+                    }
+                }
+            }
+        }
+        grid.setSection(key, result);
+    }
+
+    private String evaluateVoxel(int wx, int wy, int wz, List<LivePlacement> candidates) {
+        for (LivePlacement p : candidates) {
+            String raw = p.rawBlockAt(wx, wy, wz);
+            if (BlockPaletteGrid.isAir(raw)) continue;
+            if (isCutByBooleans(wx, wy, wz, p)) continue;
+            return raw;
+        }
+        return null;
+    }
+
+    private boolean isCutByBooleans(int wx, int wy, int wz, LivePlacement p) {
+        for (LivePlacement.BooleanRule rule : p.booleans()) {
+            boolean hitTarget = false;
+            for (String targetId : rule.targetPlacementIds()) {
+                LivePlacement target = placements.get(targetId);
+                if (target != null && target.isActive() && !BlockPaletteGrid.isAir(target.rawBlockAt(wx, wy, wz))) {
+                    hitTarget = true;
+                    break;
+                }
+            }
+            if (rule.op() == BooleanModifier.Op.DIFFERENCE && hitTarget) return true;
+            if (rule.op() == BooleanModifier.Op.INTERSECT && !hitTarget) return true;
+        }
+        return false;
+    }
+
+    private void notifyListeners() {
+        for (Runnable r : listeners) {
+            try {
+                r.run();
+            } catch (Throwable t) {
+                System.out.println("[Vitruvius] LiveScene listener failed: " + t);
+            }
+        }
+    }
+}

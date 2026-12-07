@@ -234,6 +234,14 @@ final class NodeJson {
                 }
                 // the parts of a linked assembly come from the .lasm, never from this file
                 if (!n.isLinked()) attach(n, readNodes(kids, where + ".children", ids));
+                JsonObject overrides = f.object("paramOverrides");
+                if (overrides != null) {
+                    Map<String, JsonElement> map = new java.util.LinkedHashMap<>();
+                    for (String k : overrides.keySet()) {
+                        map.put(k, overrides.get(k));
+                    }
+                    n.setParamOverrides(map);
+                }
                 node = n;
             }
             case "instance" -> {
@@ -363,6 +371,13 @@ final class NodeJson {
                 src.addProperty("type", "local");
             }
             o.add("source", src);
+            if (!a.paramOverrides().isEmpty()) {
+                JsonObject overrides = new JsonObject();
+                for (Map.Entry<String, JsonElement> e : a.paramOverrides().entrySet()) {
+                    overrides.add(e.getKey(), e.getValue().deepCopy());
+                }
+                o.add("paramOverrides", overrides);
+            }
             if (!a.isLinked()) o.add("children", nodes(n.children()));
         } else if (n instanceof InstanceNode in) {
             o.addProperty("type", "instance");

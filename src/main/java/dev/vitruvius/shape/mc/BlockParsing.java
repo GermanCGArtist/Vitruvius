@@ -22,6 +22,12 @@ public final class BlockParsing {
         }
     }
 
+    /** Formats a BlockState into its canonical string (e.g. "minecraft:stone" or "minecraft:oak_log[axis=x]"). */
+    public static String format(BlockState state) {
+        if (state == null || state.isAir()) return dev.vitruvius.schematic.BlockPaletteGrid.AIR;
+        return net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(state);
+    }
+
     /** Human readable reason why the string does not parse, or null when it is valid. */
     public static String error(String blockState) {
         String text = blockState == null ? "" : blockState.trim();

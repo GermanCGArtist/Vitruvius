@@ -478,6 +478,7 @@ public final class PropertiesWindow {
             ImGui.sameLine();
             if (ImGui.button("Reload")) s.actions.run("asm.reload");
             Ui.tooltip("Read the linked file again");
+            assemblyParametersSection(s, a);
         }
         if (!a.isLinked()) {
             ImGui.sameLine();
@@ -491,6 +492,114 @@ public final class PropertiesWindow {
         Ui.tooltip("Copies every placement here, array copies included, with position, size and blocks: paste it to an LLM to write the Manhattan build script");
         frontSection(s, a);
         modifiersSection(s, a, a.mods(), true, true, locked);
+    }
+
+    private static java.nio.file.Path cachedLasmPath;
+    private static long cachedLasmMtime;
+    private static dev.vitruvius.editor.io.AssemblyIo.Lasm cachedLasm;
+
+    private static dev.vitruvius.editor.io.AssemblyIo.Lasm cachedLasm(java.nio.file.Path file) {
+        if (file == null || !java.nio.file.Files.isRegularFile(file)) return null;
+        try {
+            long mtime = java.nio.file.Files.getLastModifiedTime(file).toMillis();
+            if (file.equals(cachedLasmPath) && mtime == cachedLasmMtime && cachedLasm != null) return cachedLasm;
+            cachedLasm = dev.vitruvius.editor.io.AssemblyIo.read(file);
+            cachedLasmPath = file;
+            cachedLasmMtime = mtime;
+            return cachedLasm;
+        } catch (java.io.IOException e) {
+            return null;
+        }
+    }
+
+    private static void assemblyParametersSection(EditorSession s, AssemblyNode a) {
+        java.nio.file.Path file = s.linkTarget(a, null);
+        var lasm = cachedLasm(file);
+        if (lasm == null || lasm.graph == null) return;
+        List<dev.vitruvius.editor.workbench.AssemblyGraph.Node> inputs = new java.util.ArrayList<>();
+        for (var gn : lasm.graph.nodes) {
+            if (gn.op == dev.vitruvius.editor.workbench.AssemblyGraph.Op.NUMBER_INPUT
+                    || gn.op == dev.vitruvius.editor.workbench.AssemblyGraph.Op.VECTOR_INPUT
+                    || gn.op == dev.vitruvius.editor.workbench.AssemblyGraph.Op.BLOCK_STATE_INPUT) {
+                inputs.add(gn);
+            }
+        }
+        if (inputs.isEmpty()) return;
+        Ui.section("Assembly Parameters");
+        boolean changed = false;
+        for (var gn : inputs) {
+            String key = gn.id;
+            com.google.gson.JsonElement ov = a.paramOverrides().get(key);
+            boolean hasOverride = ov != null && !ov.isJsonNull();
+            ImGui.pushID("hda_" + key);
+            ImGui.text(gn.name != null && !gn.name.isBlank() ? gn.name : key);
+            switch (gn.op) {
+                case NUMBER_INPUT -> {
+                    int val = hasOverride && ov.isJsonPrimitive() ? ov.getAsInt() : gn.value;
+                    int[] buf = {val};
+                    ImGui.setNextItemWidth(-42 * Ui.s());
+                    if (ImGui.dragInt("##v", buf, 0.25f) && buf[0] != val) {
+                        a.setParamOverride(key, new com.google.gson.JsonPrimitive(buf[0]));
+                        changed = true;
+                    }
+                }
+                case VECTOR_INPUT -> {
+                    dev.vitruvius.editor.core.Vec3i def = gn.vector != null ? gn.vector : dev.vitruvius.editor.core.Vec3i.ZERO;
+                    int[] buf = {def.x(), def.y(), def.z()};
+                    if (hasOverride && ov.isJsonArray() && ov.getAsJsonArray().size() >= 3) {
+                        var arr = ov.getAsJsonArray();
+                        buf[0] = arr.get(0).getAsInt();
+                        buf[1] = arr.get(1).getAsInt();
+                        buf[2] = arr.get(2).getAsInt();
+                    }
+                    ImGui.setNextItemWidth(-42 * Ui.s());
+                    if (ImGui.dragInt3("##v", buf, 0.25f)) {
+                        var arr = new com.google.gson.JsonArray();
+                        arr.add(buf[0]);
+                        arr.add(buf[1]);
+                        arr.add(buf[2]);
+                        a.setParamOverride(key, arr);
+                        changed = true;
+                    }
+                }
+                case BLOCK_STATE_INPUT -> {
+                    String val = hasOverride && ov.isJsonPrimitive() ? ov.getAsString() : (gn.block != null ? gn.block : "minecraft:stone");
+                    imgui.type.ImString buf = new imgui.type.ImString(val, 256);
+                    ImGui.setNextItemWidth(-42 * Ui.s());
+                    if (ImGui.inputText("##v", buf, imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue) && !buf.get().equals(val)) {
+                        a.setParamOverride(key, new com.google.gson.JsonPrimitive(buf.get().trim()));
+                        changed = true;
+                    }
+                }
+                default -> {}
+            }
+            if (hasOverride) {
+                ImGui.sameLine();
+                if (ImGui.smallButton("Reset")) {
+                    a.clearParamOverride(key);
+                    changed = true;
+                }
+            }
+            ImGui.popID();
+        }
+        if (changed) {
+            var worldT = s.scene().worldTransform(a);
+            var overridesCopy = new java.util.LinkedHashMap<>(a.paramOverrides());
+            String placementId = a.id().toString();
+            String asmName = a.name();
+            boolean visible = !a.hidden();
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                try {
+                    var sch = dev.vitruvius.editor.workbench.SceneOutput.evaluateToSchematic(file, lasm, overridesCopy);
+                    if (sch != null) {
+                        dev.vitruvius.editor.mc.VitruviusPlacementPort.shared().putInMemory(
+                                placementId, sch, worldT.pos(), worldT.rot(), worldT.mirror(), asmName, visible, true);
+                    }
+                } catch (Exception e) {
+                    System.out.println("[Vitruvius] HDA parameter evaluation failed: " + e.getMessage());
+                }
+            });
+        }
     }
 
     private static void areaBody(EditorSession s, ExternalNode e, boolean locked) {

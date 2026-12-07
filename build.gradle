@@ -23,9 +23,11 @@ dependencies {
     // 26.3 no longer exposes LWJGL GLFW on the compile classpath (Minecraft provides it at runtime)
     compileOnly "org.lwjgl:lwjgl-glfw:3.4.1"
 
-    // Litematica and malilib only to compile against; the player has them installed
+    // Litematica and malilib only to compile against; optional runtime shortcut bridge
     compileOnly "maven.modrinth:litematica:${project.litematica_version}"
     compileOnly "maven.modrinth:malilib:${project.malilib_version}"
+    // Distant Horizons API (optional LOD rendering bridge)
+    compileOnly "maven.modrinth:distanthorizonsapi:${project.dh_api_version}"
 
     // Liskov (shared ImGui host, Drives filesystem, file explorer): a separate mod the player installs, compiled against only
     compileOnly "dev.liskov:liskov:${project.liskov_version}"

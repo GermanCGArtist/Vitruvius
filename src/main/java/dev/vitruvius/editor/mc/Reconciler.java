@@ -1,17 +1,27 @@
 package dev.vitruvius.editor.mc;
 
 import dev.vitruvius.Compat;
+import dev.vitruvius.editor.core.BooleanModifier;
+import dev.vitruvius.editor.core.HasFront;
+import dev.vitruvius.editor.core.Modifier;
 import dev.vitruvius.editor.core.Node;
 import dev.vitruvius.editor.core.ObjectNode;
 import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.io.Migration1x;
+import dev.vitruvius.scene.LivePlacement;
+import dev.vitruvius.scene.LiveScene;
+import dev.vitruvius.schematic.SchematicCache;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Runs the reconciler every client tick (EDITOR-2.0 section 4) and owns the editor's session: the
@@ -90,15 +100,12 @@ public final class Reconciler {
                 return p == null ? Vec3i.ZERO : new Vec3i(p.getX(), p.getY(), p.getZ());
             }
         });
-        LitematicaAdapter adapter = LitematicaAdapter.shared();
-        core = new ReconcileCore(adapter, SchematicInfo.shared(), new LasmCache(), dev.vitruvius.VitruviusPaths.schematicsDir());
+        VitruviusPlacementPort port = VitruviusPlacementPort.shared();
+        core = new ReconcileCore(port, SchematicInfo.shared(), new LasmCache(), dev.vitruvius.VitruviusPaths.schematicsDir());
         pm.setCloseHook(core::release);
-        core.setDerived(DerivedFiles.shared());
         core.setLooseCache(dev.vitruvius.VitruviusPaths.configDir().resolve("editor-loose"));
-        DerivedFiles.shared().bind(core);
         dev.vitruvius.api.ObjectTypes.setSceneSource(() -> pm == null ? null : pm.scene());
         dev.vitruvius.api.ObjectTypes.setEnvSource(scene -> core == null || scene == null ? null : core.boundsEnv(scene));
-        pm.setSaveHook(DerivedFiles.shared()::cleanup);
         pm.setHistoryHook(dev.vitruvius.LiskovHistory::onSaved);   // versions in Liskov's explorer
         dev.vitruvius.LiskovHistory.listen(pm);
     }
@@ -166,8 +173,8 @@ public final class Reconciler {
         }
         pm.setDimension(dim);
         try {
-            DerivedFiles.shared().tick(pm.scene(), world, dim, tick);
             core.reconcile(pm.scene(), world, dim, tick);
+            syncLiveSceneRules();
             ManagedPlacements.publish(core.managedIds());
             dev.vitruvius.editor.sync.LiskovShare.get().tick(pm.scene());
             pm.tick();
@@ -188,8 +195,8 @@ public final class Reconciler {
             System.out.println("[Vitruvius] cannot save the projects: " + t);
         }
         if (core != null) core.reset();
-        DerivedFiles.shared().reset();
-        LitematicaAdapter.shared().clearPrivateCache();
+        LiveScene.shared().clear();
+        SchematicCache.shared().clear();
         SchematicInfo.shared().clear();
         dev.vitruvius.editor.assets.AssetBrowserWindow.disposeCache();
         ready = false;
@@ -202,9 +209,9 @@ public final class Reconciler {
 
     private static void enter(String world, String dim) {
         try {
-            LitematicaAdapter adapter = LitematicaAdapter.shared();
-            Set<String> ids = adapter.allHashIds();
-            pm.enterWorld(world, dim, ids, id -> infoOf(adapter.read(id)));
+            VitruviusPlacementPort port = VitruviusPlacementPort.shared();
+            Set<String> ids = port.allHashIds();
+            pm.enterWorld(world, dim, ids, id -> infoOf(port.read(id)));
             core.reset();
             lastRuntime = RuntimeStore.read(runtimeFile(world));
             core.restoreRuntime(lastRuntime);
@@ -263,6 +270,42 @@ public final class Reconciler {
         }
         baseOwners = bases;
         copyParents = copies;
+    }
+
+    private static void syncLiveSceneRules() {
+        if (core == null || pm == null || pm.scene() == null) return;
+        LiveScene live = LiveScene.shared();
+        List<ReconcileCore.CellRef> refs = core.cellRefs();
+        Map<UUID, List<String>> placementsByNode = new HashMap<>();
+        for (ReconcileCore.CellRef ref : refs) {
+            if (ref.placementId() == null) continue;
+            for (Node n = ref.object(); n != null; n = n.parent()) {
+                placementsByNode.computeIfAbsent(n.id(), k -> new ArrayList<>()).add(ref.placementId());
+            }
+        }
+        for (ReconcileCore.CellRef ref : refs) {
+            String pid = ref.placementId();
+            if (pid == null) continue;
+            LivePlacement lp = live.placement(pid);
+            if (lp == null) continue;
+            Node owner = ref.owner();
+            int front = owner instanceof HasFront h ? h.front() : 0;
+            UUID ownerId = owner != null ? owner.id() : lp.ownerId();
+            List<LivePlacement.BooleanRule> rules = new ArrayList<>();
+            for (Modifier m : ref.object().mods()) {
+                if (m instanceof BooleanModifier bm && bm.enabled && bm.targetId != null) {
+                    List<String> targets = placementsByNode.getOrDefault(bm.targetId, List.of());
+                    if (!targets.isEmpty()) {
+                        rules.add(new LivePlacement.BooleanRule(bm.op, targets));
+                    }
+                }
+            }
+            if (lp.frontOrder() != front
+                    || !Objects.equals(lp.ownerId(), ownerId)
+                    || !lp.booleans().equals(rules)) {
+                live.updatePlacementRules(pid, front, ownerId, rules);
+            }
+        }
     }
 
     /** The object whose own placement this is, or null (not managed, or the editor is not running). */

@@ -12,7 +12,8 @@ import dev.vitruvius.editor.core.ObjectNode;
 import dev.vitruvius.editor.core.Rot;
 import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.gizmo.AxisProjection;
-import dev.vitruvius.editor.mc.LitematicaAdapter;
+import dev.vitruvius.schematic.Schematic;
+import dev.vitruvius.schematic.SchematicCache;
 import dev.vitruvius.editor.mc.Picking;
 import dev.vitruvius.editor.ops.ResizeShape;
 import dev.vitruvius.editor.pick.ViewMath;
@@ -99,7 +100,8 @@ public final class ShapeHandles {
             CACHE.put(f, new Cached(now, mtime, c.g));
             return c.g;
         }
-        String d = LitematicaAdapter.shared().description(f);
+        Schematic sch = SchematicCache.shared().getOrNull(f);
+        String d = sch == null ? null : sch.description();
         GeneratorSettings g = d != null && d.startsWith(PREFIX) ? ShapePresets.fromJson(d) : null;
         if (CACHE.size() > 256) CACHE.clear();
         CACHE.put(f, new Cached(now, mtime, g));
@@ -148,10 +150,9 @@ public final class ShapeHandles {
         Path dir = s.schematicsDir().resolve(tmpRel).normalize();
         try {
             Files.createDirectories(dir);
-            if (!ShapeSchematics.build(r, o.name(), ShapePresets.toJson(ng)).writeToFile(dir, tmpName, true)) {
-                s.toast(ToastQueue.Level.WARN, "Could not write the shape");
-                return false;
-            }
+            dev.vitruvius.schematic.SchematicIo.writeLitematic(
+                    ShapeSchematics.build(r, o.name(), ShapePresets.toJson(ng)),
+                    dir.resolve(tmpName + ".litematic"));
         } catch (IOException | RuntimeException e) {
             s.toast(ToastQueue.Level.WARN, "Could not write the shape: " + e.getMessage());
             return false;

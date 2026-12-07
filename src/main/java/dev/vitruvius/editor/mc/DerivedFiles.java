@@ -420,7 +420,7 @@ public final class DerivedFiles implements DerivedPort {
         Cells() {}
 
         Cells(LitematicaSchematic s) {
-            for (SchematicInfo.Region r : SchematicInfo.regionsOf(s)) {
+            for (SchematicInfo.Region r : LitematicaAdapter.regionsOf(s)) {
                 LitematicaBlockStateContainer c = s.getSubRegionContainer(r.name());
                 if (c == null) continue;
                 Vec3i sz = r.box().size();
@@ -546,7 +546,7 @@ public final class DerivedFiles implements DerivedPort {
         long removed = 0, bool = 0;
         Map<MaskPlan.Contributor, long[]> by = new IdentityHashMap<>();
         BlockState air = LitematicaBlockStateContainer.AIR_BLOCK_STATE;
-        for (SchematicInfo.Region r : SchematicInfo.regionsOf(src)) {
+        for (SchematicInfo.Region r : LitematicaAdapter.regionsOf(src)) {
             LitematicaBlockStateContainer c = src.getSubRegionContainer(r.name());
             if (c == null) continue;
             Map<BlockPos, ?> tiles = null;

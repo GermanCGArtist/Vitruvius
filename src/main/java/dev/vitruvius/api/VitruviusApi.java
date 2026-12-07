@@ -1,9 +1,5 @@
 package dev.vitruvius.api;
 
-import dev.vitruvius.DragDrop;
-import dev.vitruvius.Folders;
-import dev.vitruvius.ListRefresh;
-
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -101,28 +97,22 @@ public final class VitruviusApi {
         return dev.vitruvius.editor.ExternalBridge.remove(id);
     }
 
-    /** Rebuilds the placement list on the next tick (call after your entries changed). */
-    public static void refreshList() {
-        ListRefresh.later();
-    }
+    /** Rebuilds the placement list on the next tick (legacy 1.x no-op in standalone mode). */
+    public static void refreshList() {}
 
-    /** The folder id the entry (or placement hash id) sits in; null = top level. */
+    /** The folder id the entry sits in (legacy 1.x stub, always null in standalone mode). */
     public static String folderOf(String entryId) {
-        return entryId == null ? null : Folders.folderOf(entryId);
+        return null;
     }
 
-    /** The row color of the entry (own color, else its folder's) as ARGB, 0 = none. */
+    /** The row color of the entry as ARGB, 0 = none (legacy 1.x stub). */
     public static int colorOf(String entryId) {
-        if (entryId == null) return 0;
-        int c = Folders.effectiveColorOfId(entryId);
-        return c < 0 ? 0 : 0xFF000000 | Folders.COLORS[c];
+        return 0;
     }
 
-    /** The ids of the entries that are selected in the list right now. */
+    /** The ids of the entries that are selected in the list right now (legacy 1.x stub). */
     public static Set<String> selectedEntryIds() {
-        Set<String> out = new LinkedHashSet<>();
-        for (Object o : DragDrop.selection()) if (o instanceof ListEntry e) out.add(e.id());
-        return out;
+        return Set.of();
     }
 
     // ---- used by Vitruvius itself ----
@@ -144,23 +134,18 @@ public final class VitruviusApi {
     /** One 1.x list folder, for pickers: its id, name and how deep it sits. */
     public record FolderInfo(String id, String name, int depth) {}
 
-    /** Every 1.x list folder as a flattened tree (not the editor's project folders). */
+    /** Every 1.x list folder as a flattened tree (legacy 1.x stub). */
     public static List<FolderInfo> listFolders() {
-        List<FolderInfo> out = new ArrayList<>();
-        for (Folders.Node n : Folders.tree()) out.add(new FolderInfo(n.id, n.name, n.depth));
-        return out;
+        return List.of();
     }
 
-    /** Makes a list folder (parent null = top level) and returns its id. */
+    /** Makes a list folder (legacy 1.x stub). */
     public static String createFolder(String name, String parentId) {
-        return Folders.create(name, parentId);
+        return null;
     }
 
-    /** Puts a list entry (or placement hash id) into a folder; null = top level. */
-    public static void moveEntryToFolder(String entryId, String folderId) {
-        Folders.moveId(entryId, folderId);
-        ListRefresh.later();
-    }
+    /** Puts a list entry into a folder (legacy 1.x stub). */
+    public static void moveEntryToFolder(String entryId, String folderId) {}
 
     /** A file type that the editor's Add > Schematic picker lists next to .litematic; picking one calls place. */
     public record AssetType(String extension, String label, java.util.function.BiConsumer<java.nio.file.Path, net.minecraft.core.BlockPos> place) {}
@@ -254,9 +239,22 @@ public final class VitruviusApi {
                 s.scene(),
                 s.boundsEnv(),
                 s::fileOf,
-                id -> dev.vitruvius.editor.mc.DerivedFiles.shared().readyFile(id),
+                id -> null,
                 nodeIds
         );
+    }
+
+    /**
+     * Returns a live {@link dev.vitruvius.scene.LiveBlockView} over the world bounds of the given nodes,
+     * backed by {@link dev.vitruvius.scene.LiveScene} (arrays, Booleans, front-order trims, and HDA params).
+     */
+    public static dev.vitruvius.scene.LiveBlockView queryLiveBlocks(java.util.Collection<java.util.UUID> nodeIds) {
+        dev.vitruvius.editor.EditorSession s = dev.vitruvius.editor.EditorSession.get();
+        if (s == null || s.scene() == null || nodeIds == null || nodeIds.isEmpty()) {
+            return dev.vitruvius.scene.LiveScene.shared().view(new dev.vitruvius.editor.core.Box(
+                    dev.vitruvius.editor.core.Vec3i.ZERO, dev.vitruvius.editor.core.Vec3i.ZERO));
+        }
+        return SceneGraphApi.queryLiveBlocks(s.scene(), s.boundsEnv(), nodeIds);
     }
 
     /** Metadata-only fingerprint for a single scene node, or {@code null} if it no longer exists. */

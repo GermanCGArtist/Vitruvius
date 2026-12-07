@@ -383,11 +383,47 @@ public final class SceneGraphApi {
         } else if (n instanceof ExternalNode e) {
             sb.append(e.typeId()).append('|').append(e.data()).append('|').append(e.mods()).append(';');
         } else if (n instanceof AssemblyNode a) {
-            sb.append(a.source()).append('|').append(a.mods()).append(';');
+            sb.append(a.source()).append('|').append(a.mods()).append('|').append(a.paramOverrides()).append(';');
         }
         for (Node c : n.children()) {
             appendFingerprint(scene, c, sb);
         }
+    }
+
+    /**
+     * Returns a live, read-only {@link dev.vitruvius.scene.LiveBlockView} over the enclosing world bounds of the
+     * given scene nodes, backed by {@link dev.vitruvius.scene.LiveScene}. Evaluates transforms, arrays, Booleans,
+     * front-order trims, and HDA assembly parameters in memory.
+     */
+    public static dev.vitruvius.scene.LiveBlockView queryLiveBlocks(
+            Scene scene,
+            AssemblyBounds.Env boundsEnv,
+            Collection<UUID> nodeIds) {
+        return queryLiveBlocks(dev.vitruvius.scene.LiveScene.shared(), scene, boundsEnv, nodeIds);
+    }
+
+    public static dev.vitruvius.scene.LiveBlockView queryLiveBlocks(
+            dev.vitruvius.scene.LiveScene liveScene,
+            Scene scene,
+            AssemblyBounds.Env boundsEnv,
+            Collection<UUID> nodeIds) {
+        if (liveScene == null) return dev.vitruvius.scene.LiveScene.shared().view(new Box(Vec3i.ZERO, Vec3i.ZERO));
+        if (scene == null || nodeIds == null || nodeIds.isEmpty()) {
+            return liveScene.view(new Box(Vec3i.ZERO, Vec3i.ZERO));
+        }
+        Box union = new Box(Vec3i.ZERO, Vec3i.ZERO);
+        for (UUID id : nodeIds) {
+            Node n = scene.byId(id);
+            if (n == null) continue;
+            Transform parent = n.parent() == null ? Transform.IDENTITY : scene.worldTransform(n.parent());
+            for (BakeParts.Part part : BakeParts.collect(List.of(n), parent, null, boundsEnv)) {
+                Vec3i sz = boundsEnv == null ? null : boundsEnv.size(part.object(), part.base());
+                if (sz != null && sz.x() > 0 && sz.y() > 0 && sz.z() > 0) {
+                    union = union.union(Box.ofSize(sz).transformed(part.world()));
+                }
+            }
+        }
+        return liveScene.view(union);
     }
 
     private static String toMcRotation(Rot r) {

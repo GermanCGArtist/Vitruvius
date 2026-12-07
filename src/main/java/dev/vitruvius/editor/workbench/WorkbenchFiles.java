@@ -9,12 +9,15 @@ import dev.vitruvius.editor.core.*;
 import dev.vitruvius.editor.io.AssemblyIo;
 import dev.vitruvius.editor.mc.*;
 import dev.vitruvius.shape.mc.BlockParsing;
-import fi.dy.masa.litematica.schematic.LitematicaSchematic;
-import fi.dy.masa.litematica.selection.AreaSelection;
-import fi.dy.masa.malilib.util.data.tag.CompoundData;
+import dev.vitruvius.schematic.BlockPaletteGrid;
+import dev.vitruvius.schematic.Schematic;
+import dev.vitruvius.schematic.SchematicCache;
+import dev.vitruvius.schematic.SchematicIo;
+import dev.vitruvius.schematic.SchematicRegion;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.AbstractBedBlock;
 import net.minecraft.world.level.block.CrossCollisionBlock;
@@ -105,25 +108,28 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
         return s;
     }
     private static Geometry schematic(Path file) throws IOException {
-        var s = LitematicaSchematic.createFromFile(file.getParent(),file.getFileName().toString());
-        if (s == null) throw new IOException("Unreadable schematic " + file);
+        Schematic s = SchematicCache.shared().get(file);
         Geometry g = new Geometry();
-        Map<BlockState,String> palette = new HashMap<>();
         long scanned = 0;
-        var regions = new ArrayList<>(SchematicInfo.regionsOf(s));
-        regions.sort(Comparator.comparing(SchematicInfo.Region::name));
-        for (var r : regions) {
-            var c = s.getSubRegionContainer(r.name());
-            if (c == null) continue;
-            var tiles = s.getBlockEntityMapForRegion(r.name());
-            Vec3i size = r.box().size();
-            scanned += r.box().volume();
+        List<SchematicRegion> regions = new ArrayList<>(s.regions().values());
+        regions.sort(Comparator.comparing(SchematicRegion::name));
+        for (SchematicRegion r : regions) {
+            BlockPaletteGrid grid = r.blocks();
+            scanned += grid.volume();
             if (scanned > LIMIT) throw new IOException("Schematic exceeds evaluation budget");
-            for (int y=0;y<size.y();y++) for (int z=0;z<size.z();z++) for (int x=0;x<size.x();x++) {
-                BlockState st = c.get(x,y,z);
-                if (st == null || st.isAir()) continue;
-                g.put(r.box().min().add(new Vec3i(x,y,z)),new Cell(palette.computeIfAbsent(st,BlockStateParser::serialize),
-                    tiles == null ? null : tiles.get(new BlockPos(x,y,z))));
+            Map<Vec3i, CompoundTag> tiles = new HashMap<>();
+            for (CompoundTag be : r.blockEntities()) {
+                tiles.put(new Vec3i(be.getIntOr("x", 0), be.getIntOr("y", 0), be.getIntOr("z", 0)), be);
+            }
+            for (int y = 0; y < grid.sizeY(); y++) {
+                for (int z = 0; z < grid.sizeZ(); z++) {
+                    for (int x = 0; x < grid.sizeX(); x++) {
+                        String st = grid.get(x, y, z);
+                        if (BlockPaletteGrid.isAir(st)) continue;
+                        g.put(new Vec3i(r.posX() + x, r.posY() + y, r.posZ() + z),
+                                new Cell(st, tiles.get(new Vec3i(x, y, z))));
+                    }
+                }
             }
         }
         return g;
@@ -200,37 +206,36 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
         root.add("regions",regions);
         return root.toString();
     }
-    public static void bake(Geometry g,Path file) throws IOException {
+    public static Schematic toSchematic(Geometry g, String name, String author) throws IOException {
         if (g.blocks.isEmpty()) throw new IOException("Output contains no blocks");
         Box box = Box.ofSize(Vec3i.ZERO);
-        for (Vec3i p : g.blocks.keySet()) box = box.union(new Box(p,p.add(ONE)));
+        for (Vec3i p : g.blocks.keySet()) box = box.union(new Box(p, p.add(ONE)));
         if (box.volume() <= 0 || box.volume() > 16_000_000) throw new IOException("Output bounds exceed schematic capacity");
-        String name = file.getFileName().toString().replaceFirst("\\.litematic$","");
-        AreaSelection area = new AreaSelection();
-        area.setName(name);
-        area.addSubRegionBox(new fi.dy.masa.litematica.selection.Box(pos(box.min()),pos(box.maxExclusive().sub(ONE)),"Output"),false);
-        area.setExplicitOrigin(BlockPos.ZERO);
-        var schematic = LitematicaSchematic.createEmptySchematic(area,Compat.playerName());
-        if (schematic == null) throw new IOException("Cannot create output schematic");
-        var c = schematic.getSubRegionContainer("Output");
-        var tiles = schematic.getBlockEntityMapForRegion("Output");
-        Map<String,BlockState> palette = new HashMap<>();
+        Vec3i sz = box.size();
+        BlockPaletteGrid.Builder builder = BlockPaletteGrid.builder(sz.x(), sz.y(), sz.z());
+        List<CompoundTag> bes = new ArrayList<>();
         for (var entry : g.blocks.entrySet()) {
             Vec3i p = entry.getKey().sub(box.min());
             Cell cell = entry.getValue();
-            c.set(p.x(),p.y(),p.z(),palette.computeIfAbsent(cell.state(),WorkbenchFiles::state));
-            if (cell.blockEntity()!=null) {
-                // Litematica serializes the payload, then reconstructs its map key from the embedded position.
-                CompoundData data=((CompoundData)cell.blockEntity()).copy();
-                BlockPos local=pos(p);
-                tiles.put(local,fi.dy.masa.malilib.util.data.tag.util.DataTypeUtils.writeBlockPos(local,data));
+            builder.set(p.x(), p.y(), p.z(), cell.state());
+            if (cell.blockEntity() instanceof CompoundTag tag) {
+                CompoundTag copy = tag.copy();
+                copy.putInt("x", p.x());
+                copy.putInt("y", p.y());
+                copy.putInt("z", p.z());
+                bes.add(copy);
             }
         }
-        schematic.getMetadata().setTotalBlocks(g.blocks.size());
-        schematic.getMetadata().setTimeCreated(System.currentTimeMillis());
-        schematic.getMetadata().setTimeModified(System.currentTimeMillis());
-        Files.createDirectories(file.getParent());
-        if (!schematic.writeToFile(file.getParent(),name,false)) throw new IOException("Cannot write " + file);
+        long now = System.currentTimeMillis();
+        SchematicRegion region = new SchematicRegion("Output", 0, 0, 0, builder.build(), bes, List.of());
+        return new Schematic(name, author, "", now, now, sz.x(), sz.y(), sz.z(), Map.of("Output", region));
+    }
+
+    public static void bake(Geometry g, Path file) throws IOException {
+        String name = file.getFileName().toString().replaceFirst("\\.litematic$", "");
+        Schematic schematic = toSchematic(g, name, Compat.playerName());
+        SchematicIo.writeLitematic(schematic, file);
+        SchematicCache.shared().invalidate(file);
     }
     private static BlockPos pos(Vec3i p) { return new BlockPos(p.x(),p.y(),p.z()); }
 }

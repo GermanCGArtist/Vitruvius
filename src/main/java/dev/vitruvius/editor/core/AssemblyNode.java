@@ -1,7 +1,12 @@
 package dev.vitruvius.editor.core;
 
+import com.google.gson.JsonElement;
+
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -27,6 +32,7 @@ public final class AssemblyNode extends Node implements HasFront {
     private int front;
     private List<Modifier> mods = new ArrayList<>();
     private Source source = new Local();
+    private Map<String, JsonElement> paramOverrides = new LinkedHashMap<>();
 
     public AssemblyNode(UUID id, String name) {
         super(id, name);
@@ -84,9 +90,38 @@ public final class AssemblyNode extends Node implements HasFront {
         return source instanceof Link;
     }
 
+    public Map<String, JsonElement> paramOverrides() {
+        return Collections.unmodifiableMap(paramOverrides);
+    }
+
+    public void setParamOverrides(Map<String, JsonElement> overrides) {
+        this.paramOverrides.clear();
+        if (overrides != null) {
+            for (Map.Entry<String, JsonElement> e : overrides.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    this.paramOverrides.put(e.getKey(), e.getValue().deepCopy());
+                }
+            }
+        }
+    }
+
+    public void setParamOverride(String key, JsonElement value) {
+        if (key == null) return;
+        if (value == null) paramOverrides.remove(key);
+        else paramOverrides.put(key, value.deepCopy());
+    }
+
+    public void clearParamOverride(String key) {
+        if (key != null) paramOverrides.remove(key);
+    }
+
     @Override
     protected boolean fieldsEqual(Node other) {
         AssemblyNode o = (AssemblyNode) other;
-        return transform.equals(o.transform) && front == o.front && mods.equals(o.mods) && source.equals(o.source);
+        return transform.equals(o.transform)
+                && front == o.front
+                && mods.equals(o.mods)
+                && source.equals(o.source)
+                && paramOverrides.equals(o.paramOverrides);
     }
 }

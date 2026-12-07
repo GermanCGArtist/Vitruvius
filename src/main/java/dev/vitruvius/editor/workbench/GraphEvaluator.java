@@ -1,5 +1,7 @@
 package dev.vitruvius.editor.workbench;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.vitruvius.editor.core.Box;
 import dev.vitruvius.editor.core.Vec3i;
@@ -67,7 +69,48 @@ public final class GraphEvaluator {
             default -> new Locations(List.of());
         };
     }
-    public GraphEvaluator(AssemblyGraph graph, Sources sources) { graph.validate(); this.graph = graph; this.sources = sources; }
+    public GraphEvaluator(AssemblyGraph graph, Sources sources) {
+        this(graph, sources, null);
+    }
+
+    public GraphEvaluator(AssemblyGraph graph, Sources sources, Map<String, JsonElement> paramOverrides) {
+        graph.validate();
+        this.graph = graph;
+        this.sources = sources;
+        if (paramOverrides != null && !paramOverrides.isEmpty()) {
+            this.parameter = port -> resolveOverride(port, paramOverrides);
+        }
+    }
+
+    private static Object resolveOverride(Node port, Map<String, JsonElement> overrides) {
+        JsonElement el = overrides.get(port.id);
+        if (el == null && port.name != null) el = overrides.get(port.name);
+        if (el == null || el.isJsonNull()) return defaultParameter(port);
+        try {
+            return switch (port.op.type) {
+                case NUMBER -> el.isJsonPrimitive() ? el.getAsInt() : defaultParameter(port);
+                case VECTOR -> {
+                    if (el.isJsonArray()) {
+                        JsonArray arr = el.getAsJsonArray();
+                        if (arr.size() >= 3) {
+                            yield new Vec3i(arr.get(0).getAsInt(), arr.get(1).getAsInt(), arr.get(2).getAsInt());
+                        }
+                    } else if (el.isJsonObject()) {
+                        JsonObject obj = el.getAsJsonObject();
+                        yield new Vec3i(
+                                obj.has("x") ? obj.get("x").getAsInt() : port.vector.x(),
+                                obj.has("y") ? obj.get("y").getAsInt() : port.vector.y(),
+                                obj.has("z") ? obj.get("z").getAsInt() : port.vector.z());
+                    }
+                    yield defaultParameter(port);
+                }
+                case BLOCK_STATE -> el.isJsonPrimitive() ? el.getAsString() : defaultParameter(port);
+                default -> defaultParameter(port);
+            };
+        } catch (RuntimeException e) {
+            return defaultParameter(port);
+        }
+    }
     public Geometry geometry(String id) { return (Geometry)evaluate(id); }
     public Object evaluate(String wire) {
         String id = sourceId(wire);

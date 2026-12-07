@@ -1,0 +1,56 @@
+package dev.vitruvius.schematic;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Thread-safe, mtime-aware cache of parsed {@link Schematic} objects so repeated reads of unchanged
+ * schematic files do not re-parse NBT from disk.
+ */
+public final class SchematicCache {
+    private static final SchematicCache SHARED = new SchematicCache();
+
+    private record Entry(long mtimeMillis, long size, Schematic schematic) {}
+
+    private final Map<Path, Entry> entries = new ConcurrentHashMap<>();
+
+    public static SchematicCache shared() {
+        return SHARED;
+    }
+
+    public Schematic get(Path path) throws IOException {
+        if (path == null) throw new IOException("Path is null");
+        Path norm = path.toAbsolutePath().normalize();
+        long mtime = Files.getLastModifiedTime(norm).toMillis();
+        long size = Files.size(norm);
+        Entry existing = entries.get(norm);
+        if (existing != null && existing.mtimeMillis == mtime && existing.size == size) {
+            return existing.schematic;
+        }
+        Schematic loaded = SchematicIo.read(norm);
+        entries.put(norm, new Entry(mtime, size, loaded));
+        return loaded;
+    }
+
+    public Schematic getOrNull(Path path) {
+        if (path == null || !Files.isRegularFile(path)) return null;
+        try {
+            return get(path);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    public void invalidate(Path path) {
+        if (path != null) {
+            entries.remove(path.toAbsolutePath().normalize());
+        }
+    }
+
+    public void clear() {
+        entries.clear();
+    }
+}

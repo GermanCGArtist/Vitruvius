@@ -248,10 +248,9 @@ public final class ShapeWindow {
         Path dir = s.schematicsDir().resolve(dev.vitruvius.editor.ops.ResizeShape.CACHE_DIR).normalize();
         try {
             Files.createDirectories(dir);
-            if (!ShapeSchematics.build(r, base, ShapePresets.toJson(g)).writeToFile(dir, tmpName, true)) {
-                s.toast(ToastQueue.Level.WARN, "Could not write the shape");
-                return;
-            }
+            dev.vitruvius.schematic.SchematicIo.writeLitematic(
+                    ShapeSchematics.build(r, base, ShapePresets.toJson(g)),
+                    dir.resolve(tmpName + ".litematic"));
         } catch (java.io.IOException | RuntimeException e) {
             s.toast(ToastQueue.Level.WARN, "Could not write the shape: " + e.getMessage());
             return;
