@@ -180,12 +180,28 @@ final class DhSceneSync {
                     int offY = baseY - rBaseY;
                     int offZ = baseZ - rBaseZ;
                     for (DhGreedyMesher.Box b : merged) {
-                        Color col = new Color((b.argb() >> 16) & 0xFF, (b.argb() >> 8) & 0xFF, b.argb() & 0xFF, (b.argb() >> 24) & 0xFF);
+                        int a = (b.argb() >>> 24) & 0xFF;
+                        int r = (b.argb() >> 16) & 0xFF;
+                        int g = (b.argb() >> 8) & 0xFF;
+                        int bl = b.argb() & 0xFF;
+                        // Subtle hologram translucency so DH schematic LODs are distinguishable from real DH terrain
+                        int dhAlpha = Math.min(a, 195);
+                        Color col = new Color(r, g, bl, dhAlpha);
+                        // Inset slightly (0.06 blocks) so already-built DH terrain LODs sit cleanly in front without z-fighting
+                        double eps = 0.06;
+                        double minX = offX + b.minX() * 2.0 + eps;
+                        double minY = offY + b.minY() * 2.0 + eps;
+                        double minZ = offZ + b.minZ() * 2.0 + eps;
+                        double maxX = offX + b.maxX() * 2.0 - eps;
+                        double maxY = offY + b.maxY() * 2.0 - eps;
+                        double maxZ = offZ + b.maxZ() * 2.0 - eps;
+                        if (maxX <= minX || maxY <= minY || maxZ <= minZ) continue;
+                        EDhApiBlockMaterial mat = a < 240 ? EDhApiBlockMaterial.WATER : EDhApiBlockMaterial.STONE;
                         regionBoxes.add(new DhApiRenderableBox(
-                                new DhApiVec3d(offX + b.minX() * 2.0, offY + b.minY() * 2.0, offZ + b.minZ() * 2.0),
-                                new DhApiVec3d(offX + b.maxX() * 2.0, offY + b.maxY() * 2.0, offZ + b.maxZ() * 2.0),
+                                new DhApiVec3d(minX, minY, minZ),
+                                new DhApiVec3d(maxX, maxY, maxZ),
                                 col,
-                                EDhApiBlockMaterial.STONE
+                                mat
                         ));
                     }
                 }
@@ -267,8 +283,8 @@ final class DhSceneSync {
         if (mc.player == null) return;
         double px = mc.player.getX();
         double pz = mc.player.getZ();
-        // Hide DH LODs inside vanilla chunk render distance (-1 chunk margin) to avoid z-fighting
-        double handoffBlocks = Math.max(16.0, (mc.options.renderDistance().get() - 1) * 16.0);
+        // Hide DH LODs inside vanilla chunk render distance (+1 chunk margin) so they never overlap VitruviusWorldRenderer
+        double handoffBlocks = Math.max(32.0, (mc.options.renderDistance().get() + 1) * 16.0);
         double handoffSq = handoffBlocks * handoffBlocks;
 
         for (Map.Entry<Long, IDhApiRenderableBoxGroup> entry : SCHEMATIC_GROUPS.entrySet()) {
@@ -319,10 +335,28 @@ final class DhSceneSync {
     private static int resolveBlockColor(String stateStr) {
         BlockState state = BlockParsing.parse(stateStr);
         if (state == null || state.isAir()) return 0;
+        String id = stateStr.toLowerCase(java.util.Locale.ROOT);
         int col = state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
-        if (col == 0) col = 0x8A8A8A;
-        int alpha = state.isSolidRender() ? 0xFF : 0xA0;
-        return (alpha << 24) | (col & 0xFFFFFF);
+        if (id.contains("glass")) {
+            if (col == 0) col = 0xC8E6F5;
+            return (0x88 << 24) | (col & 0xFFFFFF);
+        }
+        if (id.contains("ice")) {
+            return (0xB0 << 24) | (col != 0 ? (col & 0xFFFFFF) : 0x9AD0FF);
+        }
+        if (id.contains("water")) {
+            return (0x90 << 24) | 0x3F76E4;
+        }
+        if (col == 0) col = 0x9AA4B0;
+        // Blend slightly toward a cool cyan-white hologram tint so schematic LODs read clearly against real DH terrain
+        int r = (col >> 16) & 0xFF;
+        int g = (col >> 8) & 0xFF;
+        int b = col & 0xFF;
+        r = (r * 4 + 140) / 5;
+        g = (g * 4 + 200) / 5;
+        b = (b * 4 + 255) / 5;
+        int alpha = state.isSolidRender() ? 0xC8 : 0x90;
+        return (alpha << 24) | (r << 16) | (g << 8) | b;
     }
 
     private static Color heavymaticColor(String role) {

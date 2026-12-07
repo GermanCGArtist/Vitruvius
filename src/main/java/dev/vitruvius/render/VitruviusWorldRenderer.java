@@ -142,7 +142,7 @@ public final class VitruviusWorldRenderer {
         Vec3 camPos = camState.pos;
         var frustum = camState.cullFrustum;
 
-        int renderDistBlocks = (mc.options.renderDistance().get() + 1) * 16;
+        int renderDistBlocks = mc.options.renderDistance().get() * 16;
         double maxDistSq = (double) renderDistBlocks * renderDistBlocks;
         double maxDiffDistSq = maxDistSq;
 
