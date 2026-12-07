@@ -154,8 +154,43 @@ public final class EditorChrome {
         return hit && b.enabled();
     }
 
+    private static boolean neurathChecked;
+    private static Object neurathController;
+    private static java.lang.reflect.Method neurathIsSpectating;
+
+    /** True while Neurath's top-center SPECTATING HUD pill is visible, so we shift our toolbar below it. */
+    private static boolean neurathSpectating() {
+        if (!neurathChecked) {
+            neurathChecked = true;
+            if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("neurath")) {
+                try {
+                    Class<?> cls = Class.forName("dev.neurath.client.spectate.ClientSpectateController");
+                    neurathController = cls.getMethod("get").invoke(null);
+                    neurathIsSpectating = cls.getMethod("isSpectating");
+                } catch (Throwable ignored) {
+                    neurathController = null;
+                    neurathIsSpectating = null;
+                }
+            }
+        }
+        if (neurathController == null || neurathIsSpectating == null) return false;
+        try {
+            return Boolean.TRUE.equals(neurathIsSpectating.invoke(neurathController));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static float drawToolbar(EditorSession s, ImGuiViewport vp, float sc) {
-        float pad = 4 * sc, h = 28 * sc, barH = h + 2 * pad, top = vp.getPosY() + 10 * sc;
+        float pad = 4 * sc, h = 28 * sc, barH = h + 2 * pad;
+        float topOffset = 10 * sc;
+        if (neurathSpectating()) {
+            MubTheme.push(MubTheme.small());
+            float pillBottom = 12f + ImGui.getFontSize() + 12f;
+            ImGui.popFont();
+            topOffset = Math.max(topOffset, pillBottom + 6 * sc);
+        }
+        float top = vp.getPosY() + topOffset;
         MubTheme.push(MubTheme.small());
         String label = "EDITOR";
         float labelW = ImGui.calcTextSizeX(label);
@@ -606,21 +641,40 @@ public final class EditorChrome {
             return top;                                         // Litematica not ready (no world): no bar
         }
         boolean all = v.mode() == dev.vitruvius.editor.ui.LayerView.Mode.ALL;
-        float h = 26 * sc, pad = 3 * sc;
-        float w = all ? 170 * sc : v.mode() == dev.vitruvius.editor.ui.LayerView.Mode.RANGE ? 560 * sc : 470 * sc;
+        boolean range = v.mode() == dev.vitruvius.editor.ui.LayerView.Mode.RANGE;
+        float pad = 3 * sc, spacing = 4 * sc;
         float y = top + 4 * sc;
-        ImGui.setNextWindowPos(vp.getPosX() + (vp.getSizeX() - w) * 0.5f, y);
-        ImGui.setNextWindowSize(w, h + 2 * pad);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, pad, pad);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
-        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 4 * sc, 0);
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, spacing, 0);
         ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 6 * sc, 4 * sc);
         ImGui.pushStyleColor(ImGuiCol.WindowBg, MubTheme.u32(MubTheme.PANEL, all ? 0.75f : 0.95f));
         ImGui.pushStyleColor(ImGuiCol.Border, MubTheme.u32(all ? MubTheme.BORDER_HI : MubTheme.ACCENT));
         MubTheme.push(MubTheme.ui());
+
+        float h = Math.max(26 * sc, ImGui.getFrameHeight());
+        float modeW = all ? 164 * sc : 134 * sc;
+        float w;
+        if (all) {
+            w = 2 * pad + modeW;
+        } else {
+            float valW = range
+                    ? 70 * sc + spacing + ImGui.calcTextSizeX("to") + spacing + 70 * sc
+                    : 80 * sc;
+            float minusW = ImGui.calcTextSizeX("−") + 14 * sc;
+            float plusW = ImGui.calcTextSizeX("+") + 14 * sc;
+            float cursorW = ImGui.calcTextSizeX("Cursor") + 18 * sc;
+            float selW = ImGui.calcTextSizeX("Selection") + 18 * sc;
+            w = 2 * pad + modeW + spacing + 66 * sc + spacing + valW
+                    + spacing + minusW + spacing + plusW + spacing + cursorW + spacing + selW + 6 * sc;
+        }
+        w = Math.min(w, vp.getSizeX() - 24 * sc);
+
+        ImGui.setNextWindowPos(vp.getPosX() + (vp.getSizeX() - w) * 0.5f, y);
+        ImGui.setNextWindowSize(w, h + 2 * pad);
         if (ImGui.begin("##la_layers", FIXED | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav)) {
             dev.vitruvius.editor.ui.LayerView next = v;
-            ImGui.setNextItemWidth(all ? w - 2 * pad : 130 * sc);
+            ImGui.setNextItemWidth(all ? w - 2 * pad : modeW);
             if (ImGui.beginCombo("##lmode", "Layers: " + v.mode().label)) {
                 for (var m : dev.vitruvius.editor.ui.LayerView.Mode.values()) {
                     if (ImGui.selectable(m.label, m == v.mode())) next = all && m != v.mode() ? v.withMode(m).at(startLayer(s, v)) : v.withMode(m);
@@ -633,11 +687,12 @@ public final class EditorChrome {
                 int hit = Ui.segmented("##laxis", dev.vitruvius.editor.ui.LayerView.AXES, v.axis(), 66 * sc, true);
                 if (hit >= 0 && hit != v.axis()) next = next.withAxis(hit);
                 ImGui.sameLine();
-                if (v.mode() == dev.vitruvius.editor.ui.LayerView.Mode.RANGE) {
+                if (range) {
                     int[] lo = {v.min()}, hi = {v.max()};
                     ImGui.setNextItemWidth(70 * sc);
                     if (ImGui.dragInt("##lmin", lo, 0.2f)) next = next.withRange(lo[0], v.max());
                     ImGui.sameLine();
+                    ImGui.alignTextToFramePadding();
                     ImGui.text("to");
                     ImGui.sameLine();
                     ImGui.setNextItemWidth(70 * sc);

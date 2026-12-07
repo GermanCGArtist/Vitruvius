@@ -230,6 +230,7 @@ public final class Ui {
         float s = s();
         float h = 24 * s;
         float segW = totalW / labels.length;
+        ImGui.beginGroup();
         float x0 = ImGui.getCursorScreenPosX(), y0 = ImGui.getCursorScreenPosY();
         ImDrawList dl = ImGui.getWindowDrawList();
         dl.addRectFilled(x0, y0, x0 + totalW, y0 + h, c(MubTheme.BG), 0f);
@@ -255,8 +256,7 @@ public final class Ui {
             dl.addText(sx + (segW - tw) * 0.5f, y0 + (h - fh) * 0.5f, c(rgb), labels[i]);
             if (hit && enabled) clicked = i;
         }
-        ImGui.setCursorScreenPos(x0, y0 + h);
-        ImGui.dummy(totalW, 0);
+        ImGui.endGroup();
         return clicked;
     }
 
