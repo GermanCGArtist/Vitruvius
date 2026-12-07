@@ -3,13 +3,16 @@
   "minVersion": "0.8",
   "package": "dev.vitruvius.editor.mixin",
   "compatibilityLevel": "JAVA_25",
+  "plugin": "dev.vitruvius.editor.mixin.VitruviusMixinPlugin",
   "client": [
     "CameraMixin",
+    "CutawayRegionMixin",
     "EntityRenderDispatcherMixin",
     "FrustumMixin",
     "GuiCrosshairMixin",
     "LevelRendererOutlineMixin",
-    "ProjectionMixin"
+    "ProjectionMixin",
+    "SodiumCutawayMixin"
   ],
   "injectors": {
     "defaultRequire": 1

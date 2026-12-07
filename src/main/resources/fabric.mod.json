@@ -3,7 +3,7 @@
   "id": "vitruvius",
   "version": "${version}",
   "name": "Vitruvius",
-  "description": "A Blender-style 3D scene editor for Litematica: organize schematics into projects and assemblies, build procedural assemblies in the Assembly Workbench, apply arrays and Booleans, generate shapes, and share projects over Liskov.",
+  "description": "A Blender-style 3D scene editor for schematics and Heavymatics: organize builds into projects and assemblies, edit dig/clear/flood/fill/protect/stairs area presets with terrain cutaway and Manhattan/LLM export, generate shapes, and share over Liskov.",
   "authors": ["GermanCGArtist"],
   "contact": {
     "homepage": "https://github.com/GermanCGArtist/Vitruvius",
@@ -15,6 +15,7 @@
   "environment": "client",
   "entrypoints": { "client": ["dev.vitruvius.VitruviusMod"] },
   "mixins": ["vitruvius-editor.mixins.json"],
+  "provides": ["heavymatica"],
   "depends": {
     "fabricloader": ">=0.19.3",
     "fabric-api": "*",
@@ -25,6 +26,7 @@
   "suggests": {
     "litematica": "*",
     "malilib": "*",
-    "distanthorizons": "*"
+    "distanthorizons": "*",
+    "manhattan": "*"
   }
 }

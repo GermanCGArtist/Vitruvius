@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -129,5 +130,49 @@ class SceneGraphApiTest {
         String fp2 = SceneGraphApi.fingerprint(scene, null, obj.id());
         assertNotEquals(fp1, fp2);
         assertNull(SceneGraphApi.fingerprint(scene, null, UUID.randomUUID()));
+    }
+
+    @Test
+    void resolveReadsPlacementLinkedHeavymaticsRespectingVisibility() {
+        UUID pid = UUID.randomUUID();
+        Scene scene = new Scene();
+        ProjectNode proj = new ProjectNode("Linked");
+        ExternalNode hv = new ExternalNode("LinkedCut", SceneGraphApi.HEAVYMATICA_TYPE_ID);
+        hv.setTransform(new Transform(new Vec3i(10, 64, 20), Rot.NONE, Mirror.NONE));
+        JsonObject data = new JsonObject();
+        data.addProperty("placementId", pid.toString());
+        hv.setData(data);
+        proj.addChild(hv);
+        scene.openProject(proj);
+
+        String specJson = """
+                {
+                  "version": 1,
+                  "name": "linked_cut",
+                  "regions": [
+                    { "name": "visible_dig", "role": "DIG", "color": 16711680, "boxes": [[0, 0, 0, 2, 2, 2]] },
+                    { "name": "hidden_safe", "role": "PROTECT", "color": 65280, "boxes": [[0, 0, 4, 2, 2, 5]] }
+                  ]
+                }
+                """;
+        try {
+            SceneGraphApi.setHeavymaticPlacementResolver(id -> pid.equals(id)
+                    ? new SceneGraphApi.PlacementSpecData(specJson, true, Map.of("visible_dig", true, "hidden_safe", false))
+                    : null);
+
+            SceneGraphApi.ResolvedBundle bundle = SceneGraphApi.resolve(scene, null, null, null, List.of(proj.id()));
+            assertEquals(1, bundle.heavymatics().size());
+            assertEquals("visible_dig", bundle.heavymatics().get(0).regionName());
+            assertArrayEquals(new int[]{10, 64, 20, 12, 66, 22}, bundle.heavymatics().get(0).worldBoxes().get(0));
+            assertTrue(bundle.warnings().isEmpty());
+
+            SceneGraphApi.setHeavymaticPlacementResolver(id -> pid.equals(id)
+                    ? new SceneGraphApi.PlacementSpecData(specJson, false, Map.of())
+                    : null);
+            SceneGraphApi.ResolvedBundle disabledBundle = SceneGraphApi.resolve(scene, null, null, null, List.of(proj.id()));
+            assertTrue(disabledBundle.heavymatics().isEmpty());
+        } finally {
+            SceneGraphApi.setHeavymaticPlacementResolver(null);
+        }
     }
 }

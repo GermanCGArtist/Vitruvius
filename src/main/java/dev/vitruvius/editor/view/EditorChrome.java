@@ -344,6 +344,9 @@ public final class EditorChrome {
         if (ImGui.menuItem("Top view", "", s.showTopView)) s.showTopView = !s.showTopView;
         if (ImGui.menuItem("Assembly workbench")) s.workbench.open = true;
         if (ImGui.menuItem("Asset browser", "Ctrl Shift A", s.showAssets)) s.showAssets = !s.showAssets;
+        if (ImGui.menuItem("Heavymatica", "", dev.vitruvius.heavymatica.ui.HeavymaticWindow.isWindowOpen())) {
+            dev.vitruvius.heavymatica.ui.HeavymaticWindow.toggle();
+        }
         ImGui.separator();
         boolean boxes = !dev.vitruvius.editor.mc.ManagedPlacements.hideBoxes();
         if (ImGui.menuItem("Litematica boxes for project objects", "", boxes)) s.setHideLitematicaBoxes(boxes);

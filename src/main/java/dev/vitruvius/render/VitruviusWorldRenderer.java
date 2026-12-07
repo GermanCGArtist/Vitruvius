@@ -9,7 +9,11 @@ import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.renderpearl.api.pipeline.IndexType;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import dev.vitruvius.editor.EditorMode;
+import dev.vitruvius.editor.EditorSession;
 import dev.vitruvius.editor.core.Box;
+import dev.vitruvius.editor.world.WorldOverlay;
+import dev.vitruvius.heavymatica.render.HeavymaticRender;
 import dev.vitruvius.scene.LiveScene;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -327,51 +331,61 @@ public final class VitruviusWorldRenderer {
     }
 
     private static void onBeforeGizmos(LevelRenderContext ctx) {
-        if (!showPlaceholders) return;
-        LiveScene scene = LiveScene.shared();
-        if (!scene.isRenderingEnabled()) return;
-
         Minecraft mc = Minecraft.getInstance();
         if (mc.levelRenderer == null || mc.level == null) return;
 
-        List<Box> blockEntities = scene.blockEntityPlaceholders();
-        List<Box> entities = scene.entityPlaceholders();
-        if (blockEntities.isEmpty() && entities.isEmpty()) return;
+        LiveScene scene = LiveScene.shared();
+        List<Box> blockEntities = showPlaceholders && scene.isRenderingEnabled() ? scene.blockEntityPlaceholders() : List.of();
+        List<Box> entities = showPlaceholders && scene.isRenderingEnabled() ? scene.entityPlaceholders() : List.of();
+        boolean hasPlaceholders = !blockEntities.isEmpty() || !entities.isEmpty();
+        boolean hasHeavymatics = HeavymaticRender.hasGizmos();
+        boolean hasEditor = EditorMode.isActive() && EditorSession.get() != null;
+        if (!hasPlaceholders && !hasHeavymatics && !hasEditor) return;
 
         var camState = ctx.levelState().cameraRenderState;
-        Vec3 camPos = camState != null ? camState.pos : null;
-        if (camPos == null) return;
+        Vec3 camPos = camState != null ? camState.pos : (mc.player != null ? mc.player.position() : null);
+        var frustum = camState != null ? camState.cullFrustum : null;
 
-        double maxDistSq = 64.0 * 64.0;
-        VitruviusLayerState layers = VitruviusLayerState.shared();
+        double maxWireframeDist = Math.max(160.0, (mc.options.renderDistance().get() + 1) * 16.0);
+        double maxWireframeDistSq = maxWireframeDist * maxWireframeDist;
 
         try (var ignored = mc.levelRenderer.collectPerFrameRenderThreadGizmos()) {
-            int count = 0;
-            for (Box b : blockEntities) {
-                if (count >= 256) break;
-                int x = b.min().x(), y = b.min().y(), z = b.min().z();
-                if (!layers.shows(x, y, z)) continue;
-                double dx = x - camPos.x, dy = y - camPos.y, dz = z - camPos.z;
-                if (dx * dx + dy * dy + dz * dz > maxDistSq) continue;
-                AABB aabb = new AABB(
-                        x + 0.05, y + 0.05, z + 0.05,
-                        b.maxExclusive().x() - 0.05, b.maxExclusive().y() - 0.05, b.maxExclusive().z() - 0.05
-                );
-                Gizmos.cuboid(aabb, GizmoStyle.stroke(0xAA22D3EE, 1.5f));
-                count++;
+            if (hasPlaceholders && camPos != null) {
+                double maxDistSq = 64.0 * 64.0;
+                VitruviusLayerState layers = VitruviusLayerState.shared();
+                int count = 0;
+                for (Box b : blockEntities) {
+                    if (count >= 256) break;
+                    int x = b.min().x(), y = b.min().y(), z = b.min().z();
+                    if (!layers.shows(x, y, z)) continue;
+                    double dx = x - camPos.x, dy = y - camPos.y, dz = z - camPos.z;
+                    if (dx * dx + dy * dy + dz * dz > maxDistSq) continue;
+                    AABB aabb = new AABB(
+                            x + 0.05, y + 0.05, z + 0.05,
+                            b.maxExclusive().x() - 0.05, b.maxExclusive().y() - 0.05, b.maxExclusive().z() - 0.05
+                    );
+                    Gizmos.cuboid(aabb, GizmoStyle.stroke(0xAA22D3EE, 1.5f));
+                    count++;
+                }
+                for (Box b : entities) {
+                    if (count >= 512) break;
+                    int x = b.min().x(), y = b.min().y(), z = b.min().z();
+                    if (!layers.shows(x, y, z)) continue;
+                    double dx = x - camPos.x, dy = y - camPos.y, dz = z - camPos.z;
+                    if (dx * dx + dy * dy + dz * dz > maxDistSq) continue;
+                    AABB aabb = new AABB(
+                            x + 0.1, y + 0.1, z + 0.1,
+                            b.maxExclusive().x() - 0.1, b.maxExclusive().y() - 0.1, b.maxExclusive().z() - 0.1
+                    );
+                    Gizmos.cuboid(aabb, GizmoStyle.stroke(0xAAF472B6, 1.5f));
+                    count++;
+                }
             }
-            for (Box b : entities) {
-                if (count >= 512) break;
-                int x = b.min().x(), y = b.min().y(), z = b.min().z();
-                if (!layers.shows(x, y, z)) continue;
-                double dx = x - camPos.x, dy = y - camPos.y, dz = z - camPos.z;
-                if (dx * dx + dy * dy + dz * dz > maxDistSq) continue;
-                AABB aabb = new AABB(
-                        x + 0.1, y + 0.1, z + 0.1,
-                        b.maxExclusive().x() - 0.1, b.maxExclusive().y() - 0.1, b.maxExclusive().z() - 0.1
-                );
-                Gizmos.cuboid(aabb, GizmoStyle.stroke(0xAAF472B6, 1.5f));
-                count++;
+            if (hasHeavymatics) {
+                HeavymaticRender.renderGizmos(camPos, frustum, maxWireframeDistSq);
+            }
+            if (hasEditor) {
+                WorldOverlay.renderOutlinesIntoGizmos(mc);
             }
         }
     }

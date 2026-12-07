@@ -569,7 +569,7 @@ public final class WorkbenchWindow {
     private void refreshLibrary() {
         thumbnailRevision++;
         safely(()->{
-            Path presets=net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("heavymatica/presets");
+            Path presets=dev.vitruvius.heavymatica.place.PresetLibrary.folder();
             var found=new LinkedHashSet<Path>();
             for (Path base:List.of(session.schematicsDir(),presets)) if (Files.isDirectory(base)) try (var files=Files.walk(base)) {
                 files.filter(Files::isRegularFile)

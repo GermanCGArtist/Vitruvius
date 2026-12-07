@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
@@ -50,6 +51,18 @@ public final class SceneGraphApi {
 
     /** Known Heavymatica external node type id in Vitruvius. */
     public static final String HEAVYMATICA_TYPE_ID = "heavymatica:heavymatic";
+    /** Legacy Heavymatica external node type id from 0.3.0. */
+    public static final String HEAVYMATICA_LEGACY_TYPE_ID = "heavymatica:ref";
+
+    /** Resolved placement spec and visibility state for a {@code placementId}-linked Heavymatic node. */
+    public record PlacementSpecData(String specJson, boolean enabled, Map<String, Boolean> regionVisible) {}
+
+    private static volatile Function<UUID, PlacementSpecData> heavymaticPlacementResolver = id -> null;
+
+    /** Sets the resolver used for {@code placementId}-linked Heavymatic nodes (registered by PlacementStore). */
+    public static void setHeavymaticPlacementResolver(Function<UUID, PlacementSpecData> resolver) {
+        heavymaticPlacementResolver = resolver == null ? id -> null : resolver;
+    }
 
     /**
      * One lightweight row of the scene graph tree. Produced without any disk I/O or schematic loading.
@@ -259,7 +272,9 @@ public final class SceneGraphApi {
         }
 
         // 2. Expand Heavymatica ExternalNodes under the requested roots
-        List<SceneObjectView> views = ObjectTypes.viewsUnder(scene, HEAVYMATICA_TYPE_ID, env, selectedSet);
+        List<SceneObjectView> views = new ArrayList<>();
+        views.addAll(ObjectTypes.viewsUnder(scene, HEAVYMATICA_TYPE_ID, env, selectedSet));
+        views.addAll(ObjectTypes.viewsUnder(scene, HEAVYMATICA_LEGACY_TYPE_ID, env, selectedSet));
         for (SceneObjectView view : views) {
             if (view == null || view.hidden()) continue;
             parseHeavymaticView(scene, env, view, heavymatics, warnings);
@@ -276,11 +291,27 @@ public final class SceneGraphApi {
             List<String> warnings
     ) {
         JsonObject data = view.data();
-        if (data == null || !data.has("spec") || !data.get("spec").isJsonPrimitive()) {
+        String specRaw = null;
+        Map<String, Boolean> regionVisible = null;
+        if (data != null && data.has("spec") && data.get("spec").isJsonPrimitive()) {
+            specRaw = data.get("spec").getAsString();
+        } else if (data != null && data.has("placementId") && data.get("placementId").isJsonPrimitive()) {
+            String pidStr = data.get("placementId").getAsString();
+            if (pidStr == null || pidStr.isBlank()) return;
+            UUID pid;
+            try {
+                pid = UUID.fromString(pidStr);
+            } catch (IllegalArgumentException e) {
+                return;
+            }
+            PlacementSpecData resolved = heavymaticPlacementResolver.apply(pid);
+            if (resolved == null || !resolved.enabled()) return;
+            specRaw = resolved.specJson();
+            regionVisible = resolved.regionVisible();
+        } else {
             warnings.add("Heavymatic '" + view.name() + "' has no embedded spec.");
             return;
         }
-        String specRaw = data.get("spec").getAsString();
         if (specRaw == null || specRaw.isBlank()) {
             warnings.add("Heavymatic '" + view.name() + "' has an empty spec.");
             return;
@@ -308,6 +339,7 @@ public final class SceneGraphApi {
             String regionName = reg.has("name") && reg.get("name").isJsonPrimitive()
                     ? reg.get("name").getAsString()
                     : view.name();
+            if (regionVisible != null && Boolean.FALSE.equals(regionVisible.get(regionName))) continue;
             String role = reg.has("role") && reg.get("role").isJsonPrimitive()
                     ? reg.get("role").getAsString()
                     : "DIG";

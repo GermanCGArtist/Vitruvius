@@ -38,10 +38,8 @@ public final class WorldOverlay {
 
     private static final double INFLATE = 0.02;
 
-    /** Registers the render hook. Call once from the client entrypoint. */
-    public static void init() {
-        LevelRenderEvents.BEFORE_GIZMOS.register(ctx -> renderOutlines());
-    }
+    /** Registers the render hook (driven by {@link dev.vitruvius.render.VitruviusWorldRenderer}). */
+    public static void init() {}
 
     private static int argb(int rgb, float alpha) {
         return (Math.round(alpha * 255f) << 24) | (rgb & 0xFFFFFF);
@@ -55,9 +53,9 @@ public final class WorldOverlay {
 
     private record Line(AABB box, int rgb, float alpha, float width, boolean xray) {}
 
-    private static void renderOutlines() {
+    /** Emits editor outlines into an already-open {@code collectPerFrameRenderThreadGizmos()} scope. */
+    public static void renderOutlinesIntoGizmos(Minecraft mc) {
         if (!EditorMode.isActive()) return;
-        Minecraft mc = Minecraft.getInstance();
         EditorSession s = EditorSession.get();
         if (s == null || mc.levelRenderer == null || mc.player == null) return;
         List<Line> lines = new ArrayList<>();
@@ -75,21 +73,19 @@ public final class WorldOverlay {
         Box assetGhost = dev.vitruvius.editor.assets.AssetBrowserWindow.dragGhost(s);
         if (lines.isEmpty() && preview == null && overlaps.isEmpty() && cutters.isEmpty() && !externals && !s.boxEdit.active() && empties.isEmpty()
                 && s.cursor3d == null && slab == null && assetGhost == null) return;
-        try (var ignored = mc.levelRenderer.collectPerFrameRenderThreadGizmos()) {
-            if (slab != null) ghostBox(slab, MubTheme.ACCENT, 0.55f, 1f, 0.035f);
-            if (assetGhost != null) ghostBox(assetGhost, 0x5ee09a, 0.95f, 2f, 0.08f);       // where a dragged asset lands
-            if (s.cursor3d != null) drawCursor3d(s.cursor3d);
-            for (var e : empties) drawEmpty(s, e);
-            for (Line l : lines) {
-                var p = Gizmos.cuboid(l.box(), GizmoStyle.stroke(argb(l.rgb(), l.alpha()), l.width()));
-                if (l.xray()) p.setAlwaysOnTop();
-            }
-            for (Box b : overlaps) overlapVolume(b);
-            for (Object[] c : cutters) ghostBox((Box) c[0], (Boolean) c[1] ? BOOL : MubTheme.GUTTER, (Boolean) c[1] ? 0.9f : 0.6f, 1.5f, 0f);
-            if (externals) drawExternals(s);
-            if (preview != null) renderPreview(preview);
-            if (s.boxEdit.active()) renderBoxEdit(s.boxEdit);
+        if (slab != null) ghostBox(slab, MubTheme.ACCENT, 0.55f, 1f, 0.035f);
+        if (assetGhost != null) ghostBox(assetGhost, 0x5ee09a, 0.95f, 2f, 0.08f);       // where a dragged asset lands
+        if (s.cursor3d != null) drawCursor3d(s.cursor3d);
+        for (var e : empties) drawEmpty(s, e);
+        for (Line l : lines) {
+            var p = Gizmos.cuboid(l.box(), GizmoStyle.stroke(argb(l.rgb(), l.alpha()), l.width()));
+            if (l.xray()) p.setAlwaysOnTop();
         }
+        for (Box b : overlaps) overlapVolume(b);
+        for (Object[] c : cutters) ghostBox((Box) c[0], (Boolean) c[1] ? BOOL : MubTheme.GUTTER, (Boolean) c[1] ? 0.9f : 0.6f, 1.5f, 0f);
+        if (externals) drawExternals(s);
+        if (preview != null) renderPreview(preview);
+        if (s.boxEdit.active()) renderBoxEdit(s.boxEdit);
     }
 
     /** Edit mode: the side under the pointer, and the box a running drag would make. */

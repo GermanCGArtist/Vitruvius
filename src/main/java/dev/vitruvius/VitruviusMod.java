@@ -5,6 +5,7 @@ import dev.vitruvius.compat.litematica.LitematicaShortcutBridge;
 import dev.vitruvius.dh.DhBridge;
 import dev.vitruvius.editor.EditorMode;
 import dev.vitruvius.editor.mc.Reconciler;
+import dev.vitruvius.heavymatica.Heavymatica;
 import dev.vitruvius.render.VitruviusWorldRenderer;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -30,7 +31,7 @@ public final class VitruviusMod implements ClientModInitializer {
         }
 
         dev.vitruvius.api.VitruviusApi.registerObjectType(new dev.vitruvius.editor.capture.CaptureType());   // Add > Capture area
-        dev.vitruvius.editor.world.WorldOverlay.init();
+        Heavymatica.init();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             Reconciler.onDisconnect();   // saves the open projects
         });

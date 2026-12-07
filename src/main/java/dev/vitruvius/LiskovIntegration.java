@@ -5,10 +5,14 @@ import dev.liskov.core.SemanticColor;
 import dev.liskov.ui.explorer.FileActionRegistry;
 import dev.liskov.ui.theme.MubWidgets;
 import dev.vitruvius.editor.EditorMode;
+import dev.vitruvius.editor.cam.EditorCamera;
 import dev.vitruvius.editor.core.ProjectNode;
 import dev.vitruvius.editor.io.ProjectLayout;
 import dev.vitruvius.editor.mc.Reconciler;
+import dev.vitruvius.heavymatica.ui.HeavymaticWindow;
+import dev.vitruvius.heavymatica.ui.HeavymaticaUi;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 
 import java.nio.file.Path;
 
@@ -28,9 +32,19 @@ public final class LiskovIntegration {
                 type -> type != null && FileTypeRegistry.VPROJ.id().equals(type.id()),
                 path -> Minecraft.getInstance().execute(() -> openProject(path))));
 
+        FileActionRegistry.registerAction(new FileActionRegistry.Action(
+                "vitruvius.place_heavymatic",
+                "PLACE IN WORLD",
+                SemanticColor.CF,
+                type -> type != null && FileTypeRegistry.HEAVYMATIC.id().equals(type.id()),
+                path -> Minecraft.getInstance().execute(() -> placeHeavymatic(path))));
+
         MubWidgets.CommandPalette.register(new MubWidgets.CommandPalette.Entry(
                 "vitruvius.toggle_editor", "Vitruvius: Toggle Editor Mode (F6)", "Vp", SemanticColor.FOCUS,
                 () -> Minecraft.getInstance().execute(() -> EditorMode.toggle(Minecraft.getInstance()))));
+        MubWidgets.CommandPalette.register(new MubWidgets.CommandPalette.Entry(
+                "vitruvius.heavymatica_menu", "Vitruvius: Heavymatica Menu (H)", "Hm", SemanticColor.CF,
+                () -> Minecraft.getInstance().execute(HeavymaticWindow::toggle)));
         MubWidgets.CommandPalette.register(new MubWidgets.CommandPalette.Entry(
                 "vitruvius.projects_folder", "Vitruvius: Show Projects Folder", "Vp", SemanticColor.FOCUS,
                 () -> VitruviusPaths.fs().openInExplorer(ProjectLayout.projectsRoot(VitruviusPaths.schematicsDir()))));
@@ -60,6 +74,27 @@ public final class LiskovIntegration {
             MubWidgets.ToastHost.push("Vitruvius: opened \"" + p.name() + "\"", SemanticColor.FOCUS);
         } catch (Exception e) {
             MubWidgets.ToastHost.push("Vitruvius: cannot open " + path.getFileName() + ": " + e.getMessage(), SemanticColor.DANGER);
+        }
+    }
+
+    static void placeHeavymatic(Path path) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) {
+            MubWidgets.ToastHost.push("Heavymatica: join a world to place a preset", SemanticColor.WARN);
+            return;
+        }
+        try {
+            BlockPos pos;
+            if (EditorMode.isActive()) {
+                var t = EditorCamera.get().target();
+                pos = new BlockPos((int) Math.floor(t.x), (int) Math.floor(t.y), (int) Math.floor(t.z));
+            } else {
+                pos = mc.player.blockPosition();
+            }
+            HeavymaticaUi.placeFile(path, pos);
+            MubWidgets.ToastHost.push("Heavymatica: placed \"" + path.getFileName() + "\"", SemanticColor.CF);
+        } catch (Exception e) {
+            MubWidgets.ToastHost.push("Heavymatica: cannot place " + path.getFileName() + ": " + e.getMessage(), SemanticColor.DANGER);
         }
     }
 }

@@ -2,10 +2,12 @@ package dev.vitruvius;
 
 import dev.liskov.core.LiskovFs;
 import dev.liskov.core.LiskovMigration;
+import dev.liskov.core.LiskovPaths;
 import dev.vitruvius.editor.io.ProjectLayout;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -47,6 +49,44 @@ public final class VitruviusPaths {
     /** Vitruvius's settings folder: {@code <game>/liskov/local/vitruvius/config}. */
     public static Path configDir() {
         return fs().vitruviusDir().resolve("config").toAbsolutePath().normalize();
+    }
+
+    private static volatile boolean legacyHeavymaticaMigrated;
+
+    /** Heavymatica presets, placements, and exports folder: {@code <game>/liskov/local/heavymatica}. */
+    public static Path heavymaticaDir() {
+        Path dir = fs().heavymaticaDir().toAbsolutePath().normalize();
+        if (!legacyHeavymaticaMigrated) {
+            migrateLegacyHeavymaticaOnce(dir);
+        }
+        return dir;
+    }
+
+    /**
+     * One-time non-destructive copy from legacy {@code config/heavymatica/{presets,placements,exports}} into Liskov's
+     * {@code local/heavymatica/} directory, marked by {@code .migrated-from-config} so deleted files stay deleted.
+     */
+    public static synchronized void migrateLegacyHeavymaticaOnce() {
+        migrateLegacyHeavymaticaOnce(fs().heavymaticaDir().toAbsolutePath().normalize());
+    }
+
+    private static synchronized void migrateLegacyHeavymaticaOnce(Path dstRoot) {
+        if (legacyHeavymaticaMigrated) return;
+        legacyHeavymaticaMigrated = true;
+        Path marker = dstRoot.resolve(".migrated-from-config");
+        if (Files.exists(marker)) return;
+        try {
+            Files.createDirectories(dstRoot);
+            Path legacyRoot = fs().legacyConfigDir().resolve("heavymatica");
+            if (Files.isDirectory(legacyRoot)) {
+                for (String sub : new String[] {"presets", "placements", "exports"}) {
+                    LiskovPaths.copyMissingRecursive(legacyRoot.resolve(sub), dstRoot.resolve(sub), null);
+                }
+            }
+            Files.writeString(marker, "migrated\n", StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            System.out.println("[Vitruvius] could not migrate legacy config/heavymatica: " + e.getMessage());
+        }
     }
 
     /** The schematics folder used before Liskov: {@code <game>/schematics}. */

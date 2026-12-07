@@ -13,6 +13,12 @@ import dev.vitruvius.editor.EditorSession;
 import dev.vitruvius.editor.core.Node;
 import dev.vitruvius.editor.core.Scene;
 import dev.vitruvius.editor.ui.LayerView;
+import dev.vitruvius.heavymatica.core.Box3i;
+import dev.vitruvius.heavymatica.core.HeavymaticRegion;
+import dev.vitruvius.heavymatica.place.CutawayMode;
+import dev.vitruvius.heavymatica.place.HeavymaticPlacement;
+import dev.vitruvius.heavymatica.place.PlacementStore;
+import dev.vitruvius.heavymatica.ui.ProxySync;
 import dev.vitruvius.render.VitruviusLayerState;
 import dev.vitruvius.scene.LiveScene;
 import dev.vitruvius.shape.mc.BlockParsing;
@@ -56,6 +62,7 @@ final class DhSceneSync {
 
     private static volatile long lastSceneVersion = -1L;
     private static volatile LayerView lastLayers;
+    private static volatile boolean heavymaticsDirty = true;
     private static volatile int tickCounter;
 
     private DhSceneSync() {}
@@ -63,6 +70,7 @@ final class DhSceneSync {
     static void init() {
         LiveScene.shared().addChangeListener(() -> lastSceneVersion = -1L);
         VitruviusLayerState.shared().addListener(() -> lastLayers = null);
+        PlacementStore.addListener(() -> heavymaticsDirty = true);
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.level == null || mc.player == null) {
@@ -94,10 +102,15 @@ final class DhSceneSync {
         }
 
         long ver = scene.version();
-        if (ver != lastSceneVersion || !layers.equals(lastLayers)) {
+        boolean sceneChanged = ver != lastSceneVersion;
+        if (sceneChanged || !layers.equals(lastLayers)) {
             lastSceneVersion = ver;
             lastLayers = layers;
             scheduleSchematicRebuild(register, scene, layers);
+            heavymaticsDirty = true;
+        }
+        if (heavymaticsDirty) {
+            heavymaticsDirty = false;
             rebuildHeavymaticGroups(register);
         }
 
@@ -239,9 +252,52 @@ final class DhSceneSync {
         for (IDhApiRenderableBoxGroup g : HEAVYMATIC_GROUPS.values()) {
             register.remove(g.getId());
         }
-        HEAVEMATIC_CLEAR:
         HEAVYMATIC_GROUPS.clear();
 
+        IDhApiCustomRenderObjectFactory factory = DhApi.Delayed.customRenderObjectFactory;
+        if (factory == null) return;
+
+        int idx = 0;
+        // 1. All enabled Heavymatic placements (base placements) with their exact region colors
+        for (HeavymaticPlacement p : PlacementStore.renderables()) {
+            if (!p.enabled() || p.cutaway() == CutawayMode.OFF) continue;
+            for (HeavymaticRegion r : p.spec().regions()) {
+                if (!p.isRegionVisible(r.name())) continue;
+                List<Box3i> worldBoxes = p.worldBoxes(r.name());
+                if (worldBoxes.isEmpty()) continue;
+                int rgb = r.color() != 0 ? r.color() : r.role().defaultColor();
+                Color col = new Color((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 110);
+                List<DhApiRenderableBox> boxes = new ArrayList<>(worldBoxes.size());
+                for (Box3i b : worldBoxes) {
+                    boxes.add(new DhApiRenderableBox(
+                            new DhApiVec3d(b.minX(), b.minY(), b.minZ()),
+                            new DhApiVec3d(b.maxX() + 1.0, b.maxY() + 1.0, b.maxZ() + 1.0),
+                            col,
+                            EDhApiBlockMaterial.WATER
+                    ));
+                }
+                addHeavymaticGroup(register, factory, p.id() + ":" + r.name() + ":" + (idx++), boxes);
+            }
+        }
+
+        // 2. Editor array copies of linked heavymatics
+        for (ProxySync.CopyBoxes copy : ProxySync.arrayCopyBoxes()) {
+            if (copy.boxes().isEmpty()) continue;
+            int rgb = copy.rgb();
+            Color col = new Color((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 110);
+            List<DhApiRenderableBox> boxes = new ArrayList<>(copy.boxes().size());
+            for (Box3i b : copy.boxes()) {
+                boxes.add(new DhApiRenderableBox(
+                        new DhApiVec3d(b.minX(), b.minY(), b.minZ()),
+                        new DhApiVec3d(b.maxX() + 1.0, b.maxY() + 1.0, b.maxZ() + 1.0),
+                        col,
+                        EDhApiBlockMaterial.WATER
+                ));
+            }
+            addHeavymaticGroup(register, factory, "copy:" + copy.key() + ":" + (idx++), boxes);
+        }
+
+        // 3. Embedded-spec workbench heavymatics (not backed by PlacementStore)
         EditorSession session = EditorSession.get();
         if (session == null) return;
         Scene scene = session.scene();
@@ -252,11 +308,13 @@ final class DhSceneSync {
         if (roots.isEmpty()) return;
 
         SceneGraphApi.ResolvedBundle bundle = SceneGraphApi.resolve(scene, session.boundsEnv(), null, null, roots);
-        IDhApiCustomRenderObjectFactory factory = DhApi.Delayed.customRenderObjectFactory;
-
-        int idx = 0;
         for (SceneGraphApi.ResolvedHeavymatic hm : bundle.heavymatics()) {
             if (hm.hidden() || hm.worldBoxes().isEmpty()) continue;
+            Node node = scene.byId(hm.sourceNodeId());
+            if (node instanceof dev.vitruvius.editor.core.ExternalNode ext && ext.data().has("placementId")
+                    && !ext.data().get("placementId").getAsString().isBlank()) {
+                continue; // already covered by PlacementStore + ProxySync.arrayCopyBoxes() above
+            }
             Color roleColor = heavymaticColor(hm.role());
             List<DhApiRenderableBox> boxes = new ArrayList<>(hm.worldBoxes().size());
             for (int[] b : hm.worldBoxes()) {
@@ -267,16 +325,21 @@ final class DhSceneSync {
                         EDhApiBlockMaterial.WATER
                 ));
             }
-            String key = hm.sourceNodeId() + ":" + hm.regionName() + ":" + (idx++);
-            IDhApiRenderableBoxGroup group = factory.createAbsolutePositionedGroup(
-                    "vitruvius:heavymatic",
-                    boxes
-            );
-            group.setSkyLight(15);
-            group.setBlockLight(15);
-            register.add(group);
-            HEAVYMATIC_GROUPS.put(key, group);
+            addHeavymaticGroup(register, factory, hm.sourceNodeId() + ":" + hm.regionName() + ":" + (idx++), boxes);
         }
+    }
+
+    private static void addHeavymaticGroup(
+            IDhApiCustomRenderRegister register,
+            IDhApiCustomRenderObjectFactory factory,
+            String key,
+            List<DhApiRenderableBox> boxes
+    ) {
+        IDhApiRenderableBoxGroup group = factory.createAbsolutePositionedGroup("vitruvius:heavymatic", boxes);
+        group.setSkyLight(15);
+        group.setBlockLight(15);
+        register.add(group);
+        HEAVYMATIC_GROUPS.put(key, group);
     }
 
     private static void updateVanillaDistanceHandoff(Minecraft mc) {
@@ -319,6 +382,7 @@ final class DhSceneSync {
         SCHEMATIC_GROUPS.clear();
         HEAVYMATIC_GROUPS.clear();
         lastSceneVersion = -1L;
+        heavymaticsDirty = true;
     }
 
     private static IDhApiCustomRenderRegister activeRenderRegister() {
