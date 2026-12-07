@@ -2,7 +2,7 @@
 
 A standalone client-side Fabric 3D scene editor, persistent-VBO schematic renderer, and **built-in Heavymatica** suite for Minecraft **26.3** (OpenGL and Vulkan). Place, move, rotate, mirror, array, trim, group, and verify `.litematic` builds in a Blender-style 3D editor, share whole projects on a server (through Liskov), generate parametric shapes, and manage dig/clear/flood/fill/protect/stairs terrain cutaways — **all with Vitruvius's own rendering engine; Litematica and malilib are retired and no longer required.**
 
-> **Status.** This is the **2.0 line, currently alpha** (`2.0.0-alpha.77+`, Minecraft 26.3, powered by [Liskov](https://github.com/GermanCGArtist/Liskov)). Mod id: `vitruvius`, package: `dev.vitruvius` (`provides: ["heavymatica"]`).
+> **Status.** This is the **2.0 line, currently alpha** (`2.0.0-alpha.78+`, Minecraft 26.3, powered by [Liskov](https://github.com/GermanCGArtist/Liskov)). Mod id: `vitruvius`, package: `dev.vitruvius` (`provides: ["heavymatica"]`).
 
 ## What it does
 
