@@ -17,6 +17,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
@@ -38,7 +41,7 @@ import java.util.concurrent.Executors;
  */
 public final class SectionMeshCache {
     private static final int FULL_BRIGHT = 0x00F000F0;
-    private static final float DIFF_INFLATE = 0.004f;
+    private static final float DIFF_INFLATE = 0.003f;
     private static final int MAX_UPLOADS_PER_FRAME = 16;
 
     /** Raw CPU-built vertex buffer ready for one-time GPU upload. */
@@ -125,6 +128,7 @@ public final class SectionMeshCache {
     private final Map<Long, GpuSection> sections = new ConcurrentHashMap<>();
     private final Set<Long> inFlight = ConcurrentHashMap.newKeySet();
     private final Set<Long> dirtyDiffs = ConcurrentHashMap.newKeySet();
+    private final Set<Long> dirtyWorldSections = ConcurrentHashMap.newKeySet();
     private final ConcurrentLinkedQueue<PendingBlockUpload> pendingUploads = new ConcurrentLinkedQueue<>();
 
     private final ExecutorService executor = Executors.newFixedThreadPool(
@@ -143,13 +147,40 @@ public final class SectionMeshCache {
     public void invalidateAll() {
         pendingClear = true;
         dirtyDiffs.clear();
+        dirtyWorldSections.clear();
         pendingUploads.clear();
         lastSceneVersion = -1L;
     }
 
     public void invalidateSection(long sectionKey) {
         dirtyDiffs.add(sectionKey);
-        scheduleRebuild(sectionKey);
+        dirtyWorldSections.add(sectionKey);
+    }
+
+    public void onWorldBlockChanged(BlockPos pos) {
+        if (pos == null) return;
+        int sx = SectionPos.blockToSectionCoord(pos.getX());
+        int sy = SectionPos.blockToSectionCoord(pos.getY());
+        int sz = SectionPos.blockToSectionCoord(pos.getZ());
+        invalidateWorldSection(sx, sy, sz);
+
+        int lx = pos.getX() & 15;
+        int ly = pos.getY() & 15;
+        int lz = pos.getZ() & 15;
+        if (lx == 0) invalidateDiffSection(sx - 1, sy, sz);
+        else if (lx == 15) invalidateDiffSection(sx + 1, sy, sz);
+        if (ly == 0) invalidateDiffSection(sx, sy - 1, sz);
+        else if (ly == 15) invalidateDiffSection(sx, sy + 1, sz);
+        if (lz == 0) invalidateDiffSection(sx, sy, sz - 1);
+        else if (lz == 15) invalidateDiffSection(sx, sy, sz + 1);
+    }
+
+    public void invalidateWorldSection(int sx, int sy, int sz) {
+        long key = LiveScene.sectionKey(sx, sy, sz);
+        if (sections.containsKey(key)) {
+            dirtyWorldSections.add(key);
+            dirtyDiffs.add(key);
+        }
     }
 
     public void invalidateDiffAt(BlockPos pos) {
@@ -199,29 +230,41 @@ public final class SectionMeshCache {
                 }
             }
             dirtyDiffs.removeIf(k -> !populated.contains(k));
+            dirtyWorldSections.removeIf(k -> !populated.contains(k));
 
             if (layersChanged) {
                 lastLayerView = layers;
                 lastSceneVersion = sceneVer;
                 for (long key : populated) {
-                    scheduleRebuild(key);
+                    scheduleRebuild(key, level);
                     dirtyDiffs.add(key);
                 }
             } else {
                 lastSceneVersion = sceneVer;
                 for (long dirtyKey : scene.dirtySections()) {
                     if (populated.contains(dirtyKey)) {
-                        scheduleRebuild(dirtyKey);
+                        scheduleRebuild(dirtyKey, level);
                         dirtyDiffs.add(dirtyKey);
                     }
                     scene.clearDirtySection(dirtyKey);
                 }
                 for (long key : populated) {
                     if (!sections.containsKey(key)) {
-                        scheduleRebuild(key);
+                        scheduleRebuild(key, level);
                         dirtyDiffs.add(key);
                     }
                 }
+            }
+        }
+
+        // Rebuild sections whose placed world blocks changed (so matching ghosts disappear immediately)
+        if (!dirtyWorldSections.isEmpty()) {
+            int worldBudget = 8;
+            for (Long key : dirtyWorldSections) {
+                if (worldBudget-- <= 0) break;
+                if (inFlight.contains(key)) continue;
+                dirtyWorldSections.remove(key);
+                scheduleRebuild(key, level);
             }
         }
 
@@ -268,16 +311,18 @@ public final class SectionMeshCache {
         sections.clear();
     }
 
-    private void scheduleRebuild(long key) {
+    private void scheduleRebuild(long key, Level level) {
         if (!inFlight.add(key)) return;
+        int sx = SectionPos.x(key);
+        int sy = SectionPos.y(key);
+        int sz = SectionPos.z(key);
+        BlockState[] worldSnap = snapshotWorldSection(level, sx, sy, sz);
         executor.execute(() -> {
             try {
                 LiveScene scene = LiveScene.shared();
                 LayerView layers = VitruviusLayerState.shared().read();
-                int sx = SectionPos.x(key);
-                int sy = SectionPos.y(key);
-                int sz = SectionPos.z(key);
-                SectionMeshBuilder.SectionMesh built = SectionMeshBuilder.buildBlocks(sx, sy, sz, scene, layers);
+                SectionMeshBuilder.SectionMesh built =
+                        SectionMeshBuilder.buildBlocks(sx, sy, sz, scene, layers, worldSnap);
                 VertexFormat blockFormat = RenderTypes.solidMovingBlock().format();
                 CpuLayer solid = packQuads(sx, sy, sz, built.solid(), blockFormat);
                 CpuLayer cutout = packQuads(sx, sy, sz, built.cutout(), blockFormat);
@@ -289,6 +334,25 @@ public final class SectionMeshCache {
                 inFlight.remove(key);
             }
         });
+    }
+
+    private static BlockState[] snapshotWorldSection(Level level, int sx, int sy, int sz) {
+        if (level == null) return null;
+        int secIdx = level.getSectionIndexFromSectionY(sy);
+        if (secIdx < 0 || secIdx >= level.getSectionsCount()) return null;
+        LevelChunk chunk = level.getChunkSource().getChunkNow(sx, sz);
+        if (chunk == null) return null;
+        LevelChunkSection sec = chunk.getSection(secIdx);
+        if (sec == null || sec.hasOnlyAir()) return null;
+        BlockState[] snap = new BlockState[4096];
+        for (int ly = 0; ly < 16; ly++) {
+            for (int lz = 0; lz < 16; lz++) {
+                for (int lx = 0; lx < 16; lx++) {
+                    snap[(ly << 8) | (lz << 4) | lx] = sec.getBlockState(lx, ly, lz);
+                }
+            }
+        }
+        return snap;
     }
 
     private static CpuLayer packQuads(int sx, int sy, int sz, List<SectionMeshBuilder.Quad> quads, VertexFormat format) {
@@ -306,10 +370,11 @@ public final class SectionMeshCache {
                 int b = Math.min(255, Math.round((q.rgb() & 0xFF) * q.shade()));
                 int argb = 0xFF000000 | (r << 16) | (g << 8) | b;
 
-                // Tiny inward bias along face normal prevents z-fighting with already-placed world blocks
-                float bx = -q.nx() * 0.002f;
-                float by = -q.ny() * 0.002f;
-                float bz = -q.nz() * 0.002f;
+                // Tiny inward bias along face normal prevents z-fighting on full-cube outer faces;
+                // non-full models (torches, rails, glass panes, stairs) keep exact coordinates.
+                float bx = q.applyInwardBias() ? -q.nx() * 0.0015f : 0f;
+                float by = q.applyInwardBias() ? -q.ny() * 0.0015f : 0f;
+                float bz = q.applyInwardBias() ? -q.nz() * 0.0015f : 0f;
 
                 bb.addVertex(q.x0() - ox + bx, q.y0() - oy + by, q.z0() - oz + bz)
                         .setColor(argb).setUv(q.u0(), q.v0()).setOverlay(OverlayTexture.NO_OVERLAY)
@@ -345,13 +410,14 @@ public final class SectionMeshCache {
             BufferBuilder bb = new BufferBuilder(allocator, PrimitiveTopology.QUADS, format);
             for (int i = 0, n = diffs.size(); i < n; i++) {
                 SectionMeshBuilder.DiffBox box = diffs.get(i);
-                float x0 = box.x() - ox - DIFF_INFLATE;
-                float y0 = box.y() - oy - DIFF_INFLATE;
-                float z0 = box.z() - oz - DIFF_INFLATE;
-                float x1 = box.x() - ox + 1.0f + DIFF_INFLATE;
-                float y1 = box.y() - oy + 1.0f + DIFF_INFLATE;
-                float z1 = box.z() - oz + 1.0f + DIFF_INFLATE;
-                int fill = 0x55000000 | (box.argb() & 0xFFFFFF);
+                float x0 = box.x() - ox + box.minX() - DIFF_INFLATE;
+                float y0 = box.y() - oy + box.minY() - DIFF_INFLATE;
+                float z0 = box.z() - oz + box.minZ() - DIFF_INFLATE;
+                float x1 = box.x() - ox + box.maxX() + DIFF_INFLATE;
+                float y1 = box.y() - oy + box.maxY() + DIFF_INFLATE;
+                float z1 = box.z() - oz + box.maxZ() + DIFF_INFLATE;
+                int alpha = (box.argb() == SectionMeshBuilder.DIFF_MISSING) ? 0x28000000 : 0x48000000;
+                int fill = alpha | (box.argb() & 0xFFFFFF);
                 int mask = box.faceMask();
 
                 if ((mask & (1 << Direction.DOWN.ordinal())) != 0) {

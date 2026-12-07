@@ -81,7 +81,7 @@ public final class VitruviusWorldRenderer {
             int minSec = level.getMinSectionY();
             int maxSec = level.getMaxSectionY();
             for (int sy = minSec; sy <= maxSec; sy++) {
-                CACHE.invalidateDiffSection(cx, sy, cz);
+                CACHE.invalidateWorldSection(cx, sy, cz);
             }
         });
 
@@ -123,7 +123,21 @@ public final class VitruviusWorldRenderer {
     }
 
     public static void invalidateDiffAt(BlockPos pos) {
-        CACHE.invalidateDiffAt(pos);
+        CACHE.onWorldBlockChanged(pos);
+    }
+
+    public static void onWorldBlockChanged(BlockPos pos) {
+        CACHE.onWorldBlockChanged(pos);
+    }
+
+    public static void onWorldSectionChanged(int sx, int sy, int sz) {
+        CACHE.invalidateWorldSection(sx, sy, sz);
+        CACHE.invalidateDiffSection(sx - 1, sy, sz);
+        CACHE.invalidateDiffSection(sx + 1, sy, sz);
+        CACHE.invalidateDiffSection(sx, sy - 1, sz);
+        CACHE.invalidateDiffSection(sx, sy + 1, sz);
+        CACHE.invalidateDiffSection(sx, sy, sz - 1);
+        CACHE.invalidateDiffSection(sx, sy, sz + 1);
     }
 
     public static void invalidateAll() {
@@ -153,11 +167,8 @@ public final class VitruviusWorldRenderer {
         float alpha = ghostAlpha;
         boolean ghosted = alpha < 0.99f;
 
-        List<DrawItem> solids = new ArrayList<>();
-        List<DrawItem> cutouts = new ArrayList<>();
-        List<DrawItem> translucents = new ArrayList<>();
-        List<DrawItem> diffs = new ArrayList<>();
-        int maxIndices = 0;
+        record VisibleSection(SectionMeshCache.GpuSection sec, double distSq, float ox, float oy, float oz) {}
+        List<VisibleSection> visible = new ArrayList<>();
 
         for (SectionMeshCache.GpuSection sec : CACHE.sections()) {
             boolean wantBlocks = sec.hasBlocks();
@@ -177,36 +188,34 @@ public final class VitruviusWorldRenderer {
             float ox = (float) ((sec.sx << 4) - camPos.x);
             float oy = (float) ((sec.sy << 4) - camPos.y);
             float oz = (float) ((sec.sz << 4) - camPos.z);
+            visible.add(new VisibleSection(sec, distSq, ox, oy, oz));
+        }
 
-            if (ghosted) {
-                if (sec.solid != null) {
-                    translucents.add(new DrawItem(sec.solid, ox, oy, oz));
-                    maxIndices = Math.max(maxIndices, sec.solid.indexCount);
-                }
-                if (sec.cutout != null) {
-                    translucents.add(new DrawItem(sec.cutout, ox, oy, oz));
-                    maxIndices = Math.max(maxIndices, sec.cutout.indexCount);
-                }
-                if (sec.translucent != null) {
-                    translucents.add(new DrawItem(sec.translucent, ox, oy, oz));
-                    maxIndices = Math.max(maxIndices, sec.translucent.indexCount);
-                }
-            } else {
-                if (sec.solid != null) {
-                    solids.add(new DrawItem(sec.solid, ox, oy, oz));
-                    maxIndices = Math.max(maxIndices, sec.solid.indexCount);
-                }
-                if (sec.cutout != null) {
-                    cutouts.add(new DrawItem(sec.cutout, ox, oy, oz));
-                    maxIndices = Math.max(maxIndices, sec.cutout.indexCount);
-                }
-                if (sec.translucent != null) {
-                    translucents.add(new DrawItem(sec.translucent, ox, oy, oz));
-                    maxIndices = Math.max(maxIndices, sec.translucent.indexCount);
-                }
+        if (visible.isEmpty()) return;
+        visible.sort((a, b) -> Double.compare(b.distSq(), a.distSq()));
+
+        List<DrawItem> solids = new ArrayList<>(visible.size());
+        List<DrawItem> cutouts = new ArrayList<>(visible.size());
+        List<DrawItem> translucents = new ArrayList<>(visible.size());
+        List<DrawItem> diffs = new ArrayList<>(visible.size());
+        int maxIndices = 0;
+
+        for (VisibleSection vs : visible) {
+            SectionMeshCache.GpuSection sec = vs.sec();
+            float ox = vs.ox(), oy = vs.oy(), oz = vs.oz();
+            if (sec.solid != null) {
+                solids.add(new DrawItem(sec.solid, ox, oy, oz));
+                maxIndices = Math.max(maxIndices, sec.solid.indexCount);
             }
-
-            if (wantDiffs && distSq <= maxDiffDistSq) {
+            if (sec.cutout != null) {
+                cutouts.add(new DrawItem(sec.cutout, ox, oy, oz));
+                maxIndices = Math.max(maxIndices, sec.cutout.indexCount);
+            }
+            if (sec.translucent != null) {
+                translucents.add(new DrawItem(sec.translucent, ox, oy, oz));
+                maxIndices = Math.max(maxIndices, sec.translucent.indexCount);
+            }
+            if (showDiffOverlays && sec.diffs != null && vs.distSq() <= maxDiffDistSq) {
                 diffs.add(new DrawItem(sec.diffs, ox, oy, oz));
                 maxIndices = Math.max(maxIndices, sec.diffs.indexCount);
             }
@@ -216,11 +225,14 @@ public final class VitruviusWorldRenderer {
 
         Matrix4f modelView = camState.viewRotationMatrix;
         Vector4f blockColor = ghosted ? new Vector4f(0.90f, 0.96f, 1.0f, alpha) : WHITE;
+        RenderType solidRt = ghosted ? RenderTypes.translucentMovingBlock() : RenderTypes.solidMovingBlock();
+        RenderType cutoutRt = ghosted ? RenderTypes.translucentMovingBlock() : RenderTypes.cutoutMovingBlock();
+        Vector4f solidColor = ghosted ? blockColor : WHITE;
 
         // Draw ALL batches in ONE single RenderPass (critical for Apple Silicon Metal TBDR!)
         drawBatches(mc, modelView, maxIndices,
-                solids.isEmpty() ? null : new Batch(RenderTypes.solidMovingBlock(), WHITE, solids),
-                cutouts.isEmpty() ? null : new Batch(RenderTypes.cutoutMovingBlock(), WHITE, cutouts),
+                solids.isEmpty() ? null : new Batch(solidRt, solidColor, solids),
+                cutouts.isEmpty() ? null : new Batch(cutoutRt, solidColor, cutouts),
                 translucents.isEmpty() ? null : new Batch(RenderTypes.translucentMovingBlock(), blockColor, translucents),
                 diffs.isEmpty() ? null : new Batch(RenderTypes.debugQuads(), WHITE, diffs));
 

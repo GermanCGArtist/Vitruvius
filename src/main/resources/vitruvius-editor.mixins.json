@@ -6,6 +6,7 @@
   "plugin": "dev.vitruvius.editor.mixin.VitruviusMixinPlugin",
   "client": [
     "CameraMixin",
+    "ClientLevelBlockChangeMixin",
     "CutawayRegionMixin",
     "EntityRenderDispatcherMixin",
     "FrustumMixin",

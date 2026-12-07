@@ -18,10 +18,17 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -41,6 +48,8 @@ public final class SectionMeshBuilder {
     public static final int DIFF_WRONG_STATE = 0xFFF59E0B; // amber/orange
     public static final int DIFF_EXTRA = 0xFFA855F7;       // purple
 
+    private static final AABB FALLBACK_NON_FULL_AABB = new AABB(0.25, 0.25, 0.25, 0.75, 0.75, 0.75);
+
     private SectionMeshBuilder() {}
 
     /** Precomputed quad in world coordinates. */
@@ -55,11 +64,18 @@ public final class SectionMeshBuilder {
             float u3, float v3,
             int rgb,
             float shade,
-            float nx, float ny, float nz
+            float nx, float ny, float nz,
+            boolean applyInwardBias
     ) {}
 
-    /** World-diff overlay box with a 6-bit culled face mask (bit {@code d.ordinal()}). */
-    public record DiffBox(int x, int y, int z, int argb, int faceMask) {}
+    /** World-diff overlay box with local {@code [0..1]} bounds and a 6-bit culled face mask (bit {@code d.ordinal()}). */
+    public record DiffBox(
+            int x, int y, int z,
+            float minX, float minY, float minZ,
+            float maxX, float maxY, float maxZ,
+            int argb,
+            int faceMask
+    ) {}
 
     public record SectionMesh(
             long sectionKey,
@@ -79,6 +95,20 @@ public final class SectionMeshBuilder {
      * Safe to call off the render thread (block state parsing & baked quad extraction only).
      */
     public static SectionMesh buildBlocks(int sx, int sy, int sz, LiveScene scene, LayerView layers) {
+        return buildBlocks(sx, sy, sz, scene, layers, null);
+    }
+
+    /**
+     * Captures a {@code 16x16x16} section of schematic blocks and builds its model quads,
+     * optionally skipping blocks that already match {@code worldSnapshot} so ghosts are not
+     * double-rendered inside placed non-full or translucent blocks.
+     */
+    public static SectionMesh buildBlocks(
+            int sx, int sy, int sz,
+            LiveScene scene,
+            LayerView layers,
+            BlockState[] worldSnapshot
+    ) {
         int baseX = sx << 4;
         int baseY = sy << 4;
         int baseZ = sz << 4;
@@ -118,8 +148,15 @@ public final class SectionMeshBuilder {
         for (int ly = 0; ly < 16; ly++) {
             for (int lz = 0; lz < 16; lz++) {
                 for (int lx = 0; lx < 16; lx++) {
-                    BlockState state = grid[(ly << 8) | (lz << 4) | lx];
+                    int idx = (ly << 8) | (lz << 4) | lx;
+                    BlockState state = grid[idx];
                     if (state == null) continue;
+                    if (worldSnapshot != null) {
+                        BlockState actual = worldSnapshot[idx];
+                        if (actual != null && actual.equals(state)) {
+                            continue;
+                        }
+                    }
 
                     int wx = baseX + lx;
                     int wy = baseY + ly;
@@ -127,8 +164,8 @@ public final class SectionMeshBuilder {
                     mpos.set(wx, wy, wz);
 
                     FluidState fluid = state.getFluidState();
-                    if (!fluid.isEmpty() && state.getRenderShape() == net.minecraft.world.level.block.RenderShape.INVISIBLE) {
-                        appendFluidQuads(wx, wy, wz, state, fluid, grid, lx, ly, lz, translucent);
+                    if (!fluid.isEmpty() && state.getRenderShape() == RenderShape.INVISIBLE) {
+                        appendFluidQuads(wx, wy, wz, state, fluid, grid, scene, layers, lx, ly, lz, translucent, parseCache);
                         continue;
                     }
 
@@ -137,14 +174,19 @@ public final class SectionMeshBuilder {
                     rng.setSeed(mpos.asLong());
                     model.collectParts(rng, parts);
 
+                    Vec3 offset = state.getOffset(mpos);
+                    float ox = wx + (float) offset.x;
+                    float oy = wy + (float) offset.y;
+                    float oz = wz + (float) offset.z;
+
                     for (int d = 0; d < 6; d++) {
                         Direction dir = DIRS[d];
-                        if (isNeighborOpaque(grid, scene, layers, wx, wy, wz, lx, ly, lz, dir, parseCache)) {
+                        if (shouldCullFace(state, grid, scene, layers, wx, wy, wz, lx, ly, lz, dir, parseCache)) {
                             continue;
                         }
-                        emitParts(parts, dir, wx, wy, wz, state, blockColors, solid, cutout, translucent);
+                        emitParts(parts, dir, ox, oy, oz, state, blockColors, solid, cutout, translucent);
                     }
-                    emitParts(parts, null, wx, wy, wz, state, blockColors, solid, cutout, translucent);
+                    emitParts(parts, null, ox, oy, oz, state, blockColors, solid, cutout, translucent);
                 }
             }
         }
@@ -169,7 +211,10 @@ public final class SectionMeshBuilder {
         int baseZ = sz << 4;
 
         int[] diffGrid = new int[4096];
-        boolean[] transparent = new boolean[4096];
+        BlockState[] diffShapeState = new BlockState[4096];
+        boolean[] fullCubeDiff = new boolean[4096];
+        VoxelShape[] shapes = new VoxelShape[4096];
+        byte[] worldOpaque = new byte[4096]; // 0=unknown, 1=solidRender, 2=non-solidRender
         Map<String, BlockState> parseCache = new HashMap<>();
         BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
         boolean[] any = {false};
@@ -186,28 +231,53 @@ public final class SectionMeshBuilder {
             mpos.set(wx, wy, wz);
             BlockState actual = level.getBlockState(mpos);
             int idx = (ly << 8) | (lz << 4) | lx;
-            transparent[idx] = !actual.isSolidRender();
+            worldOpaque[idx] = (byte) (actual.isSolidRender() ? 1 : 2);
 
             if (expected.isAir()) {
                 if (!actual.isAir()) {
                     diffGrid[idx] = DIFF_EXTRA;
+                    diffShapeState[idx] = actual;
                     any[0] = true;
                 }
             } else if (actual.isAir()) {
                 diffGrid[idx] = DIFF_MISSING;
+                diffShapeState[idx] = expected;
                 any[0] = true;
             } else if (actual.getBlock() != expected.getBlock()) {
                 diffGrid[idx] = DIFF_WRONG_BLOCK;
+                diffShapeState[idx] = expected;
                 any[0] = true;
             } else if (!actual.equals(expected)) {
                 diffGrid[idx] = DIFF_WRONG_STATE;
+                diffShapeState[idx] = expected;
                 any[0] = true;
             }
         });
 
         if (!any[0]) return List.of();
 
+        // First pass: resolve VoxelShapes and full-cube classification
+        for (int ly = 0; ly < 16; ly++) {
+            for (int lz = 0; lz < 16; lz++) {
+                for (int lx = 0; lx < 16; lx++) {
+                    int idx = (ly << 8) | (lz << 4) | lx;
+                    int color = diffGrid[idx];
+                    if (color == 0) continue;
+                    BlockState state = diffShapeState[idx];
+                    VoxelShape shape = color == DIFF_EXTRA
+                            ? safeShape(state, level, mpos.set(baseX + lx, baseY + ly, baseZ + lz))
+                            : safeShape(state, EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+                    shapes[idx] = shape;
+                    fullCubeDiff[idx] = !shape.isEmpty() && Block.isShapeFullBlock(shape);
+                }
+            }
+        }
+
         List<DiffBox> out = new ArrayList<>();
+        boolean[] blockedBySameFull = new boolean[6];
+        boolean[] blockedBySolidWorld = new boolean[6];
+
+        // Second pass: emit culled unit-cube or per-AABB non-full diff boxes
         for (int ly = 0; ly < 16; ly++) {
             for (int lz = 0; lz < 16; lz++) {
                 for (int lx = 0; lx < 16; lx++) {
@@ -215,25 +285,47 @@ public final class SectionMeshBuilder {
                     int color = diffGrid[idx];
                     if (color == 0) continue;
 
-                    int mask = 0;
                     for (int d = 0; d < 6; d++) {
                         Direction dir = DIRS[d];
                         int nx = lx + dir.getStepX();
                         int ny = ly + dir.getStepY();
                         int nz = lz + dir.getStepZ();
-                        if (nx < 0 || ny < 0 || nz < 0 || nx >= 16 || ny >= 16 || nz >= 16) {
-                            mask |= (1 << d);
-                            continue;
-                        }
-                        int nIdx = (ny << 8) | (nz << 4) | nx;
-                        int nColor = diffGrid[nIdx];
-                        // Cull internal faces between adjacent diffs of the same kind, or behind opaque world blocks
-                        if (nColor == color) continue;
-                        if (nColor == 0 && !transparent[nIdx]) continue;
-                        mask |= (1 << d);
+                        boolean inBounds = nx >= 0 && ny >= 0 && nz >= 0 && nx < 16 && ny < 16 && nz < 16;
+                        int nIdx = inBounds ? ((ny << 8) | (nz << 4) | nx) : -1;
+                        int nColor = inBounds ? diffGrid[nIdx] : 0;
+                        blockedBySameFull[d] = inBounds && nColor == color && fullCubeDiff[nIdx];
+                        blockedBySolidWorld[d] = (!inBounds || nColor == 0)
+                                && isNeighborWorldOpaque(level, baseX, baseY, baseZ, nx, ny, nz, worldOpaque, mpos);
                     }
-                    if (mask != 0) {
-                        out.add(new DiffBox(baseX + lx, baseY + ly, baseZ + lz, color, mask));
+
+                    int wx = baseX + lx;
+                    int wy = baseY + ly;
+                    int wz = baseZ + lz;
+                    if (fullCubeDiff[idx]) {
+                        int mask = computeFullBoxFaceMask(blockedBySameFull, blockedBySolidWorld);
+                        if (mask != 0) {
+                            out.add(new DiffBox(wx, wy, wz, 0f, 0f, 0f, 1f, 1f, 1f, color, mask));
+                        }
+                    } else {
+                        VoxelShape shape = shapes[idx];
+                        List<AABB> aabbs = (shape == null || shape.isEmpty())
+                                ? List.of(FALLBACK_NON_FULL_AABB)
+                                : shape.toAabbs();
+                        for (AABB box : aabbs) {
+                            int mask = computeSubBoxFaceMask(
+                                    box.minX, box.minY, box.minZ,
+                                    box.maxX, box.maxY, box.maxZ,
+                                    blockedBySameFull, blockedBySolidWorld
+                            );
+                            if (mask != 0) {
+                                out.add(new DiffBox(
+                                        wx, wy, wz,
+                                        (float) box.minX, (float) box.minY, (float) box.minZ,
+                                        (float) box.maxX, (float) box.maxY, (float) box.maxZ,
+                                        color, mask
+                                ));
+                            }
+                        }
                     }
                 }
             }
@@ -241,7 +333,72 @@ public final class SectionMeshBuilder {
         return List.copyOf(out);
     }
 
-    private static boolean isNeighborOpaque(
+    static int computeFullBoxFaceMask(boolean[] blockedBySameFull, boolean[] blockedBySolidWorld) {
+        int mask = 0;
+        for (int d = 0; d < 6; d++) {
+            if (blockedBySameFull[d] || blockedBySolidWorld[d]) continue;
+            mask |= (1 << d);
+        }
+        return mask;
+    }
+
+    static int computeSubBoxFaceMask(
+            double minX, double minY, double minZ,
+            double maxX, double maxY, double maxZ,
+            boolean[] blockedBySameFull,
+            boolean[] blockedBySolidWorld
+    ) {
+        int mask = 0;
+        for (Direction dir : DIRS) {
+            int d = dir.ordinal();
+            boolean flush = switch (dir) {
+                case DOWN -> minY <= 0.001;
+                case UP -> maxY >= 0.999;
+                case NORTH -> minZ <= 0.001;
+                case SOUTH -> maxZ >= 0.999;
+                case WEST -> minX <= 0.001;
+                case EAST -> maxX >= 0.999;
+            };
+            if (flush && (blockedBySameFull[d] || blockedBySolidWorld[d])) {
+                continue;
+            }
+            mask |= (1 << d);
+        }
+        return mask;
+    }
+
+    private static VoxelShape safeShape(BlockState state, BlockGetter getter, BlockPos pos) {
+        if (state == null) return Shapes.empty();
+        try {
+            VoxelShape s = state.getShape(getter, pos);
+            return s != null ? s : Shapes.empty();
+        } catch (Throwable ignored) {
+            return Shapes.empty();
+        }
+    }
+
+    private static boolean isNeighborWorldOpaque(
+            Level level,
+            int baseX, int baseY, int baseZ,
+            int nx, int ny, int nz,
+            byte[] worldOpaque,
+            BlockPos.MutableBlockPos mpos
+    ) {
+        if (nx >= 0 && ny >= 0 && nz >= 0 && nx < 16 && ny < 16 && nz < 16) {
+            int idx = (ny << 8) | (nz << 4) | nx;
+            byte cached = worldOpaque[idx];
+            if (cached == 0) {
+                boolean opaque = level.getBlockState(mpos.set(baseX + nx, baseY + ny, baseZ + nz)).isSolidRender();
+                worldOpaque[idx] = (byte) (opaque ? 1 : 2);
+                return opaque;
+            }
+            return cached == 1;
+        }
+        return level.getBlockState(mpos.set(baseX + nx, baseY + ny, baseZ + nz)).isSolidRender();
+    }
+
+    private static boolean shouldCullFace(
+            BlockState state,
             BlockState[] grid,
             LiveScene scene,
             LayerView layers,
@@ -265,24 +422,26 @@ public final class SectionMeshBuilder {
             String s = scene.blockStateAt(nwx, nwy, nwz);
             neighbor = s == null ? null : parseCache.computeIfAbsent(s, BlockParsing::parse);
         }
-        return neighbor != null && neighbor.isSolidRender();
+        return neighbor != null && !Block.shouldRenderFace(state, neighbor, dir);
     }
 
     private static void emitParts(
             List<BlockStateModelPart> parts,
             Direction side,
-            int wx, int wy, int wz,
+            float ox, float oy, float oz,
             BlockState state,
             BlockColors blockColors,
             List<Quad> solid,
             List<Quad> cutout,
             List<Quad> translucent
     ) {
+        boolean applyInwardBias = side != null;
         for (BlockStateModelPart part : parts) {
             for (BakedQuad q : part.getQuads(side)) {
                 BakedQuad.MaterialInfo info = q.materialInfo();
                 Direction lit = info.shadeDirectionOverride() != null ? info.shadeDirectionOverride() : q.direction();
                 float shade = DIR_SHADE[lit.ordinal()];
+                Direction faceDir = q.direction();
                 int rgb = info.isTinted() ? resolveTint(state, blockColors, info.tintIndex()) : 0xFFFFFF;
 
                 var p0 = q.position(0);
@@ -295,17 +454,18 @@ public final class SectionMeshBuilder {
                 long uv3 = q.packedUV(3);
 
                 Quad quad = new Quad(
-                        wx + p0.x(), wy + p0.y(), wz + p0.z(),
-                        wx + p1.x(), wy + p1.y(), wz + p1.z(),
-                        wx + p2.x(), wy + p2.y(), wz + p2.z(),
-                        wx + p3.x(), wy + p3.y(), wz + p3.z(),
+                        ox + p0.x(), oy + p0.y(), oz + p0.z(),
+                        ox + p1.x(), oy + p1.y(), oz + p1.z(),
+                        ox + p2.x(), oy + p2.y(), oz + p2.z(),
+                        ox + p3.x(), oy + p3.y(), oz + p3.z(),
                         UVPair.unpackU(uv0), UVPair.unpackV(uv0),
                         UVPair.unpackU(uv1), UVPair.unpackV(uv1),
                         UVPair.unpackU(uv2), UVPair.unpackV(uv2),
                         UVPair.unpackU(uv3), UVPair.unpackV(uv3),
                         rgb,
                         shade,
-                        lit.getStepX(), lit.getStepY(), lit.getStepZ()
+                        faceDir.getStepX(), faceDir.getStepY(), faceDir.getStepZ(),
+                        applyInwardBias
                 );
 
                 ChunkSectionLayer layer = info.layer();
@@ -325,8 +485,11 @@ public final class SectionMeshBuilder {
             BlockState state,
             FluidState fluid,
             BlockState[] grid,
+            LiveScene scene,
+            LayerView layers,
             int lx, int ly, int lz,
-            List<Quad> translucent
+            List<Quad> translucent,
+            Map<String, BlockState> parseCache
     ) {
         var texture = Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
         if (!(texture instanceof TextureAtlas atlas)) return;
@@ -341,11 +504,20 @@ public final class SectionMeshBuilder {
 
         for (int d = 0; d < 6; d++) {
             Direction dir = DIRS[d];
-            int nlx = lx + dir.getStepX();
-            int nly = ly + dir.getStepY();
-            int nlz = lz + dir.getStepZ();
-            if (nlx >= 0 && nly >= 0 && nlz >= 0 && nlx < 16 && nly < 16 && nlz < 16) {
-                BlockState neighbor = grid[(nly << 8) | (nlz << 4) | nlx];
+            int nwx = wx + dir.getStepX();
+            int nwy = wy + dir.getStepY();
+            int nwz = wz + dir.getStepZ();
+            if (layers.contains(nwx, nwy, nwz)) {
+                int nlx = lx + dir.getStepX();
+                int nly = ly + dir.getStepY();
+                int nlz = lz + dir.getStepZ();
+                BlockState neighbor;
+                if (nlx >= 0 && nly >= 0 && nlz >= 0 && nlx < 16 && nly < 16 && nlz < 16) {
+                    neighbor = grid[(nly << 8) | (nlz << 4) | nlx];
+                } else {
+                    String s = scene.blockStateAt(nwx, nwy, nwz);
+                    neighbor = s == null ? null : parseCache.computeIfAbsent(s, BlockParsing::parse);
+                }
                 if (neighbor != null && (neighbor.isSolidRender() || !neighbor.getFluidState().isEmpty())) {
                     continue;
                 }
@@ -354,12 +526,12 @@ public final class SectionMeshBuilder {
             float x0 = wx, y0 = wy, z0 = wz;
             float x1 = wx + 1, y1 = wy + topY, z1 = wz + 1;
             Quad q = switch (dir) {
-                case DOWN -> new Quad(x0, y0, z1, x0, y0, z0, x1, y0, z0, x1, y0, z1, u0, v1, u0, v0, u1, v0, u1, v1, rgb, shade, 0, -1, 0);
-                case UP -> new Quad(x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0, u0, v0, u0, v1, u1, v1, u1, v0, rgb, shade, 0, 1, 0);
-                case NORTH -> new Quad(x1, y1, z0, x1, y0, z0, x0, y0, z0, x0, y1, z0, u0, v0, u0, v1, u1, v1, u1, v0, rgb, shade, 0, 0, -1);
-                case SOUTH -> new Quad(x0, y1, z1, x0, y0, z1, x1, y0, z1, x1, y1, z1, u0, v0, u0, v1, u1, v1, u1, v0, rgb, shade, 0, 0, 1);
-                case WEST -> new Quad(x0, y1, z0, x0, y0, z0, x0, y0, z1, x0, y1, z1, u0, v0, u0, v1, u1, v1, u1, v0, rgb, shade, -1, 0, 0);
-                case EAST -> new Quad(x1, y1, z1, x1, y0, z1, x1, y0, z0, x1, y1, z0, u0, v0, u0, v1, u1, v1, u1, v0, rgb, shade, 1, 0, 0);
+                case DOWN -> new Quad(x0, y0, z1, x0, y0, z0, x1, y0, z0, x1, y0, z1, u0, v1, u0, v0, u1, v0, u1, v1, rgb, shade, 0, -1, 0, false);
+                case UP -> new Quad(x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0, u0, v0, u0, v1, u1, v1, u1, v0, rgb, shade, 0, 1, 0, false);
+                case NORTH -> new Quad(x1, y1, z0, x1, y0, z0, x0, y0, z0, x0, y1, z0, u0, v0, u0, v1, u1, v1, u1, v0, rgb, shade, 0, 0, -1, false);
+                case SOUTH -> new Quad(x0, y1, z1, x0, y0, z1, x1, y0, z1, x1, y1, z1, u0, v0, u0, v1, u1, v1, u1, v0, rgb, shade, 0, 0, 1, false);
+                case WEST -> new Quad(x0, y1, z0, x0, y0, z0, x0, y0, z1, x0, y1, z1, u0, v0, u0, v1, u1, v1, u1, v0, rgb, shade, -1, 0, 0, false);
+                case EAST -> new Quad(x1, y1, z1, x1, y0, z1, x1, y0, z0, x1, y1, z0, u0, v0, u0, v1, u1, v1, u1, v0, rgb, shade, 1, 0, 0, false);
             };
             translucent.add(q);
         }

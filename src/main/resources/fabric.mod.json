@@ -3,7 +3,7 @@
   "id": "vitruvius",
   "version": "${version}",
   "name": "Vitruvius",
-  "description": "A Blender-style 3D scene editor for schematics and Heavymatics: organize builds into projects and assemblies, edit dig/clear/flood/fill/protect/stairs area presets with terrain cutaway and Manhattan/LLM export, generate shapes, and share over Liskov.",
+  "description": "Standalone Blender-style 3D scene editor, persistent-VBO schematic renderer, and built-in Heavymatics for Minecraft 26.3 (OpenGL + Vulkan): edit projects and assemblies, verify builds with diff overlays, compute terrain cutaways and Manhattan/LLM exports, generate shapes, and share over Liskov — no Litematica or malilib required.",
   "authors": ["GermanCGArtist"],
   "contact": {
     "homepage": "https://github.com/GermanCGArtist/Vitruvius",
@@ -24,8 +24,6 @@
     "java": ">=25"
   },
   "suggests": {
-    "litematica": "*",
-    "malilib": "*",
     "distanthorizons": "*",
     "manhattan": "*"
   }
