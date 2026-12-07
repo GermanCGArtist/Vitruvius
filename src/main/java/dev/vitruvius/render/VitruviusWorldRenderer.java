@@ -51,7 +51,7 @@ public final class VitruviusWorldRenderer {
     private static final SectionMeshCache CACHE = new SectionMeshCache();
 
     private static volatile boolean initialized;
-    private static volatile float ghostAlpha = 1.0f;
+    private static volatile float ghostAlpha = 0.70f;
     private static volatile boolean showDiffOverlays = true;
     private static volatile boolean showPlaceholders = true;
     private static int diffTickCounter;
@@ -144,7 +144,7 @@ public final class VitruviusWorldRenderer {
 
         int renderDistBlocks = (mc.options.renderDistance().get() + 1) * 16;
         double maxDistSq = (double) renderDistBlocks * renderDistBlocks;
-        double maxDiffDistSq = 48.0 * 48.0;
+        double maxDiffDistSq = maxDistSq;
 
         float alpha = ghostAlpha;
         boolean ghosted = alpha < 0.99f;
@@ -211,7 +211,7 @@ public final class VitruviusWorldRenderer {
         if (maxIndices <= 0) return;
 
         Matrix4f modelView = camState.viewRotationMatrix;
-        Vector4f blockColor = ghosted ? new Vector4f(1f, 1f, 1f, alpha) : WHITE;
+        Vector4f blockColor = ghosted ? new Vector4f(0.90f, 0.96f, 1.0f, alpha) : WHITE;
 
         // Draw ALL batches in ONE single RenderPass (critical for Apple Silicon Metal TBDR!)
         drawBatches(mc, modelView, maxIndices,

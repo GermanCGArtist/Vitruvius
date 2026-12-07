@@ -351,7 +351,7 @@ public final class SectionMeshCache {
                 float x1 = box.x() - ox + 1.0f + DIFF_INFLATE;
                 float y1 = box.y() - oy + 1.0f + DIFF_INFLATE;
                 float z1 = box.z() - oz + 1.0f + DIFF_INFLATE;
-                int fill = 0x4C000000 | (box.argb() & 0xFFFFFF);
+                int fill = 0x55000000 | (box.argb() & 0xFFFFFF);
                 int mask = box.faceMask();
 
                 if ((mask & (1 << Direction.DOWN.ordinal())) != 0) {
