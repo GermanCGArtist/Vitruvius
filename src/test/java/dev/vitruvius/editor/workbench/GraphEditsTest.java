@@ -17,8 +17,8 @@ class GraphEditsTest {
     private static AssemblyGraph chain() {
         var g=new AssemblyGraph();
         var block=g.add(Op.BLOCK,"Block");
-        var array=g.add(Op.ARRAY,"Array").wire("geometry",block); array.vector=new Vec3i(1,0,0); array.count=4;
-        var move=g.add(Op.TRANSFORM,"Move").wire("geometry",array); move.vector=new Vec3i(0,2,0);
+        var array=g.add(Op.ARRAY,"Array").wire("geometry",block); array.vector=new Vec3d(1,0,0); array.count=4;
+        var move=g.add(Op.TRANSFORM,"Move").wire("geometry",array); move.vector=new Vec3d(0,2,0);
         g.output=g.add(Op.OUTPUT,"Output").wire("geometry",move).id;
         return g;
     }
@@ -35,7 +35,7 @@ class GraphEditsTest {
         var material = GraphEdits.drive(graph,block,"block");
         assertEquals(Op.NUMBER,count.op);
         assertEquals(4,count.value);
-        assertEquals(new Vec3i(0,2,0),offset.vector);
+        assertEquals(new Vec3d(0,2,0),offset.vector);
         assertEquals(block.block,material.block);
         assertEquals(before,eval(graph).geometry(graph.output).blocks);
         assertThrows(IllegalArgumentException.class,()->GraphEdits.drive(graph,array,"count"));
@@ -54,12 +54,12 @@ class GraphEditsTest {
     @Test void driverCanChangeAnAxisThatUsedToBeInspectorOnly() {
         var graph = chain();
         var vector = graph.add(Op.VECTOR,"Vector");
-        vector.vector = new Vec3i(3,5,7);
+        vector.vector = new Vec3d(3,5,7);
         var component = graph.add(Op.COMPONENT,"Axis value").wire("vector",vector);
         var driver = GraphEdits.drive(graph,component,"axis");
-        assertEquals(5,eval(graph).evaluate(component.id));
+        assertEquals(5.0,(double)eval(graph).evaluate(component.id),1e-9);
         driver.value = 2;
-        assertEquals(7,eval(graph).evaluate(component.id));
+        assertEquals(7.0,(double)eval(graph).evaluate(component.id),1e-9);
     }
 
     @Test void arrangeFlowsTopToBottom() {
@@ -138,21 +138,21 @@ class GraphEditsTest {
     @Test void groupAssetRetainsExposedShapeDefaultsAcrossSaveAndUngroup() throws Exception {
         var g=new AssemblyGraph();
         var shape=g.add(Op.SHAPE,"Shape");
-        shape.vector=new Vec3i(3,3,3);
+        shape.vector=new Vec3d(3,3,3);
         shape.fill="";
         g.output=g.add(Op.OUTPUT,"Output").wire("geometry",shape).id;
         assertEquals(26,eval(g).geometry(g.output).blocks.size());
 
         var group=GraphEdits.group(g,List.of(shape));
         var port=GraphEdits.expose(group.assembly,shape,"size");
-        assertEquals(new Vec3i(3,3,3),port.vector);
+        assertEquals(new Vec3d(3,3,3),port.vector);
         assertEquals(26,eval(g).geometry(g.output).blocks.size());
         var asset=new AssemblyIo.Lasm("Hollow shape");
         asset.graph=group.assembly;
         var imported=AssemblyIo.fromJson(AssemblyIo.toJson(asset)).graph;
         assertEquals(26,eval(imported).geometry(imported.output).blocks.size());
         group.assembly=imported;
-        imported.find(port.id).vector=new Vec3i(4,3,3);
+        imported.find(port.id).vector=new Vec3d(4,3,3);
         assertEquals(34,eval(g).geometry(g.output).blocks.size());
 
         GraphEdits.ungroup(g,group);
@@ -162,7 +162,7 @@ class GraphEditsTest {
     @Test void exposedMaterialsKeepDefaultsAndAcceptWiredOverrides() throws Exception {
         var g = new AssemblyGraph();
         var shape = g.add(Op.SHAPE, "Shape");
-        shape.vector = new Vec3i(3, 3, 3);
+        shape.vector = new Vec3d(3, 3, 3);
         shape.fill = "";
         g.output = g.add(Op.OUTPUT, "Output").wire("geometry", shape).id;
         var group = GraphEdits.group(g, List.of(shape));
@@ -230,5 +230,64 @@ class GraphEditsTest {
     @Test void linkRefusesCycles() {
         var g=chain();
         assertFalse(GraphEdits.link(g,named(g,"Move"),named(g,"Array")));
+    }
+
+    @Test void arrangeSelectedOnlyTouchesSelectionPullsLeafInputsAndSkipsSingleNode() {
+        var g = new AssemblyGraph();
+        var param = g.add(Op.NUMBER, "Count");
+        var block = g.add(Op.BLOCK, "Block");
+        var array = g.add(Op.ARRAY, "Array").wire("geometry", block).wire("count", param);
+        var move = g.add(Op.TRANSFORM, "Move").wire("geometry", array);
+        var out = g.add(Op.OUTPUT, "Output").wire("geometry", move);
+        g.output = out.id;
+
+        // Position unselected nodes far away and verify they remain untouched
+        block.canvasX = -500; block.canvasY = -300;
+        out.canvasX = 777; out.canvasY = 888;
+        // Mess up selected nodes
+        param.canvasX = 320; param.canvasY = 40;
+        array.canvasX = 280; array.canvasY = 60;
+        move.canvasX = 300; move.canvasY = 50;
+
+        assertEquals(0, GraphEdits.arrangeSelected(g, List.of(array)), "Single selection is a no-op");
+        assertEquals(3, GraphEdits.arrangeSelected(g, List.of(param, array, move)));
+
+        // Unselected nodes untouched
+        assertEquals(-500f, block.canvasX);
+        assertEquals(-300f, block.canvasY);
+        assertEquals(777f, out.canvasX);
+        assertEquals(888f, out.canvasY);
+
+        // Selected nodes flow top-to-bottom with leaf param pulled directly above array
+        assertTrue(param.canvasY < array.canvasY);
+        assertTrue(array.canvasY < move.canvasY);
+        assertEquals(array.canvasY - GraphEdits.ROW, param.canvasY, 0.01f);
+        assertTrue(GraphEdits.hasOutgoingWires(g, array));
+        assertFalse(GraphEdits.hasOutgoingWires(g, out));
+    }
+
+    @Test void networkBoxesWrapNodesTrackMembershipAndSurviveCopyAndJson() throws Exception {
+        var g = chain();
+        var array = named(g, "Array");
+        var move = named(g, "Move");
+        array.canvasX = 100; array.canvasY = 100;
+        move.canvasX = 100; move.canvasY = 190;
+        var block = named(g, "Block");
+        block.canvasX = -300; block.canvasY = -200;
+
+        NetworkBox box = GraphEdits.wrapSelection(List.of(array, move), "Transform Chain");
+        g.boxes.add(box);
+        var inside = GraphEdits.nodesInside(g, box);
+        assertEquals(Set.of(array, move), new HashSet<>(inside));
+
+        AssemblyGraph copy = g.copy();
+        copy.boxes.getFirst().title = "Edited";
+        assertEquals("Transform Chain", g.boxes.getFirst().title);
+
+        var doc = new AssemblyIo.Lasm("Boxed");
+        doc.graph = g;
+        var roundTrip = AssemblyIo.fromJson(AssemblyIo.toJson(doc));
+        assertEquals(1, roundTrip.graph.boxes.size());
+        assertEquals("Transform Chain", roundTrip.graph.boxes.getFirst().title);
     }
 }

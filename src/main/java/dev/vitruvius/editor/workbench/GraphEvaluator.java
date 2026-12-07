@@ -88,19 +88,19 @@ public final class GraphEvaluator {
         if (el == null || el.isJsonNull()) return defaultParameter(port);
         try {
             return switch (port.op.type) {
-                case NUMBER -> el.isJsonPrimitive() ? el.getAsInt() : defaultParameter(port);
+                case NUMBER -> el.isJsonPrimitive() ? el.getAsDouble() : defaultParameter(port);
                 case VECTOR -> {
                     if (el.isJsonArray()) {
                         JsonArray arr = el.getAsJsonArray();
                         if (arr.size() >= 3) {
-                            yield new Vec3i(arr.get(0).getAsInt(), arr.get(1).getAsInt(), arr.get(2).getAsInt());
+                            yield new Vec3d(arr.get(0).getAsDouble(), arr.get(1).getAsDouble(), arr.get(2).getAsDouble());
                         }
                     } else if (el.isJsonObject()) {
                         JsonObject obj = el.getAsJsonObject();
-                        yield new Vec3i(
-                                obj.has("x") ? obj.get("x").getAsInt() : port.vector.x(),
-                                obj.has("y") ? obj.get("y").getAsInt() : port.vector.y(),
-                                obj.has("z") ? obj.get("z").getAsInt() : port.vector.z());
+                        yield new Vec3d(
+                                obj.has("x") ? obj.get("x").getAsDouble() : port.vector.x(),
+                                obj.has("y") ? obj.get("y").getAsDouble() : port.vector.y(),
+                                obj.has("z") ? obj.get("z").getAsDouble() : port.vector.z());
                     }
                     yield defaultParameter(port);
                 }
@@ -116,7 +116,7 @@ public final class GraphEvaluator {
         String id = sourceId(wire);
         Node n = graph.find(id);
         Object value = evaluateNode(n);
-        return n.op == Op.SEPARATE_XYZ ? ((Vec3i)value).get(sourceIndex(wire)) : value;
+        return n.op == Op.SEPARATE_XYZ ? ((Vec3d)value).get(sourceIndex(wire)) : value;
     }
 
     private Object evaluateNode(Node n) {
@@ -139,16 +139,25 @@ public final class GraphEvaluator {
         return evaluate(id);
     }
     private Geometry geo(Node n,String key) { return (Geometry) input(n,key,null); }
-    private int number(Node n,String key,int fallback) { return (int)input(n,key,fallback); }
-    private int axis(Node n) { return Math.clamp(number(n,"axis",n.axis),0,2); }
+    private double scalar(Node n,String key,double fallback) { return ((Number)input(n,key,fallback)).doubleValue(); }
+    private int intNumber(Node n,String key,double fallback) { return (int)Math.round(scalar(n,key,fallback)); }
+    private Vec3d vec3d(Node n,String key,Vec3d fallback) {
+        Object val = input(n,key,fallback);
+        return val instanceof Vec3i v ? Vec3d.of(v) : (Vec3d)val;
+    }
+    private Vec3i vec3i(Node n,String key,Vec3d fallback) { return vec3d(n,key,fallback).toVec3i(); }
+    private int axis(Node n) { return Math.clamp(intNumber(n,"axis",n.axis),0,2); }
     private void budget(long cells) {
         if (cells < 0 || cells > LIMIT - work) throw new IllegalArgumentException("Assembly exceeds evaluation budget");
         work += (int)cells;
     }
     private void overlay(Geometry dest, Geometry source, Vec3i offset) {
-        overlay(dest,source,offset,GridRotation.NONE,p -> true);
+        overlay(dest,source,offset,GridRotation.NONE,p -> true,true);
     }
     private void overlay(Geometry dest, Geometry source, Vec3i offset, GridRotation rotation, Predicate<Vec3i> includes) {
+        overlay(dest,source,offset,rotation,includes,true);
+    }
+    private void overlay(Geometry dest, Geometry source, Vec3i offset, GridRotation rotation, Predicate<Vec3i> includes, boolean copyRegions) {
         budget((long)source.blocks.size() + source.cuts.size() + source.regions.size());
         UnaryOperator<Vec3i> move = p -> rotation.apply(p).add(offset);
         var rotateState = rotation.equals(GridRotation.NONE) ? null : sources.blockRotation(rotation);
@@ -167,7 +176,7 @@ public final class GraphEvaluator {
             Vec3i target = move.apply(p);
             if (includes.test(target)) dest.erase(target);
         }
-        for (Region r : source.regions) dest.regions.add(new Region(r.metadata,r.box.transformed(move)));
+        if (copyRegions) for (Region r : source.regions) dest.regions.add(new Region(r.metadata,r.box.transformed(move)));
     }
     private record Locations(List<Vec3i> points) {}
     private Object compute(Node n) {
@@ -185,10 +194,10 @@ public final class GraphEvaluator {
                 if (n.completeBeds || !n.singleDoorHalf) sources.completeBlock(result,block,n.completeBeds,!n.singleDoorHalf);
             }
             case SHAPE -> {
-                Vec3i size = (Vec3i) input(n, "size", n.vector);
+                Vec3i size = vec3i(n, "size", n.vector);
                 ShapeSpec spec = new ShapeSpec(n.shape, size.x(), size.y(), size.z(),
-                        Axis.values()[axis(n)], number(n, "thickness", n.thickness),
-                        number(n, "param1", n.param1), number(n, "param2", n.param2), false).clamped();
+                        Axis.values()[axis(n)], intNumber(n, "thickness", n.thickness),
+                        intNumber(n, "param1", n.param1), intNumber(n, "param2", n.param2), false).clamped();
                 budget((long) spec.sizeX() * spec.sizeY() * spec.sizeZ());
                 String outline = (String) input(n, "block", n.block);
                 String fill = (String) input(n, "fill", n.fill);
@@ -201,44 +210,53 @@ public final class GraphEvaluator {
             }
             case NUMBER -> { return n.value; }
             case ADD, SUBTRACT, MULTIPLY, DIVIDE -> {
-                int a = number(n,"a",0), b = number(n,"b",n.value);
-                return switch (n.op) {
-                    case ADD -> Math.addExact(a,b);
-                    case SUBTRACT -> Math.subtractExact(a,b);
-                    case MULTIPLY -> Math.multiplyExact(a,b);
-                    default -> a / b;
-                };
+                double a = scalar(n,"a",0), b = scalar(n,"b",n.value);
+                yieldCheckFinite: {
+                    double out = switch (n.op) {
+                        case ADD -> a + b;
+                        case SUBTRACT -> a - b;
+                        case MULTIPLY -> a * b;
+                        default -> {
+                            if (b == 0.0) throw new IllegalArgumentException("Division by zero");
+                            yield a / b;
+                        }
+                    };
+                    if (!Double.isFinite(out)) throw new IllegalArgumentException("Arithmetic produced a non-finite value");
+                    return out == 0.0 ? 0.0 : out;
+                }
             }
             case MATH -> {
                 var mode = n.math;
-                int a = number(n,"a",n.mathA);
-                int b = mode.arity > 1 ? number(n,"b",n.value) : 0;
-                int c = mode.arity > 2 ? number(n,"c",n.mathC) : 0;
-                return mode.apply(a,b,c);
+                double a = scalar(n,"a",n.mathA);
+                double b = mode.arity > 1 ? scalar(n,"b",n.value) : 0;
+                double c = mode.arity > 2 ? scalar(n,"c",n.mathC) : 0;
+                double out = mode.apply(a,b,c);
+                return n.mathClamp ? Math.clamp(out, 0.0, 1.0) : out;
             }
             case VECTOR_MATH -> {
                 var mode = n.vectorMath;
-                Vec3i a = (Vec3i)input(n,"vector",n.vector);
-                Vec3i b = mode.sockets.contains("other") ? (Vec3i)input(n,"other",n.otherVector) : Vec3i.ZERO;
-                int scale = mode == NodeMath.Vector.SCALE ? number(n,"factor",n.value) : 1;
-                return mode.apply(a,b,scale);
+                Vec3d a = vec3d(n,"vector",n.vector);
+                Vec3d b = mode.sockets.contains("other") ? vec3d(n,"other",n.otherVector) : Vec3d.ZERO;
+                Vec3d c = mode.sockets.contains("third") ? vec3d(n,"third",n.thirdVector) : Vec3d.ZERO;
+                double factor = mode.sockets.contains("factor") ? scalar(n,"factor",n.value) : 1.0;
+                return mode.apply(a,b,c,factor);
             }
             case VECTOR_MEASURE -> {
-                Vec3i a = (Vec3i)input(n,"vector",n.vector);
-                Vec3i b = n.vectorMeasure == NodeMath.Measure.LENGTH ? Vec3i.ZERO : (Vec3i)input(n,"other",n.otherVector);
+                Vec3d a = vec3d(n,"vector",n.vector);
+                Vec3d b = n.vectorMeasure == NodeMath.Measure.LENGTH ? Vec3d.ZERO : vec3d(n,"other",n.otherVector);
                 return n.vectorMeasure.apply(a,b);
             }
-            case VECTOR -> { return new Vec3i(number(n,"x",n.vector.x()),number(n,"y",n.vector.y()),number(n,"z",n.vector.z())); }
-            case COMPONENT -> { return ((Vec3i)input(n,"vector",Vec3i.ZERO)).get(axis(n)); }
-            case SEPARATE_XYZ -> { return input(n,"vector",n.vector); }
+            case VECTOR -> { return new Vec3d(scalar(n,"x",n.vector.x()),scalar(n,"y",n.vector.y()),scalar(n,"z",n.vector.z())); }
+            case COMPONENT -> { return vec3d(n,"vector",Vec3d.ZERO).get(axis(n)); }
+            case SEPARATE_XYZ -> { return vec3d(n,"vector",n.vector); }
             case BOUNDS -> {
                 Box b = geo(n,"geometry").bounds();
-                return switch(n.measure) { case "min" -> b.min(); case "max" -> b.maxExclusive(); default -> b.size(); };
+                return Vec3d.of(switch(n.measure) { case "min" -> b.min(); case "max" -> b.maxExclusive(); default -> b.size(); });
             }
             case TRANSFORM -> {
-                var rotation = new GridRotation(number(n,"turnsX",n.turnsX),number(n,"turns",n.turns),
-                        number(n,"turnsZ",n.turnsZ));
-                overlay(result,geo(n,"geometry"),(Vec3i)input(n,"offset",n.vector),rotation,p -> true);
+                var rotation = new GridRotation(intNumber(n,"turnsX",n.turnsX),intNumber(n,"turns",n.turns),
+                        intNumber(n,"turnsZ",n.turnsZ));
+                overlay(result,geo(n,"geometry"),vec3i(n,"offset",n.vector),rotation,p -> true);
             }
             case ALIGN_TOP -> {
                 Geometry asset = geo(n,"asset");
@@ -279,15 +297,63 @@ public final class GraphEvaluator {
             }
             case ARRAY -> {
                 Geometry shape = geo(n,"geometry");
-                int count = number(n,"count",n.count);
+                int count = intNumber(n,"count",n.count);
                 if (count < 0 || count > LIMIT) throw new IllegalArgumentException("Invalid array count");
                 budget(count);
-                Vec3i step = (Vec3i)input(n,"step",n.vector), pos = Vec3i.ZERO;
+                Vec3i step = vec3i(n,"step",n.vector), pos = Vec3i.ZERO;
                 for (int i=0;i<count;i++,pos=pos.add(step)) overlay(result,shape,pos);
+            }
+            case CLIP -> {
+                Geometry src = geo(n,"geometry");
+                Vec3d centerOffset = vec3d(n,"center",n.vector);
+                Vec3d origin;
+                if (n.clipRelativeToBounds && (!src.blocks.isEmpty() || !src.regions.isEmpty())) {
+                    Box b = src.bounds();
+                    origin = new Vec3d(
+                            (b.min().x() + b.maxExclusive().x()) * 0.5 + centerOffset.x(),
+                            (b.min().y() + b.maxExclusive().y()) * 0.5 + centerOffset.y(),
+                            (b.min().z() + b.maxExclusive().z()) * 0.5 + centerOffset.z());
+                } else {
+                    origin = centerOffset;
+                }
+                ClipMode clipMode = n.clipMode == null ? ClipMode.AXES : n.clipMode;
+                Predicate<Vec3i> keep;
+                if (clipMode == ClipMode.AXES) {
+                    ClipSide sx = n.clipX == null ? ClipSide.OFF : n.clipX;
+                    ClipSide sy = n.clipY == null ? ClipSide.KEEP_NEGATIVE : n.clipY;
+                    ClipSide sz = n.clipZ == null ? ClipSide.OFF : n.clipZ;
+                    keep = p -> {
+                        if (sx == ClipSide.KEEP_POSITIVE && p.x() + 0.5 < origin.x() - 1e-9) return false;
+                        if (sx == ClipSide.KEEP_NEGATIVE && p.x() + 0.5 > origin.x() + 1e-9) return false;
+                        if (sy == ClipSide.KEEP_POSITIVE && p.y() + 0.5 < origin.y() - 1e-9) return false;
+                        if (sy == ClipSide.KEEP_NEGATIVE && p.y() + 0.5 > origin.y() + 1e-9) return false;
+                        if (sz == ClipSide.KEEP_POSITIVE && p.z() + 0.5 < origin.z() - 1e-9) return false;
+                        if (sz == ClipSide.KEEP_NEGATIVE && p.z() + 0.5 > origin.z() + 1e-9) return false;
+                        return true;
+                    };
+                } else {
+                    Vec3d rawDir = vec3d(n,"direction",n.otherVector);
+                    double len = rawDir.length();
+                    if (len < 1e-9) throw new IllegalArgumentException("Clip direction cannot be zero");
+                    Vec3d dir = rawDir.scale(1.0 / len);
+                    double dist = scalar(n,"distance",n.value);
+                    boolean keepPos = n.clipKeepPositive;
+                    keep = p -> {
+                        double signed = (p.x() + 0.5 - origin.x()) * dir.x()
+                                + (p.y() + 0.5 - origin.y()) * dir.y()
+                                + (p.z() + 0.5 - origin.z()) * dir.z() - dist;
+                        return keepPos ? signed >= -1e-9 : signed <= 1e-9;
+                    };
+                }
+                overlay(result,src,Vec3i.ZERO,GridRotation.NONE,keep,false);
+                for (Region r : src.regions) {
+                    Box clipped = clipBox(r.box,clipMode,origin,n,keep);
+                    if (clipped != null) result.regions.add(new Region(r.metadata,clipped));
+                }
             }
             case SURFACE -> {
                 Geometry g = geo(n,"geometry");
-                Vec3i normal = Vec3i.ZERO.with(axis(n),number(n,"direction",n.value) < 0 ? -1 : 1);
+                Vec3i normal = Vec3i.ZERO.with(axis(n),scalar(n,"direction",n.value) < 0 ? -1 : 1);
                 List<Vec3i> points = new ArrayList<>();
                 for (Vec3i p : g.blocks.keySet()) if (!g.blocks.containsKey(p.add(normal))) points.add(p.add(normal));
                 points.sort(Comparator.comparingInt(Vec3i::y).thenComparingInt(Vec3i::z).thenComparingInt(Vec3i::x));
@@ -295,8 +361,8 @@ public final class GraphEvaluator {
             }
             case SCATTER -> {
                 List<Vec3i> points = new ArrayList<>(((Locations)input(n,"surface",null)).points);
-                Collections.shuffle(points,new Random(number(n,"seed",n.seed)));
-                return new Locations(points.subList(0,Math.clamp(number(n,"count",n.count),0,points.size())));
+                Collections.shuffle(points,new Random(intNumber(n,"seed",n.seed)));
+                return new Locations(points.subList(0,Math.clamp(intNumber(n,"count",n.count),0,points.size())));
             }
             case INSTANCE -> {
                 Geometry asset = geo(n,"asset");
@@ -315,7 +381,27 @@ public final class GraphEvaluator {
         return result;
     }
     static boolean supportsNeighborConnections(Op op) {
-        return op == Op.MERGE || op == Op.ARRAY || op == Op.INSTANCE || op == Op.CUT || op == Op.EDIT;
+        return op == Op.MERGE || op == Op.ARRAY || op == Op.INSTANCE || op == Op.CUT || op == Op.CLIP || op == Op.EDIT;
+    }
+    private static Box clipBox(Box box, ClipMode mode, Vec3d origin, Node n, Predicate<Vec3i> keep) {
+        if (mode == ClipMode.AXES) {
+            int minX = box.min().x(), minY = box.min().y(), minZ = box.min().z();
+            int maxX = box.maxExclusive().x(), maxY = box.maxExclusive().y(), maxZ = box.maxExclusive().z();
+            ClipSide sx = n.clipX == null ? ClipSide.OFF : n.clipX;
+            ClipSide sy = n.clipY == null ? ClipSide.KEEP_NEGATIVE : n.clipY;
+            ClipSide sz = n.clipZ == null ? ClipSide.OFF : n.clipZ;
+            if (sx == ClipSide.KEEP_POSITIVE) minX = Math.max(minX, (int) Math.ceil(origin.x() - 0.5 - 1e-9));
+            if (sx == ClipSide.KEEP_NEGATIVE) maxX = Math.min(maxX, (int) Math.floor(origin.x() - 0.5 + 1e-9) + 1);
+            if (sy == ClipSide.KEEP_POSITIVE) minY = Math.max(minY, (int) Math.ceil(origin.y() - 0.5 - 1e-9));
+            if (sy == ClipSide.KEEP_NEGATIVE) maxY = Math.min(maxY, (int) Math.floor(origin.y() - 0.5 + 1e-9) + 1);
+            if (sz == ClipSide.KEEP_POSITIVE) minZ = Math.max(minZ, (int) Math.ceil(origin.z() - 0.5 - 1e-9));
+            if (sz == ClipSide.KEEP_NEGATIVE) maxZ = Math.min(maxZ, (int) Math.floor(origin.z() - 0.5 + 1e-9) + 1);
+            if (minX >= maxX || minY >= maxY || minZ >= maxZ) return null;
+            return new Box(new Vec3i(minX, minY, minZ), new Vec3i(maxX, maxY, maxZ));
+        }
+        Vec3i min = box.min(), max = box.maxExclusive();
+        Vec3i center = new Vec3i((min.x() + max.x() - 1) / 2, (min.y() + max.y() - 1) / 2, (min.z() + max.z() - 1) / 2);
+        return keep.test(center) ? box : null;
     }
     private static BlockSlot shapeSlot(String state) {
         return state.isBlank() ? BlockSlot.air() : BlockSlot.single(state);

@@ -113,7 +113,7 @@ final class LiveSceneTest {
         AssemblyGraph graph = new AssemblyGraph();
         AssemblyGraph.Node sizeIn = new AssemblyGraph.Node(AssemblyGraph.Op.VECTOR_INPUT, "Size");
         sizeIn.id = "size_in";
-        sizeIn.vector = new Vec3i(2, 2, 2);
+        sizeIn.vector = new dev.vitruvius.editor.workbench.Vec3d(2, 2, 2);
 
         AssemblyGraph.Node blockIn = new AssemblyGraph.Node(AssemblyGraph.Op.BLOCK_STATE_INPUT, "Material");
         blockIn.id = "block_in";

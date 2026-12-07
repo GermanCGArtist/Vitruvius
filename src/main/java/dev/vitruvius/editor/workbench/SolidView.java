@@ -122,6 +122,11 @@ final class SolidView {
     }
 
     private void fitTo(Box b, float w, float h) {
+        if (b == null || (b.size().x() <= 0 && b.size().y() <= 0 && b.size().z() <= 0)) {
+            pixels = 24;
+            centerX = 0; centerY = 0; centerZ = 0;
+            return;
+        }
         Vec3i size = b.size();
         double width = Math.abs(size.x() * cy) + Math.abs(size.z() * sy);
         double height = Math.abs(size.x() * sy * sp) + Math.abs(size.z() * cy * sp) + size.y() * cp;

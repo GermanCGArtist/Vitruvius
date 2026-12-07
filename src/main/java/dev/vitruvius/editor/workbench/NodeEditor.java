@@ -3,8 +3,8 @@ package dev.vitruvius.editor.workbench;
 import dev.liskov.ui.theme.MubTheme;
 import dev.vitruvius.editor.ui.CommandSearch;
 import dev.vitruvius.editor.ui.Keymap;
-import dev.vitruvius.editor.view.Ui;
 import dev.vitruvius.editor.view.EditorIcons;
+import dev.vitruvius.editor.view.Ui;
 import dev.vitruvius.editor.workbench.AssemblyGraph.*;
 import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
 import imgui.ImDrawList;
@@ -15,44 +15,61 @@ import java.nio.file.Path;
 import java.util.*;
 
 /**
- * The workbench's node graph, laid out top to bottom (inputs on a node's top edge, its output on the bottom edge),
- * with Blender's node-editor mouse and keys. The graph and its undo belong to {@link WorkbenchWindow}; this class
- * owns the view (pan, zoom), the selection and the gesture in progress.
+ * The workbench's node graph, laid out top to bottom with compact Houdini-style pills,
+ * network boxes, trackpad navigation, and drag-to-insert on wires.
  */
 final class NodeEditor {
     private final WorkbenchWindow w;
     NodeEditor(WorkbenchWindow w) { this.w = w; }
 
-    // view
+    // view & navigation
     float panX = 60, panY = 40, zoom = 1;
+    boolean trackpadNav = isMacOs();
     private float ox, oy, winX, winY, winW, winH, mouseGX, mouseGY;
     private boolean framePending = true;
     boolean hovered;
 
     // selection (ids, so undo can swap the node objects)
     final Set<String> picked = new LinkedHashSet<>();
+    String selectedBox;
 
-    private enum Mode { IDLE, PRESS, MOVE, BOX, BOX_ARMED, WIRE, KNIFE, KNIFE_ARMED, GRAB, RIGHT, LAZY_LINK, LAZY_MERGE }
+    private enum Mode {
+        IDLE, PRESS, MOVE, BOX, BOX_ARMED, WIRE, KNIFE, KNIFE_ARMED, GRAB, RIGHT, LAZY_LINK, LAZY_MERGE,
+        NETBOX_ARMED, NETBOX_DRAW, NETBOX_MOVE, NETBOX_RESIZE
+    }
     private Mode mode = Mode.IDLE;
     private float pressX, pressY, pressGX, pressGY;
     private boolean pressShift;
     private String pressNode;
-    private final Map<String,float[]> moveStart = new HashMap<>();
-    private String wireFrom, wireTo, wireSocket;           // dragging out of an output, or out of an input
+    private final Map<String, float[]> moveStart = new HashMap<>();
+    private final Map<String, float[]> boxMoveNodes = new HashMap<>();
+    private final Map<String, float[]> boxMoveChildBoxes = new HashMap<>();
+    private float[] boxStart;
+    private int resizeEdges;
+    private String wireFrom, wireTo, wireSocket;
     private final List<float[]> knife = new ArrayList<>();
-    private boolean panning, knifeLeft;
+    private boolean panning, panZooming, knifeLeft;
+    private float panAnchorX, panAnchorY;
     private List<Node> clipboard = List.of();
     private String choiceFrom, choiceTo;
     private boolean chooseInput;
-    private String insertNode;
 
     // menus
-    private boolean openAdd, openNodeMenu, openRename;
-    private String addFrom, addInto, addSocket;            // a wire dropped on empty canvas: wire the new node
+    private boolean openAdd, openNodeMenu, openRename, openBoxMenu, openBoxRename;
+    private String addFrom, addInto, addSocket;
     private float addGX, addGY;
-    private final ImString search = new ImString(64), rename = new ImString(128);
+    private final ImString search = new ImString(64), rename = new ImString(128), boxRename = new ImString(128);
 
     private static final float GRID = 24;
+    private static final float BOX_HEADER = 24;
+    private static final int[] NETBOX_COLORS = {
+            0x3B4A66, 0x2F5E5B, 0x344E78, 0x534073,
+            0x6E5632, 0x355E42, 0x6E3B4A, 0x3D424D
+    };
+
+    private static boolean isMacOs() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
+    }
 
     // ------------------------------------------------------------------ helpers
 
@@ -64,6 +81,11 @@ final class NodeEditor {
         String id = sourceId(wire);
         return g().nodes.stream().filter(n -> n.id.equals(id)).findFirst().orElse(null);
     }
+    private NetworkBox box(String id) {
+        if (id == null || g().boxes == null) return null;
+        for (NetworkBox b : g().boxes) if (b.id.equals(id)) return b;
+        return null;
+    }
     List<Node> pickedNodes() {
         List<Node> out = new ArrayList<>();
         for (Node n : g().nodes) if (picked.contains(n.id)) out.add(n);
@@ -71,7 +93,7 @@ final class NodeEditor {
     }
     void select(Node n) {
         picked.clear();
-        if (n != null) { picked.add(n.id); w.setActive(n); }
+        if (n != null) { picked.add(n.id); w.setActive(n); selectedBox = null; }
     }
     void frame() { framePending = true; }
 
@@ -79,10 +101,26 @@ final class NodeEditor {
         return switch (t) {
             case GEOMETRY -> 0x4FC3A1;
             case BLOCK_STATE -> 0xE3A86F;
-            case NUMBER -> 0xA3A3A3;
+            case NUMBER -> 0xB0B8C4;
             case VECTOR -> 0x7D8CE0;
             case SURFACE -> 0xE0B84F;
             case POINTS -> 0xD9739B;
+        };
+    }
+
+    /** High-contrast Houdini-inspired muted-bright fill for each node pill category. */
+    private static int pillColor(Op op) {
+        return switch (op) {
+            case BLOCK, SHAPE, SOURCE -> 0x6E9F94;
+            case TRANSFORM, ARRAY, ALIGN_TOP, MERGE, CUT, CLIP, EDIT, INSTANCE -> 0x7A90AD;
+            case ASSEMBLY -> 0xC7AE7A;
+            case OUTPUT -> 0x5EA885;
+            case NUMBER, MATH, ADD, SUBTRACT, MULTIPLY, DIVIDE -> 0x9BA3B0;
+            case VECTOR, VECTOR_MATH, VECTOR_MEASURE, SEPARATE_XYZ, COMPONENT, BOUNDS -> 0x8B96C9;
+            case SURFACE -> 0xBA9372;
+            case SCATTER -> 0xBA7E96;
+            case BLOCK_STATE -> 0xC9986B;
+            case GEOMETRY_INPUT, NUMBER_INPUT, VECTOR_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT -> 0xB5A170;
         };
     }
 
@@ -98,38 +136,107 @@ final class NodeEditor {
         List<Node> order = drawOrder();
         for (int i = order.size() - 1; i >= 0; i--) {
             Node n = order.get(i);
-            if (gx >= n.canvasX && gx <= n.canvasX + GraphEdits.width(n) && gy >= n.canvasY && gy <= n.canvasY + GraphEdits.height(n)) return n;
+            float h = GraphEdits.height(n);
+            float pad = Math.max(0f, (12f - h * zoom) * 0.5f / zoom);
+            if (gx >= n.canvasX - pad && gx <= n.canvasX + GraphEdits.width(n) + pad
+                    && gy >= n.canvasY - pad && gy <= n.canvasY + h + pad) {
+                return n;
+            }
+        }
+        return null;
+    }
+
+    private Node flagStripAt(float gx, float gy) {
+        if (zoom < 0.45f) return null;
+        List<Node> order = drawOrder();
+        for (int i = order.size() - 1; i >= 0; i--) {
+            Node n = order.get(i);
+            if (n.op.type != Type.GEOMETRY) continue;
+            float w = GraphEdits.width(n), h = GraphEdits.height(n);
+            if (gx >= n.canvasX + w - GraphEdits.FLAG_W && gx <= n.canvasX + w
+                    && gy >= n.canvasY && gy <= n.canvasY + h) {
+                return n;
+            }
         }
         return null;
     }
 
     private String outputAt(float gx, float gy) {
-        float r = 10 / Math.min(1, zoom);
+        if (zoom < 0.45f) return null;
+        float r = Math.min(7.5f / zoom, GraphEdits.PILL_H * 0.30f);
         for (Node n : drawOrder().reversed()) {
             for (int i = 0; i < outputCount(n); i++) {
-                String wire = outputWire(n.id,i);
-                if (Math.hypot(gx - GraphEdits.outputX(n,wire), gy - GraphEdits.outputY(n)) <= r) return wire;
+                String wire = outputWire(n.id, i);
+                if (Math.hypot(gx - GraphEdits.outputX(n, wire), gy - GraphEdits.outputY(n)) <= r) return wire;
             }
         }
         return null;
     }
 
-    /** The input socket under the pointer: its dot, or its labelled slot along the top edge. */
+    /** The input socket under the pointer (dot along top edge; capped when zoomed out). */
     private String[] inputAt(float gx, float gy) {
-        float r = 10 / Math.min(1, zoom);
+        if (zoom < 0.45f) return null;
+        float r = Math.min(7.5f / zoom, GraphEdits.PILL_H * 0.30f);
         for (Node n : drawOrder().reversed()) {
             List<String> sockets = n.sockets();
             if (sockets.isEmpty()) continue;
-            float slot = GraphEdits.width(n) / sockets.size();
-            float bottom = n.canvasY + (n.collapsed ? 4 : GraphEdits.SOCKET_ROW);
             for (int i = 0; i < sockets.size(); i++) {
                 float cx = GraphEdits.inputX(n, i);
-                boolean dot = Math.hypot(gx - cx, gy - n.canvasY) <= r;
-                boolean label = Math.abs(gx - cx) <= slot / 2 && gy >= n.canvasY && gy <= bottom;
-                if (dot || label) return new String[]{n.id, sockets.get(i)};
+                if (Math.hypot(gx - cx, gy - n.canvasY) <= r) return new String[]{n.id, sockets.get(i)};
             }
         }
         return null;
+    }
+
+    private NetworkBox boxHeaderAt(float gx, float gy) {
+        if (g().boxes == null) return null;
+        float hdr = BOX_HEADER / Math.max(0.5f, zoom) * (zoom < 0.5f ? 0.5f : 1f);
+        hdr = Math.max(BOX_HEADER, hdr);
+        for (int i = g().boxes.size() - 1; i >= 0; i--) {
+            NetworkBox b = g().boxes.get(i);
+            if (gx >= b.x && gx <= b.x + b.width && gy >= b.y && gy <= b.y + Math.min(b.height, hdr)) return b;
+        }
+        return null;
+    }
+
+    private int boxResizeMask(NetworkBox b, float mx, float my) {
+        float x0 = sx(b.x), y0 = sy(b.y), x1 = sx(b.x + b.width), y1 = sy(b.y + b.height);
+        float m = 8f;
+        if (mx < x0 - m || mx > x1 + m || my < y0 - m || my > y1 + m) return 0;
+        int mask = 0;
+        if (Math.abs(mx - x0) <= m) mask |= 1;
+        else if (Math.abs(mx - x1) <= m) mask |= 2;
+        if (Math.abs(my - y0) <= m) mask |= 4;
+        else if (Math.abs(my - y1) <= m) mask |= 8;
+        // Also allow bottom-right corner triangle easily
+        if (mx >= x1 - 14 && mx <= x1 + 4 && my >= y1 - 14 && my <= y1 + 4) mask = 2 | 8;
+        return mask;
+    }
+
+    // ------------------------------------------------------------------ actions
+
+    void arrangeSelected() {
+        List<Node> nodes = pickedNodes();
+        if (nodes.size() < 2) {
+            w.message("Select 2 or more nodes to arrange");
+            return;
+        }
+        w.layoutEdit(() -> GraphEdits.arrangeSelected(g(), nodes));
+    }
+
+    void triggerNetworkBox() {
+        List<Node> nodes = pickedNodes();
+        if (!nodes.isEmpty()) {
+            w.layoutEdit(() -> {
+                if (g().boxes == null) g().boxes = new ArrayList<>();
+                NetworkBox created = GraphEdits.wrapSelection(nodes, "Group");
+                g().boxes.add(created);
+                picked.clear();
+                selectedBox = created.id;
+            });
+        } else {
+            mode = Mode.NETBOX_ARMED;
+        }
     }
 
     // ------------------------------------------------------------------ keys
@@ -143,7 +250,11 @@ final class NodeEditor {
             return true;
         }
         if (esc) {
-            if (mode != Mode.IDLE) { if (mode == Mode.MOVE) cancelMove(); mode = Mode.IDLE; return true; }
+            if (mode != Mode.IDLE) {
+                if (mode == Mode.MOVE) cancelMove();
+                mode = Mode.IDLE;
+                return true;
+            }
             return false;
         }
         if (is(keys, key, mods, "node.copy")) {
@@ -157,14 +268,19 @@ final class NodeEditor {
         }
         if (is(keys, key, mods, "node.preview")) { if (w.active() != null) w.preview(w.active()); return true; }
         if (is(keys, key, mods, "node.knife")) { mode = Mode.KNIFE_ARMED; return true; }
-        if (is(keys, key, mods, "node.arrange")) { w.layoutEdit(() -> GraphEdits.arrange(g())); frame(); return true; }
+        if (is(keys, key, mods, "node.arrange")) { arrangeSelected(); return true; }
+        if (is(keys, key, mods, "node.netbox")) { triggerNetworkBox(); return true; }
         if (is(keys, key, mods, "add.menu")) { addMenu(null, null, null); return true; }
         if (is(keys, key, mods, "node.dissolve")) { w.edit("Dissolve", () -> GraphEdits.dissolve(g(), pickedNodes())); keepPicked(); return true; }
-        if (is(keys, key, mods, "delete") || is(keys, key, mods, "delete.alt")) { w.removeNodes(pickedNodes()); keepPicked(); return true; }
+        if (is(keys, key, mods, "delete") || is(keys, key, mods, "delete.alt")) {
+            if (!picked.isEmpty()) { w.removeNodes(pickedNodes()); keepPicked(); }
+            else if (selectedBox != null) removeSelectedBox();
+            return true;
+        }
         if (is(keys, key, mods, "duplicate")) { duplicate(); return true; }
         if (is(keys, key, mods, "tool.move")) { if (!picked.isEmpty()) beginMove(Mode.GRAB, true); return true; }
-        if (is(keys, key, mods, "select.all")) { for (Node n : g().nodes) picked.add(n.id); return true; }
-        if (is(keys, key, mods, "select.none")) { picked.clear(); return true; }
+        if (is(keys, key, mods, "select.all")) { for (Node n : g().nodes) picked.add(n.id); selectedBox = null; return true; }
+        if (is(keys, key, mods, "select.none")) { picked.clear(); selectedBox = null; return true; }
         if (is(keys, key, mods, "box")) { mode = Mode.BOX_ARMED; return true; }
         if (is(keys, key, mods, "frame.all")) { frameNodes(g().nodes); return true; }
         if (is(keys, key, mods, "frame.alt")) { frameNodes(picked.isEmpty() ? g().nodes : pickedNodes()); return true; }
@@ -179,7 +295,16 @@ final class NodeEditor {
             w.layoutEdit(() -> nodes.forEach(n -> n.collapsed = collapse));
             return true;
         }
-        if (is(keys, key, mods, "rename")) { if (w.active() != null) { rename.set(w.active().name); openRename = true; } return true; }
+        if (is(keys, key, mods, "rename")) {
+            if (selectedBox != null && picked.isEmpty()) {
+                NetworkBox b = box(selectedBox);
+                if (b != null) { boxRename.set(b.title); openBoxRename = true; }
+            } else if (w.active() != null) {
+                rename.set(w.active().name);
+                openRename = true;
+            }
+            return true;
+        }
         if (is(keys, key, mods, "assembly.create")) {
             List<Node> nodes = pickedNodes();
             w.edit("Group", () -> select(GraphEdits.group(g(), nodes)));
@@ -204,13 +329,20 @@ final class NodeEditor {
         return false;
     }
 
+    private void removeSelectedBox() {
+        NetworkBox b = box(selectedBox);
+        if (b == null) return;
+        w.layoutEdit(() -> g().boxes.remove(b));
+        selectedBox = null;
+    }
+
     private static boolean is(Keymap.Lookup keys, int key, int mods, String id) { return keys.matches(id, key, mods); }
 
     private void keepPicked() { picked.removeIf(id -> node(id) == null); }
 
     void resetDocument() {
         clipboard = List.of();
-        insertNode = null;
+        selectedBox = null;
         mode = Mode.IDLE;
     }
 
@@ -238,10 +370,10 @@ final class NodeEditor {
             copies.forEach(c -> picked.add(c.id));
             if (!copies.isEmpty()) w.setActive(copies.getFirst());
         });
-        beginMove(Mode.GRAB, false);                                         // Blender: the copies follow the pointer
+        beginMove(Mode.GRAB, false);
     }
 
-    // ------------------------------------------------------------------ moving
+    // ------------------------------------------------------------------ moving & insert-on-link
 
     private void beginMove(Mode m, boolean snapshot) {
         if (snapshot) w.snapshot();
@@ -257,16 +389,25 @@ final class NodeEditor {
             Node n = node(e.getKey());
             if (n != null) { n.canvasX = e.getValue()[0]; n.canvasY = e.getValue()[1]; }
         }
-        insertNode = null;
         mode = Mode.IDLE;
     }
 
-    private record WireHit(String from, Node to, String input, String newInput) {}
+    private record WireHit(Node source, String fromWire, Node to, String input, String newInput) {}
+
+    /** Single dragged node with no outgoing wires and at least one free compatible input. */
+    private Node activeInsertCandidate() {
+        if ((mode != Mode.MOVE && mode != Mode.GRAB) || moveStart.size() != 1) return null;
+        String id = moveStart.keySet().iterator().next();
+        Node n = node(id);
+        if (n == null || n.op == Op.OUTPUT || GraphEdits.hasOutgoingWires(g(), n)) return null;
+        return n;
+    }
 
     private WireHit insertTarget(Node inserted) {
         WireHit closest = null;
-        float distance = 12;
-        float mx = sx(mouseGX), my = sy(mouseGY);
+        float distance = 20f;
+        float left = sx(inserted.canvasX), top = sy(inserted.canvasY);
+        float right = sx(inserted.canvasX + GraphEdits.width(inserted)), bottom = sy(inserted.canvasY + GraphEdits.height(inserted));
         for (Node target : g().nodes) {
             if (target == inserted || g().dependsOn(inserted, target.id)) continue;
             for (var link : target.inputs.entrySet()) {
@@ -275,15 +416,19 @@ final class NodeEditor {
                         || target.inputType(link.getKey()) != inserted.op.type) continue;
                 String input = GraphEdits.socketFor(inserted, source.op.type);
                 if (input == null || inserted.inputs.containsKey(input)) continue;
-                float ax = sx(GraphEdits.outputX(source,link.getValue())), ay = sy(GraphEdits.outputY(source));
-                float bx = sx(GraphEdits.inputX(target, target.sockets().indexOf(link.getKey()))), by = sy(target.canvasY);
-                float bend = Math.max(30 * zoom, Math.abs(by - ay) * .5f);
+                float ax = sx(GraphEdits.outputX(source, link.getValue())), ay = sy(GraphEdits.outputY(source));
+                int sockIdx = target.sockets().indexOf(link.getKey());
+                if (sockIdx < 0) continue;
+                float bx = sx(GraphEdits.inputX(target, sockIdx)), by = sy(target.canvasY);
+                float bend = Math.max(24 * zoom, Math.abs(by - ay) * .5f);
                 for (int step = 0; step <= 24; step++) {
                     float[] point = bezier(ax, ay, bx, by, bend, step / 24f);
-                    float gap = (float) Math.hypot(point[0] - mx, point[1] - my);
+                    float dx = Math.max(0f, Math.max(left - point[0], point[0] - right));
+                    float dy = Math.max(0f, Math.max(top - point[1], point[1] - bottom));
+                    float gap = (float) Math.hypot(dx, dy);
                     if (gap < distance) {
                         distance = gap;
-                        closest = new WireHit(link.getValue(), target, link.getKey(), input);
+                        closest = new WireHit(source, link.getValue(), target, link.getKey(), input);
                     }
                 }
             }
@@ -292,45 +437,45 @@ final class NodeEditor {
     }
 
     private void confirmMove() {
-        Node inserted = node(insertNode);
+        Node inserted = activeInsertCandidate();
         if (inserted != null) {
             WireHit wire = insertTarget(inserted);
             if (wire != null) {
-                inserted.inputs.put(wire.newInput, wire.from);
+                inserted.inputs.put(wire.newInput, wire.fromWire);
                 wire.to.wire(wire.input, inserted);
                 w.graphUpdated();
             }
         }
-        insertNode = null;
         mode = Mode.IDLE;
     }
 
     private void applyMove() {
         float dx = mouseGX - pressGX, dy = mouseGY - pressGY;
-        if (ImGui.getIO().getKeyCtrl()) { dx = Math.round(dx / GRID) * GRID; dy = Math.round(dy / GRID) * GRID; }   // Ctrl snaps to the grid
+        if (ImGui.getIO().getKeyCtrl()) { dx = Math.round(dx / GRID) * GRID; dy = Math.round(dy / GRID) * GRID; }
         for (Node n : g().nodes) {
             float[] start = moveStart.get(n.id);
             if (start != null) { n.canvasX = start[0] + dx; n.canvasY = start[1] + dy; }
         }
     }
 
-    // ------------------------------------------------------------------ framing
+    // ------------------------------------------------------------------ framing & zoom
 
     private void frameNodes(Collection<Node> nodes) {
         if (nodes.isEmpty() || winW <= 0) return;
         float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
         for (Node n : nodes) {
             minX = Math.min(minX, n.canvasX); minY = Math.min(minY, n.canvasY);
-            maxX = Math.max(maxX, n.canvasX + GraphEdits.width(n)); maxY = Math.max(maxY, n.canvasY + GraphEdits.height(n));
+            maxX = Math.max(maxX, n.canvasX + GraphEdits.width(n) + GraphEdits.LABEL_CLEARANCE * 0.7f);
+            maxY = Math.max(maxY, n.canvasY + GraphEdits.height(n));
         }
         float bw = maxX - minX + 80, bh = maxY - minY + 80;
-        zoom = Math.clamp(Math.min(winW / bw, (winH - 20) / bh), .25f, 1.25f);
+        zoom = Math.clamp(Math.min(winW / bw, (winH - 20) / bh), .15f, 1.25f);
         panX = winW / 2 - (minX + maxX) / 2 * zoom;
         panY = bh * zoom <= winH - 20 ? (winH - 20) / 2 - (minY + maxY) / 2 * zoom : 40 - minY * zoom;
     }
 
     private void zoomAt(float mx, float my, float factor) {
-        float next = Math.clamp(zoom * factor, .25f, 2.5f);
+        float next = Math.clamp(zoom * factor, .15f, 2.5f);
         float gx = (mx - ox) / zoom, gy = (my - oy) / zoom;
         zoom = next;
         panX = mx - winX - gx * zoom;
@@ -357,22 +502,33 @@ final class NodeEditor {
                     : source instanceof String sourcePath ? w.addSource(Path.of(sourcePath)) : null;
             if (dropped != null) {
                 dropped.canvasX = mouseGX - GraphEdits.width(dropped) / 2;
-                dropped.canvasY = mouseGY - 10;
+                dropped.canvasY = mouseGY - GraphEdits.height(dropped) / 2;
                 select(dropped);
-                insertNode = dropped.id;
-                confirmMove();
+                WireHit wire = insertTarget(dropped);
+                if (wire != null) {
+                    dropped.inputs.put(wire.newInput, wire.fromWire);
+                    wire.to.wire(wire.input, dropped);
+                    w.graphUpdated();
+                }
             }
             ImGui.endDragDropTarget();
         }
         mouse(mx, my);
-        ox = winX + panX; oy = winY + panY;                                  // the pan may have changed
+        ox = winX + panX; oy = winY + panY;
 
         ImDrawList dl = ImGui.getWindowDrawList();
         dl.pushClipRect(winX, winY, winX + winW, winY + winH, true);
         grid(dl);
-        Map<String,Node> byId = HashMap.newHashMap(g().nodes.size());
-        for (Node n : g().nodes) byId.put(n.id,n);
+        drawNetworkBoxes(dl, mx, my);
+
+        Map<String, Node> byId = HashMap.newHashMap(g().nodes.size());
+        for (Node n : g().nodes) byId.put(n.id, n);
         picked.retainAll(byId.keySet());
+        if (selectedBox != null && box(selectedBox) == null) selectedBox = null;
+
+        Node insertCand = activeInsertCandidate();
+        WireHit liveInsert = insertCand != null ? insertTarget(insertCand) : null;
+
         for (Node n : g().nodes) {
             if (n.inputs.isEmpty()) continue;
             var sockets = n.sockets();
@@ -381,15 +537,41 @@ final class NodeEditor {
                 Node src = byId.get(sourceId(source));
                 int index = sockets.indexOf(link.getKey());
                 if (src == null || index < 0) continue;
+                boolean splitTarget = liveInsert != null && liveInsert.to == n && liveInsert.input.equals(link.getKey());
                 boolean lit = picked.contains(n.id) || picked.contains(src.id);
-                wire(dl, sx(GraphEdits.outputX(src,source)), sy(GraphEdits.outputY(src)), sx(GraphEdits.inputX(n,index)),
-                        sy(n.canvasY), Ui.c(typeColor(src.op.type), lit ? 1f : .6f), lit ? 2.6f : 1.8f);
+                float alpha = splitTarget ? 0.22f : lit ? 1f : 0.65f;
+                wire(dl, sx(GraphEdits.outputX(src, source)), sy(GraphEdits.outputY(src)), sx(GraphEdits.inputX(n, index)),
+                        sy(n.canvasY), Ui.c(typeColor(src.op.type), alpha), lit ? 2.5f : 1.7f);
             }
         }
+
+        if (liveInsert != null) {
+            int inIdx = insertCand.sockets().indexOf(liveInsert.newInput);
+            int toIdx = liveInsert.to.sockets().indexOf(liveInsert.input);
+            if (inIdx >= 0 && toIdx >= 0) {
+                float sx0 = sx(GraphEdits.outputX(liveInsert.source, liveInsert.fromWire));
+                float sy0 = sy(GraphEdits.outputY(liveInsert.source));
+                float ix = sx(GraphEdits.inputX(insertCand, inIdx));
+                float iy = sy(insertCand.canvasY);
+                float ox0 = sx(GraphEdits.outputX(insertCand));
+                float oy0 = sy(GraphEdits.outputY(insertCand));
+                float tx = sx(GraphEdits.inputX(liveInsert.to, toIdx));
+                float ty = sy(liveInsert.to.canvasY);
+                int hi = Ui.c(MubTheme.ACCENT);
+                int glow = Ui.c(MubTheme.ACCENT, 0.35f);
+                wire(dl, sx0, sy0, ix, iy, glow, 6.5f);
+                wire(dl, sx0, sy0, ix, iy, hi, 2.8f);
+                wire(dl, ox0, oy0, tx, ty, glow, 6.5f);
+                wire(dl, ox0, oy0, tx, ty, hi, 2.8f);
+                dl.addCircle(ix, iy, 6.5f * zoom, hi, 16, 2f);
+                dl.addCircle(ox0, oy0, 6.5f * zoom, hi, 16, 2f);
+            }
+        }
+
         if (mode == Mode.WIRE) {
             if (wireFrom != null) {
                 Node src = node(wireFrom);
-                if (src != null) wire(dl, sx(GraphEdits.outputX(src,wireFrom)), sy(GraphEdits.outputY(src)), mx, my, Ui.c(typeColor(src.op.type)), 2.4f);
+                if (src != null) wire(dl, sx(GraphEdits.outputX(src, wireFrom)), sy(GraphEdits.outputY(src)), mx, my, Ui.c(typeColor(src.op.type)), 2.4f);
             } else {
                 Node dst = node(wireTo);
                 if (dst != null) {
@@ -401,23 +583,39 @@ final class NodeEditor {
         }
         if (mode == Mode.LAZY_LINK || mode == Mode.LAZY_MERGE)
             wire(dl, pressX, pressY, mx, my, Ui.c(MubTheme.ACCENT), 2.4f);
-        for (Node n : drawOrder()) node(dl, n);
-        if (mode == Mode.BOX) {
+
+        for (Node n : drawOrder()) node(dl, n, mx, my);
+
+        if (hovered && zoom >= 0.45f && mode != Mode.BOX && mode != Mode.NETBOX_DRAW && mode != Mode.KNIFE) {
+            drawSocketTooltip(dl, mx, my);
+        }
+
+        if (mode == Mode.BOX || mode == Mode.NETBOX_DRAW) {
             float x0 = sx(pressGX), y0 = sy(pressGY);
-            dl.addRectFilled(Math.min(x0, mx), Math.min(y0, my), Math.max(x0, mx), Math.max(y0, my), Ui.c(MubTheme.ACCENT, .12f));
-            dl.addRect(Math.min(x0, mx), Math.min(y0, my), Math.max(x0, mx), Math.max(y0, my), Ui.c(MubTheme.ACCENT, .8f));
+            int col = mode == Mode.NETBOX_DRAW ? NETBOX_COLORS[0] : MubTheme.ACCENT;
+            dl.addRectFilled(Math.min(x0, mx), Math.min(y0, my), Math.max(x0, mx), Math.max(y0, my), Ui.c(col, .16f));
+            dl.addRect(Math.min(x0, mx), Math.min(y0, my), Math.max(x0, mx), Math.max(y0, my), Ui.c(col, .85f));
         }
         if (mode == Mode.KNIFE) for (int i = 1; i < knife.size(); i++)
             dl.addLine(knife.get(i - 1)[0], knife.get(i - 1)[1], knife.get(i)[0], knife.get(i)[1], Ui.c(MubTheme.ERR), 2);
+
         String hint = switch (mode) {
-            case GRAB -> "Move: LMB or Enter confirm   RMB or Esc cancel   Ctrl snap";
+            case GRAB -> liveInsert != null
+                    ? "Drop to insert into link   LMB/Enter confirm   RMB/Esc cancel"
+                    : "Move: LMB or Enter confirm   RMB or Esc cancel   Ctrl snap";
+            case MOVE -> liveInsert != null
+                    ? "Release to splice into highlighted link"
+                    : "Dragging nodes   Ctrl snap";
             case BOX_ARMED -> "Box select: drag a rectangle";
+            case NETBOX_ARMED, NETBOX_DRAW -> "Network box: drag a rectangle around nodes";
             case KNIFE -> "Cut links: release to cut the wires the line crosses";
             case WIRE -> "Drop on a socket or node to wire it; on empty canvas to add a node";
             case KNIFE_ARMED -> "Drag across wires to cut";
             case LAZY_LINK -> "Drag to a node to connect";
             case LAZY_MERGE -> "Drag to a node to combine outputs";
-            default -> "Shift A add   Alt RMB connect   Ctrl RMB cut   R preview   Home frame";
+            default -> trackpadNav
+                    ? "2-finger pan   Cmd/Ctrl+scroll zoom   Shift A add   Shift O box   L arrange selected"
+                    : "Shift A add   Shift O box   L arrange selected   Alt RMB connect   Ctrl RMB cut   R preview";
         };
         float bar = ImGui.getFontSize() + 10;
         dl.addRectFilled(winX, winY + winH - bar, winX + winW, winY + winH, Ui.c(MubTheme.BG, .92f));
@@ -427,10 +625,93 @@ final class NodeEditor {
         ImGui.endChild();
     }
 
+    private void drawNetworkBoxes(ImDrawList dl, float mx, float my) {
+        if (g().boxes == null) return;
+        for (NetworkBox b : g().boxes) {
+            float x0 = sx(b.x), y0 = sy(b.y), x1 = sx(b.x + b.width), y1 = sy(b.y + b.height);
+            if (!visible(x0, y0, x1, y1, 8)) continue;
+            boolean sel = b.id.equals(selectedBox);
+            float r = 6 * Math.min(1f, zoom);
+            float hdrH = Math.min(y1 - y0, BOX_HEADER * Math.max(0.55f, zoom));
+            dl.addRectFilled(x0, y0, x1, y1, Ui.c(b.color, 0.16f), r);
+            dl.addRectFilled(x0, y0, x1, y0 + hdrH, Ui.c(b.color, sel ? 0.56f : 0.40f), r, ImDrawFlags.RoundCornersTop);
+            int border = sel ? Ui.c(MubTheme.ACCENT) : Ui.c(b.color, 0.78f);
+            dl.addRect(x0, y0, x1, y1, border, r, ImDrawFlags.None, sel ? 2f : 1.2f);
+            if (zoom >= 0.25f) {
+                int fontSize = Math.max(10, Math.round(ImGui.getFontSize() * Math.min(1.05f, zoom)));
+                dl.pushClipRect(x0 + 6, y0, x1 - 6, y0 + hdrH, true);
+                dl.addText(ImGui.getFont(), fontSize, x0 + 8 * Math.max(0.6f, zoom), y0 + (hdrH - fontSize) * 0.5f,
+                        Ui.c(MubTheme.FG, 0.95f), b.title);
+                dl.popClipRect();
+            }
+            // subtle corner resize indicator
+            float gSize = Math.min(9f, (x1 - x0) * 0.2f);
+            dl.addTriangleFilled(x1 - gSize, y1, x1, y1, x1, y1 - gSize, Ui.c(b.color, 0.7f));
+            if (hovered && mode == Mode.IDLE) {
+                int mask = boxResizeMask(b, mx, my);
+                if (mask != 0) applyResizeCursor(mask);
+            }
+        }
+    }
+
+    private static void applyResizeCursor(int mask) {
+        boolean lr = (mask & 3) != 0, tb = (mask & 12) != 0;
+        if (lr && tb) {
+            boolean nwse = mask == (1 | 4) || mask == (2 | 8);
+            ImGui.setMouseCursor(nwse ? ImGuiMouseCursor.ResizeNWSE : ImGuiMouseCursor.ResizeNESW);
+        } else if (lr) {
+            ImGui.setMouseCursor(ImGuiMouseCursor.ResizeEW);
+        } else if (tb) {
+            ImGui.setMouseCursor(ImGuiMouseCursor.ResizeNS);
+        }
+    }
+
+    private void drawSocketTooltip(ImDrawList dl, float mx, float my) {
+        String label = null;
+        int col = MubTheme.ACCENT;
+        String[] in = inputAt(mouseGX, mouseGY);
+        if (in != null) {
+            Node dst = node(in[0]);
+            if (dst != null) {
+                label = dst.socketLabel(in[1]);
+                col = typeColor(dst.inputType(in[1]));
+            }
+        } else {
+            String out = outputAt(mouseGX, mouseGY);
+            if (out != null) {
+                Node src = node(out);
+                if (src != null) {
+                    label = src.op == Op.SEPARATE_XYZ ? String.valueOf("XYZ".charAt(sourceIndex(out))) : "Output";
+                    col = typeColor(src.op.type);
+                }
+            } else if (mode == Mode.WIRE) {
+                Node hoverNode = nodeAt(mouseGX, mouseGY);
+                if (hoverNode != null && wireFrom != null) {
+                    Node from = node(wireFrom);
+                    if (from != null && hoverNode != from) {
+                        String s = GraphEdits.socketFor(hoverNode, from.op.type);
+                        if (s != null) {
+                            label = "-> " + hoverNode.socketLabel(s);
+                            col = typeColor(hoverNode.inputType(s));
+                        }
+                    }
+                }
+            }
+        }
+        if (label == null || label.isEmpty()) return;
+        float padX = 7f, padY = 4f;
+        float tw = ImGui.calcTextSize(label).x;
+        float th = ImGui.getFontSize();
+        float x0 = mx + 12f, y0 = my - th - 12f;
+        dl.addRectFilled(x0, y0, x0 + tw + padX * 2, y0 + th + padY * 2, Ui.c(MubTheme.PANEL2, 0.96f), 4f);
+        dl.addRect(x0, y0, x0 + tw + padX * 2, y0 + th + padY * 2, Ui.c(col, 0.9f), 4f);
+        dl.addText(x0 + padX, y0 + padY, Ui.c(MubTheme.FG), label);
+    }
+
     private void grid(ImDrawList dl) {
         float step = GRID * zoom;
-        if (step < 8) step *= 4;
-        int faint = Ui.c(MubTheme.LINE, .25f);
+        while (step < 10) step *= 4;
+        int faint = Ui.c(MubTheme.LINE, .22f);
         float startX = winX + ((ox - winX) % step + step) % step, startY = winY + ((oy - winY) % step + step) % step;
         for (float x = startX; x < winX + winW; x += step) dl.addLine(x, winY, x, winY + winH, faint);
         for (float y = startY; y < winY + winH; y += step) dl.addLine(winX, y, winX + winW, y, faint);
@@ -438,9 +719,9 @@ final class NodeEditor {
 
     /** A wire leaves an output downwards and enters an input from above. */
     private void wire(ImDrawList dl, float ax, float ay, float bx, float by, int color, float thickness) {
-        float d = Math.max(30 * zoom, Math.abs(by - ay) * .5f);
-        if (!visible(Math.min(ax,bx),Math.min(ay,by-d),Math.max(ax,bx),Math.max(ay+d,by),4*zoom+2)) return;
-        dl.addBezierCubic(ax, ay, ax, ay + d, bx, by - d, bx, by, color, thickness * Math.max(.6f, zoom));
+        float d = Math.max(24 * zoom, Math.abs(by - ay) * .5f);
+        if (!visible(Math.min(ax, bx), Math.min(ay, by - d), Math.max(ax, bx), Math.max(ay + d, by), 4 * zoom + 4)) return;
+        dl.addBezierCubic(ax, ay, ax, ay + d, bx, by - d, bx, by, color, thickness * Math.max(.65f, zoom));
     }
 
     private boolean visible(float left, float top, float right, float bottom, float padding) {
@@ -455,54 +736,85 @@ final class NodeEditor {
         return new float[]{x, y};
     }
 
-    private void node(ImDrawList dl, Node n) {
+    private void node(ImDrawList dl, Node n, float mx, float my) {
         float x = sx(n.canvasX), y = sy(n.canvasY), W = GraphEdits.width(n) * zoom, H = GraphEdits.height(n) * zoom;
-        if (!visible(x,y,x+W,y+H,6*zoom+2)) return;
+        if (!visible(x, y, x + W + GraphEdits.LABEL_CLEARANCE * zoom, y + H, 8 * zoom + 4)) return;
         boolean isPicked = picked.contains(n.id), active = n == w.active(), flagged = w.flagged(n);
-        float r = 5 * zoom;
-        int type = typeColor(n.op.type);
-        if (n.assembly != null) dl.addRectFilled(x + 4 * zoom, y + 4 * zoom, x + W + 4 * zoom, y + H + 4 * zoom, Ui.c(MubTheme.PANEL2, .7f), r);
-        dl.addRectFilled(x, y, x + W, y + H, Ui.c(MubTheme.PANEL2, .97f), r);
-        dl.addRectFilled(x, y, x + 4 * zoom, y + H, Ui.c(type, n.op == Op.OUTPUT ? 1f : .85f), r, ImDrawFlags.RoundCornersLeft);
-        int border = active ? Ui.c(MubTheme.ACCENT) : isPicked ? Ui.c(MubTheme.FG, .85f) : flagged ? Ui.c(MubTheme.OK, .8f) : Ui.c(MubTheme.LINE);
-        dl.addRect(x, y, x + W, y + H, border, r, ImDrawFlags.None, active || isPicked ? 2 : 1);
+        boolean isGeo = n.op.type == Type.GEOMETRY;
+        float flagW = isGeo ? GraphEdits.FLAG_W * zoom : 0f;
+        float bodyW = W - flagW;
+        float r = 6f * zoom;
+        int fill = pillColor(n.op);
 
-        float font = ImGui.getFontSize() * zoom;
-        boolean text = zoom >= .35f;
+        if (n.assembly != null) {
+            dl.addRectFilled(x + 3.5f * zoom, y + 3.5f * zoom, x + W + 3.5f * zoom, y + H + 3.5f * zoom, Ui.c(fill, .45f), r);
+        }
+        dl.addRectFilled(x, y, x + W, y + H, Ui.c(fill, 0.96f), r);
+
+        // Right-edge clickable display flag strip on geometry nodes
+        if (isGeo) {
+            boolean flagHover = hovered && zoom >= 0.45f && mx >= x + bodyW && mx <= x + W && my >= y && my <= y + H;
+            int flagCol = flagged ? Ui.c(0x28D7B0, 0.98f)
+                    : flagHover ? Ui.c(0x28D7B0, 0.45f)
+                    : Ui.c(0x161B26, 0.35f);
+            dl.addRectFilled(x + bodyW, y, x + W, y + H, flagCol, r, ImDrawFlags.RoundCornersRight);
+            dl.addLine(x + bodyW, y + 1, x + bodyW, y + H - 1, Ui.c(0x11151E, 0.45f), 1f);
+            if (flagged) {
+                dl.addCircleFilled(x + bodyW + flagW * 0.5f, y + H * 0.5f, Math.min(3f * zoom, flagW * 0.28f), Ui.c(0x0B1519));
+            }
+        }
+
+        int border = active ? Ui.c(MubTheme.ACCENT) : isPicked ? Ui.c(MubTheme.FG, .95f) : flagged ? Ui.c(0x28D7B0) : Ui.c(0x141822, 0.85f);
+        float borderThick = active || isPicked ? 2.2f : flagged ? 1.8f : 1.1f;
+        dl.addRect(x, y, x + W, y + H, border, r, ImDrawFlags.None, borderThick);
+
+        // Crisp dark Lucide icon centered inside pill body
+        if (zoom >= 0.22f) {
+            float iconR = Math.min(H * 0.36f, bodyW * 0.26f);
+            EditorIcons.draw(dl, icon(n.op), x + bodyW * 0.5f, y + H * 0.5f, iconR, Ui.c(0x11151E, 0.92f));
+        }
+
+        // Socket dots along top and bottom edges
         List<String> sockets = n.sockets();
-        float top = n.collapsed ? 0 : sockets.isEmpty() ? 0 : GraphEdits.SOCKET_ROW * zoom;
+        float dotR = Math.max(2f, 3.6f * zoom);
         for (int i = 0; i < sockets.size(); i++) {
             String s = sockets.get(i);
             float cx = sx(GraphEdits.inputX(n, i));
             int c = Ui.c(typeColor(n.inputType(s)));
-            if (!n.collapsed && text) {
-                float slot = W / sockets.size();
-                float left = x + slot * i;
-                dl.pushClipRect(left + 2, y, left + slot - 2, y + top, true);
-                String label = n.socketLabel(s);
-                float tw = ImGui.calcTextSize(label).x * zoom;
-                dl.addText(ImGui.getFont(), Math.round(font * .85f), cx - Math.min(tw * .85f, slot - 6) / 2, y + 3 * zoom, Ui.c(MubTheme.DIM), label);
-                dl.popClipRect();
+            if (n.inputs.containsKey(s)) {
+                dl.addCircleFilled(cx, y, dotR, c);
+            } else {
+                dl.addCircleFilled(cx, y, dotR, Ui.c(MubTheme.BG));
+                dl.addCircle(cx, y, dotR, c, 12, Math.max(1f, 1.4f * zoom));
             }
-            if (n.inputs.containsKey(s)) dl.addCircleFilled(cx, y, 4.5f * zoom, c);
-            else { dl.addCircleFilled(cx, y, 4.5f * zoom, Ui.c(MubTheme.PANEL2)); dl.addCircle(cx, y, 4.5f * zoom, c, 12, 1.5f); }
         }
-        if (text) {
-            dl.pushClipRect(x + 6 * zoom, y + top, x + W - 18 * zoom, y + H, true);
-            EditorIcons.draw(dl, icon(n.op), x + 17 * zoom, y + top + 14 * zoom, 14 * zoom, Ui.c(type));
-            dl.addText(ImGui.getFont(), Math.round(font), x + 30 * zoom, y + top + (n.collapsed ? 7 : 6) * zoom, Ui.c(flagged ? MubTheme.OK : MubTheme.FG), n.name);
-            if (!n.collapsed) dl.addText(ImGui.getFont(), Math.round(font * .85f), x + 10 * zoom, y + top + 26 * zoom, Ui.c(MubTheme.DIM), summary(n));
-            dl.popClipRect();
-        }
-        if (flagged) dl.addCircleFilled(x + W - 10 * zoom, y + top + 13 * zoom, 4 * zoom, Ui.c(MubTheme.OK));
+        float font = ImGui.getFontSize() * zoom;
         for (int i = 0; i < outputCount(n); i++) {
-            float cx = sx(GraphEdits.outputX(n,outputWire(n.id,i))), cy = sy(GraphEdits.outputY(n));
-            dl.addCircleFilled(cx, cy, 5.5f * zoom, Ui.c(MubTheme.BG));
-            dl.addCircleFilled(cx, cy, 4.5f * zoom, Ui.c(type));
-            if (n.op == Op.SEPARATE_XYZ && text && !n.collapsed) {
-                String axis = "XYZ".substring(i,i+1);
-                int size = Math.round(font*.85f);
-                dl.addText(ImGui.getFont(),size,cx-size*.3f,cy-17*zoom,Ui.c(MubTheme.DIM),axis);
+            float cx = sx(GraphEdits.outputX(n, outputWire(n.id, i))), cy = sy(GraphEdits.outputY(n));
+            dl.addCircleFilled(cx, cy, dotR + 0.8f * zoom, Ui.c(MubTheme.BG));
+            dl.addCircleFilled(cx, cy, dotR, Ui.c(typeColor(n.op.type)));
+            if (n.op == Op.SEPARATE_XYZ && zoom >= 0.55f && !n.collapsed) {
+                String axis = "XYZ".substring(i, i + 1);
+                int sz = Math.max(8, Math.round(font * .75f));
+                dl.addText(ImGui.getFont(), sz, cx - sz * .28f, cy + 4 * zoom, Ui.c(MubTheme.DIM), axis);
+            }
+        }
+
+        // External type + name labels placed to the right of the pill (Houdini style)
+        if (zoom >= 0.25f) {
+            float lx = x + W + 8f * zoom;
+            int nameSz = Math.max(9, Math.round(font * 0.92f));
+            int metaSz = Math.max(8, Math.round(font * 0.78f));
+            if (n.collapsed) {
+                dl.addText(ImGui.getFont(), nameSz, lx, y + (H - nameSz) * 0.5f,
+                        Ui.c(flagged ? MubTheme.OK : MubTheme.FG), n.name);
+            } else {
+                String meta = summary(n);
+                float totalTextH = metaSz + nameSz + 1f * zoom;
+                float ty = y + (H - totalTextH) * 0.5f;
+                dl.addText(ImGui.getFont(), metaSz, lx, ty, Ui.c(MubTheme.DIM, 0.9f), meta);
+                dl.addText(ImGui.getFont(), nameSz, lx, ty + metaSz + 1f * zoom,
+                        Ui.c(flagged ? MubTheme.OK : MubTheme.FG), n.name);
             }
         }
     }
@@ -513,19 +825,23 @@ final class NodeEditor {
             case BLOCK, BLOCK_STATE -> "object";
             case ASSEMBLY -> "assembly";
             case GEOMETRY_INPUT, NUMBER_INPUT, VECTOR_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT -> "input";
-            case OUTPUT -> "export";
+            case OUTPUT -> "flag";
             case NUMBER -> "number";
-            case ADD, MATH -> "plus";
+            case ADD -> "plus";
             case SUBTRACT -> "minus";
             case MULTIPLY -> "close";
             case DIVIDE -> "divide";
-            case TRANSFORM, VECTOR, COMPONENT, SEPARATE_XYZ, VECTOR_MATH, VECTOR_MEASURE -> "move";
+            case MATH -> "math";
+            case TRANSFORM, VECTOR, COMPONENT -> "move";
+            case VECTOR_MATH, VECTOR_MEASURE -> "vector";
+            case SEPARATE_XYZ -> "separate";
             case SOURCE -> "folder";
             case EDIT -> "brush";
             case ARRAY -> "array";
             case ALIGN_TOP -> "align";
-            case MERGE -> "link";
+            case MERGE -> "combine";
             case CUT -> "cutter";
+            case CLIP -> "clip";
             case BOUNDS, SURFACE -> "areas";
             case SCATTER -> "loose";
             case INSTANCE -> "instance";
@@ -538,14 +854,15 @@ final class NodeEditor {
             case SHAPE -> n.shape.displayName;
             case BLOCK, BLOCK_STATE, BLOCK_STATE_INPUT -> n.inputs.containsKey("block") ? "" : n.block.replace("minecraft:", "");
             case SOURCE -> Path.of(n.path.isEmpty() ? "?" : n.path).getFileName().toString();
-            case ARRAY -> n.count + " x " + n.vector.x() + " " + n.vector.y() + " " + n.vector.z();
+            case ARRAY -> n.count + " x " + n.vector.format();
             case TRANSFORM -> transformSummary(n);
             case ALIGN_TOP -> (n.alignmentSide == null ? AlignmentSide.TOP : n.alignmentSide).label;
+            case CLIP -> (n.clipMode == null ? ClipMode.AXES : n.clipMode).label;
             case MATH -> NodeMath.label(n.math);
             case VECTOR_MATH -> NodeMath.label(n.vectorMath);
             case VECTOR_MEASURE -> NodeMath.label(n.vectorMeasure);
-            case NUMBER, ADD, SUBTRACT, MULTIPLY, DIVIDE -> n.inputs.size() < 2 ? String.valueOf(n.value) : "";
-            case VECTOR -> n.vector.x() + " " + n.vector.y() + " " + n.vector.z();
+            case NUMBER, ADD, SUBTRACT, MULTIPLY, DIVIDE -> n.inputs.size() < 2 ? Vec3d.fmt(n.value) : "";
+            case VECTOR -> n.vector.format();
             case BOUNDS -> n.measure;
             case COMPONENT, SURFACE -> "xyz".charAt(Math.clamp(n.axis, 0, 2)) + "";
             case SCATTER -> n.count + " points";
@@ -553,14 +870,14 @@ final class NodeEditor {
             case ASSEMBLY -> n.assembly.nodes.size() + " nodes";
             default -> "";
         };
-        return detail.isEmpty() ? op : op + "  ·  " + detail;
+        return detail.isEmpty() ? op : op + " · " + detail;
     }
 
     private static String transformSummary(Node n) {
-        String offset = n.vector.x() + " " + n.vector.y() + " " + n.vector.z();
-        var rotation = new GridRotation(n.turnsX,n.turns,n.turnsZ);
+        String offset = n.vector.format();
+        var rotation = new GridRotation(n.turnsX, n.turns, n.turnsZ);
         if (rotation.equals(GridRotation.NONE)) return offset;
-        return offset + "  /  " + rotation.x()*90 + "° " + rotation.y()*90 + "° " + rotation.z()*90 + "°";
+        return offset + " / " + rotation.x() * 90 + "° " + rotation.y() * 90 + "° " + rotation.z() * 90 + "°";
     }
 
     // ------------------------------------------------------------------ mouse
@@ -568,16 +885,43 @@ final class NodeEditor {
     private void mouse(float mx, float my) {
         var io = ImGui.getIO();
         boolean ctrl = io.getKeyCtrl(), shift = io.getKeyShift(), alt = io.getKeyAlt();
-        if (hovered && io.getMouseWheel() != 0) {
-            if (ctrl) panX += io.getMouseWheel() * 60;                         // Blender: Ctrl wheel scrolls sideways
-            else if (shift) panY += io.getMouseWheel() * 60;
-            else zoomAt(mx, my, (float) Math.pow(1.15, io.getMouseWheel()));
+        boolean zoomMod = ctrl || io.getKeySuper();
+
+        float wheelY = io.getMouseWheel();
+        float wheelX = io.getMouseWheelH();
+        if (hovered && (wheelY != 0 || wheelX != 0)) {
+            if (trackpadNav) {
+                if (zoomMod && wheelY != 0) {
+                    zoomAt(mx, my, (float) Math.pow(1.12, wheelY));
+                } else {
+                    panX += wheelX * 48f;
+                    panY += wheelY * 48f;
+                }
+            } else {
+                if (ctrl && wheelY != 0) panX += wheelY * 60f;
+                else if (shift && wheelY != 0) panY += wheelY * 60f;
+                else if (wheelY != 0) zoomAt(mx, my, (float) Math.pow(1.15, wheelY));
+                if (wheelX != 0) panX += wheelX * 48f;
+            }
         }
-        if (ImGui.isMouseDown(2) && (panning || hovered && ImGui.isMouseClicked(2))) {
-            panning = true;
-            panX += io.getMouseDelta().x;
-            panY += io.getMouseDelta().y;
-        } else panning = false;
+
+        if (ImGui.isMouseDown(2) && (panning || panZooming || hovered && ImGui.isMouseClicked(2))) {
+            if (ImGui.isMouseClicked(2)) {
+                panAnchorX = mx;
+                panAnchorY = my;
+                panZooming = zoomMod;
+                panning = !zoomMod;
+            }
+            if (panZooming) {
+                if (io.getMouseDelta().y != 0) zoomAt(panAnchorX, panAnchorY, (float) Math.pow(1.01, -io.getMouseDelta().y));
+            } else {
+                panX += io.getMouseDelta().x;
+                panY += io.getMouseDelta().y;
+            }
+        } else {
+            panning = false;
+            panZooming = false;
+        }
 
         switch (mode) {
             case GRAB -> {
@@ -585,7 +929,7 @@ final class NodeEditor {
                 if (ImGui.isMouseClicked(0)) confirmMove();
                 else if (ImGui.isMouseClicked(1)) cancelMove();
             }
-            case IDLE, BOX_ARMED -> {
+            case IDLE, BOX_ARMED, NETBOX_ARMED -> {
                 if (hovered && ImGui.isMouseClicked(0)) leftPress(mx, my, ctrl, shift, alt);
                 else if (hovered && ImGui.isMouseClicked(1)) {
                     pressX = mx; pressY = my; pressGX = mouseGX; pressGY = mouseGY;
@@ -613,7 +957,7 @@ final class NodeEditor {
             case PRESS -> {
                 if (!ImGui.isMouseDown(0)) {
                     Node n = node(pressNode);
-                    if (n != null && !pressShift && picked.size() > 1) select(n);     // a click without a drag picks just this one
+                    if (n != null && !pressShift && picked.size() > 1) select(n);
                     mode = Mode.IDLE;
                 } else if (Math.hypot(mx - pressX, my - pressY) > 4) {
                     float gx = mouseGX, gy = mouseGY;
@@ -624,13 +968,61 @@ final class NodeEditor {
             }
             case MOVE -> {
                 applyMove();
+                if (!ImGui.isMouseDown(0)) confirmMove();
+            }
+            case NETBOX_MOVE -> {
+                NetworkBox b = box(selectedBox);
+                if (b != null && boxStart != null) {
+                    float dx = mouseGX - pressGX, dy = mouseGY - pressGY;
+                    if (ctrl) { dx = Math.round(dx / GRID) * GRID; dy = Math.round(dy / GRID) * GRID; }
+                    b.x = boxStart[0] + dx;
+                    b.y = boxStart[1] + dy;
+                    for (var e : boxMoveNodes.entrySet()) {
+                        Node n = node(e.getKey());
+                        if (n != null) { n.canvasX = e.getValue()[0] + dx; n.canvasY = e.getValue()[1] + dy; }
+                    }
+                    for (var e : boxMoveChildBoxes.entrySet()) {
+                        NetworkBox cb = box(e.getKey());
+                        if (cb != null) { cb.x = e.getValue()[0] + dx; cb.y = e.getValue()[1] + dy; }
+                    }
+                }
                 if (!ImGui.isMouseDown(0)) mode = Mode.IDLE;
+            }
+            case NETBOX_RESIZE -> {
+                NetworkBox b = box(selectedBox);
+                if (b != null && boxStart != null) {
+                    float dx = mouseGX - pressGX, dy = mouseGY - pressGY;
+                    float x0 = boxStart[0], y0 = boxStart[1], x1 = x0 + boxStart[2], y1 = y0 + boxStart[3];
+                    float minW = 140f, minH = 90f;
+                    if ((resizeEdges & 1) != 0) x0 = Math.min(x1 - minW, x0 + dx);
+                    if ((resizeEdges & 2) != 0) x1 = Math.max(x0 + minW, x1 + dx);
+                    if ((resizeEdges & 4) != 0) y0 = Math.min(y1 - minH, y0 + dy);
+                    if ((resizeEdges & 8) != 0) y1 = Math.max(y0 + minH, y1 + dy);
+                    b.x = x0; b.y = y0; b.width = x1 - x0; b.height = y1 - y0;
+                }
+                if (!ImGui.isMouseDown(0)) mode = Mode.IDLE;
+            }
+            case NETBOX_DRAW -> {
+                if (!ImGui.isMouseDown(0)) {
+                    float x0 = Math.min(pressGX, mouseGX), x1 = Math.max(pressGX, mouseGX);
+                    float y0 = Math.min(pressGY, mouseGY), y1 = Math.max(pressGY, mouseGY);
+                    if (x1 - x0 >= 60f && y1 - y0 >= 40f) {
+                        w.layoutEdit(() -> {
+                            if (g().boxes == null) g().boxes = new ArrayList<>();
+                            NetworkBox b = new NetworkBox("Group", x0, y0, x1 - x0, y1 - y0);
+                            g().boxes.add(b);
+                            selectedBox = b.id;
+                            picked.clear();
+                        });
+                    }
+                    mode = Mode.IDLE;
+                }
             }
             case BOX -> {
                 if (!ImGui.isMouseDown(0)) {
                     float x0 = Math.min(pressGX, mouseGX), x1 = Math.max(pressGX, mouseGX), y0 = Math.min(pressGY, mouseGY), y1 = Math.max(pressGY, mouseGY);
                     boolean drag = Math.hypot(mx - pressX, my - pressY) > 4;
-                    if (!pressShift && !ctrl) picked.clear();
+                    if (!pressShift && !ctrl) { picked.clear(); selectedBox = null; }
                     if (drag) for (Node n : g().nodes) {
                         boolean inside = n.canvasX < x1 && n.canvasX + GraphEdits.width(n) > x0 && n.canvasY < y1 && n.canvasY + GraphEdits.height(n) > y0;
                         if (!inside) continue;
@@ -654,7 +1046,16 @@ final class NodeEditor {
                         if (n != null) {
                             if (!picked.contains(n.id)) select(n); else w.setActive(n);
                             openNodeMenu = true;
-                        } else addMenu(null, null, null);
+                        } else {
+                            NetworkBox hdr = boxHeaderAt(pressGX, pressGY);
+                            if (hdr != null) {
+                                selectedBox = hdr.id;
+                                picked.clear();
+                                openBoxMenu = true;
+                            } else {
+                                addMenu(null, null, null);
+                            }
+                        }
                     }
                 }
             }
@@ -687,8 +1088,17 @@ final class NodeEditor {
     private void leftPress(float mx, float my, boolean ctrl, boolean shift, boolean alt) {
         pressX = mx; pressY = my; pressGX = mouseGX; pressGY = mouseGY; pressShift = shift;
         if (mode == Mode.BOX_ARMED) { mode = Mode.BOX; return; }
+        if (mode == Mode.NETBOX_ARMED) { mode = Mode.NETBOX_DRAW; return; }
+
+        Node flagHit = flagStripAt(mouseGX, mouseGY);
+        if (flagHit != null && !ctrl && !shift && !alt) {
+            select(flagHit);
+            w.preview(flagHit);
+            return;
+        }
+
         Node hit = nodeAt(mouseGX, mouseGY);
-        if (ctrl && shift && hit != null) {                                      // Node Wrangler: preview this node
+        if (ctrl && shift && hit != null) {
             select(hit);
             w.preview(hit);
             return;
@@ -699,7 +1109,7 @@ final class NodeEditor {
         if (in != null) {
             Node dst = node(in[0]);
             String src = dst.inputs.get(in[1]);
-            if (src != null) {                                                  // Blender: pull a wire off an input to move it
+            if (src != null) {
                 w.edit("Disconnect", () -> dst.inputs.remove(in[1]));
                 wireFrom = src; wireTo = null;
             } else { wireFrom = null; wireTo = in[0]; wireSocket = in[1]; }
@@ -707,6 +1117,7 @@ final class NodeEditor {
             return;
         }
         if (hit != null) {
+            selectedBox = null;
             if (shift) {
                 if (picked.contains(hit.id) && hit == w.active()) picked.remove(hit.id);
                 else { picked.add(hit.id); w.setActive(hit); }
@@ -719,6 +1130,51 @@ final class NodeEditor {
             mode = Mode.PRESS;
             return;
         }
+
+        // Check network box resize edges first, then header drag
+        if (g().boxes != null) {
+            for (int i = g().boxes.size() - 1; i >= 0; i--) {
+                NetworkBox b = g().boxes.get(i);
+                int mask = boxResizeMask(b, mx, my);
+                if (mask != 0) {
+                    w.snapshot();
+                    selectedBox = b.id;
+                    picked.clear();
+                    boxStart = new float[]{b.x, b.y, b.width, b.height};
+                    resizeEdges = mask;
+                    mode = Mode.NETBOX_RESIZE;
+                    return;
+                }
+            }
+            NetworkBox hdr = boxHeaderAt(mouseGX, mouseGY);
+            if (hdr != null) {
+                selectedBox = hdr.id;
+                picked.clear();
+                if (ImGui.isMouseDoubleClicked(0)) {
+                    boxRename.set(hdr.title);
+                    openBoxRename = true;
+                    return;
+                }
+                w.snapshot();
+                boxStart = new float[]{hdr.x, hdr.y, hdr.width, hdr.height};
+                boxMoveNodes.clear();
+                for (Node inside : GraphEdits.nodesInside(g(), hdr)) {
+                    boxMoveNodes.put(inside.id, new float[]{inside.canvasX, inside.canvasY});
+                }
+                boxMoveChildBoxes.clear();
+                for (NetworkBox other : g().boxes) {
+                    if (other == hdr) continue;
+                    float cx = other.x + other.width * 0.5f, cy = other.y + other.height * 0.5f;
+                    if (cx >= hdr.x && cx <= hdr.x + hdr.width && cy >= hdr.y && cy <= hdr.y + hdr.height) {
+                        boxMoveChildBoxes.put(other.id, new float[]{other.x, other.y});
+                    }
+                }
+                mode = Mode.NETBOX_MOVE;
+                return;
+            }
+        }
+
+        selectedBox = null;
         mode = Mode.BOX;
     }
 
@@ -750,7 +1206,7 @@ final class NodeEditor {
     }
 
     private void connect(Node from, Node to, String socket) {
-        connect(from.id,to,socket);
+        connect(from.id, to, socket);
     }
 
     private void connect(String wire, Node to, String socket) {
@@ -759,18 +1215,18 @@ final class NodeEditor {
         if (from.op == Op.OUTPUT) { w.message("The assembly output has no output socket"); return; }
         if (g().dependsOn(from, to.id)) { w.message("That wire would create a cycle."); return; }
         if (from.op.type != to.inputType(socket)) { w.message(to.socketLabel(socket) + " needs " + to.inputType(socket).name().toLowerCase(Locale.ROOT)); return; }
-        w.edit("Connect", () -> to.inputs.put(socket,wire));
+        w.edit("Connect", () -> to.inputs.put(socket, wire));
     }
 
     /** Ctrl right drag: removes every wire the stroke crosses. */
     private void cut() {
-        Map<Node,List<String>> cuts = new LinkedHashMap<>();
+        Map<Node, List<String>> cuts = new LinkedHashMap<>();
         for (Node n : g().nodes) for (var wire : n.inputs.entrySet()) {
             Node src = node(wire.getValue());
             int index = n.sockets().indexOf(wire.getKey());
             if (src == null || index < 0) continue;
-            float ax = sx(GraphEdits.outputX(src,wire.getValue())), ay = sy(GraphEdits.outputY(src)), bx = sx(GraphEdits.inputX(n, index)), by = sy(n.canvasY);
-            float d = Math.max(30 * zoom, Math.abs(by - ay) * .5f);
+            float ax = sx(GraphEdits.outputX(src, wire.getValue())), ay = sy(GraphEdits.outputY(src)), bx = sx(GraphEdits.inputX(n, index)), by = sy(n.canvasY);
+            float d = Math.max(24 * zoom, Math.abs(by - ay) * .5f);
             float[] prev = bezier(ax, ay, bx, by, d, 0);
             outer:
             for (int s = 1; s <= 24; s++) {
@@ -797,10 +1253,10 @@ final class NodeEditor {
         openAdd = true;
     }
 
-    private static final List<Map.Entry<String,List<Op>>> CATEGORIES = List.of(
+    private static final List<Map.Entry<String, List<Op>>> CATEGORIES = List.of(
             Map.entry("Generate", List.of(Op.BLOCK, Op.SHAPE)),
             Map.entry("Input", List.of(Op.NUMBER, Op.BLOCK_STATE)),
-            Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.INSTANCE)),
+            Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.CLIP, Op.INSTANCE)),
             Map.entry("Measure", List.of(Op.BOUNDS)),
             Map.entry("Math", List.of(Op.MATH, Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE)),
             Map.entry("Vector", List.of(Op.VECTOR_MATH, Op.VECTOR_MEASURE, Op.SEPARATE_XYZ, Op.VECTOR, Op.COMPONENT)),
@@ -818,7 +1274,7 @@ final class NodeEditor {
         ImGui.textDisabled(addFrom != null || addInto != null ? "Add and wire" : "Add");
         if (ImGui.isWindowAppearing()) ImGui.setKeyboardFocusHere();
         ImGui.setNextItemWidth(250 * Ui.s());
-        ImGui.inputTextWithHint("##wb-search", "Search nodes…", search);
+        ImGui.inputTextWithHint("##wb-search", "Search nodes, math ops…", search);
         boolean submit = (ImGui.isItemActive() || ImGui.isItemDeactivated())
                 && (ImGui.isKeyPressed(ImGuiKey.Enter) || ImGui.isKeyPressed(ImGuiKey.KeypadEnter));
         String query = search.get().strip();
@@ -827,7 +1283,7 @@ final class NodeEditor {
             for (var category : CATEGORIES) {
                 var options = category.getValue().stream().filter(this::offered).toList();
                 if (options.isEmpty() || !ImGui.beginMenu(category.getKey())) continue;
-                for (Op op : options) if (ImGui.menuItem(WorkbenchWindow.title(op))) add(op);
+                for (Op op : options) if (ImGui.menuItem(WorkbenchWindow.title(op))) add(op, null);
                 ImGui.endMenu();
             }
             if (showAssets && ImGui.beginMenu("Assets")) {
@@ -841,11 +1297,29 @@ final class NodeEditor {
         for (var category : CATEGORIES) {
             for (Op op : category.getValue()) if (offered(op)) {
                 String searchContext = op == Op.NUMBER ? category.getKey() + " Number" : category.getKey();
-                entries.add(new CommandSearch.Entry(WorkbenchWindow.title(op),searchContext,"",() -> add(op)));
+                entries.add(new CommandSearch.Entry(WorkbenchWindow.title(op), searchContext, "", () -> add(op, null)));
+            }
+        }
+        if (offered(Op.MATH)) {
+            for (NodeMath.Scalar s : NodeMath.Scalar.values()) {
+                String lbl = NodeMath.label(s);
+                entries.add(new CommandSearch.Entry("Math · " + lbl, "Math " + s.category.label, "", () -> add(Op.MATH, n -> {
+                    n.math = s;
+                    n.name = lbl;
+                })));
+            }
+        }
+        if (offered(Op.VECTOR_MATH)) {
+            for (NodeMath.Vector v : NodeMath.Vector.values()) {
+                String lbl = NodeMath.label(v);
+                entries.add(new CommandSearch.Entry("Vector · " + lbl, "Vector Math", "", () -> add(Op.VECTOR_MATH, n -> {
+                    n.vectorMath = v;
+                    n.name = lbl;
+                })));
             }
         }
         if (showAssets) entries.add(new CommandSearch.Entry("Asset library...", "Assets", "", w::showLibrary));
-        var matches = CommandSearch.rank(query, entries, 10);
+        var matches = CommandSearch.rank(query, entries, 12);
         if (matches.isEmpty()) ImGui.textDisabled("No matching nodes");
         CommandSearch.Entry chosen = submit && !matches.isEmpty() ? matches.getFirst() : null;
         for (var match : matches) {
@@ -865,13 +1339,16 @@ final class NodeEditor {
                 var compatible = to.sockets().stream().filter(socket -> to.inputType(socket) == from.op.type).toList();
                 if (compatible.isEmpty()) ImGui.textDisabled("No compatible inputs");
                 for (String socket : compatible)
-                    if (ImGui.menuItem(to.socketLabel(socket)+"##"+socket)) connect(from, to, socket);
+                    if (ImGui.menuItem(to.socketLabel(socket) + "##" + socket)) connect(from, to, socket);
             }
             ImGui.endPopup();
         }
         if (openAdd) { ImGui.openPopup("##wb-add"); search.set(""); openAdd = false; }
         if (openNodeMenu) { ImGui.openPopup("##wb-node"); openNodeMenu = false; }
         if (openRename) { ImGui.openPopup("##wb-rename"); openRename = false; }
+        if (openBoxMenu) { ImGui.openPopup("##wb-box"); openBoxMenu = false; }
+        if (openBoxRename) { ImGui.openPopup("##wb-box-rename"); openBoxRename = false; }
+
         if (ImGui.beginPopup("##wb-add")) {
             addPopup();
             ImGui.endPopup();
@@ -889,6 +1366,8 @@ final class NodeEditor {
                 if (ImGui.menuItem("Move", "G")) beginMove(Mode.GRAB, true);
                 if (ImGui.menuItem("Duplicate", "Shift D")) duplicate();
                 if (ImGui.menuItem(n.collapsed ? "Expand" : "Collapse", "H")) { boolean c = !n.collapsed; w.layoutEdit(() -> pickedNodes().forEach(o -> o.collapsed = c)); }
+                if (picked.size() >= 2 && ImGui.menuItem("Arrange selected", "L")) arrangeSelected();
+                if (ImGui.menuItem("Wrap in network box", "Shift O")) triggerNetworkBox();
                 if (ImGui.menuItem("Make links", "F")) { List<Node> nodes = pickedNodes(); w.edit("Make links", () -> GraphEdits.linkChain(g(), nodes)); }
                 if (ImGui.menuItem("Group", "Ctrl G")) { List<Node> nodes = pickedNodes(); w.edit("Group", () -> select(GraphEdits.group(g(), nodes))); }
                 if (n.assembly != null && ImGui.menuItem("Ungroup", "Ctrl Alt G")) w.edit("Ungroup", () -> {
@@ -911,21 +1390,66 @@ final class NodeEditor {
             }
             ImGui.endPopup();
         }
+        if (ImGui.beginPopup("##wb-box")) {
+            NetworkBox b = box(selectedBox);
+            if (b == null) ImGui.closeCurrentPopup();
+            else {
+                ImGui.textDisabled(b.title);
+                if (ImGui.menuItem("Rename", "F2")) { boxRename.set(b.title); openBoxRename = true; }
+                if (ImGui.menuItem("Select contained nodes")) {
+                    picked.clear();
+                    for (Node inside : GraphEdits.nodesInside(g(), b)) picked.add(inside.id);
+                    if (!picked.isEmpty()) w.setActive(node(picked.iterator().next()));
+                }
+                if (ImGui.menuItem("Fit box to nodes inside")) {
+                    List<Node> inside = GraphEdits.nodesInside(g(), b);
+                    if (!inside.isEmpty()) w.layoutEdit(() -> {
+                        NetworkBox fit = GraphEdits.wrapSelection(inside, b.title);
+                        b.x = fit.x; b.y = fit.y; b.width = fit.width; b.height = fit.height;
+                    });
+                }
+                ImGui.separator();
+                ImGui.textDisabled("Color");
+                for (int i = 0; i < NETBOX_COLORS.length; i++) {
+                    if (i > 0) ImGui.sameLine();
+                    int c = NETBOX_COLORS[i];
+                    float r = ((c >> 16) & 255) / 255f, gCol = ((c >> 8) & 255) / 255f, bl = (c & 255) / 255f;
+                    if (ImGui.colorButton("##boxcol" + i, new float[]{r, gCol, bl, 1f}, ImGuiColorEditFlags.NoTooltip, 18, 18)) {
+                        w.layoutEdit(() -> b.color = c);
+                        ImGui.closeCurrentPopup();
+                    }
+                }
+                ImGui.separator();
+                if (ImGui.menuItem("Delete box (keep nodes)", "X")) removeSelectedBox();
+            }
+            ImGui.endPopup();
+        }
+        if (ImGui.beginPopup("##wb-box-rename")) {
+            NetworkBox b = box(selectedBox);
+            if (ImGui.isWindowAppearing()) ImGui.setKeyboardFocusHere();
+            if (ImGui.inputText("##wb-box-rename-field", boxRename, ImGuiInputTextFlags.EnterReturnsTrue | ImGuiInputTextFlags.AutoSelectAll)) {
+                String title = boxRename.get().trim();
+                if (b != null && !title.isEmpty()) w.layoutEdit(() -> b.title = title);
+                ImGui.closeCurrentPopup();
+            }
+            ImGui.endPopup();
+        }
     }
 
-    private void add(Op op) {
+    private void add(Op op, java.util.function.Consumer<Node> configure) {
         String from = addFrom, into = addInto, socket = addSocket;
         float gx = addGX, gy = addGY;
         w.edit("Add " + WorkbenchWindow.label(op), () -> {
             Node n = g().add(op, WorkbenchWindow.title(op));
+            if (configure != null) configure.accept(n);
             n.canvasX = gx - GraphEdits.width(n) / 2;
-            n.canvasY = gy - 12;
+            n.canvasY = gy - GraphEdits.height(n) / 2;
             if (from != null) {
                 Node src = node(from);
                 if (src != null) {
                     if (op == Op.VECTOR_MATH && src.op.type == Type.NUMBER) n.vectorMath = NodeMath.Vector.SCALE;
-                    String newInput = GraphEdits.socketFor(n,src.op.type);
-                    if (newInput != null) n.inputs.put(newInput,from);
+                    String newInput = GraphEdits.socketFor(n, src.op.type);
+                    if (newInput != null) n.inputs.put(newInput, from);
                 }
             }
             if (into != null) { Node dst = node(into); if (dst != null) dst.wire(socket, n); }
@@ -933,7 +1457,6 @@ final class NodeEditor {
         });
         mouseGX = addGX; mouseGY = addGY;
         if (from == null && into == null) {
-            insertNode = w.active().id;
             beginMove(Mode.GRAB, false);
         }
     }

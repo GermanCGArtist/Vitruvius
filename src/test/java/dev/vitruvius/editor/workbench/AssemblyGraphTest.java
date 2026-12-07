@@ -19,7 +19,7 @@ class AssemblyGraphTest {
     }
     @Test void mathAndSeparateXyzDriveGeometryAfterSaveAndGroupEdits() {
         var g = new AssemblyGraph();
-        var offset = g.add(Op.VECTOR,"Offset"); offset.vector = new Vec3i(5,3,-4);
+        var offset = g.add(Op.VECTOR,"Offset"); offset.vector = new Vec3d(5,3,-4);
         var math = g.add(Op.VECTOR_MATH,"Scale").wire("vector",offset);
         math.vectorMath = NodeMath.Vector.SCALE;
         math.value = 2;
@@ -34,7 +34,7 @@ class AssemblyGraphTest {
         var saved = AssemblyGraph.JSON.fromJson(AssemblyGraph.JSON.toJson(g),AssemblyGraph.class);
         assertEquals(expected,eval(saved).geometry(g.output).blocks.keySet());
         var copies = GraphEdits.duplicate(g,List.of(offset,math,separate,difference,combined));
-        assertEquals(new Vec3i(-14,10,-8),eval(g).evaluate(copies.getLast().id));
+        assertEquals(new Vec3d(-14,10,-8),eval(g).evaluate(copies.getLast().id));
         var group = GraphEdits.group(g,List.of(difference,combined,block,move));
         assertEquals(3,group.inputs.size());
         assertEquals(expected,eval(g.copy()).geometry(g.output).blocks.keySet());
@@ -62,29 +62,158 @@ class AssemblyGraphTest {
         assertTrue(original.nodes.contains(originalRow));
     }
 
-    @Test void vectorMeasuresAndScalarModesUseBlockGridIntegers() {
+    @Test void vectorMeasuresAndScalarModesUseFloatingPointWithRounding() {
         var g = AssemblyGraph.shelf();
         var measure = g.add(Op.VECTOR_MEASURE,"Measure");
-        measure.vector = new Vec3i(3,4,0);
-        measure.otherVector = new Vec3i(2,0,9);
-        assertEquals(6,eval(g).evaluate(measure.id));
+        measure.vector = new Vec3d(3,4,0);
+        measure.otherVector = new Vec3d(2,0,9);
+        assertEquals(6.0,(double)eval(g).evaluate(measure.id),1e-9);
         measure.vectorMeasure = NodeMath.Measure.LENGTH;
-        assertEquals(5,eval(g).evaluate(measure.id));
+        assertEquals(5.0,(double)eval(g).evaluate(measure.id),1e-9);
         measure.vectorMeasure = NodeMath.Measure.DISTANCE;
-        assertEquals(9,eval(g).evaluate(measure.id));
+        assertEquals(Math.hypot(1,Math.hypot(4,9)),(double)eval(g).evaluate(measure.id),1e-9);
         var cross = g.add(Op.VECTOR_MATH,"Cross");
         cross.vectorMath = NodeMath.Vector.CROSS_PRODUCT;
-        cross.vector = new Vec3i(2,0,0);
-        cross.otherVector = new Vec3i(0,3,0);
-        assertEquals(new Vec3i(0,0,6),eval(g).evaluate(cross.id));
+        cross.vector = new Vec3d(2,0,0);
+        cross.otherVector = new Vec3d(0,3,0);
+        assertEquals(new Vec3d(0,0,6),eval(g).evaluate(cross.id));
         var math = g.add(Op.MATH,"Math");
         math.mathA = -3; math.value = 2;
         math.math = NodeMath.Scalar.DIVIDE;
-        assertEquals(-1,eval(g).evaluate(math.id));
+        assertEquals(-1.5,(double)eval(g).evaluate(math.id),1e-9);
         math.math = NodeMath.Scalar.FLOOR_DIVIDE;
-        assertEquals(-2,eval(g).evaluate(math.id));
+        assertEquals(-2.0,(double)eval(g).evaluate(math.id),1e-9);
         math.value = 0;
         assertThrows(IllegalArgumentException.class,()->eval(g).evaluate(math.id));
+    }
+    @Test void blenderRoundingScalarAndVectorMathModesWorkAndClamp() {
+        var g = new AssemblyGraph();
+        var val = g.add(Op.NUMBER,"Val"); val.value = 2.5;
+        var rnd = g.add(Op.MATH,"Round").wire("a",val);
+        g.output = g.add(Op.OUTPUT,"Out").wire("geometry",g.add(Op.BLOCK,"B")).id;
+
+        rnd.math = NodeMath.Scalar.ROUND;
+        assertEquals(3.0,(double)eval(g).evaluate(rnd.id),1e-9);
+        rnd.math = NodeMath.Scalar.FLOOR;
+        assertEquals(2.0,(double)eval(g).evaluate(rnd.id),1e-9);
+        rnd.math = NodeMath.Scalar.CEIL;
+        assertEquals(3.0,(double)eval(g).evaluate(rnd.id),1e-9);
+        rnd.math = NodeMath.Scalar.TRUNC;
+        assertEquals(2.0,(double)eval(g).evaluate(rnd.id),1e-9);
+
+        val.value = -2.3;
+        rnd.math = NodeMath.Scalar.ROUND;
+        assertEquals(-2.0,(double)eval(g).evaluate(rnd.id),1e-9);
+        rnd.math = NodeMath.Scalar.FLOOR;
+        assertEquals(-3.0,(double)eval(g).evaluate(rnd.id),1e-9);
+        rnd.math = NodeMath.Scalar.CEIL;
+        assertEquals(-2.0,(double)eval(g).evaluate(rnd.id),1e-9);
+        rnd.math = NodeMath.Scalar.TRUNC;
+        assertEquals(-2.0,(double)eval(g).evaluate(rnd.id),1e-9);
+
+        rnd.mathClamp = true;
+        rnd.math = NodeMath.Scalar.ADD;
+        val.value = 5.0; rnd.value = 2.0;
+        assertEquals(1.0,(double)eval(g).evaluate(rnd.id),1e-9);
+        rnd.mathClamp = false;
+
+        // Trig, conversion, snap, wrap, pingpong, fract, log, smooth min
+        rnd.math = NodeMath.Scalar.RADIANS; val.value = 180.0;
+        assertEquals(Math.PI,(double)eval(g).evaluate(rnd.id),1e-9);
+        rnd.math = NodeMath.Scalar.SINE; val.value = Math.PI / 2.0;
+        assertEquals(1.0,(double)eval(g).evaluate(rnd.id),1e-9);
+        rnd.math = NodeMath.Scalar.FRACT; val.value = 3.75;
+        assertEquals(0.75,(double)eval(g).evaluate(rnd.id),1e-9);
+        rnd.math = NodeMath.Scalar.SNAP; val.value = 7.4; rnd.value = 2.5;
+        assertEquals(5.0,(double)eval(g).evaluate(rnd.id),1e-9);
+        rnd.math = NodeMath.Scalar.WRAP; val.value = 12.0; rnd.value = 10.0; rnd.mathC = 2.0;
+        assertEquals(4.0,(double)eval(g).evaluate(rnd.id),1e-9);
+        rnd.math = NodeMath.Scalar.LOGARITHM; val.value = 8.0; rnd.value = 2.0;
+        assertEquals(3.0,(double)eval(g).evaluate(rnd.id),1e-9);
+
+        // Vector Math: normalize, multiply_add, reflect, round
+        var vm = g.add(Op.VECTOR_MATH,"VecMath");
+        vm.vectorMath = NodeMath.Vector.NORMALIZE;
+        vm.vector = new Vec3d(3,0,4);
+        Vec3d norm = (Vec3d)eval(g).evaluate(vm.id);
+        assertEquals(0.6,norm.x(),1e-9);
+        assertEquals(0.8,norm.z(),1e-9);
+
+        vm.vectorMath = NodeMath.Vector.MULTIPLY_ADD;
+        vm.vector = new Vec3d(2,3,4);
+        vm.otherVector = new Vec3d(10,10,10);
+        vm.thirdVector = new Vec3d(1,-2,3);
+        assertEquals(new Vec3d(21,28,43),eval(g).evaluate(vm.id));
+
+        vm.vectorMath = NodeMath.Vector.ROUND;
+        vm.vector = new Vec3d(1.2,2.6,-1.7);
+        assertEquals(new Vec3d(1,3,-2),eval(g).evaluate(vm.id));
+    }
+    @Test void clipNodeSlicesAxesAndPlaneWithBoundsOrAbsoluteOrigin() {
+        var g = new AssemblyGraph();
+        var block = g.add(Op.BLOCK,"Block");
+        // Build a 4x4x2 block slab from (0,0,0) to (3,3,1)
+        var row = g.add(Op.ARRAY,"X").wire("geometry",block);
+        row.count = 4; row.vector = new Vec3d(1,0,0);
+        var wall = g.add(Op.ARRAY,"Y").wire("geometry",row);
+        wall.count = 4; wall.vector = new Vec3d(0,1,0);
+        var slab = g.add(Op.ARRAY,"Z").wire("geometry",wall);
+        slab.count = 2; slab.vector = new Vec3d(0,0,1);
+
+        var clip = g.add(Op.CLIP,"Clip").wire("geometry",slab);
+        g.output = g.add(Op.OUTPUT,"Out").wire("geometry",clip).id;
+
+        // Axes mode relative to bounds center (2,2,1): keep +X (x>=2) and -Y (y<2) -> 2*2*2 = 8 blocks
+        clip.clipMode = ClipMode.AXES;
+        clip.clipRelativeToBounds = true;
+        clip.clipX = ClipSide.KEEP_POSITIVE;
+        clip.clipY = ClipSide.KEEP_NEGATIVE;
+        clip.clipZ = ClipSide.OFF;
+        var axesOut = eval(g).geometry(g.output);
+        assertEquals(8,axesOut.blocks.size());
+        assertTrue(axesOut.blocks.keySet().stream().allMatch(p -> p.x() >= 2 && p.y() < 2));
+
+        // Plane mode: normal (1,1,0), origin at bounds center (2,2,1), distance 0, keep positive
+        clip.clipMode = ClipMode.PLANE;
+        clip.otherVector = new Vec3d(1,1,0);
+        clip.value = 0;
+        clip.clipKeepPositive = true;
+        var planeOut = eval(g).geometry(g.output);
+        assertFalse(planeOut.blocks.isEmpty());
+        assertTrue(planeOut.blocks.keySet().stream().allMatch(p -> (p.x() + 0.5 - 2.0) + (p.y() + 0.5 - 2.0) >= -1e-9));
+
+        // Absolute mode clips from explicit center without bounds offset
+        clip.clipMode = ClipMode.AXES;
+        clip.clipRelativeToBounds = false;
+        clip.vector = new Vec3d(1,0,0);
+        clip.clipX = ClipSide.KEEP_NEGATIVE;
+        clip.clipY = ClipSide.OFF;
+        clip.clipZ = ClipSide.OFF;
+        var absOut = eval(g).geometry(g.output);
+        assertEquals(8,absOut.blocks.size());
+        assertTrue(absOut.blocks.keySet().stream().allMatch(p -> p.x() == 0));
+    }
+    @Test void legacyIntegerLasmJsonDeserializesCleanly() throws Exception {
+        String legacy = """
+                {
+                  "format": 2,
+                  "name": "Legacy",
+                  "nodes": [],
+                  "graph": {
+                    "version": 1,
+                    "output": "out",
+                    "nodes": [
+                      {"id":"b","op":"BLOCK","name":"B","block":"minecraft:stone","vector":{"x":0,"y":0,"z":0},"inputs":{},"edits":[]},
+                      {"id":"t","op":"TRANSFORM","name":"Move","block":"minecraft:oak_planks","path":"","vector":{"x":3,"y":2,"z":-1},"inputs":{"geometry":"b"},"edits":[]},
+                      {"id":"out","op":"OUTPUT","name":"Out","block":"minecraft:oak_planks","path":"","vector":{"x":0,"y":0,"z":0},"inputs":{"geometry":"t"},"edits":[]}
+                    ]
+                  }
+                }
+                """;
+        var lasm = AssemblyIo.fromJson(legacy);
+        assertNotNull(lasm.graph.boxes);
+        var out = eval(lasm.graph).geometry(lasm.graph.output);
+        assertEquals(Set.of(new Vec3i(3,2,-1)),out.blocks.keySet());
     }
     @Test void nestedShelfSurvivesReopenAndBranchPreview() throws Exception {
         var g=AssemblyGraph.shelf();
@@ -203,7 +332,7 @@ class AssemblyGraphTest {
         turn.turnsX = 1;
         turn.turns = 1;
         turn.turnsZ = 1;
-        turn.vector = new Vec3i(5,6,7);
+        turn.vector = new Vec3d(5,6,7);
         g.output = g.add(Op.OUTPUT,"Output").wire("geometry",turn).id;
         var input = new Geometry();
         var block = new Cell("minecraft:stone",null);

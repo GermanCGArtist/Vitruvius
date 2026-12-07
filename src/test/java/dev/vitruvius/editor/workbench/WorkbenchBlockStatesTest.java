@@ -58,7 +58,7 @@ class WorkbenchBlockStatesTest {
         turn.turns = 1;
         var array = graph.add(Op.ARRAY,"Beds").wire("geometry",turn);
         array.count = 2;
-        array.vector = new Vec3i(0,0,1);
+        array.vector = new Vec3d(0,0,1);
         var output = evaluate(graph,array);
         assertEquals(4,output.blocks.size());
         for (int z=0;z<2;z++) {
@@ -102,7 +102,7 @@ class WorkbenchBlockStatesTest {
         block.block = "minecraft:oak_log";
         var array = graph.add(Op.ARRAY,"Stack").wire("geometry",block);
         array.count = 2;
-        array.vector = new Vec3i(0,1,0);
+        array.vector = new Vec3d(0,1,0);
         var turn = graph.add(Op.TRANSFORM,"Turn").wire("geometry",array);
         var input = graph.add(Op.NUMBER,"Quarter turn");
         input.value = 1;
@@ -122,12 +122,12 @@ class WorkbenchBlockStatesTest {
         pane.block = "minecraft:blue_stained_glass_pane[waterlogged=true]";
         var array = graph.add(Op.ARRAY,"Window").wire("geometry",pane);
         array.count = 2;
-        array.vector = new Vec3i(1,0,0);
+        array.vector = new Vec3d(1,0,0);
         array.connectPanes = true;
         var wall = graph.add(Op.BLOCK,"Wall");
         wall.block = "minecraft:stone";
         var move = graph.add(Op.TRANSFORM,"Position wall").wire("geometry",wall);
-        move.vector = new Vec3i(2,0,0);
+        move.vector = new Vec3d(2,0,0);
         var merge = graph.add(Op.MERGE,"Merge").wire("lower",array).wire("upper",move);
         merge.connectPanes = true;
         var output = evaluate(graph,merge);
@@ -162,7 +162,7 @@ class WorkbenchBlockStatesTest {
         fence.block = "minecraft:cherry_fence[waterlogged=true]";
         var array = graph.add(Op.ARRAY,"Row").wire("geometry",fence);
         array.connectPanes = true;
-        array.vector = new Vec3i(1,0,0);
+        array.vector = new Vec3d(1,0,0);
         var result = evaluate(graph,array);
         var first = at(result,Vec3i.ZERO);
         var middle = at(result,new Vec3i(1,0,0));
@@ -172,7 +172,7 @@ class WorkbenchBlockStatesTest {
         assertTrue(middle.getValue(CrossCollisionBlock.EAST));
         assertTrue(middle.getValue(CrossCollisionBlock.WATERLOGGED));
 
-        array.vector = new Vec3i(2,0,0);
+        array.vector = new Vec3d(2,0,0);
         assertFalse(at(evaluate(graph,array),Vec3i.ZERO).getValue(CrossCollisionBlock.EAST));
     }
 }

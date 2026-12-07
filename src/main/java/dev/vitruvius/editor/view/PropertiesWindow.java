@@ -535,29 +535,30 @@ public final class PropertiesWindow {
             ImGui.text(gn.name != null && !gn.name.isBlank() ? gn.name : key);
             switch (gn.op) {
                 case NUMBER_INPUT -> {
-                    int val = hasOverride && ov.isJsonPrimitive() ? ov.getAsInt() : gn.value;
-                    int[] buf = {val};
+                    float val = (float) (hasOverride && ov.isJsonPrimitive() ? ov.getAsDouble() : gn.value);
+                    float[] buf = {val};
                     ImGui.setNextItemWidth(-42 * Ui.s());
-                    if (ImGui.dragInt("##v", buf, 0.25f) && buf[0] != val) {
-                        a.setParamOverride(key, new com.google.gson.JsonPrimitive(buf[0]));
+                    if (ImGui.dragFloat("##v", buf, 0.05f, -Float.MAX_VALUE, Float.MAX_VALUE, "%.4g") && Float.isFinite(buf[0]) && buf[0] != val) {
+                        a.setParamOverride(key, new com.google.gson.JsonPrimitive((double) buf[0]));
                         changed = true;
                     }
                 }
                 case VECTOR_INPUT -> {
-                    dev.vitruvius.editor.core.Vec3i def = gn.vector != null ? gn.vector : dev.vitruvius.editor.core.Vec3i.ZERO;
-                    int[] buf = {def.x(), def.y(), def.z()};
+                    dev.vitruvius.editor.workbench.Vec3d def = gn.vector != null ? gn.vector : dev.vitruvius.editor.workbench.Vec3d.ZERO;
+                    float[] buf = {(float) def.x(), (float) def.y(), (float) def.z()};
                     if (hasOverride && ov.isJsonArray() && ov.getAsJsonArray().size() >= 3) {
                         var arr = ov.getAsJsonArray();
-                        buf[0] = arr.get(0).getAsInt();
-                        buf[1] = arr.get(1).getAsInt();
-                        buf[2] = arr.get(2).getAsInt();
+                        buf[0] = arr.get(0).getAsFloat();
+                        buf[1] = arr.get(1).getAsFloat();
+                        buf[2] = arr.get(2).getAsFloat();
                     }
                     ImGui.setNextItemWidth(-42 * Ui.s());
-                    if (ImGui.dragInt3("##v", buf, 0.25f)) {
+                    if (ImGui.dragFloat3("##v", buf, 0.05f, -Float.MAX_VALUE, Float.MAX_VALUE, "%.4g")
+                            && Float.isFinite(buf[0]) && Float.isFinite(buf[1]) && Float.isFinite(buf[2])) {
                         var arr = new com.google.gson.JsonArray();
-                        arr.add(buf[0]);
-                        arr.add(buf[1]);
-                        arr.add(buf[2]);
+                        arr.add((double) buf[0]);
+                        arr.add((double) buf[1]);
+                        arr.add((double) buf[2]);
                         a.setParamOverride(key, arr);
                         changed = true;
                     }

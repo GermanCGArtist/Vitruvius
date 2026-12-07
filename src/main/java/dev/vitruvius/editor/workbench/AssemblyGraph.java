@@ -16,7 +16,8 @@ public final class AssemblyGraph {
         SOURCE(Type.GEOMETRY), EDIT(Type.GEOMETRY, "geometry"),
         TRANSFORM(Type.GEOMETRY, "geometry", "offset", "turns", "turnsX", "turnsZ"), ARRAY(Type.GEOMETRY, "geometry", "step", "count"),
         ALIGN_TOP(Type.GEOMETRY, "asset", "support"), MERGE(Type.GEOMETRY, "upper", "lower", "mask"),
-        CUT(Type.GEOMETRY, "geometry", "cutter"), BOUNDS(Type.VECTOR, "geometry"),
+        CUT(Type.GEOMETRY, "geometry", "cutter"), CLIP(Type.GEOMETRY, "geometry", "center", "direction", "distance"),
+        BOUNDS(Type.VECTOR, "geometry"),
         NUMBER(Type.NUMBER), ADD(Type.NUMBER, "a", "b"), SUBTRACT(Type.NUMBER, "a", "b"),
         MULTIPLY(Type.NUMBER, "a", "b"), DIVIDE(Type.NUMBER, "a", "b"),
         MATH(Type.NUMBER, "a", "b", "c"), VECTOR_MATH(Type.VECTOR, "vector", "other", "factor"),
@@ -30,8 +31,8 @@ public final class AssemblyGraph {
         public Type input(String socket) {
             return switch (socket) {
                 case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ",
-                        "thickness", "param1", "param2", "axis", "direction" -> Type.NUMBER;
-                case "offset", "step", "vector", "other", "size" -> Type.VECTOR;
+                        "thickness", "param1", "param2", "axis", "direction", "distance" -> Type.NUMBER;
+                case "offset", "step", "vector", "other", "third", "size", "center" -> Type.VECTOR;
                 case "surface" -> Type.SURFACE;
                 case "points" -> Type.POINTS;
                 case "block", "fill" -> Type.BLOCK_STATE;
@@ -56,12 +57,53 @@ public final class AssemblyGraph {
         }
     }
 
+    public enum ClipMode {
+        AXES("Axes"), PLANE("Plane");
+        public final String label;
+        ClipMode(String label) { this.label = label; }
+    }
+
+    public enum ClipSide {
+        OFF("Off"), KEEP_POSITIVE("Keep +"), KEEP_NEGATIVE("Keep -");
+        public final String label;
+        ClipSide(String label) { this.label = label; }
+    }
+
+    /** Houdini-style network box for organizing regions of nodes on the canvas. */
+    public static final class NetworkBox implements Cloneable {
+        public String id = UUID.randomUUID().toString();
+        public String title = "Group";
+        public float x, y, width = 320, height = 220;
+        public int color = 0x3B4A66;
+
+        public NetworkBox() {}
+        public NetworkBox(String title, float x, float y, float width, float height) {
+            this.title = title;
+            this.x = x;
+            this.y = y;
+            this.width = width;
+            this.height = height;
+        }
+
+        NetworkBox copy() {
+            try {
+                return (NetworkBox) super.clone();
+            } catch (CloneNotSupportedException impossible) {
+                throw new AssertionError(impossible);
+            }
+        }
+    }
+
     public static final class Node implements Cloneable {
         public String id = UUID.randomUUID().toString();
         public Op op;
         public String name, block = "minecraft:oak_planks", path = "", measure = "size";
-        public int value = 1, axis = 1, turns, turnsX, turnsZ, count = 3, seed;
+        public double value = 1;
+        public int axis = 1, turns, turnsX, turnsZ, count = 3, seed;
         public AlignmentSide alignmentSide = AlignmentSide.TOP;
+        public ClipMode clipMode = ClipMode.AXES;
+        public boolean clipRelativeToBounds = true, clipKeepPositive = true;
+        public ClipSide clipX = ClipSide.OFF, clipY = ClipSide.KEEP_NEGATIVE, clipZ = ClipSide.OFF;
         public ShapeType shape;
         public String fill;
         public int thickness, param1, param2;
@@ -69,9 +111,11 @@ public final class AssemblyGraph {
         /** Drawn as its title bar only (H in the node editor). */
         public boolean collapsed;
         public boolean connectPanes, completeBeds, singleDoorHalf, invertMask;
-        public Vec3i vector = Vec3i.ZERO;
-        public Vec3i otherVector = Vec3i.ZERO;
-        public int mathA, mathC = 1;
+        public Vec3d vector = Vec3d.ZERO;
+        public Vec3d otherVector = Vec3d.ZERO;
+        public Vec3d thirdVector = Vec3d.ZERO;
+        public double mathA, mathC = 1;
+        public boolean mathClamp;
         public NodeMath.Scalar math = NodeMath.Scalar.ADD;
         public NodeMath.Vector vectorMath = NodeMath.Vector.ADD;
         public NodeMath.Measure vectorMeasure = NodeMath.Measure.DOT_PRODUCT;
@@ -85,16 +129,25 @@ public final class AssemblyGraph {
                 case MATH -> op.sockets.subList(0,math.arity);
                 case VECTOR_MATH -> vectorMath.sockets;
                 case VECTOR_MEASURE -> vectorMeasure == NodeMath.Measure.LENGTH ? List.of("vector") : op.sockets;
+                case CLIP -> (clipMode == null ? ClipMode.AXES : clipMode) == ClipMode.PLANE
+                        ? op.sockets : List.of("geometry", "center");
                 default -> op.sockets;
             };
         }
-        public Type inputType(String key) { return assembly==null ? op.input(key) : assembly.find(key).op.type; }
+        public Type inputType(String key) {
+            if (assembly != null) return assembly.find(key).op.type;
+            if (op == Op.CLIP && key.equals("direction")) return Type.VECTOR;
+            return op.input(key);
+        }
         public String socketLabel(String key) {
             if (assembly != null) return assembly.find(key).name;
             if (op == Op.BLOCK && key.equals("block")) return "Block state";
-            if (op == Op.MATH) return key.toUpperCase(Locale.ROOT);
-            if (op == Op.VECTOR_MATH || op == Op.VECTOR_MEASURE)
+            if (op == Op.MATH) return math.socketLabel(key);
+            if (op == Op.VECTOR_MATH) return vectorMath.socketLabel(key);
+            if (op == Op.VECTOR_MEASURE)
                 return switch (key) { case "vector" -> "A"; case "other" -> "B"; default -> "Scale"; };
+            if (op == Op.CLIP)
+                return switch (key) { case "center" -> "Center"; case "direction" -> "Direction"; case "distance" -> "Distance"; default -> key; };
             if (op == Op.SHAPE && shape != null) {
                 if (key.equals("block")) return "Outline block";
                 if (key.equals("fill")) return "Fill block";
@@ -108,9 +161,14 @@ public final class AssemblyGraph {
             this.name = name;
             completeBeds = op == Op.BLOCK;
             if (op == Op.MATH) value = 0;
+            if (op == Op.CLIP) {
+                vector = Vec3d.ZERO;
+                otherVector = Vec3d.UP;
+                value = 0;
+            }
             if (op == Op.SHAPE) {
                 shape = ShapeType.BOX;
-                vector = new Vec3i(9, 9, 9);
+                vector = new Vec3d(9, 9, 9);
                 fill = block;
                 thickness = 1;
                 param1 = 3;
@@ -156,6 +214,7 @@ public final class AssemblyGraph {
     /** "vertical" once the nodes are laid out top to bottom; null in older graphs, which flowed left to right (Gson keeps it null). */
     public String layout;
     public List<Node> nodes = new ArrayList<>();
+    public List<NetworkBox> boxes = new ArrayList<>();
     public String output;
     public Node add(Op op, String name) {
         Node node = new Node(op, name);
@@ -182,6 +241,8 @@ public final class AssemblyGraph {
         copy.output = output;
         copy.nodes = new ArrayList<>(nodes.size());
         for (Node node : nodes) copy.nodes.add(node.copy());
+        copy.boxes = new ArrayList<>(boxes == null ? 0 : boxes.size());
+        if (boxes != null) for (NetworkBox box : boxes) copy.boxes.add(box.copy());
         return copy;
     }
     /** Retarget relative paths when a graph or group is copied to another directory. */
@@ -195,10 +256,22 @@ public final class AssemblyGraph {
     }
     public void validate() {
         if (version != 1 || nodes == null || nodes.size() > 1024) throw new IllegalArgumentException("Unsupported graph version or size");
+        if (boxes == null) boxes = new ArrayList<>();
+        for (NetworkBox b : boxes) {
+            if (b == null || b.id == null || b.title == null || !Float.isFinite(b.x) || !Float.isFinite(b.y)
+                    || !Float.isFinite(b.width) || !Float.isFinite(b.height)) {
+                throw new IllegalArgumentException("Invalid network box");
+            }
+        }
         Set<String> ids = new HashSet<>();
         for (Node n : nodes) {
             if (n == null || n.op == null || n.id == null || n.id.contains("#") || n.inputs==null || n.edits==null || n.vector==null ||
                 n.name==null || n.block==null || n.path==null || !ids.add(n.id)) throw new IllegalArgumentException("Invalid graph node");
+            if (n.thirdVector == null) n.thirdVector = Vec3d.ZERO;
+            if (n.clipMode == null) n.clipMode = ClipMode.AXES;
+            if (n.clipX == null) n.clipX = ClipSide.OFF;
+            if (n.clipY == null) n.clipY = ClipSide.KEEP_NEGATIVE;
+            if (n.clipZ == null) n.clipZ = ClipSide.OFF;
             if ((n.op==Op.ASSEMBLY)!=(n.assembly!=null)) throw new IllegalArgumentException("Invalid assembly at "+n.name);
             if (n.op==Op.SHAPE && (n.shape==null || n.shape==ShapeType.CUSTOM || n.fill==null))
                 throw new IllegalArgumentException("Invalid procedural shape at "+n.name);
@@ -236,7 +309,7 @@ public final class AssemblyGraph {
         row.wire(asset.id,payload);
         Node plank = subnet.add(Op.BLOCK,"Shelf block");
         Node shelf = subnet.add(Op.ARRAY,"Shelf").wire("geometry",plank);
-        shelf.vector = new Vec3i(1,0,0); shelf.count = 5;
+        shelf.vector = new Vec3d(1,0,0); shelf.count = 5;
         Node align = subnet.add(Op.ALIGN_TOP,"Place on shelf").wire("support",shelf).wire("asset",asset);
         Node merged = subnet.add(Op.MERGE,"Shelf and payload").wire("upper",align).wire("lower",shelf);
         subnet.find(subnet.output).wire("geometry",merged);

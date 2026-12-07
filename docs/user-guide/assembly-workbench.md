@@ -14,7 +14,7 @@ Press **F6** and open **Windows → Assembly workbench** to start with a procedu
 
 ## Node graph
 
-Nodes flow top to bottom: inputs sit along a node's top edge, its output dot on the bottom edge. Wire colours show the type (geometry teal, number grey, vector blue, surface yellow, points pink). **Clean up graph** above the canvas arranges and frames the current graph without changing any wires.
+Nodes flow top to bottom: inputs sit along a node's top edge, its output dot on the bottom edge, and a clickable display-flag bar sits on the right end of geometry pills. Type and name labels appear beside each pill. Wire colours show the type (geometry teal, number grey, vector blue, surface yellow, points pink). **Arrange selected** (`L`) applies a Houdini-style layered layout strictly to the 2+ selected nodes without moving the camera. **Box** (`Shift O`) wraps selected nodes in a colored network box or lets you drag a region around nodes. **Trackpad / Mouse** toggles between Blender macOS 2-finger pan (`Cmd`/`Ctrl`+scroll zoom) and classic wheel zoom.
 
 The graph uses Blender's node editor keys while the pointer is over it. The keys under *Assembly workbench* and *Editor* in Liskov's Shortcuts window can be rebound.
 
@@ -34,7 +34,10 @@ The graph uses Blender's node editor keys while the pointer is over it. The keys
 | G | Move the selection (LMB or Enter confirms, RMB or Esc cancels, Ctrl snaps to the grid) |
 | Shift D | Duplicate the selection and move the copies |
 | Ctrl C / Ctrl V | Copy and paste selected nodes with their internal wires |
-| Drop a new node onto a compatible wire | Insert the node into the existing connection |
+| Drop a node onto a compatible wire | Splice the node into the highlighted connection (works on drag or `G` move) |
+| Shift O | Wrap selection in a Houdini network box, or drag to draw a box region |
+| L | Arrange selected nodes (2+ selected) in place without moving the camera |
+| R / Flag bar | Preview the selected node / click the right-edge strip on a geometry pill |
 | X, Delete | Delete the selection |
 | Ctrl X | Dissolve: delete and join what fed the nodes to what they fed |
 | F | Make links from each selected node into the next one below it |
@@ -43,9 +46,8 @@ The graph uses Blender's node editor keys while the pointer is over it. The keys
 | F2 | Rename |
 | A / Alt A / B | Select all / none / box select |
 | Home / Num . | Frame all nodes / the selection |
-| MMB drag, Wheel | Pan, zoom (Ctrl wheel scrolls sideways, Shift wheel up and down) |
-| R / L | Preview the selected node / arrange the network |
-| N or P | Show or hide Parameters |
+| MMB drag, Wheel / Trackpad | Trackpad mode: 2-finger scroll pans 2D, `Cmd`/`Ctrl`+scroll zooms (`Ctrl`+MMB drag also zooms). Mouse mode: wheel zooms, `Ctrl`/`Shift`+wheel pans. |
+| P | Show or hide Parameters |
 | Cmd Z / Ctrl Z, Cmd Shift Z / Ctrl Shift Z | Undo and redo (moves included). The Workbench also has Undo and Redo buttons. |
 
 The 3D preview keeps its camera while you edit: changing or moving the model never moves the view. It frames the model when an assembly opens, when another node is previewed, and on Home or Num . with the pointer over it. MMB drag orbits (right drag too), Shift MMB drag pans and the wheel zooms about the pointer. Num 1, 3 and 7 give the front, right and top views (Ctrl for the opposite side), Num 9 turns around, Num 4, 6, 8 and 2 orbit in steps.
@@ -68,7 +70,8 @@ The 3D preview keeps its camera while you edit: changing or moving the model nev
 - Connect geometry to **Surface**, choose axis and direction, and wire it to **Scatter**. Count and seed select distinct exposed face locations. Connect these points and an asset to **Instance**. Use **Transform** to adjust the asset origin before instancing.
 - **Merge** gives its upper input priority at occupied cells. Chain merges for more layers. **Swap priority** reverses the order. Hover over a contested block to inspect its winning input. Air passes through. Painted erasures and **Cut** explicitly remove blocks.
 - To use a schematic as a mask, add it as a Source and connect it to Merge's **mask** socket. Occupied cells in the mask let upper-layer blocks and erasures through at matching positions. Enable **Invert mask** to apply the upper layer only where the mask is empty. Mask materials and role volumes do not contribute to the output, and upper and lower role volumes pass through independently.
-- **Connect panes, bars, and fences** is available on Array, Merge, Instance, Cut and Block Edit. Enable it where neighbors are added or removed to rebuild horizontal connections for glass panes, stained panes, iron bars, and fences. Preview and bake use the resulting states. With the option off, each cell keeps its authored state.
+- **Clip** (`Shift A -> Geometry -> Clip`) removes blocks on one side of specified axes (`Off`, `Keep +`, `Keep -`) or an arbitrary plane (`Direction` + `Distance`) relative to bounds center or an absolute origin.
+- **Connect panes, bars, and fences** is available on Array, Merge, Instance, Cut, Clip and Block Edit. Enable it where neighbors are added or removed to rebuild horizontal connections for glass panes, stained panes, iron bars, and fences. Preview and bake use the resulting states. With the option off, each cell keeps its authored state.
 - A heavymatic carries its regions, roles and colors through transforms, arrays and merges. Volumes draw as outlines in the workbench. Wire a region into **Cut** to use it as a block cutter.
 
 ## Align to a bounding-box face
@@ -79,10 +82,10 @@ For custom alignment, build a translation with **Bounds**, **Separate XYZ**, **M
 
 ## Math and vectors
 
-- **Shift A → Math → Math** offers operations such as Add, Subtract, Multiply, Divide, Power, Minimum, Maximum, Clamp, and comparisons. The individual arithmetic nodes are also available.
-- **Shift A → Vector** includes **Vector Math** for operations such as component-wise subtraction, scale, and cross product, and **Vector Measure** for dot product, length, and distance.
+- **Shift A → Math → Math** provides full Blender floating-point scalar operations grouped by Functions, Comparison, Rounding (`Round`, `Floor` down, `Ceil` up, `Trunc`, `Fract`, `Wrap`, `Snap`, `Pingpong`, `Modulo`), Trigonometric (`Sine`, `Cosine`, `Tangent`, `Arcsine`, `Arccosine`, `Arctangent`, `Arctan2`, hyperbolic), and Conversion (`Radians`, `Degrees`), plus a **Clamp (0..1)** toggle. Search any operation directly in `Shift A` (e.g., type `round` or `ceil`).
+- **Shift A → Vector** includes full Blender **Vector Math** (`Add`, `Subtract`, `Multiply`, `Divide`, `Multiply Add`, `Scale`, `Cross Product`, `Project`, `Reflect`, `Refract`, `Faceforward`, `Normalize`, `Floor`, `Ceil`, `Round`, `Fraction`, `Wrap`, `Snap`, trig) and **Vector Measure** (`Dot Product`, `Length`, `Distance`).
 - **Separate XYZ** exposes three independently wireable numeric outputs. **Combine XYZ** builds a vector from three numbers. **Component** remains available for extracting one axis.
-- Numbers and vectors use whole blocks. **Divide** truncates toward zero, **Floor divide** rounds down, and square roots, lengths, and distances return the whole number at or below their result.
+- Math and Vector nodes evaluate in floating-point precision and round cleanly to whole blocks at voxel and count inputs.
 
 ## Save, link and bake
 

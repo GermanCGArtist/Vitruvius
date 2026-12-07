@@ -1,36 +1,53 @@
 package dev.vitruvius.editor.workbench;
 
-import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.workbench.AssemblyGraph.*;
 import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
 import java.util.*;
 
 /**
- * Pure node-editor edits on one graph level: layout, linking, delete, dissolve, duplicate, group and ungroup.
+ * Pure node-editor edits on one graph level: layout, linking, delete, dissolve, duplicate, group, ungroup, and boxes.
  * Nodes flow top to bottom: inputs sit on a node's top edge, outputs sit on the bottom edge.
  */
 public final class GraphEdits {
     private GraphEdits() {}
 
-    /** Layout grid of {@link #arrange}, in canvas units. */
-    public static final float COLUMN = 230, ROW = 120;
+    /** Compact Houdini-style pill geometry and layout spacing, in canvas units. */
+    public static final float PILL_H = 26, PILL_H_COLLAPSED = 20, PILL_MIN_W = 84, PORT_STEP = 18, FLAG_W = 12;
+    public static final float COLUMN = 220, ROW = 76, LABEL_CLEARANCE = 135;
+    /** Kept for legacy hit-test / layout callers. */
+    public static final float SOCKET_ROW = 12;
 
-    /** Canvas size of a node: wide enough for a labelled slot per input socket. */
-    public static float width(Node n) { return Math.max(160, 24 + Math.max(n.sockets().size(),outputCount(n)) * 62); }
-    public static float height(Node n) {
-        if (n.collapsed) return 30;
-        return (n.sockets().isEmpty() ? 0 : SOCKET_ROW) + 48 + (outputCount(n) > 1 ? SOCKET_ROW : 0);
+    /** Canvas size of a compact node pill. Geometry nodes reserve FLAG_W on the right for the display-flag bar. */
+    public static float width(Node n) {
+        int ports = Math.max(n.sockets().size(), outputCount(n));
+        float base = Math.max(PILL_MIN_W, 20 + ports * PORT_STEP);
+        return n.op.type == Type.GEOMETRY ? base + FLAG_W : base;
     }
-    /** Height of the socket label row along the top edge. */
-    public static final float SOCKET_ROW = 18;
+
+    public static float height(Node n) {
+        return n.collapsed ? PILL_H_COLLAPSED : PILL_H;
+    }
+
+    private static float bodyWidth(Node n) {
+        return width(n) - (n.op.type == Type.GEOMETRY ? FLAG_W : 0);
+    }
 
     /** Canvas position of an input socket (top edge) and of the output (bottom edge). */
-    public static float inputX(Node n, int index) { return n.canvasX + width(n) * (index + .5f) / Math.max(1, n.sockets().size()); }
-    public static float outputX(Node n) { return n.canvasX + width(n) / 2; }
-    public static float outputX(Node n, String wire) {
-        return n.canvasX + width(n) * (sourceIndex(wire) + .5f) / Math.max(1,outputCount(n));
+    public static float inputX(Node n, int index) {
+        return n.canvasX + bodyWidth(n) * (index + .5f) / Math.max(1, n.sockets().size());
     }
-    public static float outputY(Node n) { return n.canvasY + height(n); }
+
+    public static float outputX(Node n) {
+        return n.canvasX + bodyWidth(n) / 2;
+    }
+
+    public static float outputX(Node n, String wire) {
+        return n.canvasX + bodyWidth(n) * (sourceIndex(wire) + .5f) / Math.max(1, outputCount(n));
+    }
+
+    public static float outputY(Node n) {
+        return n.canvasY + height(n);
+    }
 
     /** Every level of this graph, its subnets included, laid out top to bottom. */
     public static void arrangeAll(AssemblyGraph g) {
@@ -38,48 +55,282 @@ public final class GraphEdits {
         for (Node n : g.nodes) if (n.assembly != null) arrangeAll(n.assembly);
     }
 
-    /** Rows by longest path from the sources (sources on top, the output lowest); each row ordered by its inputs. */
+    /** Houdini-style Sugiyama layout across the entire graph, centered at X=0, Y=0. */
     public static void arrange(AssemblyGraph g) {
-        Map<String,Integer> level = new HashMap<>();
-        for (Node n : g.nodes) level(g, n, level, new HashSet<>());
-        int outputLevel = level.values().stream().mapToInt(Integer::intValue).max().orElse(0);
-        if (g.output != null && level.containsKey(g.output)) level.put(g.output, Math.max(outputLevel, level.get(g.output)));
-        int rows = level.values().stream().mapToInt(Integer::intValue).max().orElse(0) + 1;
-        Map<String,Float> placed = new HashMap<>();
-        for (int row = 0; row < rows; row++) {
-            int r = row;
-            List<Node> line = new ArrayList<>(g.nodes.stream().filter(n -> level.get(n.id) == r).toList());
-            line.sort(Comparator.comparingDouble((Node n) -> {
-                double sum = 0; int count = 0;
-                for (String src : n.inputs.values()) if (placed.containsKey(sourceId(src))) { sum += placed.get(sourceId(src)); count++; }
-                return count == 0 ? n.canvasX : sum / count;
-            }));
-            float span = 0;
-            for (Node n : line) span += Math.max(COLUMN, width(n) + 32);
-            float left = -span / 2;
-            for (Node n : line) {
-                float slot = Math.max(COLUMN, width(n) + 32);
-                float center = left + slot / 2;
-                left += slot;
-                n.canvasX = center - width(n) / 2;
-                n.canvasY = row * ROW;
-                placed.put(n.id, center);
-            }
-        }
+        if (!g.nodes.isEmpty()) layoutSubgraph(g, g.nodes, 0f, 0f, false);
         g.layout = "vertical";
     }
 
-    private static int level(AssemblyGraph g, Node n, Map<String,Integer> memo, Set<String> visiting) {
+    /**
+     * Houdini-style Sugiyama layout strictly over the selected nodes (2+ required).
+     * Leaves unselected nodes untouched and anchors the arranged cluster at the selection's top-center.
+     * Returns the number of arranged nodes (0 when fewer than 2 nodes were selected).
+     */
+    public static int arrangeSelected(AssemblyGraph g, Collection<Node> selected) {
+        if (selected == null || selected.size() < 2) return 0;
+        Set<Node> graphSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        graphSet.addAll(g.nodes);
+        List<Node> selList = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (Node n : selected) {
+            if (n != null && graphSet.contains(n) && seen.add(n.id)) selList.add(n);
+        }
+        if (selList.size() < 2) return 0;
+
+        float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, minY = Float.MAX_VALUE;
+        for (Node n : selList) {
+            minX = Math.min(minX, n.canvasX);
+            maxX = Math.max(maxX, n.canvasX + width(n));
+            minY = Math.min(minY, n.canvasY);
+        }
+        layoutSubgraph(g, selList, (minX + maxX) * 0.5f, minY, true);
+        return selList.size();
+    }
+
+    private static final class LayoutItem {
+        final Node node;
+        final float footprint;
+        final int layer;
+        float centerX;
+        float targetX;
+        final List<LayoutItem> parents = new ArrayList<>();
+        final List<LayoutItem> children = new ArrayList<>();
+        final int socketBias; // tie-breaker for socket ordering
+
+        LayoutItem(Node node, float footprint, int layer, float initialCenter, int socketBias) {
+            this.node = node;
+            this.footprint = footprint;
+            this.layer = layer;
+            this.centerX = initialCenter;
+            this.targetX = initialCenter;
+            this.socketBias = socketBias;
+        }
+    }
+
+    private static void layoutSubgraph(AssemblyGraph g, Collection<Node> targets, float anchorCenterX, float anchorTopY, boolean selectedOnly) {
+        List<Node> selList = new ArrayList<>(targets);
+        if (selList.isEmpty()) return;
+        Map<String, Node> selById = new LinkedHashMap<>();
+        for (Node n : selList) selById.put(n.id, n);
+
+        // 1. Longest-path topological layering on internal edges
+        Map<String, Integer> layer = new HashMap<>();
+        for (Node n : selList) layerOf(selById, n, layer, new HashSet<>());
+        int maxLayer = layer.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        if (g.output != null && layer.containsKey(g.output)) {
+            layer.put(g.output, Math.max(maxLayer, layer.get(g.output)));
+            maxLayer = Math.max(maxLayer, layer.get(g.output));
+        }
+
+        // 2. Reverse sink pull-down (ALAP): pull upstream nodes right above their consumers
+        Map<String, List<Node>> internalChildren = new HashMap<>();
+        for (Node n : selList) internalChildren.put(n.id, new ArrayList<>());
+        for (Node n : selList) {
+            for (String src : n.inputs.values()) {
+                Node p = selById.get(sourceId(src));
+                if (p != null && p != n) internalChildren.get(p.id).add(n);
+            }
+        }
+        List<Node> byLayerDesc = new ArrayList<>(selList);
+        byLayerDesc.sort(Comparator.comparingInt((Node n) -> layer.get(n.id)).reversed());
+        for (Node n : byLayerDesc) {
+            List<Node> kids = internalChildren.get(n.id);
+            if (!kids.isEmpty()) {
+                int minChild = kids.stream().mapToInt(c -> layer.get(c.id)).min().orElse(layer.get(n.id) + 1);
+                if (minChild - 1 > layer.get(n.id)) layer.put(n.id, minChild - 1);
+            }
+        }
+        int minLayer = layer.values().stream().mapToInt(Integer::intValue).min().orElse(0);
+        if (minLayer != 0) layer.replaceAll((id, l) -> l - minLayer);
+        int rows = layer.values().stream().mapToInt(Integer::intValue).max().orElse(0) + 1;
+
+        // 3. Build layered items + virtual dummy nodes for edges spanning > 1 layer
+        List<List<LayoutItem>> layers = new ArrayList<>(rows);
+        for (int r = 0; r < rows; r++) layers.add(new ArrayList<>());
+        Map<String, LayoutItem> realItems = new HashMap<>();
+        for (Node n : selList) {
+            int l = layer.get(n.id);
+            LayoutItem item = new LayoutItem(n, width(n) + LABEL_CLEARANCE, l, n.canvasX + width(n) * 0.5f, 0);
+            realItems.put(n.id, item);
+            layers.get(l).add(item);
+        }
+
+        for (Node dst : selList) {
+            LayoutItem dstItem = realItems.get(dst.id);
+            List<String> sockets = dst.sockets();
+            for (var link : dst.inputs.entrySet()) {
+                Node src = selById.get(sourceId(link.getValue()));
+                if (src == null || src == dst) continue;
+                LayoutItem srcItem = realItems.get(src.id);
+                if (srcItem.layer >= dstItem.layer) continue; // cycle fallback
+                int sockIdx = Math.max(0, sockets.indexOf(link.getKey()));
+                LayoutItem prev = srcItem;
+                for (int r = srcItem.layer + 1; r < dstItem.layer; r++) {
+                    float t = (float) (r - srcItem.layer) / (dstItem.layer - srcItem.layer);
+                    float initX = srcItem.centerX + (dstItem.centerX - srcItem.centerX) * t;
+                    LayoutItem dummy = new LayoutItem(null, 34f, r, initX, sockIdx);
+                    layers.get(r).add(dummy);
+                    prev.children.add(dummy);
+                    dummy.parents.add(prev);
+                    prev = dummy;
+                }
+                prev.children.add(dstItem);
+                dstItem.parents.add(prev);
+            }
+        }
+
+        // Initial horizontal order per layer
+        for (var row : layers) row.sort(Comparator.comparingDouble(i -> i.centerX));
+
+        // 4. Crossing minimization: 4 alternating top-down and bottom-up barycenter sweeps
+        Map<String, Node> allById = new HashMap<>(g.nodes.size());
+        for (Node n : g.nodes) allById.put(n.id, n);
+
+        for (int pass = 0; pass < 4; pass++) {
+            for (int r = 1; r < rows; r++) {
+                Map<LayoutItem, Float> rank = rankMap(layers.get(r - 1));
+                for (LayoutItem item : layers.get(r)) {
+                    item.targetX = barycenter(item, item.parents, rank, selectedOnly ? allById : null, selById, true);
+                }
+                layers.get(r).sort(Comparator.comparingDouble((LayoutItem i) -> i.targetX).thenComparingInt(i -> i.socketBias));
+            }
+            for (int r = rows - 2; r >= 0; r--) {
+                Map<LayoutItem, Float> rank = rankMap(layers.get(r + 1));
+                for (LayoutItem item : layers.get(r)) {
+                    item.targetX = barycenter(item, item.children, rank, selectedOnly ? allById : null, selById, false);
+                }
+                layers.get(r).sort(Comparator.comparingDouble((LayoutItem i) -> i.targetX).thenComparingInt(i -> i.socketBias));
+            }
+        }
+
+        // 5. Coordinate assignment: pack with label clearance, then align spines
+        for (int r = 0; r < rows; r++) packRow(layers.get(r), 0f, false);
+        for (int iter = 0; iter < 3; iter++) {
+            for (int r = 1; r < rows; r++) {
+                for (LayoutItem item : layers.get(r)) {
+                    if (!item.parents.isEmpty()) item.targetX = avgCenter(item.parents);
+                }
+                packRow(layers.get(r), 0f, true);
+            }
+            for (int r = rows - 2; r >= 0; r--) {
+                for (LayoutItem item : layers.get(r)) {
+                    if (!item.children.isEmpty()) item.targetX = avgCenter(item.children);
+                }
+                packRow(layers.get(r), 0f, true);
+            }
+        }
+
+        // Apply coordinates and anchor to target (anchorCenterX, anchorTopY)
+        float newMinX = Float.MAX_VALUE, newMaxX = -Float.MAX_VALUE;
+        for (Node n : selList) {
+            LayoutItem item = realItems.get(n.id);
+            float pillLeft = item.centerX - item.footprint * 0.5f;
+            n.canvasX = pillLeft;
+            n.canvasY = item.layer * ROW;
+            newMinX = Math.min(newMinX, n.canvasX);
+            newMaxX = Math.max(newMaxX, n.canvasX + width(n));
+        }
+        float shiftX = anchorCenterX - (newMinX + newMaxX) * 0.5f;
+        float shiftY = anchorTopY;
+        for (Node n : selList) {
+            n.canvasX += shiftX;
+            n.canvasY += shiftY;
+        }
+    }
+
+    private static int layerOf(Map<String, Node> selById, Node n, Map<String, Integer> memo, Set<String> visiting) {
         Integer known = memo.get(n.id);
         if (known != null) return known;
-        if (!visiting.add(n.id)) return 0;                                  // a cycle (never saved): stop here
+        if (!visiting.add(n.id)) return 0;
         int l = 0;
         for (String src : n.inputs.values()) {
-            Node s = g.nodes.stream().filter(o -> o.id.equals(sourceId(src))).findFirst().orElse(null);
-            if (s != null) l = Math.max(l, level(g, s, memo, visiting) + 1);
+            Node s = selById.get(sourceId(src));
+            if (s != null) l = Math.max(l, layerOf(selById, s, memo, visiting) + 1);
         }
+        visiting.remove(n.id);
         memo.put(n.id, l);
         return l;
+    }
+
+    private static Map<LayoutItem, Float> rankMap(List<LayoutItem> row) {
+        Map<LayoutItem, Float> map = new HashMap<>(row.size());
+        for (int i = 0; i < row.size(); i++) map.put(row.get(i), (float) i);
+        return map;
+    }
+
+    private static float barycenter(LayoutItem item, List<LayoutItem> neighbors, Map<LayoutItem, Float> neighborRank,
+                                    Map<String, Node> allById, Map<String, Node> selById, boolean upward) {
+        if (!neighbors.isEmpty()) {
+            float sum = 0;
+            int count = 0;
+            for (LayoutItem nb : neighbors) {
+                Float r = neighborRank.get(nb);
+                if (r != null) { sum += r; count++; }
+            }
+            if (count > 0) return sum / count;
+        }
+        // When laying out a selection, bias disconnected items by external unselected neighbor positions
+        if (allById != null && item.node != null) {
+            float sum = 0;
+            int count = 0;
+            if (upward) {
+                for (String src : item.node.inputs.values()) {
+                    Node ext = allById.get(sourceId(src));
+                    if (ext != null && !selById.containsKey(ext.id)) { sum += ext.canvasX; count++; }
+                }
+            } else {
+                for (Node ext : allById.values()) {
+                    if (selById.containsKey(ext.id)) continue;
+                    for (String src : ext.inputs.values()) {
+                        if (sourceId(src).equals(item.node.id)) { sum += ext.canvasX; count++; }
+                    }
+                }
+            }
+            if (count > 0) return (sum / count) * 0.01f;
+        }
+        return item.centerX * 0.01f;
+    }
+
+    private static float avgCenter(List<LayoutItem> items) {
+        float sum = 0;
+        for (LayoutItem item : items) sum += item.centerX;
+        return sum / items.size();
+    }
+
+    private static void packRow(List<LayoutItem> row, float originX, boolean useTargets) {
+        if (row.isEmpty()) return;
+        float gap = 24f;
+        if (!useTargets) {
+            float total = 0;
+            for (int i = 0; i < row.size(); i++) {
+                total += row.get(i).footprint;
+                if (i > 0) total += gap;
+            }
+            float cursor = originX - total * 0.5f;
+            for (LayoutItem item : row) {
+                item.centerX = cursor + item.footprint * 0.5f;
+                cursor += item.footprint + gap;
+            }
+            return;
+        }
+        // Place each item as close to targetX as possible while keeping order & minimum spacing
+        for (int i = 0; i < row.size(); i++) {
+            LayoutItem item = row.get(i);
+            float desired = item.targetX;
+            if (i > 0) {
+                LayoutItem prev = row.get(i - 1);
+                float minCenter = prev.centerX + prev.footprint * 0.5f + gap + item.footprint * 0.5f;
+                if (desired < minCenter) desired = minCenter;
+            }
+            item.centerX = desired;
+        }
+        // Pull items backward slightly if shifting left reduces gap to target without violating neighbors
+        for (int i = row.size() - 2; i >= 0; i--) {
+            LayoutItem item = row.get(i);
+            LayoutItem next = row.get(i + 1);
+            float maxCenter = next.centerX - next.footprint * 0.5f - gap - item.footprint * 0.5f;
+            if (item.centerX > maxCenter) item.centerX = maxCenter;
+        }
     }
 
     /** Marks every level as laid out vertically (new graphs). */
@@ -90,6 +341,50 @@ public final class GraphEdits {
 
     /** The output type of a node. */
     public static Type type(Node n) { return n.op.type; }
+
+    /** True if any node in {@code g} consumes {@code n}'s output. */
+    public static boolean hasOutgoingWires(AssemblyGraph g, Node n) {
+        if (n == null) return false;
+        for (Node other : g.nodes) {
+            if (other == n) continue;
+            for (String wire : other.inputs.values()) {
+                if (sourceId(wire).equals(n.id)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** All nodes whose pill center lies inside {@code box}. */
+    public static List<Node> nodesInside(AssemblyGraph g, NetworkBox box) {
+        List<Node> inside = new ArrayList<>();
+        if (box == null) return inside;
+        for (Node n : g.nodes) {
+            float cx = n.canvasX + width(n) * 0.5f;
+            float cy = n.canvasY + height(n) * 0.5f;
+            if (cx >= box.x && cx <= box.x + box.width && cy >= box.y && cy <= box.y + box.height) {
+                inside.add(n);
+            }
+        }
+        return inside;
+    }
+
+    /** Creates a NetworkBox comfortably wrapping the given nodes and their external right-side labels. */
+    public static NetworkBox wrapSelection(Collection<Node> nodes, String title) {
+        if (nodes == null || nodes.isEmpty()) return new NetworkBox(title, -160, -110, 320, 220);
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (Node n : nodes) {
+            minX = Math.min(minX, n.canvasX);
+            minY = Math.min(minY, n.canvasY);
+            maxX = Math.max(maxX, n.canvasX + width(n) + LABEL_CLEARANCE * 0.85f);
+            maxY = Math.max(maxY, n.canvasY + height(n));
+        }
+        float padX = 28f, padTop = 44f, padBot = 26f;
+        return new NetworkBox(
+                title == null || title.isBlank() ? "Group" : title,
+                minX - padX, minY - padTop,
+                Math.max(180f, (maxX - minX) + padX * 2f),
+                Math.max(110f, (maxY - minY) + padTop + padBot));
+    }
 
     /** The socket of {@code to} a {@code type} output should go to: the first free compatible one, else the first compatible. */
     public static String socketFor(Node to, Type type) {
@@ -220,7 +515,7 @@ public final class GraphEdits {
                 case "turnsZ" -> target.op == Op.TRANSFORM ? "Z rotation" : label;
                 default -> label;
             };
-            if (target.assembly == null) label = label.substring(0,1).toUpperCase(Locale.ROOT) + label.substring(1);
+            if (target.assembly == null && !label.isEmpty()) label = label.substring(0,1).toUpperCase(Locale.ROOT) + label.substring(1);
         }
         Node port = graph.add(op,label);
         Type type = target.inputType(socket);
@@ -240,7 +535,7 @@ public final class GraphEdits {
                 case "param1" -> target.param1;
                 case "param2" -> target.param2;
                 case "axis" -> target.axis;
-                case "direction", "b", "factor" -> target.value;
+                case "direction", "b", "factor", "distance" -> target.value;
                 case "a" -> target.op == Op.MATH ? target.mathA : 0;
                 case "c" -> target.mathC;
                 case "x" -> target.vector.x();
@@ -250,8 +545,9 @@ public final class GraphEdits {
             };
         } else if (type == Type.VECTOR) {
             port.vector = switch (socket) {
-                case "other" -> target.otherVector;
-                case "vector" -> target.op == Op.COMPONENT ? Vec3i.ZERO : target.vector;
+                case "other", "direction" -> target.otherVector;
+                case "third" -> target.thirdVector;
+                case "vector" -> target.op == Op.COMPONENT ? Vec3d.ZERO : target.vector;
                 default -> target.vector;
             };
         } else if (type == Type.BLOCK_STATE) {
@@ -263,9 +559,9 @@ public final class GraphEdits {
                 && n.canvasY < port.canvasY + height(port) && n.canvasY + height(n) > port.canvasY)
                 .sorted(Comparator.comparingDouble(n -> n.canvasX)).toList();
         for (Node neighbor : neighbors) {
-            if (port.canvasX < neighbor.canvasX + width(neighbor) + 24
-                    && port.canvasX + width(port) + 24 > neighbor.canvasX)
-                port.canvasX = neighbor.canvasX + width(neighbor) + 24;
+            if (port.canvasX < neighbor.canvasX + width(neighbor) + LABEL_CLEARANCE
+                    && port.canvasX + width(port) + LABEL_CLEARANCE > neighbor.canvasX)
+                port.canvasX = neighbor.canvasX + width(neighbor) + LABEL_CLEARANCE;
         }
         target.wire(socket, port);
         return port;
