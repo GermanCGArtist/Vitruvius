@@ -31,6 +31,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Synchronizes {@link LiveScene} (greedy-meshed schematics) and {@link SceneGraphApi.ResolvedHeavymatic}
@@ -38,8 +42,17 @@ import java.util.concurrent.ConcurrentHashMap;
  * inside vanilla chunk render distance for a seamless handoff.
  */
 final class DhSceneSync {
+    private record BuiltDhSection(long key, int baseX, int baseY, int baseZ, List<DhApiRenderableBox> boxes, long generation) {}
+
     private static final Map<Long, IDhApiRenderableBoxGroup> SCHEMATIC_GROUPS = new ConcurrentHashMap<>();
     private static final Map<String, IDhApiRenderableBoxGroup> HEAVYMATIC_GROUPS = new ConcurrentHashMap<>();
+    private static final ConcurrentLinkedQueue<BuiltDhSection> READY_SECTIONS = new ConcurrentLinkedQueue<>();
+    private static final AtomicLong BUILD_GEN = new AtomicLong(0L);
+    private static final ExecutorService DH_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "vitruvius-dh-mesher");
+        t.setDaemon(true);
+        return t;
+    });
 
     private static volatile long lastSceneVersion = -1L;
     private static volatile LayerView lastLayers;
@@ -84,19 +97,20 @@ final class DhSceneSync {
         if (ver != lastSceneVersion || !layers.equals(lastLayers)) {
             lastSceneVersion = ver;
             lastLayers = layers;
-            rebuildSchematicGroups(register, scene, layers);
+            scheduleSchematicRebuild(register, scene, layers);
             rebuildHeavymaticGroups(register);
         }
 
+        applyReadySections(register);
         updateVanillaDistanceHandoff(mc);
     }
 
-    private static void rebuildSchematicGroups(
+    private static void scheduleSchematicRebuild(
             IDhApiCustomRenderRegister register,
             LiveScene scene,
             LayerView layers
     ) {
-        Set<Long> populated = scene.populatedSections();
+        Set<Long> populated = Set.copyOf(scene.populatedSections());
         SCHEMATIC_GROUPS.entrySet().removeIf(e -> {
             if (!populated.contains(e.getKey())) {
                 register.remove(e.getValue().getId());
@@ -105,61 +119,77 @@ final class DhSceneSync {
             return false;
         });
 
+        long gen = BUILD_GEN.incrementAndGet();
+        READY_SECTIONS.clear();
+        DH_EXECUTOR.execute(() -> {
+            Map<String, Integer> colorCache = new HashMap<>();
+            for (long key : populated) {
+                if (BUILD_GEN.get() != gen) return;
+                int sx = SectionPos.x(key);
+                int sy = SectionPos.y(key);
+                int sz = SectionPos.z(key);
+                int baseX = sx << 4;
+                int baseY = sy << 4;
+                int baseZ = sz << 4;
+
+                int[] grid = new int[DhGreedyMesher.SECTION_VOLUME];
+                boolean[] any = {false};
+
+                scene.forEachBlockInSection(sx, sy, sz, (wx, wy, wz, stateStr) -> {
+                    if (!layers.contains(wx, wy, wz)) return;
+                    int argb = colorCache.computeIfAbsent(stateStr, DhSceneSync::resolveBlockColor);
+                    if (argb == 0) return;
+                    int lx = wx - baseX;
+                    int ly = wy - baseY;
+                    int lz = wz - baseZ;
+                    if ((lx | ly | lz) < 0 || lx >= 16 || ly >= 16 || lz >= 16) return;
+                    grid[DhGreedyMesher.index(lx, ly, lz)] = argb;
+                    any[0] = true;
+                });
+
+                if (!any[0]) {
+                    READY_SECTIONS.add(new BuiltDhSection(key, baseX, baseY, baseZ, List.of(), gen));
+                    continue;
+                }
+
+                List<DhGreedyMesher.Box> merged = DhGreedyMesher.mesh(0, 0, 0, grid);
+                List<DhApiRenderableBox> dhBoxes = new ArrayList<>(merged.size());
+                for (DhGreedyMesher.Box b : merged) {
+                    Color col = new Color((b.argb() >> 16) & 0xFF, (b.argb() >> 8) & 0xFF, b.argb() & 0xFF, (b.argb() >> 24) & 0xFF);
+                    dhBoxes.add(new DhApiRenderableBox(
+                            new DhApiVec3d(b.minX(), b.minY(), b.minZ()),
+                            new DhApiVec3d(b.maxX(), b.maxY(), b.maxZ()),
+                            col,
+                            EDhApiBlockMaterial.STONE
+                    ));
+                }
+                READY_SECTIONS.add(new BuiltDhSection(key, baseX, baseY, baseZ, dhBoxes, gen));
+            }
+        });
+    }
+
+    private static void applyReadySections(IDhApiCustomRenderRegister register) {
         IDhApiCustomRenderObjectFactory factory = DhApi.Delayed.customRenderObjectFactory;
-        Map<String, Integer> colorCache = new HashMap<>();
-
-        for (long key : populated) {
-            int sx = SectionPos.x(key);
-            int sy = SectionPos.y(key);
-            int sz = SectionPos.z(key);
-            int baseX = sx << 4;
-            int baseY = sy << 4;
-            int baseZ = sz << 4;
-
-            int[] grid = new int[DhGreedyMesher.SECTION_VOLUME];
-            boolean[] any = {false};
-
-            scene.forEachBlockInSection(sx, sy, sz, (wx, wy, wz, stateStr) -> {
-                if (!layers.contains(wx, wy, wz)) return;
-                int argb = colorCache.computeIfAbsent(stateStr, DhSceneSync::resolveBlockColor);
-                if (argb == 0) return;
-                int lx = wx - baseX;
-                int ly = wy - baseY;
-                int lz = wz - baseZ;
-                if ((lx | ly | lz) < 0 || lx >= 16 || ly >= 16 || lz >= 16) return;
-                grid[DhGreedyMesher.index(lx, ly, lz)] = argb;
-                any[0] = true;
-            });
-
-            IDhApiRenderableBoxGroup old = SCHEMATIC_GROUPS.remove(key);
+        if (factory == null) return;
+        long gen = BUILD_GEN.get();
+        int budget = 8;
+        BuiltDhSection built;
+        while (budget-- > 0 && (built = READY_SECTIONS.poll()) != null) {
+            if (built.generation() != gen) continue;
+            IDhApiRenderableBoxGroup old = SCHEMATIC_GROUPS.remove(built.key());
             if (old != null) {
                 register.remove(old.getId());
             }
-            if (!any[0]) continue;
-
-            List<DhGreedyMesher.Box> merged = DhGreedyMesher.mesh(0, 0, 0, grid);
-            if (merged.isEmpty()) continue;
-
-            List<DhApiRenderableBox> dhBoxes = new ArrayList<>(merged.size());
-            for (DhGreedyMesher.Box b : merged) {
-                Color col = new Color((b.argb() >> 16) & 0xFF, (b.argb() >> 8) & 0xFF, b.argb() & 0xFF, (b.argb() >> 24) & 0xFF);
-                dhBoxes.add(new DhApiRenderableBox(
-                        new DhApiVec3d(b.minX(), b.minY(), b.minZ()),
-                        new DhApiVec3d(b.maxX(), b.maxY(), b.maxZ()),
-                        col,
-                        EDhApiBlockMaterial.STONE
-                ));
-            }
-
+            if (built.boxes().isEmpty()) continue;
             IDhApiRenderableBoxGroup group = factory.createRelativePositionedGroup(
                     "vitruvius:schematic_section",
-                    new DhApiVec3d(baseX, baseY, baseZ),
-                    dhBoxes
+                    new DhApiVec3d(built.baseX(), built.baseY(), built.baseZ()),
+                    built.boxes()
             );
             group.setSkyLight(15);
             group.setBlockLight(0);
             register.add(group);
-            SCHEMATIC_GROUPS.put(key, group);
+            SCHEMATIC_GROUPS.put(built.key(), group);
         }
     }
 

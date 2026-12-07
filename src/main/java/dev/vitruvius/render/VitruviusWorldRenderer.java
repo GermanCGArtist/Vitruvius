@@ -55,8 +55,10 @@ public final class VitruviusWorldRenderer {
     private static volatile boolean showDiffOverlays = true;
     private static volatile boolean showPlaceholders = true;
     private static int diffTickCounter;
+    private static long lastPerfLogNs;
 
     private record DrawItem(SectionMeshCache.GpuLayer layer, float offX, float offY, float offZ) {}
+    private record Batch(RenderType renderType, Vector4f colorModulator, List<DrawItem> items) {}
 
     private VitruviusWorldRenderer() {}
 
@@ -82,18 +84,12 @@ public final class VitruviusWorldRenderer {
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.level == null || mc.player == null) return;
             if (!LiveScene.shared().isRenderingEnabled() || !showDiffOverlays) return;
-            if (++diffTickCounter >= 20) {
+            if (++diffTickCounter >= 60) {
                 diffTickCounter = 0;
                 int px = mc.player.getBlockX() >> 4;
                 int py = mc.player.getBlockY() >> 4;
                 int pz = mc.player.getBlockZ() >> 4;
-                for (int dy = -1; dy <= 1; dy++) {
-                    for (int dz = -1; dz <= 1; dz++) {
-                        for (int dx = -1; dx <= 1; dx++) {
-                            CACHE.invalidateDiffSection(px + dx, py + dy, pz + dz);
-                        }
-                    }
-                }
+                CACHE.invalidateDiffSection(px, py, pz);
             }
         });
     }
@@ -137,7 +133,9 @@ public final class VitruviusWorldRenderer {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
 
+        long t0 = System.nanoTime();
         CACHE.sync(scene, VitruviusLayerState.shared(), mc.level, showDiffOverlays);
+        long t1 = System.nanoTime();
 
         var camState = ctx.levelState().cameraRenderState;
         if (camState == null || camState.pos == null || camState.viewRotationMatrix == null) return;
@@ -146,7 +144,7 @@ public final class VitruviusWorldRenderer {
 
         int renderDistBlocks = (mc.options.renderDistance().get() + 1) * 16;
         double maxDistSq = (double) renderDistBlocks * renderDistBlocks;
-        double maxDiffDistSq = 64.0 * 64.0;
+        double maxDiffDistSq = 48.0 * 48.0;
 
         float alpha = ghostAlpha;
         boolean ghosted = alpha < 0.99f;
@@ -213,28 +211,27 @@ public final class VitruviusWorldRenderer {
         if (maxIndices <= 0) return;
 
         Matrix4f modelView = camState.viewRotationMatrix;
-        if (!solids.isEmpty() || !cutouts.isEmpty()) {
-            drawBatches(mc, modelView, WHITE, maxIndices,
-                    solids.isEmpty() ? null : new Batch(RenderTypes.solidMovingBlock(), solids),
-                    cutouts.isEmpty() ? null : new Batch(RenderTypes.cutoutMovingBlock(), cutouts));
-        }
-        if (!translucents.isEmpty()) {
-            Vector4f blockColor = ghosted ? new Vector4f(1f, 1f, 1f, alpha) : WHITE;
-            drawBatches(mc, modelView, blockColor, maxIndices,
-                    new Batch(RenderTypes.translucentMovingBlock(), translucents));
-        }
-        if (!diffs.isEmpty()) {
-            drawBatches(mc, modelView, WHITE, maxIndices,
-                    new Batch(RenderTypes.debugQuads(), diffs));
+        Vector4f blockColor = ghosted ? new Vector4f(1f, 1f, 1f, alpha) : WHITE;
+
+        // Draw ALL batches in ONE single RenderPass (critical for Apple Silicon Metal TBDR!)
+        drawBatches(mc, modelView, maxIndices,
+                solids.isEmpty() ? null : new Batch(RenderTypes.solidMovingBlock(), WHITE, solids),
+                cutouts.isEmpty() ? null : new Batch(RenderTypes.cutoutMovingBlock(), WHITE, cutouts),
+                translucents.isEmpty() ? null : new Batch(RenderTypes.translucentMovingBlock(), blockColor, translucents),
+                diffs.isEmpty() ? null : new Batch(RenderTypes.debugQuads(), WHITE, diffs));
+
+        long t2 = System.nanoTime();
+        if (t2 - t0 > 8_000_000L && t2 - lastPerfLogNs > 3_000_000_000L) {
+            lastPerfLogNs = t2;
+            int draws = solids.size() + cutouts.size() + translucents.size() + diffs.size();
+            System.out.printf("[Vitruvius perf] sync=%.2fms draw=%.2fms draws=%d cachedSections=%d%n",
+                    (t1 - t0) / 1e6, (t2 - t1) / 1e6, draws, CACHE.sections().size());
         }
     }
-
-    private record Batch(RenderType renderType, List<DrawItem> items) {}
 
     private static void drawBatches(
             Minecraft mc,
             Matrix4f modelView,
-            Vector4f colorModulator,
             int maxIndices,
             Batch... batches
     ) {
@@ -258,7 +255,7 @@ public final class VitruviusWorldRenderer {
                 Matrix4f sectionMv = new Matrix4f(modelView).translate(item.offX(), item.offY(), item.offZ());
                 transforms[i] = new DynamicGpuData.Transform(
                         sectionMv,
-                        colorModulator,
+                        b.colorModulator(),
                         ZERO_OFFSET,
                         IDENTITY
                 );
