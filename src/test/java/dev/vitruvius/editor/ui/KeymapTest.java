@@ -15,7 +15,7 @@ class KeymapTest {
             "parent.clear", "lock", "unlock", "windows", "local", "frame", "frame.alt", "view.front", "view.back", "view.right", "view.left",
             "view.top", "view.bottom", "view.flip", "view.ortho", "view.orbit.left", "view.orbit.right", "view.orbit.up", "view.orbit.down",
             "view.pie", "panel.properties", "panel.maximize", "search", "move.menu", "select.grouped", "layer.pie", "layer.up", "layer.down",
-            "layer.cursor", "layer.selection", "layer.all", "panel.assets");
+            "layer.up.alt", "layer.down.alt", "layer.cursor", "layer.selection", "layer.all", "panel.assets");
 
     @Test
     void idsAreUniqueAndNoTwoDefaultsShareAKey() {
@@ -77,6 +77,8 @@ class KeymapTest {
         assertEquals("search", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_F3, 0));
         assertEquals("Ctrl Space", Keymap.textOf("panel.maximize"));
         assertEquals("Num 7", Keymap.textOf("view.top"));
+        assertEquals("layer.up", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_PAGE_UP, 0));
+        assertEquals("layer.down", Keymap.find(Keymap.DEFAULT_LOOKUP, Keymap.KEY_PAGE_DOWN, 0));
     }
 
     @Test

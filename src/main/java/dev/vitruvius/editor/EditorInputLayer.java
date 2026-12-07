@@ -144,7 +144,10 @@ public final class EditorInputLayer implements UiLayer {
             if (action == GLFW.GLFW_PRESS && key == GLFW.GLFW_KEY_ESCAPE) dev.vitruvius.editor.view.PieMenu.close();
             return;
         }
-        if (action != GLFW.GLFW_PRESS && !(action == GLFW.GLFW_REPEAT && key == GLFW.GLFW_KEY_BACKSPACE)) return;   // Backspace repeats in a typed transform
+        boolean repeatKey = action == GLFW.GLFW_REPEAT && (key == GLFW.GLFW_KEY_BACKSPACE
+                || key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN
+                || key == GLFW.GLFW_KEY_LEFT_BRACKET || key == GLFW.GLFW_KEY_RIGHT_BRACKET);
+        if (action != GLFW.GLFW_PRESS && !repeatKey) return;   // Backspace repeats in typed transform; layer keys repeat while held
         if (LiskovUiHost.imguiWantsTextInput()) return;                         // typing in a field: no shortcut fires
         if (EditorCamera.get().isFlying()) return;                        // fly keys only
         EditorSession s = null;
@@ -165,7 +168,9 @@ public final class EditorInputLayer implements UiLayer {
             return;
         }
         if (s.popupOpen) return;                                          // menus own arrows, Enter and Esc
-        if (action == GLFW.GLFW_REPEAT && !s.gizmo.typedActive() && !s.boxEdit.typedActive()) return;
+        boolean layerRepeat = key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN
+                || key == GLFW.GLFW_KEY_LEFT_BRACKET || key == GLFW.GLFW_KEY_RIGHT_BRACKET;
+        if (action == GLFW.GLFW_REPEAT && !s.gizmo.typedActive() && !s.boxEdit.typedActive() && !layerRepeat) return;
         s.onKey(key, mods);
     }
 

@@ -227,8 +227,7 @@ public final class Ui {
 
     /** Sharp 0px segmented terminal control. Returns the clicked segment or -1; {@code active} -1 lights none. */
     public static int segmented(String id, String[] labels, int active, float totalW, boolean enabled) {
-        float s = s();
-        float h = 24 * s;
+        float h = ImGui.getFrameHeight();
         float segW = totalW / labels.length;
         ImGui.beginGroup();
         float x0 = ImGui.getCursorScreenPosX(), y0 = ImGui.getCursorScreenPosY();

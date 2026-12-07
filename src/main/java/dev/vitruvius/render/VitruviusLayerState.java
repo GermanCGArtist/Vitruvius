@@ -77,10 +77,14 @@ public final class VitruviusLayerState {
     }
 
     public synchronized void cycleMode() {
+        cycleMode(1);
+    }
+
+    public synchronized void cycleMode(int delta) {
         LayerView now = current;
         LayerView.Mode[] modes = LayerView.Mode.values();
-        LayerView.Mode next = modes[(now.mode().ordinal() + 1) % modes.length];
-        write(now.withMode(next));
+        int idx = Math.floorMod(now.mode().ordinal() + delta, modes.length);
+        write(now.withMode(modes[idx]));
     }
 
     public synchronized void stepLayer(int delta) {

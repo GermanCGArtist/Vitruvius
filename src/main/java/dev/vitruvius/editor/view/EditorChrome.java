@@ -81,6 +81,7 @@ public final class EditorChrome {
             Hint.of("cancel", "Esc"));
 
     private static boolean guideRequest;
+    private static float lastLayerBarH;
 
     private EditorChrome() {}
 
@@ -652,36 +653,18 @@ public final class EditorChrome {
         ImGui.pushStyleColor(ImGuiCol.Border, MubTheme.u32(all ? MubTheme.BORDER_HI : MubTheme.ACCENT));
         MubTheme.push(MubTheme.ui());
 
-        float h = Math.max(26 * sc, ImGui.getFrameHeight());
-        float modeW = all ? 164 * sc : 134 * sc;
-        float w;
-        if (all) {
-            w = 2 * pad + modeW;
-        } else {
-            float valW = range
-                    ? 70 * sc + spacing + ImGui.calcTextSizeX("to") + spacing + 70 * sc
-                    : 80 * sc;
-            float minusW = ImGui.calcTextSizeX("−") + 14 * sc;
-            float plusW = ImGui.calcTextSizeX("+") + 14 * sc;
-            float cursorW = ImGui.calcTextSizeX("Cursor") + 18 * sc;
-            float selW = ImGui.calcTextSizeX("Selection") + 18 * sc;
-            w = 2 * pad + modeW + spacing + 66 * sc + spacing + valW
-                    + spacing + minusW + spacing + plusW + spacing + cursorW + spacing + selW + 6 * sc;
-        }
-        w = Math.min(w, vp.getSizeX() - 24 * sc);
-
-        ImGui.setNextWindowPos(vp.getPosX() + (vp.getSizeX() - w) * 0.5f, y);
-        ImGui.setNextWindowSize(w, h + 2 * pad);
-        if (ImGui.begin("##la_layers", FIXED | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav)) {
+        float modeW = all ? 148 * sc : 126 * sc;
+        ImGui.setNextWindowPos(vp.getPosX() + vp.getSizeX() * 0.5f, y, imgui.flag.ImGuiCond.Always, 0.5f, 0.0f);
+        if (ImGui.begin("##la_layers", FIXED | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav)) {
             dev.vitruvius.editor.ui.LayerView next = v;
-            ImGui.setNextItemWidth(all ? w - 2 * pad : modeW);
+            ImGui.setNextItemWidth(modeW);
             if (ImGui.beginCombo("##lmode", "Layers: " + v.mode().label)) {
                 for (var m : dev.vitruvius.editor.ui.LayerView.Mode.values()) {
                     if (ImGui.selectable(m.label, m == v.mode())) next = all && m != v.mode() ? v.withMode(m).at(startLayer(s, v)) : v.withMode(m);
                 }
                 ImGui.endCombo();
             }
-            Ui.tooltip("Litematica's render layers (Alt Q pie, [ and ] or Ctrl + wheel to move them)");
+            Ui.tooltip("Render layers (Page Up / Page Down, M + Page Up/Down, Alt Q pie, [ / ] or Ctrl + wheel)");
             if (!all) {
                 ImGui.sameLine();
                 int hit = Ui.segmented("##laxis", dev.vitruvius.editor.ui.LayerView.AXES, v.axis(), 66 * sc, true);
@@ -689,17 +672,17 @@ public final class EditorChrome {
                 ImGui.sameLine();
                 if (range) {
                     int[] lo = {v.min()}, hi = {v.max()};
-                    ImGui.setNextItemWidth(70 * sc);
+                    ImGui.setNextItemWidth(64 * sc);
                     if (ImGui.dragInt("##lmin", lo, 0.2f)) next = next.withRange(lo[0], v.max());
                     ImGui.sameLine();
                     ImGui.alignTextToFramePadding();
                     ImGui.text("to");
                     ImGui.sameLine();
-                    ImGui.setNextItemWidth(70 * sc);
+                    ImGui.setNextItemWidth(64 * sc);
                     if (ImGui.dragInt("##lmax", hi, 0.2f)) next = next.withRange(v.min(), hi[0]);
                 } else {
                     int[] val = {v.value()};
-                    ImGui.setNextItemWidth(80 * sc);
+                    ImGui.setNextItemWidth(74 * sc);
                     if (ImGui.dragInt("##lval", val, 0.2f)) next = next.at(val[0]);
                 }
                 ImGui.sameLine();
@@ -712,12 +695,14 @@ public final class EditorChrome {
                 if (Ui.button("Selection", false, !s.selection.isEmpty(), 0, "Nothing selected")) s.layersToSelection();
             }
             if (!next.equals(v)) s.setLayers(next);
+            lastLayerBarH = ImGui.getWindowHeight();
         }
         ImGui.end();
+        float usedH = lastLayerBarH > 0 ? lastLayerBarH : ImGui.getFrameHeight() + 2 * pad;
         ImGui.popFont();
         ImGui.popStyleColor(2);
         ImGui.popStyleVar(4);
-        return y + h + 2 * pad;
+        return y + usedH;
     }
 
     /** Where a mode chosen from "All" starts: the 3D cursor, else the block the camera orbits. */

@@ -854,6 +854,17 @@ public final class EditorSession {
         boolean ctrl = (mods & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER)) != 0;
         boolean shift = (mods & GLFW.GLFW_MOD_SHIFT) != 0, alt = (mods & GLFW.GLFW_MOD_ALT) != 0;
         if (dev.vitruvius.editor.view.SketchPad.onKey(key, ctrl, shift, alt)) return true;   // the sketchpad's own keys while it is in use
+        if (!ctrl && !alt && (key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN)
+                && dev.liskov.ui.host.LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_M)) {
+            int dir = key == GLFW.GLFW_KEY_PAGE_UP ? 1 : -1;
+            var now = layers();
+            var modes = dev.vitruvius.editor.ui.LayerView.Mode.values();
+            var next = modes[Math.floorMod(now.mode().ordinal() + dir, modes.length)];
+            setLayers(now.mode() == dev.vitruvius.editor.ui.LayerView.Mode.ALL && next != now.mode()
+                    ? now.withMode(next).at(coordinate(cursor3d != null ? cursor3d : cameraBlock(), now.axis()))
+                    : now.withMode(next));
+            return true;
+        }
         if (boxEdit.active() && !ctrl && boxEdit.onKey(key, mods)) return true;   // edit mode: Esc, Enter, E, X, typed length
         if (gizmo.modal()) {                       // a gesture is running: its keys only (DESIGN 12.4)
             gizmo.onKey(key, mods);
@@ -1054,8 +1065,8 @@ public final class EditorSession {
             }
             case "panel.assets" -> showAssets = !showAssets;
             case "layer.pie" -> dev.vitruvius.editor.view.PieMenu.open("Layers", layerPie(), GLFW.GLFW_KEY_Q);
-            case "layer.up" -> stepLayers(1);
-            case "layer.down" -> stepLayers(-1);
+            case "layer.up", "layer.up.alt" -> stepLayers(1);
+            case "layer.down", "layer.down.alt" -> stepLayers(-1);
             case "layer.all" -> setLayers(layers().withMode(dev.vitruvius.editor.ui.LayerView.Mode.ALL));
             case "layer.cursor" -> {
                 if (!layersToCursor()) return false;

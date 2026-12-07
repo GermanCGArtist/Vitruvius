@@ -29,8 +29,13 @@ import java.util.List;
  */
 public final class LitematicaShortcutBridge {
     private static volatile boolean initialized;
+    private static volatile boolean active;
 
     private LitematicaShortcutBridge() {}
+
+    public static boolean isActive() {
+        return active;
+    }
 
     public static void init() {
         if (initialized) return;
@@ -39,6 +44,7 @@ public final class LitematicaShortcutBridge {
         if (!loader.isModLoaded("litematica") || !loader.isModLoaded("malilib")) {
             return;
         }
+        active = true;
         BridgeImpl.register();
     }
 

@@ -78,15 +78,17 @@ public final class Keymap {
             new Binding("search", "View", "Search every command", KEY_F3, 0),
             new Binding("panel.assets", "View", "Show / hide the asset browser", KEY_A, CTRL | SHIFT),
             new Binding("layer.pie", "Layers", "Layer pie (Litematica render layers)", KEY_Q, ALT),
-            new Binding("layer.up", "Layers", "Layer up / forward", KEY_RIGHT_BRACKET, 0),
-            new Binding("layer.down", "Layers", "Layer down / back", KEY_LEFT_BRACKET, 0),
+            new Binding("layer.up", "Layers", "Layer / range up", KEY_PAGE_UP, 0),
+            new Binding("layer.down", "Layers", "Layer / range down", KEY_PAGE_DOWN, 0),
+            new Binding("layer.up.alt", "Layers", "Layer / range up (])", KEY_RIGHT_BRACKET, 0),
+            new Binding("layer.down.alt", "Layers", "Layer / range down ([)", KEY_LEFT_BRACKET, 0),
             new Binding("layer.cursor", "Layers", "Layer to the 3D cursor", KEY_RIGHT_BRACKET, SHIFT),
             new Binding("layer.selection", "Layers", "Layer range around the selection", KEY_LEFT_BRACKET, SHIFT),
             new Binding("layer.all", "Layers", "Show all layers", KEY_Q, ALT | SHIFT),
-            new Binding("front.forward", "Front order", "Bring forward", KEY_PAGE_UP, 0),
-            new Binding("front.front", "Front order", "Bring to front", KEY_PAGE_UP, SHIFT),
-            new Binding("front.backward", "Front order", "Send backward", KEY_PAGE_DOWN, 0),
-            new Binding("front.back", "Front order", "Send to back", KEY_PAGE_DOWN, SHIFT));
+            new Binding("front.forward", "Front order", "Bring forward", KEY_PAGE_UP, CTRL),
+            new Binding("front.front", "Front order", "Bring to front", KEY_PAGE_UP, CTRL | SHIFT),
+            new Binding("front.backward", "Front order", "Send backward", KEY_PAGE_DOWN, CTRL),
+            new Binding("front.back", "Front order", "Send to back", KEY_PAGE_DOWN, CTRL | SHIFT));
 
     /**
      * The assembly workbench's node graph keys (Blender's node editor) that the scene editor has no use for. They are a
