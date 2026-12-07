@@ -75,13 +75,9 @@ public final class EditorSession {
     private static EditorSession instance;
     private static boolean failed;
 
-    /** The session, or null when Litematica is missing or it failed to start. */
+    /** The session, or null if it failed to start. */
     public static EditorSession get() {
         if (instance == null && !failed) {
-            if (!FabricLoader.getInstance().isModLoaded("litematica")) {
-                failed = true;
-                return null;
-            }
             try {
                 instance = new EditorSession();
             } catch (Throwable t) {

@@ -306,16 +306,21 @@ public final class SectionMeshCache {
                 int b = Math.min(255, Math.round((q.rgb() & 0xFF) * q.shade()));
                 int argb = 0xFF000000 | (r << 16) | (g << 8) | b;
 
-                bb.addVertex(q.x0() - ox, q.y0() - oy, q.z0() - oz)
+                // Tiny inward bias along face normal prevents z-fighting with already-placed world blocks
+                float bx = -q.nx() * 0.002f;
+                float by = -q.ny() * 0.002f;
+                float bz = -q.nz() * 0.002f;
+
+                bb.addVertex(q.x0() - ox + bx, q.y0() - oy + by, q.z0() - oz + bz)
                         .setColor(argb).setUv(q.u0(), q.v0()).setOverlay(OverlayTexture.NO_OVERLAY)
                         .setLight(FULL_BRIGHT).setNormal(q.nx(), q.ny(), q.nz());
-                bb.addVertex(q.x1() - ox, q.y1() - oy, q.z1() - oz)
+                bb.addVertex(q.x1() - ox + bx, q.y1() - oy + by, q.z1() - oz + bz)
                         .setColor(argb).setUv(q.u1(), q.v1()).setOverlay(OverlayTexture.NO_OVERLAY)
                         .setLight(FULL_BRIGHT).setNormal(q.nx(), q.ny(), q.nz());
-                bb.addVertex(q.x2() - ox, q.y2() - oy, q.z2() - oz)
+                bb.addVertex(q.x2() - ox + bx, q.y2() - oy + by, q.z2() - oz + bz)
                         .setColor(argb).setUv(q.u2(), q.v2()).setOverlay(OverlayTexture.NO_OVERLAY)
                         .setLight(FULL_BRIGHT).setNormal(q.nx(), q.ny(), q.nz());
-                bb.addVertex(q.x3() - ox, q.y3() - oy, q.z3() - oz)
+                bb.addVertex(q.x3() - ox + bx, q.y3() - oy + by, q.z3() - oz + bz)
                         .setColor(argb).setUv(q.u3(), q.v3()).setOverlay(OverlayTexture.NO_OVERLAY)
                         .setLight(FULL_BRIGHT).setNormal(q.nx(), q.ny(), q.nz());
             }
@@ -346,7 +351,7 @@ public final class SectionMeshCache {
                 float x1 = box.x() - ox + 1.0f + DIFF_INFLATE;
                 float y1 = box.y() - oy + 1.0f + DIFF_INFLATE;
                 float z1 = box.z() - oz + 1.0f + DIFF_INFLATE;
-                int fill = 0x24000000 | (box.argb() & 0xFFFFFF);
+                int fill = 0x4C000000 | (box.argb() & 0xFFFFFF);
                 int mask = box.faceMask();
 
                 if ((mask & (1 << Direction.DOWN.ordinal())) != 0) {
