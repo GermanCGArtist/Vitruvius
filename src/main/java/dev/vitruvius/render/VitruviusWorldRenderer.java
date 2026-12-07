@@ -1,35 +1,52 @@
 package dev.vitruvius.render;
 
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.pipeline.IndexType;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import dev.vitruvius.editor.core.Box;
 import dev.vitruvius.scene.LiveScene;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelTerrainRenderContext;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.DynamicGpuData;
+import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
-import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalDouble;
 
 /**
- * Standalone OpenGL + Vulkan compatible close-range schematic renderer for Minecraft 26.3.
- * Uses Fabric's {@link LevelRenderEvents}, Mojang {@link RenderTypes}, {@link SubmitNodeCollector},
- * and {@link Gizmos} with zero raw OpenGL calls.
+ * Standalone persistent-VBO close-range schematic renderer for Minecraft 26.3 (OpenGL + Vulkan).
+ *
+ * <p>Each {@code 16x16x16} section is built off-thread and uploaded ONCE into persistent RenderPearl
+ * {@link GpuBuffer}s. Each frame simply binds the pipeline/textures and issues GPU draw calls with
+ * per-section {@link DynamicGpuData.Transform} offsets — zero per-frame vertex building or CPU->GPU uploads.
  */
 public final class VitruviusWorldRenderer {
-    private static final int FULL_BRIGHT = 0x00F000F0;
-    private static final double DIFF_INFLATE = 0.004;
+    private static final Matrix4f IDENTITY = new Matrix4f();
+    private static final Vector3f ZERO_OFFSET = new Vector3f();
+    private static final Vector4f WHITE = new Vector4f(1f, 1f, 1f, 1f);
 
     private static final SectionMeshCache CACHE = new SectionMeshCache();
 
@@ -39,14 +56,19 @@ public final class VitruviusWorldRenderer {
     private static volatile boolean showPlaceholders = true;
     private static int diffTickCounter;
 
+    private record DrawItem(SectionMeshCache.GpuLayer layer, float offX, float offY, float offZ) {}
+
     private VitruviusWorldRenderer() {}
 
     public static void init() {
         if (initialized) return;
         initialized = true;
 
-        LevelRenderEvents.COLLECT_SUBMITS.register(VitruviusWorldRenderer::onCollectSubmits);
+        LevelRenderEvents.AFTER_OPAQUE_TERRAIN.register(VitruviusWorldRenderer::onAfterOpaqueTerrain);
+        LevelRenderEvents.AFTER_TRANSLUCENT_TERRAIN.register(VitruviusWorldRenderer::onAfterTranslucentTerrain);
         LevelRenderEvents.BEFORE_GIZMOS.register(VitruviusWorldRenderer::onBeforeGizmos);
+
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> CACHE.invalidateAll());
 
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             int cx = chunk.getPos().x();
@@ -109,7 +131,7 @@ public final class VitruviusWorldRenderer {
         CACHE.invalidateAll();
     }
 
-    private static void onCollectSubmits(LevelRenderContext ctx) {
+    private static void onAfterOpaqueTerrain(LevelTerrainRenderContext ctx) {
         LiveScene scene = LiveScene.shared();
         if (!scene.isRenderingEnabled()) return;
 
@@ -118,166 +140,226 @@ public final class VitruviusWorldRenderer {
 
         CACHE.sync(scene, VitruviusLayerState.shared(), mc.level, showDiffOverlays);
 
+        if (ghostAlpha < 0.99f) {
+            // Ghosted mode draws all layers in the translucent pass instead
+            return;
+        }
+
         var camState = ctx.levelState().cameraRenderState;
-        if (camState == null || camState.pos == null) return;
+        if (camState == null || camState.pos == null || camState.viewRotationMatrix == null) return;
         Vec3 camPos = camState.pos;
-        org.joml.Vector3f look = camState.orientation != null
-                ? camState.orientation.transform(new org.joml.Vector3f(0f, 0f, -1f))
-                : null;
+        var frustum = camState.cullFrustum;
 
         int renderDistBlocks = (mc.options.renderDistance().get() + 1) * 16;
         double maxDistSq = (double) renderDistBlocks * renderDistBlocks;
-        double maxDiffDistSq = 48.0 * 48.0;
 
-        PoseStack poseStack = ctx.poseStack();
-        poseStack.pushPose();
-        poseStack.translate(-camPos.x, -camPos.y, -camPos.z);
+        List<DrawItem> solids = new ArrayList<>();
+        List<DrawItem> cutouts = new ArrayList<>();
+        int maxIndices = 0;
 
-        float alphaF = ghostAlpha;
-        int alphaByte = Math.round(alphaF * 255.0f);
-        boolean ghosted = alphaF < 0.99f;
+        for (SectionMeshCache.GpuSection sec : CACHE.sections()) {
+            if (sec.solid == null && sec.cutout == null) continue;
+            if (!isSectionVisible(sec, camPos, frustum, maxDistSq)) continue;
 
-        SubmitNodeCollector collector = ctx.submitNodeCollector();
-        for (SectionMeshBuilder.SectionMesh section : CACHE.sections()) {
-            boolean hasBlocks = !section.solid().isEmpty() || !section.cutout().isEmpty() || !section.translucent().isEmpty();
-            boolean hasDiffs = showDiffOverlays && !section.diffs().isEmpty();
-            if (!hasBlocks && !hasDiffs) continue;
+            float ox = (float) ((sec.sx << 4) - camPos.x);
+            float oy = (float) ((sec.sy << 4) - camPos.y);
+            float oz = (float) ((sec.sz << 4) - camPos.z);
 
-            double cx = (section.sx() << 4) + 8.0;
-            double cy = (section.sy() << 4) + 8.0;
-            double cz = (section.sz() << 4) + 8.0;
+            if (sec.solid != null) {
+                solids.add(new DrawItem(sec.solid, ox, oy, oz));
+                maxIndices = Math.max(maxIndices, sec.solid.indexCount);
+            }
+            if (sec.cutout != null) {
+                cutouts.add(new DrawItem(sec.cutout, ox, oy, oz));
+                maxIndices = Math.max(maxIndices, sec.cutout.indexCount);
+            }
+        }
+
+        if (solids.isEmpty() && cutouts.isEmpty()) return;
+
+        drawBatches(mc, camState.viewRotationMatrix, WHITE, maxIndices,
+                solids.isEmpty() ? null : new Batch(RenderTypes.solidMovingBlock(), solids),
+                cutouts.isEmpty() ? null : new Batch(RenderTypes.cutoutMovingBlock(), cutouts));
+    }
+
+    private static void onAfterTranslucentTerrain(LevelTerrainRenderContext ctx) {
+        LiveScene scene = LiveScene.shared();
+        if (!scene.isRenderingEnabled()) return;
+
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return;
+
+        var camState = ctx.levelState().cameraRenderState;
+        if (camState == null || camState.pos == null || camState.viewRotationMatrix == null) return;
+        Vec3 camPos = camState.pos;
+        var frustum = camState.cullFrustum;
+
+        int renderDistBlocks = (mc.options.renderDistance().get() + 1) * 16;
+        double maxDistSq = (double) renderDistBlocks * renderDistBlocks;
+        double maxDiffDistSq = 64.0 * 64.0;
+
+        float alpha = ghostAlpha;
+        boolean ghosted = alpha < 0.99f;
+
+        List<DrawItem> translucents = new ArrayList<>();
+        List<DrawItem> diffs = new ArrayList<>();
+        int maxIndices = 0;
+
+        for (SectionMeshCache.GpuSection sec : CACHE.sections()) {
+            boolean wantBlocks = ghosted ? sec.hasBlocks() : sec.translucent != null;
+            boolean wantDiffs = showDiffOverlays && sec.diffs != null;
+            if (!wantBlocks && !wantDiffs) continue;
+
+            double cx = (sec.sx << 4) + 8.0;
+            double cy = (sec.sy << 4) + 8.0;
+            double cz = (sec.sz << 4) + 8.0;
             double dx = cx - camPos.x;
             double dy = cy - camPos.y;
             double dz = cz - camPos.z;
             double distSq = dx * dx + dy * dy + dz * dz;
             if (distSq > maxDistSq) continue;
+            if (frustum != null && !isInFrustum(frustum, sec)) continue;
 
-            // Fast behind-camera cull (section bounding sphere radius ~13.86 blocks)
-            if (look != null && distSq > 24.0 * 24.0) {
-                double dot = dx * look.x + dy * look.y + dz * look.z;
-                if (dot < -14.0) continue;
+            float ox = (float) ((sec.sx << 4) - camPos.x);
+            float oy = (float) ((sec.sy << 4) - camPos.y);
+            float oz = (float) ((sec.sz << 4) - camPos.z);
+
+            if (ghosted) {
+                if (sec.solid != null) {
+                    translucents.add(new DrawItem(sec.solid, ox, oy, oz));
+                    maxIndices = Math.max(maxIndices, sec.solid.indexCount);
+                }
+                if (sec.cutout != null) {
+                    translucents.add(new DrawItem(sec.cutout, ox, oy, oz));
+                    maxIndices = Math.max(maxIndices, sec.cutout.indexCount);
+                }
+                if (sec.translucent != null) {
+                    translucents.add(new DrawItem(sec.translucent, ox, oy, oz));
+                    maxIndices = Math.max(maxIndices, sec.translucent.indexCount);
+                }
+            } else if (sec.translucent != null) {
+                translucents.add(new DrawItem(sec.translucent, ox, oy, oz));
+                maxIndices = Math.max(maxIndices, sec.translucent.indexCount);
             }
 
-            if (hasBlocks) {
-                if (ghosted) {
-                    submitQuads(collector, poseStack, RenderTypes.translucentMovingBlock(), section.solid(), alphaByte);
-                    submitQuads(collector, poseStack, RenderTypes.translucentMovingBlock(), section.cutout(), alphaByte);
-                    submitQuads(collector, poseStack, RenderTypes.translucentMovingBlock(), section.translucent(), alphaByte);
-                } else {
-                    submitQuads(collector, poseStack, RenderTypes.solidMovingBlock(), section.solid(), 255);
-                    submitQuads(collector, poseStack, RenderTypes.cutoutMovingBlock(), section.cutout(), 255);
-                    submitQuads(collector, poseStack, RenderTypes.translucentMovingBlock(), section.translucent(), 255);
+            if (wantDiffs && distSq <= maxDiffDistSq) {
+                diffs.add(new DrawItem(sec.diffs, ox, oy, oz));
+                maxIndices = Math.max(maxIndices, sec.diffs.indexCount);
+            }
+        }
+
+        if (translucents.isEmpty() && diffs.isEmpty()) return;
+
+        Matrix4f modelView = camState.viewRotationMatrix;
+        Vector4f blockColor = ghosted ? new Vector4f(1f, 1f, 1f, alpha) : WHITE;
+        if (!translucents.isEmpty()) {
+            drawBatches(mc, modelView, blockColor, maxIndices,
+                    new Batch(RenderTypes.translucentMovingBlock(), translucents));
+        }
+        if (!diffs.isEmpty()) {
+            drawBatches(mc, modelView, WHITE, maxIndices,
+                    new Batch(RenderTypes.debugQuads(), diffs));
+        }
+    }
+
+    private record Batch(RenderType renderType, List<DrawItem> items) {}
+
+    private static void drawBatches(
+            Minecraft mc,
+            Matrix4f modelView,
+            Vector4f colorModulator,
+            int maxIndices,
+            Batch... batches
+    ) {
+        if (maxIndices <= 0) return;
+        GpuDevice device = RenderSystem.tryGetDevice();
+        if (device == null) return;
+        RenderTarget target = mc.gameRenderer.mainRenderTarget();
+        if (target == null || target.getColorTextureView() == null) return;
+
+        // Pre-write all DynamicGpuData transforms BEFORE opening the RenderPass (Vulkan-safe!)
+        List<PreparedRenderType> preparedList = new ArrayList<>(batches.length);
+        List<GpuBufferSlice[]> slicesList = new ArrayList<>(batches.length);
+        List<List<DrawItem>> itemsList = new ArrayList<>(batches.length);
+
+        for (Batch b : batches) {
+            if (b == null || b.items().isEmpty()) continue;
+            PreparedRenderType prepared = b.renderType().prepare();
+            DynamicGpuData.Transform[] transforms = new DynamicGpuData.Transform[b.items().size()];
+            for (int i = 0; i < b.items().size(); i++) {
+                DrawItem item = b.items().get(i);
+                Matrix4f sectionMv = new Matrix4f(modelView).translate(item.offX(), item.offY(), item.offZ());
+                transforms[i] = new DynamicGpuData.Transform(
+                        sectionMv,
+                        colorModulator,
+                        ZERO_OFFSET,
+                        IDENTITY
+                );
+            }
+            GpuBufferSlice[] slices = RenderSystem.getDynamicUniforms().writeTransforms(transforms);
+            preparedList.add(prepared);
+            slicesList.add(slices);
+            itemsList.add(b.items());
+        }
+
+        if (preparedList.isEmpty()) return;
+
+        RenderSystem.AutoStorageIndexBuffer seq = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+        GpuBuffer indexBuffer = seq.getBuffer(maxIndices);
+        IndexType indexType = seq.type();
+
+        CommandEncoder encoder = device.createCommandEncoder();
+        try (RenderPass pass = target.getDepthTextureView() != null
+                ? encoder.createRenderPass(() -> "vitruvius-sections",
+                        target.getColorTextureView(), Optional.empty(),
+                        target.getDepthTextureView(), OptionalDouble.empty())
+                : encoder.createRenderPass(() -> "vitruvius-sections",
+                        target.getColorTextureView(), Optional.empty())) {
+            pass.setIndexBuffer(indexBuffer, indexType);
+
+            for (int bIdx = 0; bIdx < preparedList.size(); bIdx++) {
+                PreparedRenderType prepared = preparedList.get(bIdx);
+                GpuBufferSlice[] slices = slicesList.get(bIdx);
+                List<DrawItem> items = itemsList.get(bIdx);
+
+                pass.setPipeline(RenderSystem.getCompiledPipeline(prepared.pipeline()));
+                RenderSystem.bindDefaultUniforms(pass);
+                for (PreparedRenderType.Texture tex : prepared.textures()) {
+                    pass.setUniform(tex.name(), tex.textureView(), tex.sampler());
+                }
+
+                for (int i = 0, n = items.size(); i < n; i++) {
+                    DrawItem item = items.get(i);
+                    if (item.layer().vbo.isClosed()) continue;
+                    pass.setUniform("DynamicTransforms", slices[i]);
+                    pass.setVertexBuffer(0, item.layer().vbo.slice());
+                    pass.drawIndexed(item.layer().indexCount, 1, 0, 0, 0);
                 }
             }
-
-            if (hasDiffs && distSq <= maxDiffDistSq) {
-                submitDiffQuads(collector, poseStack, section.diffs());
-            }
-        }
-
-        poseStack.popPose();
-    }
-
-    private static void submitDiffQuads(
-            SubmitNodeCollector collector,
-            PoseStack poseStack,
-            List<SectionMeshBuilder.DiffBox> diffs
-    ) {
-        if (diffs.isEmpty()) return;
-        collector.submitCustomGeometry(poseStack, RenderTypes.debugQuads(), (pose, consumer) -> {
-            for (int i = 0, n = diffs.size(); i < n; i++) {
-                emitDiffFaces(pose, consumer, diffs.get(i));
-            }
-        });
-    }
-
-    private static void emitDiffFaces(
-            PoseStack.Pose pose,
-            VertexConsumer consumer,
-            SectionMeshBuilder.DiffBox box
-    ) {
-        float x0 = (float) (box.x() - DIFF_INFLATE);
-        float y0 = (float) (box.y() - DIFF_INFLATE);
-        float z0 = (float) (box.z() - DIFF_INFLATE);
-        float x1 = (float) (box.x() + 1.0 + DIFF_INFLATE);
-        float y1 = (float) (box.y() + 1.0 + DIFF_INFLATE);
-        float z1 = (float) (box.z() + 1.0 + DIFF_INFLATE);
-        int fill = 0x44000000 | (box.argb() & 0xFFFFFF);
-        int mask = box.faceMask();
-
-        if ((mask & (1 << Direction.DOWN.ordinal())) != 0) {
-            emitColorQuad(pose, consumer, x0, y0, z1, x0, y0, z0, x1, y0, z0, x1, y0, z1, fill);
-        }
-        if ((mask & (1 << Direction.UP.ordinal())) != 0) {
-            emitColorQuad(pose, consumer, x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0, fill);
-        }
-        if ((mask & (1 << Direction.NORTH.ordinal())) != 0) {
-            emitColorQuad(pose, consumer, x1, y1, z0, x1, y0, z0, x0, y0, z0, x0, y1, z0, fill);
-        }
-        if ((mask & (1 << Direction.SOUTH.ordinal())) != 0) {
-            emitColorQuad(pose, consumer, x0, y1, z1, x0, y0, z1, x1, y0, z1, x1, y1, z1, fill);
-        }
-        if ((mask & (1 << Direction.WEST.ordinal())) != 0) {
-            emitColorQuad(pose, consumer, x0, y1, z0, x0, y0, z0, x0, y0, z1, x0, y1, z1, fill);
-        }
-        if ((mask & (1 << Direction.EAST.ordinal())) != 0) {
-            emitColorQuad(pose, consumer, x1, y1, z1, x1, y0, z1, x1, y0, z0, x1, y1, z0, fill);
         }
     }
 
-    private static void emitColorQuad(
-            PoseStack.Pose pose,
-            VertexConsumer consumer,
-            float x0, float y0, float z0,
-            float x1, float y1, float z1,
-            float x2, float y2, float z2,
-            float x3, float y3, float z3,
-            int argb
+    private static boolean isSectionVisible(
+            SectionMeshCache.GpuSection sec,
+            Vec3 camPos,
+            net.minecraft.client.renderer.culling.Frustum frustum,
+            double maxDistSq
     ) {
-        consumer.addVertex(pose, x0, y0, z0).setColor(argb);
-        consumer.addVertex(pose, x1, y1, z1).setColor(argb);
-        consumer.addVertex(pose, x2, y2, z2).setColor(argb);
-        consumer.addVertex(pose, x3, y3, z3).setColor(argb);
+        double cx = (sec.sx << 4) + 8.0;
+        double cy = (sec.sy << 4) + 8.0;
+        double cz = (sec.sz << 4) + 8.0;
+        double dx = cx - camPos.x;
+        double dy = cy - camPos.y;
+        double dz = cz - camPos.z;
+        if (dx * dx + dy * dy + dz * dz > maxDistSq) return false;
+        return frustum == null || isInFrustum(frustum, sec);
     }
 
-    private static void submitQuads(
-            SubmitNodeCollector collector,
-            PoseStack poseStack,
-            RenderType renderType,
-            List<SectionMeshBuilder.Quad> quads,
-            int alphaByte
-    ) {
-        if (quads.isEmpty()) return;
-        collector.submitCustomGeometry(poseStack, renderType, (pose, consumer) -> {
-            for (int i = 0, n = quads.size(); i < n; i++) {
-                emitQuad(pose, consumer, quads.get(i), alphaByte);
-            }
-        });
-    }
-
-    private static void emitQuad(
-            PoseStack.Pose pose,
-            VertexConsumer consumer,
-            SectionMeshBuilder.Quad q,
-            int alphaByte
-    ) {
-        int r = Math.min(255, Math.round(((q.rgb() >> 16) & 0xFF) * q.shade()));
-        int g = Math.min(255, Math.round(((q.rgb() >> 8) & 0xFF) * q.shade()));
-        int b = Math.min(255, Math.round((q.rgb() & 0xFF) * q.shade()));
-        int argb = (alphaByte << 24) | (r << 16) | (g << 8) | b;
-
-        consumer.addVertex(pose, q.x0(), q.y0(), q.z0())
-                .setColor(argb).setUv(q.u0(), q.v0()).setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(FULL_BRIGHT).setNormal(pose, q.nx(), q.ny(), q.nz());
-        consumer.addVertex(pose, q.x1(), q.y1(), q.z1())
-                .setColor(argb).setUv(q.u1(), q.v1()).setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(FULL_BRIGHT).setNormal(pose, q.nx(), q.ny(), q.nz());
-        consumer.addVertex(pose, q.x2(), q.y2(), q.z2())
-                .setColor(argb).setUv(q.u2(), q.v2()).setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(FULL_BRIGHT).setNormal(pose, q.nx(), q.ny(), q.nz());
-        consumer.addVertex(pose, q.x3(), q.y3(), q.z3())
-                .setColor(argb).setUv(q.u3(), q.v3()).setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(FULL_BRIGHT).setNormal(pose, q.nx(), q.ny(), q.nz());
+    private static boolean isInFrustum(net.minecraft.client.renderer.culling.Frustum frustum, SectionMeshCache.GpuSection sec) {
+        double x0 = sec.sx << 4;
+        double y0 = sec.sy << 4;
+        double z0 = sec.sz << 4;
+        return frustum.isVisible(new AABB(x0, y0, z0, x0 + 16.0, y0 + 16.0, z0 + 16.0));
     }
 
     private static void onBeforeGizmos(LevelRenderContext ctx) {
