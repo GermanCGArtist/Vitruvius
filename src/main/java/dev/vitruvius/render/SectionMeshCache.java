@@ -75,43 +75,42 @@ public final class SectionMeshCache {
         long sceneVer = scene.version();
         boolean sceneChanged = sceneVer != lastSceneVersion;
 
-        Set<Long> populated = scene.populatedSections();
+        if (layersChanged || sceneChanged) {
+            Set<Long> populated = scene.populatedSections();
 
-        // Prune sections no longer in LiveScene
-        meshes.keySet().removeIf(k -> !populated.contains(k));
-        dirtyDiffs.removeIf(k -> !populated.contains(k));
+            // Prune sections no longer in LiveScene
+            meshes.keySet().removeIf(k -> !populated.contains(k));
+            dirtyDiffs.removeIf(k -> !populated.contains(k));
 
-        if (layersChanged) {
-            lastLayerView = layers;
-            for (long key : populated) {
-                scheduleRebuild(key);
-                dirtyDiffs.add(key);
-            }
-        } else if (sceneChanged) {
-            lastSceneVersion = sceneVer;
-            for (long dirtyKey : scene.dirtySections()) {
-                if (populated.contains(dirtyKey)) {
-                    scheduleRebuild(dirtyKey);
-                    dirtyDiffs.add(dirtyKey);
-                }
-                scene.clearDirtySection(dirtyKey);
-            }
-            // Ensure any newly populated sections without a cached mesh are scheduled
-            for (long key : populated) {
-                if (!meshes.containsKey(key)) {
+            if (layersChanged) {
+                lastLayerView = layers;
+                lastSceneVersion = sceneVer;
+                for (long key : populated) {
                     scheduleRebuild(key);
                     dirtyDiffs.add(key);
                 }
+            } else {
+                lastSceneVersion = sceneVer;
+                for (long dirtyKey : scene.dirtySections()) {
+                    if (populated.contains(dirtyKey)) {
+                        scheduleRebuild(dirtyKey);
+                        dirtyDiffs.add(dirtyKey);
+                    }
+                    scene.clearDirtySection(dirtyKey);
+                }
+                // Ensure any newly populated sections without a cached mesh are scheduled
+                for (long key : populated) {
+                    if (!meshes.containsKey(key)) {
+                        scheduleRebuild(key);
+                        dirtyDiffs.add(key);
+                    }
+                }
             }
-        }
-
-        if (layersChanged) {
-            lastSceneVersion = sceneVer;
         }
 
         // Refresh a bounded number of dirty diff overlays per frame on the client thread
         if (showDiffs && level != null && !dirtyDiffs.isEmpty()) {
-            int budget = 8;
+            int budget = 2;
             for (Long key : dirtyDiffs) {
                 if (budget-- <= 0) break;
                 dirtyDiffs.remove(key);
