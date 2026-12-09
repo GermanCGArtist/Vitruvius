@@ -44,7 +44,50 @@ public final class ProxySync {
         UUID nodeId;
         Transform lastNode;        // the object's pose at the end of the last pass
         dev.vitruvius.heavymatica.core.Transform lastPlacement;
-        boolean lastHidden;
+        boolean lastHidden;        // the object's (effective) hidden state at the end of the last pass
+        boolean lastEnabled;       // the placement's shown state at the end of the last pass
+    }
+
+    /** Object data key: the shown state both sides agreed on at the last sync, so a later pass can tell which side changed. */
+    static final String SHOWN_KEY = "shown";
+
+    /** What a pass does when the object's and the placement's visibility disagree. */
+    enum Visibility { KEEP, NODE_TO_PLACEMENT, PLACEMENT_TO_NODE }
+
+    /**
+     * Whichever side changed since the last sync wins; the editor wins a tie and when nothing was recorded yet. A
+     * disagreement that neither side made (a hidden folder above the object) is left alone.
+     */
+    static Visibility settle(boolean nodeShown, boolean placementShown, Boolean lastNodeShown, Boolean lastPlacementShown) {
+        if (nodeShown == placementShown) return Visibility.KEEP;
+        boolean nodeChanged = lastNodeShown == null || nodeShown != lastNodeShown;
+        boolean placementChanged = lastPlacementShown != null && placementShown != lastPlacementShown;
+        if (nodeChanged) return Visibility.NODE_TO_PLACEMENT;
+        if (placementChanged) return Visibility.PLACEMENT_TO_NODE;
+        return Visibility.KEEP;
+    }
+
+    private static Boolean shownStamp(SceneObjectView v) {
+        try {
+            return v.data().has(SHOWN_KEY) ? v.data().get(SHOWN_KEY).getAsBoolean() : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Applies {@link #settle} and records the agreed state in the object's data. */
+    private static void syncVisibility(HeavymaticPlacement p, SceneObjectView v, Boolean lastNodeShown, Boolean lastPlacementShown) {
+        switch (settle(!v.hidden(), p.enabled(), lastNodeShown, lastPlacementShown)) {
+            case NODE_TO_PLACEMENT -> p.setEnabled(!v.hidden());
+            case PLACEMENT_TO_NODE -> VitruviusApi.setObjectHidden(v.id(), !p.enabled());
+            case KEEP -> { }
+        }
+        Boolean stamp = shownStamp(v);
+        if (stamp == null || stamp != p.enabled()) {
+            JsonObject data = v.data().deepCopy();
+            data.addProperty(SHOWN_KEY, p.enabled());
+            VitruviusApi.setObjectData(v.id(), data);
+        }
     }
 
     private static final Map<UUID, State> STATES = new HashMap<>();
@@ -249,9 +292,10 @@ public final class ProxySync {
         }
     }
 
-    private static JsonObject dataFor(UUID placementId) {
+    private static JsonObject dataFor(UUID placementId, boolean shown) {
         JsonObject o = new JsonObject();
         o.addProperty(HeavymaticObjectType.KEY, placementId.toString());
+        o.addProperty(SHOWN_KEY, shown);
         return o;
     }
 
@@ -284,7 +328,7 @@ public final class ProxySync {
             } else if (PlacementStore.byId(placementId).isEmpty()) {
                 VitruviusApi.removeObject(v.id());                  // its heavymatic was deleted elsewhere
                 STATES.remove(placementId);
-            } else if (known != null && !known.nodeId.equals(v.id())) {
+            } else if (known != null && !known.nodeId.equals(v.id()) && VitruviusApi.objectExists(known.nodeId)) {
                 unlinked.add(v);                                    // a copy made in the editor: it gets a placement of its own
             } else if (!claimed.add(placementId)) {
                 unlinked.add(v);
@@ -328,12 +372,13 @@ public final class ProxySync {
             }
             if (v.hidden()) p.setEnabled(false);
             PlacementStore.add(p);
-            VitruviusApi.setObjectData(v.id(), dataFor(p.id()));
+            VitruviusApi.setObjectData(v.id(), dataFor(p.id(), p.enabled()));
             State st = new State();
             st.nodeId = v.id();
             st.lastNode = v.world();
             st.lastPlacement = p.transform();
             st.lastHidden = v.hidden();
+            st.lastEnabled = p.enabled();
             STATES.put(p.id(), st);
             claimed.add(p.id());
         }
@@ -344,25 +389,31 @@ public final class ProxySync {
             if (v == null && st != null && claimed.contains(p.id())) continue;      // adopted just now
             if (v == null) {
                 Transform pose = nodePose(p);
-                UUID id = VitruviusApi.addObject(HeavymaticObjectType.ID, p.presetName(), dataFor(p.id()), pose.pos().x(), pose.pos().y(), pose.pos().z());
+                UUID id = VitruviusApi.addObject(HeavymaticObjectType.ID, p.presetName(), dataFor(p.id(), p.enabled()), pose.pos().x(), pose.pos().y(), pose.pos().z());
                 if (id == null) continue;
                 VitruviusApi.setObjectPose(id, pose.pos().x(), pose.pos().y(), pose.pos().z(), pose.rot().steps(), mirrorCode(p.transform().mirror()));
+                // a placement hidden in the Heavymatica window gets a hidden object, not a visible one that shows nothing
+                if (!p.enabled()) VitruviusApi.setObjectHidden(id, true);
                 State ns = new State();
                 ns.nodeId = id;
                 ns.lastNode = pose;
                 ns.lastPlacement = p.transform();
-                ns.lastHidden = false;
+                ns.lastHidden = !p.enabled();
+                ns.lastEnabled = p.enabled();
                 STATES.put(p.id(), ns);
                 continue;
             }
             if (st == null || !st.nodeId.equals(v.id())) {
+                // first pass for this object (after joining): the stamp says which side changed while the editor was closed
+                Boolean stamp = shownStamp(v);
+                syncVisibility(p, v, stamp, stamp);
                 st = new State();
                 st.nodeId = v.id();
                 st.lastNode = v.world();
                 st.lastPlacement = p.transform();
                 st.lastHidden = v.hidden();
+                st.lastEnabled = p.enabled();
                 STATES.put(p.id(), st);
-                if (p.enabled() == v.hidden()) p.setEnabled(!v.hidden());
                 Transform pose = nodePose(p);
                 if (!pose.equals(v.world())) pushPose(p, st, pose);
                 continue;
@@ -377,10 +428,10 @@ public final class ProxySync {
             } else if (placementMoved) {
                 pushPose(p, st, nodePose(p));
             }
-            if (v.hidden() != st.lastHidden) {
-                st.lastHidden = v.hidden();
-                if (p.enabled() == v.hidden()) p.setEnabled(!v.hidden());
-            }
+            // the editor (H / Alt+H, Properties) and the Heavymatica window both toggle visibility: keep them in step
+            syncVisibility(p, v, !st.lastHidden, st.lastEnabled);
+            st.lastHidden = v.hidden();
+            st.lastEnabled = p.enabled();
         }
         STATES.keySet().removeIf(id -> PlacementStore.byId(id).isEmpty());
     }

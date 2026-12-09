@@ -93,6 +93,11 @@ public final class VitruviusApi {
         return dev.vitruvius.editor.ExternalBridge.setData(id, data);
     }
 
+    /** Hides or shows an object of your type in the editor (its own flag; a hidden folder above still hides it). Not an undo step. */
+    public static boolean setObjectHidden(java.util.UUID id, boolean hidden) {
+        return dev.vitruvius.editor.ExternalBridge.setHidden(id, hidden);
+    }
+
     public static boolean removeObject(java.util.UUID id) {
         return dev.vitruvius.editor.ExternalBridge.remove(id);
     }

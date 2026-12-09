@@ -10,6 +10,7 @@ import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.ops.AddExternal;
 import dev.vitruvius.editor.ops.Delete;
 import dev.vitruvius.editor.ops.SetExternalData;
+import dev.vitruvius.editor.ops.SetHidden;
 import dev.vitruvius.editor.ops.SetTransform;
 
 import java.util.List;
@@ -26,7 +27,10 @@ public final class ExternalBridge {
     private ExternalBridge() {}
 
     private static EditorSession session() {
-        return EditorMode.isActive() ? EditorSession.get() : null;
+        // Also wait for the world's scene: until the reconciler has entered the world, the editor shows a placeholder
+        // scene that enterWorld replaces, and objects added to it would be lost (Heavymatica then duplicated its
+        // heavymatics when the real objects showed up).
+        return EditorMode.isActive() && dev.vitruvius.editor.mc.Reconciler.active() ? EditorSession.get() : null;
     }
 
     public static boolean ready() {
@@ -69,6 +73,19 @@ public final class ExternalBridge {
         if (s == null || !(s.scene().byId(id) instanceof ExternalNode)) return false;
         try {
             new SetExternalData(id, data).apply(s.context());
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Hides or shows the node itself (as H / Alt+H would). A hidden parent folder still hides it. */
+    public static boolean setHidden(UUID id, boolean hidden) {
+        EditorSession s = session();
+        if (s == null || !(s.scene().byId(id) instanceof ExternalNode x)) return false;
+        if (x.hidden() == hidden) return true;
+        try {
+            new SetHidden(List.of(id), hidden).apply(s.context());
             return true;
         } catch (RuntimeException e) {
             return false;
