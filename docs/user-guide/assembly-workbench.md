@@ -74,6 +74,23 @@ The 3D preview keeps its camera while you edit: changing or moving the model nev
 - **Connect panes, bars, and fences** is available on Array, Merge, Instance, Cut, Clip and Block Edit. Enable it where neighbors are added or removed to rebuild horizontal connections for glass panes, stained panes, iron bars, and fences. Preview and bake use the resulting states. With the option off, each cell keeps its authored state.
 - A heavymatic carries its regions, roles and colors through transforms, arrays and merges. Volumes draw as outlines in the workbench. Wire a region into **Cut** to use it as a block cutter.
 
+## Switch, integers and relative references
+
+- **Switch** (`Shift A -> Utility -> Switch`) passes one of its inputs through, like Houdini's Switch or Blender's. **Select input** picks the input (0 is the leftmost); wire or reference it to switch procedurally. Choose **Switch type** (geometry, number, vector, block state, curve, ...) and the number of **Inputs**. An empty input gives empty geometry, 0, or air. Type `switch` in `Shift A` for typed variants.
+- **Integer parameters.** Value nodes and number inputs have a **Type: Float / Integer** choice, as in Houdini's parameter interface. Integers round and show a whole-number field, also on the parent assembly. `Shift A -> Input -> Integer` adds one directly, and **Drive** creates Integer nodes for whole-number sockets (count, seed, turns, axis, shell thickness).
+- **Relative references** replace long wires. Right-click a parameter in Parameters and choose **Copy parameter**, then right-click another one and choose **Paste relative reference**. The parameter now follows the copied one, also across assembly levels (`../` climbs one level). The field shows `= ch("../Rows/count")`; the socket dot turns into an accent diamond, and a dotted line links nodes in the same network. You can also type a path such as `../Rows/count` in the same menu. References keep working when you rename nodes, group them (Ctrl G) or ungroup (Ctrl Alt G). A wire on the same input wins over a reference. Loops and type mismatches show as errors.
+
+## Curves
+
+- **Curve** draws a path through points you edit in Parameters (Add point, Insert after, Remove), optionally **Smooth** (Catmull-Rom) and **Closed**. **Curve line** runs from Start to End; **Curve circle** takes a center, radius, axis and arc angle.
+- **Instance on curve** places copies of an asset every **Spacing** blocks along the curve, from **Start offset**. With **Align to curve**, each copy turns in quarter turns about Y so the asset's +X follows the curve. Use **Transform** to set the asset's origin first.
+- **Curve to points** resamples a curve into points for **Instance**, and **Curve to blocks** fills every block the curve passes through (rails, paths, walls).
+- Flag a curve node to see it as a green guide line in the viewport; Instance on curve and Curve to blocks show their curve with the result.
+
+## Viewport
+
+The viewport draws a ground grid on y = 0 with a line per block (coarser when zoomed out) and brighter lines every 16 blocks, the X axis in red and the Z axis in blue, plus a small axis gizmo. Toggle them with **Grid** and **Axes** above the viewport.
+
 ## Align to a bounding-box face
 
 Connect the geometry you want to move to **asset** and the fixed geometry to **support**. Choose **Side** in **Align to side**. It puts the asset against that outside face and centers it on the other two axes. The node outputs the moved asset. Use **Merge** with the support if you want to keep both. Existing **Align Top** nodes default to **Top (+Y)**.
