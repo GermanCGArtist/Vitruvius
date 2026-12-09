@@ -406,7 +406,11 @@ public final class WorkbenchWindow {
 
     public void draw(EditorSession session) {
         this.session=session;
-        if (!navLoaded) { nodes.trackpadNav=session.flag("nodeTrackpadNav",nodes.trackpadNav); navLoaded=true; }
+        if (!navLoaded) {
+            nodes.trackpadNav=session.flag("nodeTrackpadNav",nodes.trackpadNav);
+            nodes.invertTrackpadPan=session.flag("nodeTrackpadInvert",nodes.invertTrackpadPan);
+            navLoaded=true;
+        }
         if (directory==null) {
             var project=session.scene().activeProject();
             directory=project==null?session.schematicsDir():session.projectDir(project);
@@ -479,6 +483,16 @@ public final class WorkbenchWindow {
         Ui.tooltip(nodes.trackpadNav
                 ?"Blender trackpad nav: 2-finger scroll pans, Cmd/Ctrl+scroll zooms. Click to switch to Mouse."
                 :"Mouse wheel nav: scroll zooms, Ctrl/Shift+scroll pans. Click to switch to Trackpad.");
+        if (nodes.trackpadNav) {
+            ImGui.sameLine();
+            if (ImGui.button(nodes.invertTrackpadPan?"Pan: Inverted":"Pan: Natural")) {
+                nodes.invertTrackpadPan=!nodes.invertTrackpadPan;
+                session.setFlag("nodeTrackpadInvert",nodes.invertTrackpadPan);
+            }
+            Ui.tooltip(nodes.invertTrackpadPan
+                    ?"Inverted pan (Blender style: swipe left to move right). Click for Natural."
+                    :"Natural pan (swipe right to move right). Click for Inverted (Blender style).");
+        }
         ImGui.sameLine();
         if (ImGui.smallButton("Preview output")) preview(graph.find(graph.output));
         nodes.draw(0,0);
@@ -542,6 +556,10 @@ public final class WorkbenchWindow {
             if (ImGui.menuItem("Undo","Ctrl Z",false,!undo.isEmpty())) history(false);
             if (ImGui.menuItem("Redo","Ctrl Shift Z",false,!redo.isEmpty())) history(true);
             if (ImGui.menuItem("Show parameters","N",showInspector)) showInspector=!showInspector;
+            if (ImGui.menuItem("Invert trackpad pan","",nodes.invertTrackpadPan)) {
+                nodes.invertTrackpadPan=!nodes.invertTrackpadPan;
+                session.setFlag("nodeTrackpadInvert",nodes.invertTrackpadPan);
+            }
             if (ImGui.menuItem("Refresh sources")) { changed=true; refreshLibrary(); }
             ImGui.endPopup();
         }

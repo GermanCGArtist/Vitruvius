@@ -14,7 +14,7 @@ Press **F6** and open **Windows → Assembly workbench** to start with a procedu
 
 ## Node graph
 
-Nodes flow top to bottom: inputs sit along a node's top edge, its output dot on the bottom edge, and a clickable display-flag bar sits on the right end of geometry pills. Type and name labels appear beside each pill. Wire colours show the type (geometry teal, number grey, vector blue, surface yellow, points pink). **Arrange selected** (`L`) applies a Houdini-style layered layout strictly to the 2+ selected nodes without moving the camera. **Box** (`Shift O`) wraps selected nodes in a colored network box or lets you drag a region around nodes. **Trackpad / Mouse** toggles between Blender macOS 2-finger pan (`Cmd`/`Ctrl`+scroll zoom) and classic wheel zoom.
+Nodes flow top to bottom: inputs sit along a node's top edge, its output dot on the bottom edge, and a clickable display-flag bar sits on the right end of geometry pills. Type and name labels appear beside each pill. Wire colours show the type (geometry teal, number grey, vector blue, surface yellow, points pink). **Arrange selected** (`L`) applies a Houdini-style layered layout strictly to the 2+ selected nodes without moving the camera. **Box** (`Shift O`) wraps selected nodes in a colored network box or lets you drag a region around nodes. **Trackpad / Mouse** toggles between Blender macOS 2-finger pan (`Cmd`/`Ctrl`+scroll zoom) and classic wheel zoom, with **Pan: Inverted / Natural** to match Blender's swipe direction or natural scrolling.
 
 The graph uses Blender's node editor keys while the pointer is over it. The keys under *Assembly workbench* and *Editor* in Liskov's Shortcuts window can be rebound.
 

@@ -25,6 +25,7 @@ final class NodeEditor {
     // view & navigation
     float panX = 60, panY = 40, zoom = 1;
     boolean trackpadNav = isMacOs();
+    boolean invertTrackpadPan = true;
     private float ox, oy, winX, winY, winW, winH, mouseGX, mouseGY;
     private boolean framePending = true;
     boolean hovered;
@@ -894,8 +895,9 @@ final class NodeEditor {
                 if (zoomMod && wheelY != 0) {
                     zoomAt(mx, my, (float) Math.pow(1.12, wheelY));
                 } else {
-                    panX += wheelX * 48f;
-                    panY += wheelY * 48f;
+                    float dir = invertTrackpadPan ? -1f : 1f;
+                    panX += wheelX * 48f * dir;
+                    panY += wheelY * 48f * dir;
                 }
             } else {
                 if (ctrl && wheelY != 0) panX += wheelY * 60f;
