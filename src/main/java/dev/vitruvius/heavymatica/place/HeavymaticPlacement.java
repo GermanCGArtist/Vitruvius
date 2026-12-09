@@ -31,6 +31,8 @@ public final class HeavymaticPlacement {
     private String manhattanName;
     private long lastSentHash;
     private boolean outOfSync;
+    /** The editor object (in Loose or in a project) this placement belongs to, or null before it ever had one. */
+    private UUID editorNode;
 
     private Map<String, List<Box3i>> cache;
 
@@ -91,6 +93,17 @@ public final class HeavymaticPlacement {
     public String manhattanName() { return manhattanName; }
     public long lastSentHash() { return lastSentHash; }
     public boolean outOfSync() { return outOfSync; }
+    public UUID editorNode() { return editorNode; }
+
+    /** Records the editor object this placement belongs to. Saved, but not a change Manhattan needs to hear about. */
+    public void setEditorNode(UUID node) {
+        if (java.util.Objects.equals(node, editorNode)) return;
+        editorNode = node;
+        changeHook.accept(this);
+    }
+
+    /** For PlacementJson: restores the stored editor object without notifying anyone. */
+    void restoreEditorNode(UUID node) { editorNode = node; }
 
     public boolean isRegionVisible(String regionName) {
         return regionVisible.getOrDefault(regionName, true);

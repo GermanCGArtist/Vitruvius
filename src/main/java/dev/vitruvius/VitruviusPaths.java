@@ -62,6 +62,11 @@ public final class VitruviusPaths {
         return dir;
     }
 
+    /** The standalone Heavymatica's folder from before Liskov: {@code <config>/heavymatica}. Read only. */
+    public static Path legacyHeavymaticaDir() {
+        return fs().legacyConfigDir().resolve("heavymatica").toAbsolutePath().normalize();
+    }
+
     /**
      * One-time non-destructive copy from legacy {@code config/heavymatica/{presets,placements,exports}} into Liskov's
      * {@code local/heavymatica/} directory, marked by {@code .migrated-from-config} so deleted files stay deleted.

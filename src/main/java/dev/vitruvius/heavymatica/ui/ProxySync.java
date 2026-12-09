@@ -31,8 +31,11 @@ import java.util.UUID;
  * Keeps one editor object per heavymatic placement, and the two in step. While the editor runs:
  * a placement without an object gets one (under Loose); an object the user moved, turned or hid in the editor moves
  * the placement; a placement changed elsewhere (the configuration window) moves its object; an object made with
- * Add > Heavymatic, or duplicated in the editor, gets a placement of its own; an object whose placement is gone is
- * removed. Whichever side changed since the last pass wins; the editor wins a tie.
+ * Add > Heavymatic, or duplicated in the editor, gets a placement of its own; an object whose placement was deleted
+ * during this session is removed, while one whose placement this session never had (another world's, or one only the
+ * old config/heavymatica file still holds, which is then imported) is kept. A placement remembers its object
+ * ({@code editorNode}), so one whose object sits in a closed project gets no Loose stand-in. Whichever side changed
+ * since the last pass wins; the editor wins a tie.
  */
 public final class ProxySync {
     private ProxySync() {}
@@ -319,15 +322,20 @@ public final class ProxySync {
                 // unlinked
             }
             State known = placementId == null ? null : STATES.get(placementId);
+            boolean placed = placementId != null && PlacementStore.byId(placementId).isPresent();
             if (placementId == null) {
                 unlinked.add(v);
-            } else if (PlacementStore.byId(placementId).isEmpty() && REMOVED.containsKey(placementId)) {
+            } else if (!placed && REMOVED.containsKey(placementId)) {
                 PlacementStore.add(REMOVED.remove(placementId));    // Undo brought the object back: so the heavymatic returns
                 byPlacement.put(placementId.toString(), v);
                 claimed.add(placementId);
-            } else if (PlacementStore.byId(placementId).isEmpty()) {
-                VitruviusApi.removeObject(v.id());                  // its heavymatic was deleted elsewhere
+            } else if (!placed && known != null) {
+                VitruviusApi.removeObject(v.id());                  // its heavymatic was deleted elsewhere in this session
                 STATES.remove(placementId);
+            } else if (!placed && PlacementStore.importLegacy(placementId).isEmpty()) {
+                // A placement this session never had: another world's, or one the store lost. Never delete the user's
+                // object for that (alpha.79 emptied whole projects this way); it stays as it is.
+                continue;
             } else if (known != null && !known.nodeId.equals(v.id()) && VitruviusApi.objectExists(known.nodeId)) {
                 unlinked.add(v);                                    // a copy made in the editor: it gets a placement of its own
             } else if (!claimed.add(placementId)) {
@@ -371,6 +379,7 @@ public final class ProxySync {
                 }
             }
             if (v.hidden()) p.setEnabled(false);
+            p.setEditorNode(v.id());
             PlacementStore.add(p);
             VitruviusApi.setObjectData(v.id(), dataFor(p.id(), p.enabled()));
             State st = new State();
@@ -387,6 +396,11 @@ public final class ProxySync {
             State st = STATES.get(p.id());
             SceneObjectView v = byPlacement.get(p.id().toString());
             if (v == null && st != null && claimed.contains(p.id())) continue;      // adopted just now
+            if (v == null && p.editorNode() != null) {
+                // Its object lives in a project that is not open (or was just closed). Adding a Loose stand-in here
+                // used to make the real object a "copy" with a second placement when the project opened again.
+                continue;
+            }
             if (v == null) {
                 Transform pose = nodePose(p);
                 UUID id = VitruviusApi.addObject(HeavymaticObjectType.ID, p.presetName(), dataFor(p.id(), p.enabled()), pose.pos().x(), pose.pos().y(), pose.pos().z());
@@ -394,6 +408,7 @@ public final class ProxySync {
                 VitruviusApi.setObjectPose(id, pose.pos().x(), pose.pos().y(), pose.pos().z(), pose.rot().steps(), mirrorCode(p.transform().mirror()));
                 // a placement hidden in the Heavymatica window gets a hidden object, not a visible one that shows nothing
                 if (!p.enabled()) VitruviusApi.setObjectHidden(id, true);
+                p.setEditorNode(id);
                 State ns = new State();
                 ns.nodeId = id;
                 ns.lastNode = pose;
@@ -403,6 +418,7 @@ public final class ProxySync {
                 STATES.put(p.id(), ns);
                 continue;
             }
+            p.setEditorNode(v.id());
             if (st == null || !st.nodeId.equals(v.id())) {
                 // first pass for this object (after joining): the stamp says which side changed while the editor was closed
                 Boolean stamp = shownStamp(v);

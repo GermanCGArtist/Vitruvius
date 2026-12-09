@@ -170,4 +170,20 @@ class PlacementTest {
         assertEquals(1, back.size());
         assertEquals(CutawayMode.CUTAWAY_ONLY, back.get(0).cutaway());
     }
+
+    @Test
+    void editorNodeRoundTripsAndOldFilesHaveNone() {
+        HeavymaticPlacement p = HeavymaticPlacement.create(one(), "canal", 0, 0, 0);
+        assertNull(p.editorNode());
+        String old = PlacementJson.write(List.of(p));
+        assertFalse(old.contains("editorNode"), "no field until the placement has an object");
+        assertNull(PlacementJson.read(old).get(0).editorNode());
+
+        java.util.UUID node = java.util.UUID.randomUUID();
+        long hash = p.lastSentHash();
+        p.setEditorNode(node);
+        assertFalse(p.outOfSync(), "linking an editor object is not a change Manhattan needs to hear about");
+        assertEquals(hash, p.lastSentHash());
+        assertEquals(node, PlacementJson.read(PlacementJson.write(List.of(p))).get(0).editorNode());
+    }
 }

@@ -112,6 +112,34 @@ public final class PlacementStore {
         }
     }
 
+    /** The current world's placements in the standalone Heavymatica's config file, read on first use per join. */
+    private static java.util.Map<UUID, HeavymaticPlacement> legacy;
+
+    /**
+     * Brings back a placement that the standalone Heavymatica saved in {@code config/heavymatica/placements} and the
+     * one-time copy into Liskov missed (it skips a world whose file already existed there). Editor objects in projects
+     * still point at those placements; without them the sync used to delete the objects.
+     */
+    public static Optional<HeavymaticPlacement> importLegacy(UUID id) {
+        if (worldKey == null || id == null) return Optional.empty();
+        if (legacy == null) {
+            legacy = new java.util.HashMap<>();
+            Path f = VitruviusPaths.legacyHeavymaticaDir().resolve("placements").resolve(worldKey + ".json");
+            if (Files.isRegularFile(f)) {
+                try {
+                    for (HeavymaticPlacement p : PlacementJson.read(Files.readString(f, StandardCharsets.UTF_8))) legacy.put(p.id(), p);
+                } catch (Exception e) {
+                    Heavymatica.LOGGER.warn("Cannot read the old placements file {}: {}", f, e.toString());
+                }
+            }
+        }
+        HeavymaticPlacement p = legacy.remove(id);
+        if (p == null || byId(id).isPresent()) return byId(id);
+        Heavymatica.LOGGER.info("Recovered heavymatic placement {} ({}) from config/heavymatica", id, p.presetName());
+        add(p);
+        return Optional.of(p);
+    }
+
     private static Path fileFor(String key) {
         return VitruviusPaths.heavymaticaDir().resolve("placements").resolve(key + ".json");
     }
@@ -120,6 +148,7 @@ public final class PlacementStore {
         if (worldKey != null) onLeave();
         String key = WorldKey.current();
         PLACEMENTS.clear();
+        legacy = null;
         dirty = false;
         worldKey = key;
         if (key != null) {
@@ -146,6 +175,7 @@ public final class PlacementStore {
         if (dirty) saveNow();
         PLACEMENTS.clear();
         preview = null;
+        legacy = null;
         worldKey = null;
         dirty = false;
         dev.vitruvius.heavymatica.ui.ProxySync.reset();

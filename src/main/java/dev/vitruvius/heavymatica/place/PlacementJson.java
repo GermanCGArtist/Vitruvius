@@ -55,6 +55,7 @@ public final class PlacementJson {
             o.addProperty("manhattanName", p.manhattanName());
             o.addProperty("lastSentHash", p.lastSentHash());
             o.addProperty("outOfSync", p.outOfSync());
+            if (p.editorNode() != null) o.addProperty("editorNode", p.editorNode().toString());
             arr.add(o);
         }
         root.add("placements", arr);
@@ -80,7 +81,7 @@ public final class PlacementJson {
             Map<String, Boolean> rv = new LinkedHashMap<>();
             JsonObject rvo = o.getAsJsonObject("regionVisible");
             if (rvo != null) for (Map.Entry<String, JsonElement> e : rvo.entrySet()) rv.put(e.getKey(), e.getValue().getAsBoolean());
-            out.add(HeavymaticPlacement.restore(
+            HeavymaticPlacement p = HeavymaticPlacement.restore(
                     UUID.fromString(o.get("id").getAsString()),
                     o.get("presetName").getAsString(),
                     spec, t,
@@ -89,7 +90,15 @@ public final class PlacementJson {
                     rv,
                     o.has("manhattanName") ? o.get("manhattanName").getAsString() : null,
                     o.get("lastSentHash").getAsLong(),
-                    o.get("outOfSync").getAsBoolean()));
+                    o.get("outOfSync").getAsBoolean());
+            if (o.has("editorNode")) {
+                try {
+                    p.restoreEditorNode(UUID.fromString(o.get("editorNode").getAsString()));
+                } catch (IllegalArgumentException ignored) {
+                    // unlinked
+                }
+            }
+            out.add(p);
         }
         return out;
     }
