@@ -1,6 +1,6 @@
 # Assembly Workbench
 
-Press **F6** and open **Windows → Assembly workbench** to start with a procedural shape. Choose **File → New shelf example** to follow the walkthrough below. The viewport is on the left, with Parameters over the network on the right. Drag the pane dividers to resize them. To start from an existing schematic, select its object and choose **Edit in assembly workbench** in Properties.
+Press **F6** and open **Windows → Assembly workbench** to start with a procedural shape. Choose **File → New shelf example** to follow the walkthrough below. The viewport is on the left and the graph is on the right. Toggle the inspector below the graph with **Parameters**, and drag the pane dividers to resize the workspace. To start from an existing schematic, select its object and choose **Edit in assembly workbench** in Properties.
 
 [Open the clickable shelf mockup](../prototypes/assembly-workbench.html). The mockup stores its settings in the browser. Schematic export is available inside Minecraft.
 
@@ -14,9 +14,9 @@ Press **F6** and open **Windows → Assembly workbench** to start with a procedu
 
 ## Node graph
 
-Nodes flow top to bottom: inputs sit along a node's top edge, its output dot on the bottom edge, and a clickable display-flag bar sits on the right end of geometry pills. Type and name labels appear beside each pill. Wire colours show the type (geometry teal, number grey, vector blue, surface yellow, points pink). **Arrange selected** (`L`) applies a Houdini-style layered layout strictly to the 2+ selected nodes without moving the camera. **Box** (`Shift O`) wraps selected nodes in a colored network box or lets you drag a region around nodes. **Trackpad / Mouse** toggles between Blender macOS 2-finger pan (`Cmd`/`Ctrl`+scroll zoom) and classic wheel zoom, with **Pan: Inverted / Natural** to match Blender's swipe direction or natural scrolling.
+Nodes flow top to bottom: inputs sit along a node's top edge, its output dot on the bottom edge, and a clickable display-flag bar sits on the right end of geometry pills. Type and name labels appear beside each pill. Wire colours show the type (geometry teal, number grey, vector blue, surface yellow, points pink). In the graph's **Actions** menu, **Arrange selected** (`L`) applies a layered layout to two or more selected nodes without moving the camera. **Network box** (`Shift O`) wraps selected nodes in a colored box or lets you drag a region around nodes. Enable **Trackpad navigation** for two-finger pan with `Cmd`/`Ctrl`+scroll zoom, or clear it for mouse wheel zoom. **Invert trackpad pan** changes the swipe direction.
 
-After each preview, every node it evaluated shows an info line under its name: the block count and size of its output (or the point count for surfaces and scatters) and the time the node itself took, not counting its inputs. Times turn amber from 50 ms and red from 250 ms, so the slow node stands out. The line fades while a new preview is running. Nodes the previewed node does not pull from are not evaluated and show nothing. The Parameters panel repeats the info for the selected node, with its exact bounds. **Edit > Show node info** hides the info lines.
+After each preview, every node it evaluated shows an info line under its name: the block count and size of its output (or the point count for surfaces and scatters) and the time the node itself took, not counting its inputs. Times turn amber from 50 ms and red from 250 ms, so the slow node stands out. The line fades while a new preview is running. Nodes the previewed node does not pull from are not evaluated and show nothing. The Parameters panel repeats the info for the selected node, with its exact bounds. **Actions > Show node info** above the graph hides the info lines.
 
 The graph uses Blender's node editor keys while the pointer is over it. The keys under *Assembly workbench* and *Editor* in Liskov's Shortcuts window can be rebound.
 
@@ -59,7 +59,7 @@ The 3D preview keeps its camera while you edit: changing or moving the model nev
 - **Shift A → Generate → Shape Generator** adds procedural geometry with editable size, shell, axis and block states. Clear **Fill block** for a hollow shape. The workbench toolbar also opens the sketch and palette editor for patterned shapes and custom 2D sketches.
 - Drag a numeric field left or right to adjust it. Ctrl-click to type a value. One drag makes one undo step.
 - Click **Drive** next to an unwired number, vector, or block-state input to create a connected node with the current default. For example, on **Array**, click **Drive** next to **count**. The new Value node is selected so you can edit its value or wire its output to other nodes. You can also add a Value node from **Shift A → Input → Value** and wire it yourself. Number inputs use whole values. For axis inputs, use 0 for X, 1 for Y, and 2 for Z. Transform rotation inputs take quarter turns.
-- Select nodes and press **Ctrl G**, then enter the group with **Tab**. In Parameters, click **Expose** next to a free input to give the parent group a named socket with the same default. You can also select an unwired Value, Combine XYZ, or Block State node and click **Expose on parent assembly**. This keeps its value and all outgoing wires. Back in the parent, edit number, vector, and block-state values directly on the group or connect their sockets to other nodes. Block-state inputs can drive a Block node or a Shape generator’s outline and fill. Rename a control by renaming its input node inside the group.
+- Select nodes and press **Ctrl G**, then enter the group with **Tab**. In Parameters, click **Expose** below a free input to give the parent group a named socket with the same default. You can also select an unwired Value, Combine XYZ, or Block State node and click **Expose on parent assembly**. This keeps its value and all outgoing wires. Back in the parent, edit number, vector, and block-state values directly on the group or connect their sockets to other nodes. Block-state inputs can drive a Block node or a Shape generator’s outline and fill. Rename a control by renaming its input node inside the group.
 - Select a group and choose **Save to group library** in Parameters. **Assets → Groups** shows reusable `.lasm` assets with thumbnails. Drag one into a graph to add an editable copy with its own parameter values.
 
 ## Blocks, surfaces and overlap
@@ -75,6 +75,23 @@ The 3D preview keeps its camera while you edit: changing or moving the model nev
 - **Clip** (`Shift A -> Geometry -> Clip`) removes blocks on one side of specified axes (`Off`, `Keep +`, `Keep -`) or an arbitrary plane (`Direction` + `Distance`) relative to bounds center or an absolute origin.
 - **Connect panes, bars, and fences** is available on Array, Merge, Instance, Cut, Clip and Block Edit. Enable it where neighbors are added or removed to rebuild horizontal connections for glass panes, stained panes, iron bars, and fences. Preview and bake use the resulting states. With the option off, each cell keeps its authored state.
 - A heavymatic carries its regions, roles and colors through transforms, arrays and merges. Volumes draw as outlines in the workbench. Wire a region into **Cut** to use it as a block cutter.
+
+## Switch, integers and relative references
+
+- **Switch** (`Shift A -> Utility -> Switch`) passes one of its inputs through, like Houdini's Switch or Blender's. **Select input** picks the input (0 is the leftmost); wire or reference it to switch procedurally. Choose **Switch type** (geometry, number, vector, block state, curve, ...) and the number of **Inputs**. An empty input gives empty geometry, 0, or air. Type `switch` in `Shift A` for typed variants.
+- **Integer parameters.** Value nodes and number inputs have a **Type: Float / Integer** choice, as in Houdini's parameter interface. Integers round and show a whole-number field, also on the parent assembly. `Shift A -> Input -> Integer` adds one directly, and **Drive** creates Integer nodes for whole-number sockets (count, seed, turns, axis, shell thickness).
+- **Relative references** replace long wires. Right-click a parameter in Parameters and choose **Copy parameter**, then right-click another one and choose **Paste relative reference**. The parameter now follows the copied one, also across assembly levels (`../` climbs one level). The field shows `= ch("../Rows/count")`; the socket dot turns into an accent diamond, and a dotted line links nodes in the same network. You can also type a path such as `../Rows/count` in the same menu. References keep working when you rename nodes, group them (Ctrl G) or ungroup (Ctrl Alt G). A wire on the same input wins over a reference. Loops and type mismatches show as errors.
+
+## Curves
+
+- **Curve** draws a path through points you edit in Parameters (Add point, Insert after, Remove), optionally **Smooth** (Catmull-Rom) and **Closed**. **Curve line** runs from Start to End; **Curve circle** takes a center, radius, axis and arc angle.
+- **Instance on curve** places copies of an asset every **Spacing** blocks along the curve, from **Start offset**. With **Align to curve**, each copy turns in quarter turns about Y so the asset's +X follows the curve. Use **Transform** to set the asset's origin first.
+- **Curve to points** resamples a curve into points for **Instance**, and **Curve to blocks** fills every block the curve passes through (rails, paths, walls).
+- Flag a curve node to see it as a green guide line in the viewport; Instance on curve and Curve to blocks show their curve with the result.
+
+## Viewport
+
+The viewport draws a ground grid on y = 0 with a line per block (coarser when zoomed out) and brighter lines every 16 blocks, the X axis in red and the Z axis in blue, plus a small axis gizmo. Toggle them with **Grid** and **Axes** above the viewport.
 
 ## Align to a bounding-box face
 
