@@ -119,4 +119,38 @@ class FaceSetTest {
         var view = FaceSet.view(e, CAMERA, CELL);
         assertTrue(view.count * 2 < view.candidates, view.count + " of " + view.candidates + " faces kept");
     }
+
+    @Test void perspectiveSeesTheFaceTowardsTheEye() {
+        Map<Vec3i,String> blocks = new HashMap<>();
+        blocks.put(new Vec3i(0, 0, 0), "stone");
+        // yaw 0, pitch 0 looks towards -Z
+        var view = FaceSet.perspective(exposed(blocks), new FaceSet.Eye(.5, .5, 10, 0, 0, 1, 1));
+        assertEquals(1, view.count, "only the south face");
+        assertEquals(0, (view.minX[0] + view.maxX[0]) / 2, 1e-6, "straight ahead");
+        assertEquals(0.5 / 9, view.maxX[0], 1e-6);
+        var behind = FaceSet.perspective(exposed(blocks), new FaceSet.Eye(.5, .5, 10, Math.PI, 0, 1, 1));
+        assertEquals(0, behind.count, "looking away");
+    }
+
+    @Test void perspectiveClipsFacesAtTheEyeAndDrawsFarFirst() {
+        Map<Vec3i,String> blocks = new HashMap<>();
+        box(blocks, -8, -1, -8, 9, 0, 9, "stone");
+        var e = exposed(blocks);
+        var view = FaceSet.perspective(e, new FaceSet.Eye(.5, .5, .5, 0, 0.2, 1.2, 1));
+        assertTrue(view.count > 0);
+        boolean clipped = false;
+        double last = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < view.count; i++) {
+            for (int k = 0; k < 4; k++) {
+                assertTrue(Float.isFinite(view.x[4*i+k]) && Float.isFinite(view.y[4*i+k]));
+                clipped |= view.t[4*i+k] > 0;
+            }
+            int f = view.face[i];
+            assertEquals(0, e.y[f] + 1, "only the floor's top shows from above");
+            double dx = e.x[f] + .5 - .5, dz = e.z[f] + .5 - .5, d = dx*dx + .25 + dz*dz;
+            assertTrue(d <= last + 1e-6, "back to front");
+            last = d;
+        }
+        assertTrue(clipped, "the floor under the eye crosses the near plane");
+    }
 }

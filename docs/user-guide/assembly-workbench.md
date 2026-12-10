@@ -55,7 +55,9 @@ The graph uses Blender's node editor keys while the pointer is over it. The keys
 | P | Show or hide Parameters |
 | Cmd Z / Ctrl Z, Cmd Shift Z / Ctrl Shift Z | Undo and redo (moves included). The Workbench also has Undo and Redo buttons. Each step stores only the nodes that changed. |
 
-The 3D preview keeps its camera while you edit: changing or moving the model never moves the view. It frames the model when an assembly opens, when another node is previewed, and on Home or Num . with the pointer over it. MMB drag orbits (right drag too), Shift MMB drag pans and the wheel zooms about the pointer. Num 1, 3 and 7 give the front, right and top views (Ctrl for the opposite side), Num 9 turns around, Num 4, 6, 8 and 2 orbit in steps.
+The 3D preview keeps its camera while you edit: changing or moving the model never moves the view. It frames the model when an assembly opens, when another node is previewed, and on Home or Num . with the pointer over it. MMB drag orbits, Shift MMB drag pans and the wheel zooms about the pointer. Num 1, 3 and 7 give the front, right and top views (Ctrl for the opposite side), Num 9 turns around, Num 4, 6, 8 and 2 orbit in steps.
+
+To move through a large build, hold the right mouse button and fly, as in the scene editor: move the mouse to look around, `W` `A` `S` `D` to move, `Q` and `E` to go down and up, `Shift` to go three times faster, and turn the wheel (while flying) to set the speed. The pointer is hidden while you fly and comes back where you pressed. The base speed follows how far you were zoomed out, so a large asset is as quick to cross as a small one; the status bar shows the speed. Flying switches the viewport to perspective; press Num 5 or clear **Perspective** above the viewport to go back to the orthographic view.
 
 ## Shapes and group assets
 

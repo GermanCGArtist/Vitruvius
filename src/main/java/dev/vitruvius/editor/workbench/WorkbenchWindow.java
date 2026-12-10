@@ -300,11 +300,12 @@ public final class WorkbenchWindow {
         this.keys.add(new int[]{key,mods});
     }
     private static final List<String> VIEW_KEYS=List.of("view.front","view.back","view.right","view.left","view.top","view.bottom",
-            "view.flip","view.orbit.left","view.orbit.right","view.orbit.up","view.orbit.down");
+            "view.flip","view.orbit.left","view.orbit.right","view.orbit.up","view.orbit.down","view.ortho");
     private void runKeys() {
         while (!keys.isEmpty()) {
             int[] k=keys.poll(); int key=k[0], mods=k[1];
             if (bakeId!=null) continue;                                       // the bake dialog is modal
+            if (view.flying()) continue;                                      // W A S D Q E fly the viewport
             if (area==Area.GRAPH && nodes.key(key,mods,lookup)) continue;
             if (area==Area.VIEW) {
                 if (lookup.matches("frame.all",key,mods) || lookup.matches("frame.alt",key,mods) || lookup.matches("frame",key,mods)) { view.fit(); continue; }
@@ -504,12 +505,16 @@ public final class WorkbenchWindow {
         ImGui.sameLine();
         if (ImGui.checkbox("Axes",view.axes)) { view.axes=!view.axes; session.setFlag("workbenchAxes",view.axes); }
         Ui.tooltip("Show which way X, Y and Z point.");
+        ImGui.sameLine();
+        if (ImGui.checkbox("Perspective",view.perspective)) view.view("view.ortho");
+        Ui.tooltip("Perspective view (Numpad 5). Hold the right mouse button to fly: move the mouse to look, W A S D to move,"
+                +" Q E down / up, Shift faster, wheel sets the speed. Middle mouse still orbits, Shift + middle pans.");
         ImGui.beginChild("##solid",0,0,true,ImGuiWindowFlags.NoScrollbar|ImGuiWindowFlags.NoScrollWithMouse);
         SolidView.Hit hit=view.draw(preview,ghost,Math.max(1,ImGui.getContentRegionAvailX()),Math.max(1,ImGui.getContentRegionAvailY()-ImGui.getFrameHeightWithSpacing()));
         if (!ImGui.isMouseDown(0)) { strokeActive=false; painted.clear(); }
         if (hit!=null && ImGui.isMouseClicked(0) && selected.op==Op.EDIT && !tool.equals("Inspect")) strokeActive=true;
         if (hit!=null && strokeActive) paint(hit);
-        String status=!previewError.isEmpty()?previewError:preview==null?"Evaluating...":preview.field!=null?fieldStatus(preview):hit!=null && preview.blocks.containsKey(hit.block())?
+        String status=view.flyStatus()!=null?view.flyStatus():!previewError.isEmpty()?previewError:preview==null?"Evaluating...":preview.field!=null?fieldStatus(preview):hit!=null && preview.blocks.containsKey(hit.block())?
                 hit.block()+"   "+preview.blocks.get(hit.block()).state()+winner(hit.block()):
                 preview.blocks.size()+" blocks   /   "+preview.regions.size()+" region boxes   /   "+preview.overlaps+" overlaps"
                         +(pending!=null?"   /   updating...":"");

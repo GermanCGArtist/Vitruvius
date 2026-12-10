@@ -14,6 +14,9 @@ import java.util.function.Function;
  * over in full, so the picture does not change, but a closed model then draws roughly its outer shell instead of
  * every face behind it. Pan and zoom only scale and move the projection, so they need neither stage.
  *
+ * <p>{@link #perspective} is the fly camera's counterpart: it runs whenever the eye moves, sorts by distance from
+ * the eye, drops what is behind it or outside the view, and clips faces at the near plane.
+ *
  * <p>Pure Java (no ImGui or Minecraft), so the evaluator tests can run it.
  */
 final class FaceSet {
@@ -155,6 +158,118 @@ final class FaceSet {
         }
         out.count = n;
         if (cell > 0 && n > 0) cull(e, out, cell, lowU, highU, lowV, highV);
+        return out;
+    }
+
+    /** A perspective camera: the eye in blocks, the same yaw and pitch as {@link Camera}, and the view's half extents as tangents. */
+    record Eye(double x, double y, double z, double yaw, double pitch, double tanX, double tanY) {}
+
+    /** Nearest distance drawn in front of the eye, in blocks; faces closer than that are clipped. */
+    static final double NEAR = 0.05;
+
+    /**
+     * Faces seen from an eye, back to front, as screen tangents: screen = centre + focal * (x, -y). Faces behind the
+     * eye or outside the view are dropped, faces crossing the near plane are clipped (a clipped face may become two
+     * entries). Each corner records where it lies on the source face's outline, as corner {@code from} moved {@code t}
+     * of the way to corner {@code to}, so texture coordinates follow the clip.
+     */
+    static final class Perspective {
+        int count;
+        int[] face = new int[64];
+        float[] x = new float[256], y = new float[256], t = new float[256];
+        byte[] from = new byte[256], to = new byte[256];
+        float[] minX = new float[64], maxX = new float[64], minY = new float[64], maxY = new float[64];
+
+        private void grow() {
+            int n = face.length * 2;
+            face = Arrays.copyOf(face, n);
+            minX = Arrays.copyOf(minX, n); maxX = Arrays.copyOf(maxX, n); minY = Arrays.copyOf(minY, n); maxY = Arrays.copyOf(maxY, n);
+            x = Arrays.copyOf(x, 4*n); y = Arrays.copyOf(y, 4*n); t = Arrays.copyOf(t, 4*n);
+            from = Arrays.copyOf(from, 4*n); to = Arrays.copyOf(to, 4*n);
+        }
+    }
+
+    static Perspective perspective(Exposed e, Eye eye) {
+        double cy = Math.cos(eye.yaw()), sy = Math.sin(eye.yaw()), cp = Math.cos(eye.pitch()), sp = Math.sin(eye.pitch());
+        double tanX = eye.tanX(), tanY = eye.tanY();
+        int quads = e.quads.size();
+        double[] qc = new double[3*quads];
+        for (int i = 0; i < quads; i++) {
+            float[] p = e.quads.get(i).pos();
+            for (int k = 0; k < 4; k++) for (int a = 0; a < 3; a++) qc[3*i+a] += p[3*k+a] / 4.0;
+        }
+        // candidates: facing the eye and inside the view (with a block of slack), keyed by distance, farthest first
+        int n = 0;
+        long[] keys = new long[e.count];
+        double slack = 1.5;
+        for (int f = 0; f < e.count; f++) {
+            int q = e.quad[f];
+            double rx = e.x[f] + qc[3*q] - eye.x(), ry = e.y[f] + qc[3*q+1] - eye.y(), rz = e.z[f] + qc[3*q+2] - eye.z();
+            int d = e.dir[f];
+            if (d < 6) {
+                int[] nn = NORMALS[d];
+                if (nn[0]*rx + nn[1]*ry + nn[2]*rz >= 0) continue;           // seen from behind
+            }
+            double zc = -(rx*sy*cp + ry*sp + rz*cy*cp);
+            if (zc < -slack) continue;
+            double xc = rx*cy - rz*sy, yc = -rx*sy*sp + ry*cp - rz*cy*sp;
+            double reachX = (zc + slack) * tanX + slack, reachY = (zc + slack) * tanY + slack;
+            if (Math.abs(xc) > reachX || Math.abs(yc) > reachY) continue;
+            double dist = rx*rx + ry*ry + rz*rz;
+            keys[n++] = ((long) sortable((float) -dist) << 32) | (f & 0xFFFFFFFFL);
+        }
+        if (n > 200_000) Arrays.parallelSort(keys, 0, n);
+        else Arrays.sort(keys, 0, n);
+
+        Perspective out = new Perspective();
+        double[] cx = new double[4], cyc = new double[4], cz = new double[4];
+        double[] px = new double[6], py = new double[6], pz = new double[6], pt = new double[6];
+        int[] pf = new int[6], pto = new int[6];
+        for (int i = 0; i < n; i++) {
+            int f = (int) keys[i];
+            float[] p = e.quads.get(e.quad[f]).pos();
+            boolean clip = false;
+            for (int k = 0; k < 4; k++) {
+                double rx = e.x[f] + p[3*k] - eye.x(), ry = e.y[f] + p[3*k+1] - eye.y(), rz = e.z[f] + p[3*k+2] - eye.z();
+                cx[k] = rx*cy - rz*sy;
+                cyc[k] = -rx*sy*sp + ry*cp - rz*cy*sp;
+                cz[k] = -(rx*sy*cp + ry*sp + rz*cy*cp);
+                if (cz[k] < NEAR) clip = true;
+            }
+            int m = 0;
+            if (!clip) {
+                for (int k = 0; k < 4; k++) { px[k] = cx[k]; py[k] = cyc[k]; pz[k] = cz[k]; pf[k] = k; pto[k] = k; pt[k] = 0; }
+                m = 4;
+            } else {
+                // Sutherland-Hodgman against z = NEAR: a quad becomes at most a pentagon
+                for (int k = 0; k < 4; k++) {
+                    int l = (k + 1) & 3;
+                    boolean in = cz[k] >= NEAR, nextIn = cz[l] >= NEAR;
+                    if (in) { px[m] = cx[k]; py[m] = cyc[k]; pz[m] = cz[k]; pf[m] = k; pto[m] = k; pt[m] = 0; m++; }
+                    if (in != nextIn) {
+                        double s = (NEAR - cz[k]) / (cz[l] - cz[k]);
+                        px[m] = cx[k] + (cx[l] - cx[k]) * s; py[m] = cyc[k] + (cyc[l] - cyc[k]) * s; pz[m] = NEAR;
+                        pf[m] = k; pto[m] = l; pt[m] = s; m++;
+                    }
+                }
+                if (m < 3) continue;
+            }
+            // a fan of quads: 0123, then 0345 (a triangle repeats its last corner)
+            for (int start = 1; start < m - 1; start += 2) {
+                if (out.count == out.face.length) out.grow();
+                int at = out.count++;
+                out.face[at] = f;
+                float a = Float.POSITIVE_INFINITY, b = Float.NEGATIVE_INFINITY, c = Float.POSITIVE_INFINITY, d = Float.NEGATIVE_INFINITY;
+                for (int k = 0; k < 4; k++) {
+                    int v = k == 0 ? 0 : Math.min(start + k - 1, m - 1);
+                    float sx = (float) (px[v] / pz[v]), sv = (float) (py[v] / pz[v]);
+                    out.x[4*at+k] = sx; out.y[4*at+k] = sv;
+                    out.from[4*at+k] = (byte) pf[v]; out.to[4*at+k] = (byte) pto[v]; out.t[4*at+k] = (float) pt[v];
+                    a = Math.min(a, sx); b = Math.max(b, sx); c = Math.min(c, sv); d = Math.max(d, sv);
+                }
+                out.minX[at] = a; out.maxX[at] = b; out.minY[at] = c; out.maxY[at] = d;
+            }
+        }
         return out;
     }
 
