@@ -55,13 +55,36 @@ public final class GraphEvaluator {
     private final Set<String> visiting = new HashSet<>();
     private int work;
     private java.util.function.Function<Node,Object> parameter;
+    /** The evaluator of the graph that holds this one's assembly node, and that node; null at the top. */
+    private GraphEvaluator parent;
+    private Node owner;
+    private final Map<String,GraphEvaluator> children = new HashMap<>();
+    private final Map<String,Object> params = new HashMap<>();
+    private final Set<String> resolving = new HashSet<>();
+    /** The evaluator of an assembly node's subnet. One per node, so references into it share its results. */
     public GraphEvaluator child(Node node) {
+        GraphEvaluator cached = children.get(node.id);
+        if (cached != null) return cached;
         var child=new GraphEvaluator(node.assembly,sources);
         child.parameter=port->input(node,port.id,defaultParameter(port));
+        child.parent=this;
+        child.owner=node;
+        children.put(node.id,child);
         return child;
     }
+    private GraphEvaluator top() { return parent == null ? this : parent.top(); }
+    private List<Node> chain() {
+        List<Node> chain = new ArrayList<>();
+        for (GraphEvaluator e = this; e.parent != null; e = e.parent) chain.addFirst(e.owner);
+        return chain;
+    }
+    private GraphEvaluator at(List<Node> chain) {
+        GraphEvaluator e = top();
+        for (Node n : chain) e = e.child(n);
+        return e;
+    }
     private static Object defaultParameter(Node port) {
-        return switch(port.op.type) {
+        return switch(port.type()) {
             case NUMBER -> port.value;
             case VECTOR -> port.vector;
             case BLOCK_STATE -> port.block;
@@ -87,7 +110,7 @@ public final class GraphEvaluator {
         if (el == null && port.name != null) el = overrides.get(port.name);
         if (el == null || el.isJsonNull()) return defaultParameter(port);
         try {
-            return switch (port.op.type) {
+            return switch (port.type()) {
                 case NUMBER -> el.isJsonPrimitive() ? el.getAsDouble() : defaultParameter(port);
                 case VECTOR -> {
                     if (el.isJsonArray()) {
@@ -124,7 +147,7 @@ public final class GraphEvaluator {
         if (memo.containsKey(id)) return memo.get(id);
         if (!visiting.add(id)) throw new IllegalArgumentException("Cycle at " + n.name);
         try {
-            Object value = compute(n);
+            Object value = compute(resolved(n));
             memo.put(id,value);
             return value;
         } catch (RuntimeException e) {
@@ -135,9 +158,94 @@ public final class GraphEvaluator {
         String id = n.inputs.get(key);
         if (id == null && fallback != null) return fallback;
         if (id == null) throw new IllegalArgumentException("Connect " + key);
-        if (graph.find(id).op.type != n.inputType(key)) throw new IllegalArgumentException("Wrong type for " + key);
+        if (graph.find(id).type() != n.inputType(key)) throw new IllegalArgumentException("Wrong type for " + key);
         return evaluate(id);
     }
+    // ------------------------------------------------------------------ parameter expressions
+
+    /** {@code n} with its expression-driven parameters replaced by their values; {@code n} itself when it has none. */
+    private Node resolved(Node n) {
+        if (n.expressions == null || n.expressions.isEmpty()) return n;
+        Node copy = n.resolvedCopy();
+        for (String key : n.expressions.keySet()) {
+            var k = NodeParams.Key.parse(key);
+            if (n.inputs.containsKey(k.name())) continue;                     // a wire overrides the field and its expression
+            var param = NodeParams.find(n,k.name()).orElseThrow(() -> new IllegalArgumentException("No parameter " + key));
+            double value = expression(n,key);
+            if (k.component() >= 0) param.set().accept(copy,param.vec(copy).with(k.component(),value));
+            else param.set().accept(copy,value);
+        }
+        return copy;
+    }
+
+    /** The value of the expression on {@code holder}'s parameter {@code key}. */
+    public double expression(Node holder,String key) {
+        String source = holder.expressions.get(key);
+        if (source == null) throw new IllegalArgumentException("No expression on " + key);
+        return (Double)once(holder.id + "=" + key, holder.name + "/" + key,
+                () -> Expression.parse(source).evaluate(path -> reference(holder,path)));
+    }
+
+    /** Resolves a ch() path written on {@code holder}, a node of this evaluator's graph. */
+    public double reference(Node holder,String path) {
+        var target = ParamPaths.resolve(top().graph,chain(),holder,path);
+        var key = NodeParams.Key.parse(target.key());
+        Object value = at(target.location().chain()).parameter(target.location().node(),key);
+        if (value instanceof Vec3d v) {
+            if (key.component() < 0) throw new IllegalArgumentException("ch(\"" + path + "\") is a vector: add .x, .y or .z");
+            return v.get(key.component());
+        }
+        if (key.component() >= 0) throw new IllegalArgumentException("ch(\"" + path + "\") is not a vector");
+        return ((Number)value).doubleValue();
+    }
+
+    /** The value a node's parameter has during evaluation: its wire if connected, else its expression or field. */
+    private Object parameter(Node n,NodeParams.Key key) {
+        String name = key.name();
+        return once(n.id + "/" + name, n.name + "/" + name, () -> {
+            if (name.equals("out") || n.op == Op.NUMBER_INPUT && name.equals("value") || n.op == Op.VECTOR_INPUT && name.equals("vector")) {
+                Object out = evaluateNode(n);
+                if (!(out instanceof Number) && !(out instanceof Vec3d)) throw new IllegalArgumentException(n.name + " has no numeric output");
+                return out;
+            }
+            var param = NodeParams.find(n,name).orElseThrow(() -> new IllegalArgumentException(n.name + " has no parameter " + name));
+            String wire = n.inputs.get(name);
+            if (wire != null) {
+                Object v = evaluate(wire);
+                return v instanceof Vec3i vi ? Vec3d.of(vi) : v;
+            }
+            if (!param.vector()) return n.expressions.containsKey(name) ? expression(n,name) : param.scalar(n);
+            Vec3d v = param.vec(n);
+            for (int axis = 0; axis < 3; axis++) {
+                String component = name + "." + "xyz".charAt(axis);
+                if (n.expressions.containsKey(component)) v = v.with(axis,expression(n,component));
+            }
+            return v;
+        });
+    }
+
+    private Object once(String memoKey,String label,java.util.function.Supplier<Object> compute) {
+        Object known = params.get(memoKey);
+        if (known != null) return known;
+        if (!resolving.add(memoKey)) throw new IllegalArgumentException("Reference cycle at " + label);
+        try {
+            Object value = compute.get();
+            params.put(memoKey,value);
+            return value;
+        } finally { resolving.remove(memoKey); }
+    }
+
+    /** Each expression of {@code n} with its value, or "error: ..." when it fails. For the inspector. */
+    public Map<String,String> describeExpressions(Node n) {
+        Map<String,String> out = new LinkedHashMap<>();
+        if (n.expressions == null) return out;
+        for (String key : n.expressions.keySet()) {
+            try { out.put(key,Vec3d.fmt(expression(n,key))); }
+            catch (RuntimeException e) { out.put(key,"error: " + e.getMessage()); }
+        }
+        return out;
+    }
+
     private Geometry geo(Node n,String key) { return (Geometry) input(n,key,null); }
     private double scalar(Node n,String key,double fallback) { return ((Number)input(n,key,fallback)).doubleValue(); }
     private int intNumber(Node n,String key,double fallback) { return (int)Math.round(scalar(n,key,fallback)); }
@@ -376,6 +484,17 @@ public final class GraphEvaluator {
                 }
             }
             case OUTPUT -> { return geo(n,"geometry"); }
+            case SWITCH -> {
+                int count = Math.clamp(n.switchInputs,1,MAX_SWITCH_INPUTS);
+                int index = Math.clamp(intNumber(n,"index",n.value),0,count-1);
+                String socket = switchInput(index);
+                if (n.inputs.containsKey(socket)) return input(n,socket,null);
+                return switch (n.type()) {
+                    case GEOMETRY -> result;
+                    case POINTS -> new Locations(List.of());
+                    default -> throw new IllegalArgumentException("Connect input " + index);
+                };
+            }
         }
         if (n.connectPanes && supportsNeighborConnections(n.op)) sources.connectNeighbors(result);
         return result;

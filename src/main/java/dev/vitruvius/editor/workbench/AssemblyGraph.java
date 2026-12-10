@@ -24,13 +24,15 @@ public final class AssemblyGraph {
         VECTOR_MEASURE(Type.NUMBER, "vector", "other"),
         VECTOR(Type.VECTOR, "x", "y", "z"), COMPONENT(Type.NUMBER, "vector", "axis"), SEPARATE_XYZ(Type.NUMBER, "vector"),
         SURFACE(Type.SURFACE, "geometry", "axis", "direction"), SCATTER(Type.POINTS, "surface", "count", "seed"),
-        INSTANCE(Type.GEOMETRY, "asset", "points"), OUTPUT(Type.GEOMETRY, "geometry");
+        INSTANCE(Type.GEOMETRY, "asset", "points"), OUTPUT(Type.GEOMETRY, "geometry"),
+        /** Blender/Houdini-style switch: passes on the input chosen by "index". Its type is per node (Node.switchType). */
+        SWITCH(Type.GEOMETRY, "index");
         public final Type type;
         public final List<String> sockets;
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
         public Type input(String socket) {
             return switch (socket) {
-                case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ",
+                case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ", "index",
                         "thickness", "param1", "param2", "axis", "direction", "distance" -> Type.NUMBER;
                 case "offset", "step", "vector", "other", "third", "size", "center" -> Type.VECTOR;
                 case "surface" -> Type.SURFACE;
@@ -119,13 +121,26 @@ public final class AssemblyGraph {
         public NodeMath.Scalar math = NodeMath.Scalar.ADD;
         public NodeMath.Vector vectorMath = NodeMath.Vector.ADD;
         public NodeMath.Measure vectorMeasure = NodeMath.Measure.DOT_PRODUCT;
+        /** Switch nodes only: what the switch passes through, and how many inputs it offers. */
+        public Type switchType = Type.GEOMETRY;
+        public int switchInputs = 2;
+        /** Houdini-style parameter expressions, keyed by parameter ("count", "size.y"); see {@link NodeParams}. */
+        public Map<String,String> expressions = new LinkedHashMap<>();
         public Map<String,String> inputs = new LinkedHashMap<>();
         public List<Stroke> edits = new ArrayList<>();
         public AssemblyGraph assembly;
         public boolean parameter() { return op.name().endsWith("_INPUT"); }
+        /** The type of this node's output: the op's, except for a switch, whose type is chosen per node. */
+        public Type type() { return op == Op.SWITCH && switchType != null ? switchType : op.type; }
         public List<String> sockets() {
             if (assembly != null) return assembly.nodes.stream().filter(Node::parameter).map(n->n.id).toList();
             return switch (op) {
+                case SWITCH -> {
+                    List<String> sockets = new ArrayList<>();
+                    for (int i = 0; i < Math.clamp(switchInputs, 1, MAX_SWITCH_INPUTS); i++) sockets.add(switchInput(i));
+                    sockets.add("index");
+                    yield sockets;
+                }
                 case MATH -> op.sockets.subList(0,math.arity);
                 case VECTOR_MATH -> vectorMath.sockets;
                 case VECTOR_MEASURE -> vectorMeasure == NodeMath.Measure.LENGTH ? List.of("vector") : op.sockets;
@@ -135,13 +150,15 @@ public final class AssemblyGraph {
             };
         }
         public Type inputType(String key) {
-            if (assembly != null) return assembly.find(key).op.type;
+            if (assembly != null) return assembly.find(key).type();
+            if (op == Op.SWITCH && !key.equals("index")) return type();
             if (op == Op.CLIP && key.equals("direction")) return Type.VECTOR;
             return op.input(key);
         }
         public String socketLabel(String key) {
             if (assembly != null) return assembly.find(key).name;
             if (op == Op.BLOCK && key.equals("block")) return "Block state";
+            if (op == Op.SWITCH) return key.equals("index") ? "Index" : key.substring("input".length());
             if (op == Op.MATH) return math.socketLabel(key);
             if (op == Op.VECTOR_MATH) return vectorMath.socketLabel(key);
             if (op == Op.VECTOR_MEASURE)
@@ -160,7 +177,7 @@ public final class AssemblyGraph {
             this.op = op;
             this.name = name;
             completeBeds = op == Op.BLOCK;
-            if (op == Op.MATH) value = 0;
+            if (op == Op.MATH || op == Op.SWITCH) value = 0;
             if (op == Op.CLIP) {
                 vector = Vec3d.ZERO;
                 otherVector = Vec3d.UP;
@@ -180,9 +197,18 @@ public final class AssemblyGraph {
             try {
                 Node copy = (Node)super.clone();
                 copy.inputs = new LinkedHashMap<>(inputs);
+                copy.expressions = expressions == null ? new LinkedHashMap<>() : new LinkedHashMap<>(expressions);
                 copy.edits = new ArrayList<>(edits);
                 copy.assembly = assembly == null ? null : assembly.copy();
                 return copy;
+            } catch (CloneNotSupportedException impossible) {
+                throw new AssertionError(impossible);
+            }
+        }
+        /** A shallow copy for evaluation: expression results are written into it, the document stays untouched. */
+        Node resolvedCopy() {
+            try {
+                return (Node)super.clone();
             } catch (CloneNotSupportedException impossible) {
                 throw new AssertionError(impossible);
             }
@@ -205,6 +231,8 @@ public final class AssemblyGraph {
         return separator < 0 ? 0 : Integer.parseInt(wire.substring(separator+1));
     }
 
+    public static final int MAX_SWITCH_INPUTS = 16;
+    public static String switchInput(int index) { return "input" + index; }
     static String outputWire(String id, int index) { return index == 0 ? id : id + "#" + index; }
     static int outputCount(Node n) { return n.op == Op.OUTPUT ? 0 : n.op == Op.SEPARATE_XYZ ? 3 : 1; }
     static String outputLabel(Node n, String wire) {
@@ -268,6 +296,13 @@ public final class AssemblyGraph {
             if (n == null || n.op == null || n.id == null || n.id.contains("#") || n.inputs==null || n.edits==null || n.vector==null ||
                 n.name==null || n.block==null || n.path==null || !ids.add(n.id)) throw new IllegalArgumentException("Invalid graph node");
             if (n.thirdVector == null) n.thirdVector = Vec3d.ZERO;
+            if (n.expressions == null) n.expressions = new LinkedHashMap<>();
+            if (n.switchType == null) n.switchType = Type.GEOMETRY;
+            if (n.op == Op.SWITCH && (n.switchInputs < 1 || n.switchInputs > MAX_SWITCH_INPUTS))
+                throw new IllegalArgumentException("Invalid switch at " + n.name);
+            for (var e : n.expressions.entrySet())
+                if (e.getKey() == null || e.getValue() == null || e.getValue().length() > 1024)
+                    throw new IllegalArgumentException("Invalid expression at " + n.name);
             if (n.clipMode == null) n.clipMode = ClipMode.AXES;
             if (n.clipX == null) n.clipX = ClipSide.OFF;
             if (n.clipY == null) n.clipY = ClipSide.KEEP_NEGATIVE;
@@ -285,7 +320,7 @@ public final class AssemblyGraph {
             Node from = find(wire);
             int index = sourceIndex(wire);
             if (!n.sockets().contains(input.getKey()) || index < 0 || index >= Math.max(1,outputCount(from))
-                    || from.op.type!=n.inputType(input.getKey()))
+                    || from.type()!=n.inputType(input.getKey()))
                 throw new IllegalArgumentException(n.name+": invalid wire "+input.getKey());
         }
         if (find(output).op != Op.OUTPUT) throw new IllegalArgumentException("Missing Assembly Output");

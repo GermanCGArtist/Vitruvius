@@ -45,7 +45,18 @@ public final class WorkbenchWindow {
     private GraphEvaluator.Geometry preview;
     private String previewError="";
     private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"vitruvius-assembly-preview");t.setDaemon(true);return t;});
-    private CompletableFuture<GraphEvaluator.Geometry> pending;
+    private CompletableFuture<Evaluation> pending;
+    /** A preview run: the geometry or why it failed, and the selected node's expression values. */
+    private record Evaluation(GraphEvaluator.Geometry geometry,String error,String node,Map<String,String> values) {}
+    /** The node the expression values below belong to, and those values ("12" or "error: ..."), by parameter key. */
+    private String expressionNode;
+    private Map<String,String> expressionValues=Map.of();
+    /** A parameter copied with "Copy parameter", for "Paste relative reference". */
+    private record CopiedParam(String node,String key) {}
+    private CopiedParam copiedParam;
+    /** Text of the expression field being typed in; the others show the stored expression. */
+    private final ImString expressionDraft=new ImString(1024);
+    private String expressionEditing;
     private List<Path> choices=List.of();
     private final Deque<Path> parents=new ArrayDeque<>();
     private String lastSaved;
@@ -83,7 +94,7 @@ public final class WorkbenchWindow {
     void showLibrary() { if (!library) toggleLibrary(); }
     void bake(Node n) { bakeDialog(n.id); }
     void preview(Node n) {
-        if (n.op.type!=Type.GEOMETRY) { message=n.name+" makes "+n.op.type.name().toLowerCase(Locale.ROOT)+", not geometry"; return; }
+        if (n.type()!=Type.GEOMETRY) { message=n.name+" makes "+n.type().name().toLowerCase(Locale.ROOT)+", not geometry"; return; }
         if (!flag.equals(n.id)) { flag=n.id; changed=true; fitOnPreviewArrival=true; }
         tool="Inspect";
     }
@@ -111,6 +122,11 @@ public final class WorkbenchWindow {
         redo.clear(); dirty=true; changed=true;
         if (graph.nodes.stream().noneMatch(n->n.id.equals(flag))) flag=graph.output;
         if (!graph.nodes.contains(selected)) selected=graph.find(graph.output);
+    }
+    /** Renames a node and rewrites the ch() references that reach it by name. Run inside an edit. */
+    void rename(Node n,String name) {
+        ParamPaths.rename(root,n,name);
+        n.name=name;
     }
     /** Records the graph for undo before a move (node positions do not change the preview). */
     void snapshot() {
@@ -382,14 +398,20 @@ public final class WorkbenchWindow {
         if (pending!=null && pending.isDone()) {
             if (!changed) {
                 try {
-                    preview=pending.join();
-                    if (fitOnPreviewArrival) { view.fit(); fitOnPreviewArrival=false; }
+                    Evaluation result=pending.join();
+                    expressionNode=result.node(); expressionValues=result.values();
+                    if (result.error()!=null) previewError=result.error();
+                    else {
+                        preview=result.geometry();
+                        if (fitOnPreviewArrival) { view.fit(); fitOnPreviewArrival=false; }
+                    }
                 }
                 catch (CompletionException e) { previewError=e.getCause().getMessage(); }
                 catch (CancellationException ignored) { }
             }
             pending=null;
         }
+        if (!selected.expressions.isEmpty() && !selected.id.equals(expressionNode) && pending==null) changed=true;
         if (changed && pending!=null) {
             pending.cancel(true);
             pending=null;
@@ -397,7 +419,8 @@ public final class WorkbenchWindow {
         if (changed && pending==null
                 && (lastNumericChange==0 || System.nanoTime()-lastNumericChange>=NUMERIC_PREVIEW_DELAY)) {
             AssemblyGraph snapshot=root.copy(); String id=flag; Path base=directory; var path=List.copyOf(scope);
-            pending=CompletableFuture.supplyAsync(()->evaluate(snapshot,path,base,id),WORKER);
+            String inspected=selected.id;
+            pending=CompletableFuture.supplyAsync(()->evaluateWithExpressions(snapshot,path,base,id,inspected),WORKER);
             changed=false; previewError="";                                  // the last preview stays up until the new one is ready
         }
     }
@@ -756,6 +779,16 @@ public final class WorkbenchWindow {
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
         return evaluator.geometry(id);
     }
+    private static Evaluation evaluateWithExpressions(AssemblyGraph graph,List<String> scope,Path dir,String id,String inspected) {
+        GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir));
+        AssemblyGraph level=graph;
+        for (String group:scope) { Node n=level.find(group); evaluator=evaluator.child(n); level=n.assembly; }
+        Map<String,String> values=Map.of();
+        Node node=level.nodes.stream().filter(n->n.id.equals(inspected)).findFirst().orElse(null);
+        if (node!=null && !node.expressions.isEmpty()) values=evaluator.describeExpressions(node);
+        try { return new Evaluation(evaluator.geometry(id),null,inspected,values); }
+        catch (RuntimeException e) { return new Evaluation(null,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),inspected,values); }
+    }
     private GraphEvaluator.Geometry evaluate(String id) { return evaluate(root,id.equals(root.output)?List.of():scope,directory,id); }
     private void bakeDialog(String id) {
         safely(()->{
@@ -794,7 +827,7 @@ public final class WorkbenchWindow {
         Node n=selected;
         ImGui.text(n.name+"   /   "+label(n.op));
         if (nodes.picked.size()>1) { ImGui.sameLine(); ImGui.textDisabled("("+nodes.picked.size()+" selected)"); }
-        string("Name",n.name,v->n.name=v);
+        string("Name",n.name,v->rename(n,v));
         if (n.assembly!=null) {
             if (ImGui.button("Enter assembly (Tab)")) { enter(n); return; }
             if (ImGui.button("Save to group library")) safely(()->publishGroup(n));
@@ -812,7 +845,8 @@ public final class WorkbenchWindow {
         if (n.op==Op.VECTOR_MATH) mathMode(n,n.vectorMath,NodeMath.Vector.values(),value->n.vectorMath=value);
         if (n.op==Op.VECTOR_MEASURE) mathMode(n,n.vectorMeasure,NodeMath.Measure.values(),value->n.vectorMeasure=value);
         if (n.op==Op.CLIP) drawClip(n);
-        if (n.op.type==Type.GEOMETRY) {
+        if (n.op==Op.SWITCH) drawSwitch(n);
+        if (n.type()==Type.GEOMETRY) {
             if (ImGui.button(flag.equals(n.id)?"Previewing":"Preview (Ctrl Shift click)")) preview(n);
             ImGui.sameLine(); if (ImGui.button("Bake this node...")) bakeDialog(n.id);
         }
@@ -852,7 +886,7 @@ public final class WorkbenchWindow {
             if (ImGui.beginCombo(label+"##"+socket,id==null?unwired:outputLabel(graph.find(id),id))) {
                 if (ImGui.selectable("Disconnect")) edit("Disconnect",()->n.inputs.remove(socket));
                 for (Node source:graph.nodes) {
-                    if (source==n || source.op.type!=type || graph.dependsOn(source,n.id)) continue;
+                    if (source==n || source.type()!=type || graph.dependsOn(source,n.id)) continue;
                     for (int i=0;i<outputCount(source);i++) {
                         String wire = outputWire(source.id,i);
                         if (ImGui.selectable(outputLabel(source,wire)+"##"+wire,wire.equals(id)))
@@ -874,33 +908,36 @@ public final class WorkbenchWindow {
         }
         if (n.op==Op.MERGE && n.inputs.containsKey("upper") && n.inputs.containsKey("lower") && ImGui.button("Swap priority"))
             edit("Swap priority",()->{String upper=n.inputs.get("upper"); n.inputs.put("upper",n.inputs.get("lower")); n.inputs.put("lower",upper);});
-        if (n.op==Op.NUMBER_INPUT || n.op==Op.NUMBER || n.op==Op.ADD || n.op==Op.MULTIPLY || n.op==Op.SUBTRACT || n.op==Op.DIVIDE)
-            number("Value",n.value,v->n.value=v);
+        if (n.op==Op.NUMBER_INPUT || n.op==Op.NUMBER)
+            number("value","Value",n.value,v->n.value=v);
+        if ((n.op==Op.ADD || n.op==Op.MULTIPLY || n.op==Op.SUBTRACT || n.op==Op.DIVIDE) && !n.inputs.containsKey("b"))
+            number("b","Value",n.value,v->n.value=v);
         if (n.op==Op.SURFACE && !n.inputs.containsKey("direction"))
-            number("Direction (negative or positive)",n.value,v->n.value=v);
+            number("direction","Direction (negative or positive)",n.value,v->n.value=v);
         if (n.op==Op.MATH) {
-            if (!n.inputs.containsKey("a")) number(n.math.socketLabel("a"),n.mathA,v->n.mathA=v);
-            if (n.math.arity>1 && !n.inputs.containsKey("b")) number(n.math.socketLabel("b"),n.value,v->n.value=v);
-            if (n.math.arity>2 && !n.inputs.containsKey("c")) number(n.math.socketLabel("c"),n.mathC,v->n.mathC=v);
+            if (!n.inputs.containsKey("a")) number("a",n.math.socketLabel("a"),n.mathA,v->n.mathA=v);
+            if (n.math.arity>1 && !n.inputs.containsKey("b")) number("b",n.math.socketLabel("b"),n.value,v->n.value=v);
+            if (n.math.arity>2 && !n.inputs.containsKey("c")) number("c",n.math.socketLabel("c"),n.mathC,v->n.mathC=v);
         }
         if (n.op==Op.VECTOR_MATH || n.op==Op.VECTOR_MEASURE || n.op==Op.SEPARATE_XYZ) {
-            if (!n.inputs.containsKey("vector")) vector3d(n.op==Op.SEPARATE_XYZ ? "Vector" : n.op==Op.VECTOR_MATH ? n.vectorMath.socketLabel("vector") : "A",n.vector,v->n.vector=v);
-            if (n.sockets().contains("other") && !n.inputs.containsKey("other")) vector3d(n.op==Op.VECTOR_MATH ? n.vectorMath.socketLabel("other") : "B",n.otherVector,v->n.otherVector=v);
-            if (n.sockets().contains("third") && !n.inputs.containsKey("third")) vector3d(n.vectorMath.socketLabel("third"),n.thirdVector,v->n.thirdVector=v);
-            if (n.sockets().contains("factor") && !n.inputs.containsKey("factor")) number(n.vectorMath.socketLabel("factor"),n.value,v->n.value=v);
+            if (!n.inputs.containsKey("vector")) vector3d("vector",n.op==Op.SEPARATE_XYZ ? "Vector" : n.op==Op.VECTOR_MATH ? n.vectorMath.socketLabel("vector") : "A",n.vector,v->n.vector=v);
+            if (n.sockets().contains("other") && !n.inputs.containsKey("other")) vector3d("other",n.op==Op.VECTOR_MATH ? n.vectorMath.socketLabel("other") : "B",n.otherVector,v->n.otherVector=v);
+            if (n.sockets().contains("third") && !n.inputs.containsKey("third")) vector3d("third",n.vectorMath.socketLabel("third"),n.thirdVector,v->n.thirdVector=v);
+            if (n.sockets().contains("factor") && !n.inputs.containsKey("factor")) number("factor",n.vectorMath.socketLabel("factor"),n.value,v->n.value=v);
         }
-        if ((n.op==Op.ARRAY || n.op==Op.SCATTER) && !n.inputs.containsKey("count")) integer("Count",n.count,v->n.count=v);
-        if (n.op==Op.SCATTER && !n.inputs.containsKey("seed")) integer("Seed",n.seed,v->n.seed=v);
+        if ((n.op==Op.ARRAY || n.op==Op.SCATTER) && !n.inputs.containsKey("count")) integer("count","Count",n.count,v->n.count=v);
+        if (n.op==Op.SCATTER && !n.inputs.containsKey("seed")) integer("seed","Seed",n.seed,v->n.seed=v);
         if ((n.op==Op.COMPONENT || n.op==Op.SURFACE) && !n.inputs.containsKey("axis"))
-            integer("Axis (0 X, 1 Y, 2 Z)",n.axis,v->n.axis=Math.clamp(v,0,2));
+            integer("axis","Axis (0 X, 1 Y, 2 Z)",n.axis,v->n.axis=Math.clamp(v,0,2));
         if (n.op==Op.TRANSFORM) {
             if (!n.inputs.containsKey("turnsX")) rotation("X rotation",n.turnsX,v->n.turnsX=v);
             if (!n.inputs.containsKey("turns")) rotation("Y rotation",n.turns,v->n.turns=v);
             if (!n.inputs.containsKey("turnsZ")) rotation("Z rotation",n.turnsZ,v->n.turnsZ=v);
         }
-        if (n.op==Op.ARRAY && !n.inputs.containsKey("step") || n.op==Op.TRANSFORM && !n.inputs.containsKey("offset")
-                || n.op==Op.VECTOR || n.op==Op.VECTOR_INPUT)
-            vector3d("XYZ",n.vector,v->n.vector=v);
+        if (n.op==Op.ARRAY && !n.inputs.containsKey("step")) vector3d("step","Step",n.vector,v->n.vector=v);
+        if (n.op==Op.TRANSFORM && !n.inputs.containsKey("offset")) vector3d("offset","Offset",n.vector,v->n.vector=v);
+        if (n.op==Op.VECTOR_INPUT) vector3d("vector","XYZ",n.vector,v->n.vector=v);
+        if (n.op==Op.VECTOR) vectorComponents(n);
         if (n.op==Op.BOUNDS && ImGui.beginCombo("Measure",n.measure)) {
             for (String mode:List.of("min","max","size")) if (ImGui.selectable(mode)) edit("Measure",()->n.measure=mode);
             ImGui.endCombo();
@@ -997,14 +1034,14 @@ public final class WorkbenchWindow {
         }
         if (ImGui.checkbox("Relative to bounds center",n.clipRelativeToBounds))
             edit("Clip origin mode",()->n.clipRelativeToBounds=!n.clipRelativeToBounds);
-        if (!n.inputs.containsKey("center")) vector3d("Center",n.vector,v->n.vector=v);
+        if (!n.inputs.containsKey("center")) vector3d("center","Center",n.vector,v->n.vector=v);
         if (cm==ClipMode.AXES) {
             clipAxisCombo("X axis",n.clipX==null?ClipSide.OFF:n.clipX,s->n.clipX=s);
             clipAxisCombo("Y axis",n.clipY==null?ClipSide.KEEP_NEGATIVE:n.clipY,s->n.clipY=s);
             clipAxisCombo("Z axis",n.clipZ==null?ClipSide.OFF:n.clipZ,s->n.clipZ=s);
         } else {
             if (!n.inputs.containsKey("direction")) {
-                vector3d("Direction",n.otherVector,v->n.otherVector=v);
+                vector3d("direction","Direction",n.otherVector,v->n.otherVector=v);
                 ImGui.textDisabled("Preset:");
                 presetDir("+X",new Vec3d(1,0,0),n); ImGui.sameLine();
                 presetDir("-X",new Vec3d(-1,0,0),n); ImGui.sameLine();
@@ -1013,7 +1050,7 @@ public final class WorkbenchWindow {
                 presetDir("+Z",new Vec3d(0,0,1),n); ImGui.sameLine();
                 presetDir("-Z",new Vec3d(0,0,-1),n);
             }
-            if (!n.inputs.containsKey("distance")) number("Distance",n.value,v->n.value=v);
+            if (!n.inputs.containsKey("distance")) number("distance","Distance",n.value,v->n.value=v);
             String keepLabel=n.clipKeepPositive?"Above plane (+)":"Below plane (-)";
             if (ImGui.beginCombo("Keep",keepLabel)) {
                 if (ImGui.selectable("Above plane (+)",n.clipKeepPositive)) edit("Clip keep",()->n.clipKeepPositive=true);
@@ -1021,6 +1058,47 @@ public final class WorkbenchWindow {
                 ImGui.endCombo();
             }
         }
+    }
+    /** Combine XYZ: one field per unwired component, each its own parameter (x, y, z). */
+    private void vectorComponents(Node n) {
+        ImGui.text("XYZ");
+        ImGui.pushID("xyz");
+        for (int axis=0;axis<3;axis++) {
+            String socket=String.valueOf("xyz".charAt(axis));
+            if (n.inputs.containsKey(socket)) continue;
+            int component=axis;
+            number(socket,String.valueOf("XYZ".charAt(axis)),n.vector.get(axis),v->n.vector=n.vector.with(component,v));
+        }
+        ImGui.popID();
+    }
+    private static final List<Type> SWITCH_TYPES=List.of(Type.GEOMETRY,Type.NUMBER,Type.VECTOR,Type.BLOCK_STATE,Type.POINTS,Type.SURFACE);
+    private static String typeLabel(Type t) {
+        return switch (t) { case BLOCK_STATE -> "Block state"; default -> title(t.name()); };
+    }
+    private static String title(String s) { return s.charAt(0)+s.substring(1).toLowerCase(Locale.ROOT); }
+    /** Switch: what it passes on, how many inputs it has, and which one is used. */
+    private void drawSwitch(Node n) {
+        if (ImGui.beginCombo("Passes",typeLabel(n.type()))) {
+            for (Type t:SWITCH_TYPES) if (ImGui.selectable(typeLabel(t),t==n.type()) && t!=n.type())
+                edit("Switch type",()->{
+                    n.switchType=t;
+                    n.inputs.keySet().removeIf(socket->!socket.equals("index"));
+                    for (Node other:graph.nodes) other.inputs.entrySet().removeIf(wire->
+                            sourceId(wire.getValue()).equals(n.id) && other.inputType(wire.getKey())!=t);
+                });
+            ImGui.endCombo();
+        }
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Changing the type disconnects wires that no longer fit.");
+        ImGui.text("Inputs: "+n.switchInputs);
+        ImGui.sameLine();
+        if (ImGui.smallButton(" - ##switch-fewer") && n.switchInputs>1)
+            edit("Remove switch input",()->{ n.switchInputs--; n.inputs.keySet().retainAll(n.sockets()); });
+        ImGui.sameLine();
+        if (ImGui.smallButton(" + ##switch-more") && n.switchInputs<MAX_SWITCH_INPUTS)
+            edit("Add switch input",()->n.switchInputs++);
+        if (!n.inputs.containsKey("index"))
+            integer("index","Index",(int)Math.round(n.value),v->n.value=Math.clamp(v,0,MAX_SWITCH_INPUTS-1));
+        ImGui.textDisabled("0 picks the first input; out-of-range indexes use the nearest input.");
     }
     private void presetDir(String label,Vec3d dir,Node n) {
         if (ImGui.smallButton(label+"##clipdir")) edit("Clip direction",()->n.otherVector=dir);
@@ -1060,7 +1138,7 @@ public final class WorkbenchWindow {
                 edit("Change shape",()->node.shape=type);
             ImGui.endCombo();
         }
-        if (!node.inputs.containsKey("size")) vector("Size",node.vector.toVec3i(),v->node.vector=Vec3d.of(v));
+        if (!node.inputs.containsKey("size")) vector("size","Size",node.vector.toVec3i(),v->node.vector=Vec3d.of(v));
         if (node.shape.usesAxis() && !node.inputs.containsKey("axis")
                 && ImGui.beginCombo("Axis",String.valueOf("XYZ".charAt(Math.clamp(node.axis,0,2))))) {
             for (int axis=0;axis<3;axis++) {
@@ -1071,11 +1149,11 @@ public final class WorkbenchWindow {
             ImGui.endCombo();
         }
         if (!node.inputs.containsKey("thickness"))
-            integer("Shell thickness",node.thickness,v->node.thickness=Math.clamp(v,1,ShapeSpec.MAX_SIZE));
+            integer("thickness","Shell thickness",node.thickness,v->node.thickness=Math.clamp(v,1,ShapeSpec.MAX_SIZE));
         if (node.shape.param1Label!=null && !node.inputs.containsKey("param1"))
-            integer(node.shape.param1Label,node.param1,v->node.param1=Math.clamp(v,0,ShapeSpec.MAX_SIZE));
+            integer("param1",node.shape.param1Label,node.param1,v->node.param1=Math.clamp(v,0,ShapeSpec.MAX_SIZE));
         if (node.shape.param2Label!=null && !node.inputs.containsKey("param2"))
-            integer(node.shape.param2Label,node.param2,v->node.param2=Math.clamp(v,0,ShapeSpec.MAX_SIZE));
+            integer("param2",node.shape.param2Label,node.param2,v->node.param2=Math.clamp(v,0,ShapeSpec.MAX_SIZE));
         if (!node.inputs.containsKey("block")) string("Outline block",node.block,v->node.block=v);
         if (!node.inputs.containsKey("fill")) {
             string("Fill block",node.fill,v->node.fill=v);
@@ -1083,42 +1161,130 @@ public final class WorkbenchWindow {
         }
     }
 
-    private void number(String label,double value,java.util.function.DoubleConsumer setter) {
+    private void number(String label,double value,java.util.function.DoubleConsumer setter) { number(null,label,value,setter); }
+    /** A number field; with a parameter {@code key} it can hold an expression instead (Alt-click or right-click). */
+    private void number(String key,String label,double value,java.util.function.DoubleConsumer setter) {
+        if (key!=null && expressionField(key,label)) return;
         float[] field={(float)value};
         boolean edited=ImGui.dragFloat(label,field,0.05f,-Float.MAX_VALUE,Float.MAX_VALUE,"%.4g");
         if (ImGui.isItemActivated()) numericEdited=false;
         if (edited && Float.isFinite(field[0])) numericChange(()->setter.accept(field[0]));
         if (ImGui.isItemDeactivated()) numericEdited=false;
-        if (ImGui.isItemHovered()) ImGui.setTooltip("Drag left or right. Ctrl-click to type.");
+        if (ImGui.isItemHovered()) ImGui.setTooltip(key==null?"Drag left or right. Ctrl-click to type."
+                :"Drag left or right. Ctrl-click to type. Alt-click or right-click for an expression.");
+        if (key!=null) parameterMenu(key,Vec3d.fmt(value));
     }
 
-    private void vector3d(String label,Vec3d value,java.util.function.Consumer<Vec3d> setter) {
+    private void vector3d(String label,Vec3d value,java.util.function.Consumer<Vec3d> setter) { vector3d(null,label,value,setter); }
+    /** Vector fields; {@code key} names the parameter ("size"), or "x,y,z" for three separate ones. */
+    private void vector3d(String key,String label,Vec3d value,java.util.function.Consumer<Vec3d> setter) {
         ImGui.text(label.split("##",2)[0]);
         ImGui.pushID(label);
         for (int axis=0;axis<3;axis++) {
             int component=axis;
-            number(String.valueOf("XYZ".charAt(axis)),value.get(axis),v->setter.accept(value.with(component,v)));
+            number(componentKey(key,axis),String.valueOf("XYZ".charAt(axis)),value.get(axis),v->setter.accept(value.with(component,v)));
         }
         ImGui.popID();
     }
 
-    private void integer(String label,int value,java.util.function.IntConsumer setter) {
+    private static String componentKey(String key,int axis) {
+        if (key==null) return null;
+        if (key.equals("x,y,z")) return String.valueOf("xyz".charAt(axis));
+        return key+"."+"xyz".charAt(axis);
+    }
+
+    private void integer(String label,int value,java.util.function.IntConsumer setter) { integer(null,label,value,setter); }
+    private void integer(String key,String label,int value,java.util.function.IntConsumer setter) {
+        if (key!=null && expressionField(key,label)) return;
         int[] field={value};
         boolean edited=ImGui.dragInt(label,field,0.2f);
         if (ImGui.isItemActivated()) numericEdited=false;
         if (edited) numericChange(()->setter.accept(field[0]));
         if (ImGui.isItemDeactivated()) numericEdited=false;
-        if (ImGui.isItemHovered()) ImGui.setTooltip("Drag left or right. Ctrl-click to type.");
+        if (ImGui.isItemHovered()) ImGui.setTooltip(key==null?"Drag left or right. Ctrl-click to type."
+                :"Drag left or right. Ctrl-click to type. Alt-click or right-click for an expression.");
+        if (key!=null) parameterMenu(key,Integer.toString(value));
     }
 
-    private void vector(String label,Vec3i value,java.util.function.Consumer<Vec3i> setter) {
+    private void vector(String label,Vec3i value,java.util.function.Consumer<Vec3i> setter) { vector(null,label,value,setter); }
+    private void vector(String key,String label,Vec3i value,java.util.function.Consumer<Vec3i> setter) {
         ImGui.text(label.split("##",2)[0]);
         ImGui.pushID(label);
         for (int axis=0;axis<3;axis++) {
             int component=axis;
-            integer(String.valueOf("XYZ".charAt(axis)),value.get(axis),v->setter.accept(value.with(component,v)));
+            integer(componentKey(key,axis),String.valueOf("XYZ".charAt(axis)),value.get(axis),v->setter.accept(value.with(component,v)));
         }
         ImGui.popID();
+    }
+
+    // ------------------------------------------------------------------ parameter expressions
+
+    /** Draws the expression of the selected node's parameter {@code key} in place of its field; false when it has none. */
+    private boolean expressionField(String key,String label) {
+        Node n=selected;
+        String source=n.expressions.get(key);
+        if (source==null) return false;
+        String editing=n.id+"/"+key;
+        boolean typing=editing.equals(expressionEditing);
+        ImString field=typing?expressionDraft:new ImString(source,1024);
+        ImGui.pushStyleColor(ImGuiCol.FrameBg,0.28f,0.20f,0.42f,1f);
+        ImGui.inputText(label+"##expr",field);
+        ImGui.popStyleColor();
+        if (ImGui.isItemActivated()) { expressionEditing=editing; expressionDraft.set(field.get()); }
+        if (ImGui.isItemDeactivatedAfterEdit()) {
+            String text=field.get().strip();
+            edit("Expression",()->{ if (text.isEmpty()) n.expressions.remove(key); else n.expressions.put(key,text); });
+        }
+        if (ImGui.isItemDeactivated()) expressionEditing=null;
+        String value=n.id.equals(expressionNode)?expressionValues.get(key):null;
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Expression, e.g. ch(\"../Wall/size.y\") * 2. Right-click for options."
+                +(value==null?"":"\n= "+value));
+        parameterMenu(key,source);
+        if (value==null) ImGui.textDisabled("   = ...");
+        else if (value.startsWith("error: ")) {
+            ImGui.pushTextWrapPos(0);
+            ImGui.textColored(0.95f,0.45f,0.40f,1f,"   "+value.substring(7));
+            ImGui.popTextWrapPos();
+        }
+        else ImGui.textDisabled("   = "+value);
+        return true;
+    }
+
+    /** Right-click menu and Alt-click on a parameter field: add or delete its expression, copy it, paste a reference. */
+    private void parameterMenu(String key,String current) {
+        Node n=selected;
+        boolean has=n.expressions.containsKey(key);
+        if (!has && ImGui.isItemClicked() && ImGui.getIO().getKeyAlt()) {
+            edit("Add expression",()->n.expressions.put(key,current));
+            return;
+        }
+        if (!ImGui.beginPopupContextItem("##param-"+key)) return;
+        ImGui.textDisabled(n.name+" / "+key);
+        if (!has && ImGui.menuItem("Add expression","Alt click")) edit("Add expression",()->n.expressions.put(key,current));
+        if (has && ImGui.menuItem("Delete expression")) {
+            String last=n.id.equals(expressionNode)?expressionValues.get(key):null;
+            edit("Delete expression",()->{
+                if (last!=null && !last.startsWith("error: ")) NodeParams.assign(n,key,Double.parseDouble(last));
+                n.expressions.remove(key);
+            });
+        }
+        ImGui.separator();
+        if (ImGui.menuItem("Copy parameter")) safely(()->{
+            var at=ParamPaths.locate(root,n).orElseThrow();
+            copiedParam=new CopiedParam(n.id,key);
+            ImGui.setClipboardText(Expression.reference(ParamPaths.absolute(at,key)));
+            message="Copied "+n.name+"/"+key+". Right-click another field and choose Paste relative reference.";
+        });
+        boolean canPaste=copiedParam!=null && !(copiedParam.node().equals(n.id) && copiedParam.key().equals(key));
+        if (canPaste && ImGui.menuItem("Paste relative reference")) {
+            CopiedParam from=copiedParam;
+            edit("Paste relative reference",()->{
+                var here=ParamPaths.locate(root,n).orElseThrow();
+                var there=ParamPaths.locate(root,from.node()).orElseThrow(()->new IllegalArgumentException("The copied node is gone"));
+                n.expressions.put(key,Expression.reference(ParamPaths.relative(here,there,from.key())));
+            });
+        }
+        ImGui.endPopup();
     }
 
     private void numericChange(Runnable change) {

@@ -122,6 +122,7 @@ final class NodeEditor {
             case SCATTER -> 0xBA7E96;
             case BLOCK_STATE -> 0xC9986B;
             case GEOMETRY_INPUT, NUMBER_INPUT, VECTOR_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT -> 0xB5A170;
+            case SWITCH -> 0xA88BC4;
         };
     }
 
@@ -152,7 +153,7 @@ final class NodeEditor {
         List<Node> order = drawOrder();
         for (int i = order.size() - 1; i >= 0; i--) {
             Node n = order.get(i);
-            if (n.op.type != Type.GEOMETRY) continue;
+            if (n.type() != Type.GEOMETRY) continue;
             float w = GraphEdits.width(n), h = GraphEdits.height(n);
             if (gx >= n.canvasX + w - GraphEdits.FLAG_W && gx <= n.canvasX + w
                     && gy >= n.canvasY && gy <= n.canvasY + h) {
@@ -414,8 +415,8 @@ final class NodeEditor {
             for (var link : target.inputs.entrySet()) {
                 Node source = node(link.getValue());
                 if (source == null || source == inserted || g().dependsOn(source, inserted.id)
-                        || target.inputType(link.getKey()) != inserted.op.type) continue;
-                String input = GraphEdits.socketFor(inserted, source.op.type);
+                        || target.inputType(link.getKey()) != inserted.type()) continue;
+                String input = GraphEdits.socketFor(inserted, source.type());
                 if (input == null || inserted.inputs.containsKey(input)) continue;
                 float ax = sx(GraphEdits.outputX(source, link.getValue())), ay = sy(GraphEdits.outputY(source));
                 int sockIdx = target.sockets().indexOf(link.getKey());
@@ -542,7 +543,7 @@ final class NodeEditor {
                 boolean lit = picked.contains(n.id) || picked.contains(src.id);
                 float alpha = splitTarget ? 0.22f : lit ? 1f : 0.65f;
                 wire(dl, sx(GraphEdits.outputX(src, source)), sy(GraphEdits.outputY(src)), sx(GraphEdits.inputX(n, index)),
-                        sy(n.canvasY), Ui.c(typeColor(src.op.type), alpha), lit ? 2.5f : 1.7f);
+                        sy(n.canvasY), Ui.c(typeColor(src.type()), alpha), lit ? 2.5f : 1.7f);
             }
         }
 
@@ -572,7 +573,7 @@ final class NodeEditor {
         if (mode == Mode.WIRE) {
             if (wireFrom != null) {
                 Node src = node(wireFrom);
-                if (src != null) wire(dl, sx(GraphEdits.outputX(src, wireFrom)), sy(GraphEdits.outputY(src)), mx, my, Ui.c(typeColor(src.op.type)), 2.4f);
+                if (src != null) wire(dl, sx(GraphEdits.outputX(src, wireFrom)), sy(GraphEdits.outputY(src)), mx, my, Ui.c(typeColor(src.type())), 2.4f);
             } else {
                 Node dst = node(wireTo);
                 if (dst != null) {
@@ -683,14 +684,14 @@ final class NodeEditor {
                 Node src = node(out);
                 if (src != null) {
                     label = src.op == Op.SEPARATE_XYZ ? String.valueOf("XYZ".charAt(sourceIndex(out))) : "Output";
-                    col = typeColor(src.op.type);
+                    col = typeColor(src.type());
                 }
             } else if (mode == Mode.WIRE) {
                 Node hoverNode = nodeAt(mouseGX, mouseGY);
                 if (hoverNode != null && wireFrom != null) {
                     Node from = node(wireFrom);
                     if (from != null && hoverNode != from) {
-                        String s = GraphEdits.socketFor(hoverNode, from.op.type);
+                        String s = GraphEdits.socketFor(hoverNode, from.type());
                         if (s != null) {
                             label = "-> " + hoverNode.socketLabel(s);
                             col = typeColor(hoverNode.inputType(s));
@@ -741,7 +742,7 @@ final class NodeEditor {
         float x = sx(n.canvasX), y = sy(n.canvasY), W = GraphEdits.width(n) * zoom, H = GraphEdits.height(n) * zoom;
         if (!visible(x, y, x + W + GraphEdits.LABEL_CLEARANCE * zoom, y + H, 8 * zoom + 4)) return;
         boolean isPicked = picked.contains(n.id), active = n == w.active(), flagged = w.flagged(n);
-        boolean isGeo = n.op.type == Type.GEOMETRY;
+        boolean isGeo = n.type() == Type.GEOMETRY;
         float flagW = isGeo ? GraphEdits.FLAG_W * zoom : 0f;
         float bodyW = W - flagW;
         float r = 6f * zoom;
@@ -793,7 +794,7 @@ final class NodeEditor {
         for (int i = 0; i < outputCount(n); i++) {
             float cx = sx(GraphEdits.outputX(n, outputWire(n.id, i))), cy = sy(GraphEdits.outputY(n));
             dl.addCircleFilled(cx, cy, dotR + 0.8f * zoom, Ui.c(MubTheme.BG));
-            dl.addCircleFilled(cx, cy, dotR, Ui.c(typeColor(n.op.type)));
+            dl.addCircleFilled(cx, cy, dotR, Ui.c(typeColor(n.type())));
             if (n.op == Op.SEPARATE_XYZ && zoom >= 0.55f && !n.collapsed) {
                 String axis = "XYZ".substring(i, i + 1);
                 int sz = Math.max(8, Math.round(font * .75f));
@@ -846,6 +847,7 @@ final class NodeEditor {
             case BOUNDS, SURFACE -> "areas";
             case SCATTER -> "loose";
             case INSTANCE -> "instance";
+            case SWITCH -> "sync";
         };
     }
 
@@ -869,6 +871,8 @@ final class NodeEditor {
             case SCATTER -> n.count + " points";
             case EDIT -> n.edits.size() + " strokes";
             case ASSEMBLY -> n.assembly.nodes.size() + " nodes";
+            case SWITCH -> (n.inputs.containsKey("index") ? "driven" : "input " + Math.clamp(Math.round(n.value), 0, n.switchInputs - 1))
+                    + " of " + n.switchInputs;
             default -> "";
         };
         return detail.isEmpty() ? op : op + " · " + detail;
@@ -951,7 +955,7 @@ final class NodeEditor {
                     if (hovered && from != null && to != null && from != to) {
                         if (mode == Mode.LAZY_MERGE) merge(from, to);
                         else if (pressShift) { choiceFrom = from.id; choiceTo = to.id; chooseInput = true; }
-                        else connect(from, to, GraphEdits.socketFor(to, from.op.type));
+                        else connect(from, to, GraphEdits.socketFor(to, from.type()));
                     }
                     mode = Mode.IDLE;
                 }
@@ -1072,12 +1076,12 @@ final class NodeEditor {
     }
 
     private void merge(Node from, Node to) {
-        if (from.op == Op.OUTPUT || to.op == Op.OUTPUT || from.op.type != to.op.type
-                || from.op.type != Type.GEOMETRY && from.op.type != Type.NUMBER) {
+        if (from.op == Op.OUTPUT || to.op == Op.OUTPUT || from.type() != to.type()
+                || from.type() != Type.GEOMETRY && from.type() != Type.NUMBER) {
             w.message("Combine two geometry or two number outputs");
             return;
         }
-        boolean geometry = from.op.type == Type.GEOMETRY;
+        boolean geometry = from.type() == Type.GEOMETRY;
         w.edit(geometry ? "Merge geometry" : "Add numbers", () -> {
             Node combined = g().add(geometry ? Op.MERGE : Op.ADD, geometry ? "Merge" : "Add");
             combined.wire(geometry ? "upper" : "a", from).wire(geometry ? "lower" : "b", to);
@@ -1192,7 +1196,7 @@ final class NodeEditor {
                 return;
             }
             if (target == from) return;
-            String socket = in != null ? in[1] : GraphEdits.socketFor(target, from.op.type);
+            String socket = in != null ? in[1] : GraphEdits.socketFor(target, from.type());
             connect(wireFrom, target, socket);
         } else {
             Node to = node(wireTo);
@@ -1213,10 +1217,10 @@ final class NodeEditor {
 
     private void connect(String wire, Node to, String socket) {
         Node from = node(wire);
-        if (socket == null) { w.message("No input of " + to.name + " takes " + from.op.type.name().toLowerCase(Locale.ROOT)); return; }
+        if (socket == null) { w.message("No input of " + to.name + " takes " + from.type().name().toLowerCase(Locale.ROOT)); return; }
         if (from.op == Op.OUTPUT) { w.message("The assembly output has no output socket"); return; }
         if (g().dependsOn(from, to.id)) { w.message("That wire would create a cycle."); return; }
-        if (from.op.type != to.inputType(socket)) { w.message(to.socketLabel(socket) + " needs " + to.inputType(socket).name().toLowerCase(Locale.ROOT)); return; }
+        if (from.type() != to.inputType(socket)) { w.message(to.socketLabel(socket) + " needs " + to.inputType(socket).name().toLowerCase(Locale.ROOT)); return; }
         w.edit("Connect", () -> to.inputs.put(socket, wire));
     }
 
@@ -1263,12 +1267,13 @@ final class NodeEditor {
             Map.entry("Math", List.of(Op.MATH, Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE)),
             Map.entry("Vector", List.of(Op.VECTOR_MATH, Op.VECTOR_MEASURE, Op.SEPARATE_XYZ, Op.VECTOR, Op.COMPONENT)),
             Map.entry("Points", List.of(Op.SURFACE, Op.SCATTER)),
+            Map.entry("Utility", List.of(Op.SWITCH)),
             Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT, Op.BLOCK_STATE_INPUT)));
 
     private boolean offered(Op op) {
         if (op.name().endsWith("_INPUT") && !w.inSubnet()) return false;
-        if (addFrom != null) { Node from = node(addFrom); return from != null && GraphEdits.accepts(op, from.op.type); }
-        if (addInto != null) { Node to = node(addInto); return to != null && op.type == to.inputType(addSocket) && op != Op.OUTPUT; }
+        if (addFrom != null) { Node from = node(addFrom); return from != null && GraphEdits.accepts(op, from.type()); }
+        if (addInto != null) { Node to = node(addInto); return to != null && (op == Op.SWITCH || op.type == to.inputType(addSocket)) && op != Op.OUTPUT; }
         return true;
     }
 
@@ -1338,7 +1343,7 @@ final class NodeEditor {
         if (ImGui.beginPopup("Choose input")) {
             Node from = node(choiceFrom), to = node(choiceTo);
             if (from != null && to != null) {
-                var compatible = to.sockets().stream().filter(socket -> to.inputType(socket) == from.op.type).toList();
+                var compatible = to.sockets().stream().filter(socket -> to.inputType(socket) == from.type()).toList();
                 if (compatible.isEmpty()) ImGui.textDisabled("No compatible inputs");
                 for (String socket : compatible)
                     if (ImGui.menuItem(to.socketLabel(socket) + "##" + socket)) connect(from, to, socket);
@@ -1361,8 +1366,8 @@ final class NodeEditor {
             else {
                 ImGui.textDisabled(n.name);
                 if (ImGui.menuItem("Rename", "F2")) { rename.set(n.name); openRename = true; }
-                if (n.op.type == Type.GEOMETRY && ImGui.menuItem("Preview", "Ctrl Shift click")) w.preview(n);
-                if (n.op.type == Type.GEOMETRY && ImGui.menuItem("Bake this node...")) w.bake(n);
+                if (n.type() == Type.GEOMETRY && ImGui.menuItem("Preview", "Ctrl Shift click")) w.preview(n);
+                if (n.type() == Type.GEOMETRY && ImGui.menuItem("Bake this node...")) w.bake(n);
                 if ((n.assembly != null || n.path.endsWith(".lasm")) && ImGui.menuItem("Enter assembly", "Tab")) w.openNode(n);
                 ImGui.separator();
                 if (ImGui.menuItem("Move", "G")) beginMove(Mode.GRAB, true);
@@ -1387,7 +1392,7 @@ final class NodeEditor {
             if (ImGui.isWindowAppearing()) ImGui.setKeyboardFocusHere();
             if (ImGui.inputText("##wb-rename-field", rename, ImGuiInputTextFlags.EnterReturnsTrue | ImGuiInputTextFlags.AutoSelectAll)) {
                 String name = rename.get().trim();
-                if (n != null && !name.isEmpty()) w.edit("Rename", () -> n.name = name);
+                if (n != null && !name.isEmpty()) w.edit("Rename", () -> w.rename(n, name));
                 ImGui.closeCurrentPopup();
             }
             ImGui.endPopup();
@@ -1444,13 +1449,18 @@ final class NodeEditor {
         w.edit("Add " + WorkbenchWindow.label(op), () -> {
             Node n = g().add(op, WorkbenchWindow.title(op));
             if (configure != null) configure.accept(n);
+            if (op == Op.SWITCH) {
+                Node src = from == null ? null : node(from), dst = into == null ? null : node(into);
+                if (src != null) n.switchType = src.type();
+                else if (dst != null) n.switchType = dst.inputType(socket);
+            }
             n.canvasX = gx - GraphEdits.width(n) / 2;
             n.canvasY = gy - GraphEdits.height(n) / 2;
             if (from != null) {
                 Node src = node(from);
                 if (src != null) {
-                    if (op == Op.VECTOR_MATH && src.op.type == Type.NUMBER) n.vectorMath = NodeMath.Vector.SCALE;
-                    String newInput = GraphEdits.socketFor(n, src.op.type);
+                    if (op == Op.VECTOR_MATH && src.type() == Type.NUMBER) n.vectorMath = NodeMath.Vector.SCALE;
+                    String newInput = GraphEdits.socketFor(n, src.type());
                     if (newInput != null) n.inputs.put(newInput, from);
                 }
             }

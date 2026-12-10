@@ -21,7 +21,7 @@ public final class GraphEdits {
     public static float width(Node n) {
         int ports = Math.max(n.sockets().size(), outputCount(n));
         float base = Math.max(PILL_MIN_W, 20 + ports * PORT_STEP);
-        return n.op.type == Type.GEOMETRY ? base + FLAG_W : base;
+        return n.type() == Type.GEOMETRY ? base + FLAG_W : base;
     }
 
     public static float height(Node n) {
@@ -29,7 +29,7 @@ public final class GraphEdits {
     }
 
     private static float bodyWidth(Node n) {
-        return width(n) - (n.op.type == Type.GEOMETRY ? FLAG_W : 0);
+        return width(n) - (n.type() == Type.GEOMETRY ? FLAG_W : 0);
     }
 
     /** Canvas position of an input socket (top edge) and of the output (bottom edge). */
@@ -340,7 +340,7 @@ public final class GraphEdits {
     }
 
     /** The output type of a node. */
-    public static Type type(Node n) { return n.op.type; }
+    public static Type type(Node n) { return n.type(); }
 
     /** True if any node in {@code g} consumes {@code n}'s output. */
     public static boolean hasOutgoingWires(AssemblyGraph g, Node n) {
@@ -400,13 +400,14 @@ public final class GraphEdits {
     /** Whether a node made by {@code op} could take a {@code type} input. */
     public static boolean accepts(Op op, Type type) {
         if (op == Op.ASSEMBLY) return type == Type.GEOMETRY;
+        if (op == Op.SWITCH) return true;
         return op.sockets.stream().anyMatch(s -> op.input(s) == type);
     }
 
     /** Wires {@code from}'s output into {@code to}; false when no socket takes it or it would make a cycle. */
     public static boolean link(AssemblyGraph g, Node from, Node to) {
         if (from == to || from.op == Op.OUTPUT || g.dependsOn(from, to.id)) return false;
-        String socket = socketFor(to, from.op.type);
+        String socket = socketFor(to, from.type());
         if (socket == null) return false;
         to.wire(socket, from);
         return true;
@@ -439,7 +440,7 @@ public final class GraphEdits {
                 if (!sourceId(wire.getValue()).equals(n.id)) continue;
                 Type need = o.inputType(wire.getKey());
                 String through = null;
-                for (String src : n.inputs.values()) if (g.find(src).op.type == need) { through = src; break; }
+                for (String src : n.inputs.values()) if (g.find(src).type() == need) { through = src; break; }
                 wire.setValue(through == null ? "" : through);
             }
             for (Node o : g.nodes) o.inputs.values().removeIf(String::isEmpty);
@@ -481,7 +482,7 @@ public final class GraphEdits {
     /** Turns a constant into a group input without changing its ID, defaults or outgoing wires. */
     static void promote(Node node) {
         if (!canPromote(node)) throw new IllegalArgumentException("Select an unwired constant");
-        node.op = parameterOp(node.op.type);
+        node.op = parameterOp(node.type());
     }
 
     static boolean canDrive(Type type) {
@@ -535,7 +536,7 @@ public final class GraphEdits {
                 case "param1" -> target.param1;
                 case "param2" -> target.param2;
                 case "axis" -> target.axis;
-                case "direction", "b", "factor", "distance" -> target.value;
+                case "direction", "b", "factor", "distance", "index" -> target.value;
                 case "a" -> target.op == Op.MATH ? target.mathA : 0;
                 case "c" -> target.mathC;
                 case "x" -> target.vector.x();
@@ -593,7 +594,7 @@ public final class GraphEdits {
         for (Node o : g.nodes) if (!ids.contains(o.id)) for (String src : o.inputs.values()) if (ids.contains(sourceId(src))) used.add(src);
         if (used.size() > 1) throw new IllegalArgumentException("A group publishes one geometry, but " + used.size() + " of these nodes feed the rest of the graph");
         String published = used.isEmpty() ? lowestUnused(g, nodes, ids) : used.iterator().next();
-        if (published == null || g.find(published).op.type != Type.GEOMETRY)
+        if (published == null || g.find(published).type() != Type.GEOMETRY)
             throw new IllegalArgumentException("A group publishes geometry: the node that leaves it must make geometry");
 
         Node group = new Node(Op.ASSEMBLY, "Group");
@@ -612,7 +613,7 @@ public final class GraphEdits {
                 if (ids.contains(sourceId(src))) continue;
                 Node outside = g.find(src);
                 Node p = parameters.computeIfAbsent(src, k -> {
-                    Node param = new Node(parameterOp(outside.op.type), outputLabel(outside,src));
+                    Node param = new Node(parameterOp(outside.type()), outputLabel(outside,src));
                     sub.nodes.add(param);
                     group.inputs.put(param.id, k);
                     return param;
@@ -633,7 +634,7 @@ public final class GraphEdits {
     private static String lowestUnused(AssemblyGraph g, Collection<Node> nodes, Set<String> ids) {
         Set<String> consumed = new HashSet<>();
         for (Node n : nodes) for (String src : n.inputs.values()) if (ids.contains(sourceId(src))) consumed.add(sourceId(src));
-        return nodes.stream().filter(n -> !consumed.contains(n.id) && n.op.type == Type.GEOMETRY)
+        return nodes.stream().filter(n -> !consumed.contains(n.id) && n.type() == Type.GEOMETRY)
                 .max(Comparator.comparingDouble(n -> n.canvasY)).map(n -> n.id).orElse(null);
     }
 

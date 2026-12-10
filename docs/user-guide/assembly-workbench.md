@@ -87,6 +87,30 @@ For custom alignment, build a translation with **Bounds**, **Separate XYZ**, **M
 - **Separate XYZ** exposes three independently wireable numeric outputs. **Combine XYZ** builds a vector from three numbers. **Component** remains available for extracting one axis.
 - Math and Vector nodes evaluate in floating-point precision and round cleanly to whole blocks at voxel and count inputs.
 
+## Switches
+
+**Shift A → Utility → Switch** passes one of its inputs through, like Blender's Switch and Houdini's Switch SOP. Choose what it passes in **Passes**: geometry, a number, a vector, a block state, points or a surface. When you add a Switch from a wire, it takes the wire's type. Use **+** and **−** to set how many inputs it has (2 to 16). **Index** picks the input: 0 is the first. You can wire a number into **Index**, or drive it with an expression. An index past the last input uses the last input, and a negative index uses the first. Only the chosen input is evaluated, so heavy branches that are switched off cost nothing. An unconnected geometry or points input passes on nothing. Changing **Passes** disconnects the wires that no longer fit.
+
+## Expressions and relative references
+
+Any number field in the parameters panel can hold an expression instead of a value, like a Houdini parameter. **Alt-click** the field, or right-click it and choose **Add expression**. The field turns purple, and the line below it shows the result or the error. Clear the text to go back to a plain value, or choose **Delete expression**, which keeps the last result as the value.
+
+Expressions use `+ - * / % ^`, comparisons that give 1 or 0 (`< <= > >= == !=`), `pi`, `e`, and the functions `min`, `max`, `abs`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `pow`, `clamp(x, lo, hi)`, `sin`/`cos`/`tan` (in degrees), and `if(condition, then, else)`.
+
+`ch("path")` reads another parameter. Paths are relative to the node that holds the expression, the same way as in Houdini:
+
+| Path | Reads |
+|---|---|
+| `ch("count")` | this node's own **count** |
+| `ch("../Wall/size.y")` | **size.y** on the sibling node named *Wall* |
+| `ch("../../Gap/value")` | *Gap*, next to the assembly that holds this node |
+| `ch("../Group/Row/count")` | *Row*, inside the assembly named *Group* |
+| `ch("/Gap/value")` | *Gap* in the top graph |
+
+`ch("Wall/size.y")` also works as a shorthand for a sibling. Parameter names match the input names on the node: `count`, `step`, `offset`, `size`, `thickness`, `seed`, `axis`, `index`, `value` and so on. Vector parameters take a component, such as `size.y`. `out` reads a number or vector node's output, for example `ch("../Height/out")`. When the referenced input is wired, `ch()` reads the wired value.
+
+To build a reference without typing, right-click a field and choose **Copy parameter**. Then right-click the field that should follow it and choose **Paste relative reference**. Copying also puts an absolute `ch("/…")` on the clipboard. Renaming a node rewrites the references that point to it. A reference to a missing or ambiguous name (two nodes with the same name), or a loop of references, makes that node fail, and the status bar says why.
+
 ## Save, link and bake
 
 **File → Save as** lets you choose the assembly name and destination folder. The first save also asks for a destination. The file is a version 2 `.lasm` containing the graph and its inline groups. Save As keeps source links aimed at their original files. Use **File → New scene project** to create a scene project from scratch or **File → New assembly** to start a graph. **Link to scene** inserts the graph’s published output into the active project. Vitruvius generates the placement schematic in a sibling `.workbench` directory when resolving a link.
