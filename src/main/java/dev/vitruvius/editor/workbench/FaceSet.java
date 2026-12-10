@@ -89,6 +89,8 @@ final class FaceSet {
         float[] minU, maxU, minV, maxV;
         /** Faces before culling; for tests and the status line. */
         int candidates;
+        /** Hidden faces were dropped: false when culling was off or the model too large for the sample spacing. */
+        boolean culled;
     }
 
     /** Most coverage samples along one side of the occlusion grid. */
@@ -170,7 +172,9 @@ final class FaceSet {
      * samples about a pixel apart, what a dropped face could still have shown is narrower than a pixel.
      */
     private static void cull(Exposed e, View view, double cell, float lowU, float highU, float lowV, float highV) {
-        cell = Math.max(cell, Math.max(highU - lowU, highV - lowV) / (MAX_GRID - 1));
+        // Samples further apart than asked could drop a sliver wider than a pixel: then keep every face instead
+        if (Math.max(highU - lowU, highV - lowV) / cell > MAX_GRID - 3) return;
+        view.culled = true;
         int cols = (int) Math.ceil((highU - lowU) / cell) + 2, rows = (int) Math.ceil((highV - lowV) / cell) + 2;
         long[] covered = new long[(int) (((long) cols * rows + 63) >>> 6)];
         boolean[] keep = new boolean[view.count];
