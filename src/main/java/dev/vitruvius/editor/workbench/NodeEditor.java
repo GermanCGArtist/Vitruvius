@@ -26,6 +26,8 @@ final class NodeEditor {
     float panX = 60, panY = 40, zoom = 1;
     boolean trackpadNav = isMacOs();
     boolean invertTrackpadPan = true;
+    /** Show block count, size and evaluation time under each evaluated node. */
+    boolean showInfo = true;
     private float ox, oy, winX, winY, winW, winH, mouseGX, mouseGY;
     private boolean framePending = true;
     boolean hovered;
@@ -806,6 +808,7 @@ final class NodeEditor {
             float lx = x + W + 8f * zoom;
             int nameSz = Math.max(9, Math.round(font * 0.92f));
             int metaSz = Math.max(8, Math.round(font * 0.78f));
+            GraphEvaluator.NodeStats stats = showInfo ? w.stats(n) : null;
             if (n.collapsed) {
                 dl.addText(ImGui.getFont(), nameSz, lx, y + (H - nameSz) * 0.5f,
                         Ui.c(flagged ? MubTheme.OK : MubTheme.FG), n.name);
@@ -816,8 +819,59 @@ final class NodeEditor {
                 dl.addText(ImGui.getFont(), metaSz, lx, ty, Ui.c(MubTheme.DIM, 0.9f), meta);
                 dl.addText(ImGui.getFont(), nameSz, lx, ty + metaSz + 1f * zoom,
                         Ui.c(flagged ? MubTheme.OK : MubTheme.FG), n.name);
+                if (stats != null && showInfo && zoom >= 0.45f) {
+                    float iy = ty + metaSz + nameSz + 3f * zoom;
+                    float alpha = w.statsStale() ? 0.45f : 0.9f;
+                    if (stats.failed()) {
+                        dl.addText(ImGui.getFont(), metaSz, lx, iy, Ui.c(MubTheme.ERR, alpha), clip(stats.error(), 48));
+                    } else {
+                        String counts = infoCounts(stats);
+                        if (!counts.isEmpty()) {
+                            dl.addText(ImGui.getFont(), metaSz, lx, iy, Ui.c(MubTheme.DIM, alpha), counts + "   ");
+                            lx += ImGui.calcTextSizeX(counts + "   ") * metaSz / ImGui.getFontSize();
+                        }
+                        dl.addText(ImGui.getFont(), metaSz, lx, iy, Ui.c(timeColor(stats.nanos()), alpha), time(stats.nanos()));
+                    }
+                }
             }
         }
+        // A node where the evaluation failed gets a red outline even with the info line hidden.
+        GraphEvaluator.NodeStats failed = w.stats(n);
+        if (failed != null && failed.failed())
+            dl.addRect(x - 2.5f * zoom, y - 2.5f * zoom, x + W + 2.5f * zoom, y + H + 2.5f * zoom,
+                    Ui.c(MubTheme.ERR, w.statsStale() ? 0.5f : 0.95f), r + 2.5f * zoom, ImDrawFlags.None, 1.6f);
+    }
+
+    /** "1,234 blocks · 12×8×5" for geometry, "40 points" for locations, empty for values. */
+    static String infoCounts(GraphEvaluator.NodeStats s) {
+        if (s.geometry()) {
+            String text = String.format(Locale.ROOT, "%,d %s", s.blocks(), s.blocks() == 1 ? "block" : "blocks");
+            if (s.bounds() != null) {
+                var size = s.bounds().size();
+                text += " · " + size.x() + "×" + size.y() + "×" + size.z();
+            }
+            return text;
+        }
+        if (s.points() >= 0) return String.format(Locale.ROOT, "%,d %s", s.points(), s.points() == 1 ? "point" : "points");
+        return "";
+    }
+
+    static String time(long nanos) {
+        double ms = nanos / 1e6;
+        if (ms < 0.1) return "<0.1 ms";
+        if (ms < 10) return String.format(Locale.ROOT, "%.1f ms", ms);
+        if (ms < 1000) return String.format(Locale.ROOT, "%.0f ms", ms);
+        return String.format(Locale.ROOT, "%.2f s", ms / 1000);
+    }
+
+    /** Dim when cheap, amber from 50 ms, red from 250 ms, so the slow node stands out. */
+    private static int timeColor(long nanos) {
+        long ms = nanos / 1_000_000;
+        return ms >= 250 ? MubTheme.ERR : ms >= 50 ? 0xE0A040 : MubTheme.DIM;
+    }
+
+    private static String clip(String text, int max) {
+        return text.length() <= max ? text : text.substring(0, max - 1) + "…";
     }
 
     private static String icon(Op op) {
