@@ -212,6 +212,8 @@ final class SolidView {
         }
         if (usingAtlas) dl.popTextureID();
         if (ghost!=null) drawGhost(dl,ghost);
+        fieldHover = null;
+        if (g.field != null) drawField(dl, g.field, g.fieldRelief, hovered, mx, my);
         for (var r : g.regions) {
             var box=r.box();
             for (int i=0;i<8;i++) {
@@ -270,6 +272,33 @@ final class SolidView {
             out[i]=c;
         }
         return out;
+    }
+
+    /** The block and value under the pointer on a field preview, or null. */
+    String fieldHover;
+
+    /** A field preview as one top face per block, back to front, lifted by value times relief. */
+    private void drawField(ImDrawList dl, Field.Image image, double relief, boolean hovered, float mx, float my) {
+        int n = image.size();
+        boolean xUp = sy >= 0, zUp = cy >= 0;                               // farther rows first
+        float[] qx = new float[4], qy = new float[4];
+        for (int a = 0; a < n; a++) {
+            int j = zUp ? a : n - 1 - a;
+            for (int b = 0; b < n; b++) {
+                int i = xUp ? b : n - 1 - b;
+                float v = image.values()[j * n + i];
+                double h = image.y() + Math.clamp(v, 0f, 1f) * Math.max(0, relief);
+                double x0 = image.originX() + i, z0 = image.originZ() + j;
+                qx[0] = px(x0, z0);         qy[0] = py(x0, h, z0);
+                qx[1] = px(x0 + 1, z0);     qy[1] = py(x0 + 1, h, z0);
+                qx[2] = px(x0 + 1, z0 + 1); qy[2] = py(x0 + 1, h, z0 + 1);
+                qx[3] = px(x0, z0 + 1);     qy[3] = py(x0, h, z0 + 1);
+                dl.addQuadFilled(qx[0], qy[0], qx[1], qy[1], qx[2], qy[2], qx[3], qy[3], FieldPreview.color(v, 1f));
+                if (hovered && inside(qx, qy, mx, my))
+                    fieldHover = String.format(java.util.Locale.ROOT, "%d, %d, %d   value %.3f",
+                            image.originX() + i, image.y(), image.originZ() + j, v);
+            }
+        }
     }
 
     private static final int AXIS_X = 0xE05561, AXIS_Y = 0x8BC34A, AXIS_Z = 0x4F8FE0, CURVE = 0x9CCC65;

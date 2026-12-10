@@ -52,10 +52,12 @@ public final class WorkbenchWindow {
     private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"vitruvius-assembly-preview");t.setDaemon(true);return t;});
     private CompletableFuture<Evaluation> pending;
     /** One preview evaluation: the geometry (null when it failed) and what each node of the evaluated scope made. */
-    private record Evaluation(GraphEvaluator.Geometry geometry,Map<String,GraphEvaluator.NodeStats> stats,List<String> scope,String error,GraphEvaluator.NodeError nodeError,GraphEvaluator.Geometry ghost) {}
+    private record Evaluation(GraphEvaluator.Geometry geometry,Map<String,GraphEvaluator.NodeStats> stats,Map<String,Field.Image> images,
+                              List<String> scope,String error,GraphEvaluator.NodeError nodeError,GraphEvaluator.Geometry ghost) {}
     /** Geometry of the templated nodes, drawn see-through in the preview; null when none. */
     private GraphEvaluator.Geometry ghost;
     private Map<String,GraphEvaluator.NodeStats> nodeStats=Map.of();
+    private Map<String,Field.Image> fieldImages=Map.of();
     private List<String> statsScope=List.of();
     /** Tells a superseded preview evaluation to stop, so the newest edit is evaluated next instead of queueing behind it. */
     private java.util.concurrent.atomic.AtomicBoolean pendingStop=new java.util.concurrent.atomic.AtomicBoolean();
@@ -108,7 +110,7 @@ public final class WorkbenchWindow {
     void showLibrary() { if (!library) toggleLibrary(); }
     void bake(Node n) { bakeDialog(n.id); }
     void preview(Node n) {
-        if (!GraphEdits.previewable(n.type())) { message=n.name+" makes "+n.type().name().toLowerCase(Locale.ROOT).replace('_',' ')+", not geometry or a curve"; return; }
+        if (!GraphEdits.previewable(n.type())) { message=n.name+" makes "+n.type().name().toLowerCase(Locale.ROOT).replace('_',' ')+", not geometry, a curve or a field"; return; }
         if (!flag.equals(n.id)) { flag=n.id; changed=true; fitOnPreviewArrival=true; }
         tool="Inspect";
     }
@@ -409,7 +411,7 @@ public final class WorkbenchWindow {
             if (!changed) {
                 try {
                     Evaluation result=pending.join();
-                    nodeStats=result.stats(); statsScope=result.scope();
+                    nodeStats=result.stats(); fieldImages=result.images(); statsScope=result.scope();
                     previewNodeError=result.nodeError(); previewErrorScope=result.scope();
                     if (result.error()!=null) previewError=result.error();
                     else {
@@ -507,7 +509,7 @@ public final class WorkbenchWindow {
         if (!ImGui.isMouseDown(0)) { strokeActive=false; painted.clear(); }
         if (hit!=null && ImGui.isMouseClicked(0) && selected.op==Op.EDIT && !tool.equals("Inspect")) strokeActive=true;
         if (hit!=null && strokeActive) paint(hit);
-        String status=!previewError.isEmpty()?previewError:preview==null?"Evaluating...":hit!=null && preview.blocks.containsKey(hit.block())?
+        String status=!previewError.isEmpty()?previewError:preview==null?"Evaluating...":preview.field!=null?fieldStatus(preview):hit!=null && preview.blocks.containsKey(hit.block())?
                 hit.block()+"   "+preview.blocks.get(hit.block()).state()+winner(hit.block()):
                 preview.blocks.size()+" blocks   /   "+preview.regions.size()+" region boxes   /   "+preview.overlaps+" overlaps"
                         +(pending!=null?"   /   updating...":"");
@@ -860,9 +862,16 @@ public final class WorkbenchWindow {
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
         return previewGeometry(evaluator.evaluate(id),graph,id);
     }
-    /** A flagged curve previews as a guide; anything else that is not geometry is an error. */
+    /** A flagged curve previews as a guide and a flagged field as an image; anything else that is not geometry is an error. */
     private static GraphEvaluator.Geometry previewGeometry(Object value,AssemblyGraph graph,String id) {
         if (value instanceof GraphEvaluator.Geometry geometry) return geometry;
+        if (value instanceof Field field) {
+            Node n=graph.find(id);
+            var image=new GraphEvaluator.Geometry();
+            image.field=Field.Image.sample(field,n.previewX,n.previewY,n.previewZ,n.previewSize);
+            image.fieldRelief=n.previewRelief;
+            return image;
+        }
         if (value instanceof Curve curve) { var guide=new GraphEvaluator.Geometry(); guide.curves.add(curve); return guide; }
         throw new IllegalArgumentException(graph.find(id).name+" makes no geometry");
     }
@@ -935,17 +944,17 @@ public final class WorkbenchWindow {
     /** Like evaluate, but keeps what each node of the innermost scope made, also when the evaluation fails. */
     private static Evaluation evaluateWithStats(AssemblyGraph graph,List<String> scope,Path dir,String id,
                                                 java.util.function.BooleanSupplier cancelled,EvaluationCache cache) {
-        GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir)).cached(cache);
+        GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir)).cached(cache).withFieldImages();
         evaluator.cancelWhen(cancelled);
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
         try {
             var shown=previewGeometry(evaluator.evaluate(id),graph,id);
-            return new Evaluation(shown,Map.copyOf(evaluator.stats()),scope,null,null,templates(evaluator,graph,id));
+            return new Evaluation(shown,Map.copyOf(evaluator.stats()),Map.copyOf(evaluator.fieldImages()),scope,null,null,templates(evaluator,graph,id));
         }
         catch (RuntimeException e) {
             // a node failure in the shown graph gets a badge; one in an enclosing graph has no node on screen to badge
             var nodeError=e instanceof GraphEvaluator.NodeError ne && ne.graph==graph?ne:null;
-            return new Evaluation(null,Map.copyOf(evaluator.stats()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError,null);
+            return new Evaluation(null,Map.copyOf(evaluator.stats()),Map.copyOf(evaluator.fieldImages()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError,null);
         }
     }
     /** Houdini's template flag: the templated nodes of the shown level merged into one ghost; failing ones are left out. */
@@ -964,6 +973,8 @@ public final class WorkbenchWindow {
     }
     /** What the node made in the last finished preview, or null when that preview did not evaluate it. */
     GraphEvaluator.NodeStats stats(Node n) { return statsScope.equals(scope)?nodeStats.get(n.id):null; }
+    /** The field node's sampled preview from the last finished evaluation, or null when that did not reach it. */
+    Field.Image fieldImage(Node n) { return statsScope.equals(scope)?fieldImages.get(n.id):null; }
     /** True while the info shown on nodes may be out of date. */
     boolean statsStale() { return changed || pending!=null; }
     /** A reference as the user edits it: node names instead of IDs, and an expression without its marker. */
@@ -1027,6 +1038,142 @@ public final class WorkbenchWindow {
         if (ImGui.button("Close")) { bakeId=null; ImGui.closeCurrentPopup(); }
         ImGui.textWrapped(message); ImGui.endPopup();
     }
+    private String fieldStatus(GraphEvaluator.Geometry g) {
+        if (view.fieldHover!=null) return view.fieldHover;
+        float[] r=FieldPreview.range(g.field);
+        return String.format(Locale.ROOT,"Field preview   %d × %d blocks at y %d   /   values %.3f to %.3f, mean %.3f",
+                g.field.size(),g.field.size(),g.field.y(),r[0],r[1],r[2])+(pending!=null?"   /   updating...":"");
+    }
+
+    /** Settings of the noise and field nodes, and the Density hint on Scatter. */
+    private void drawFieldSettings(Node n) {
+        switch (n.op) {
+            case NOISE -> {
+                if (parameterCombo("Noise type",n.noise.label)) {
+                    for (Noise.Kind kind:Noise.Kind.values()) {
+                        if (ImGui.selectable(kind.label,kind==n.noise) && kind!=n.noise) edit("Noise type",()->n.noise=kind);
+                        Ui.tooltip(kind.hint);
+                    }
+                    ImGui.endCombo();
+                }
+                if (free(n,"scale")) number("Scale (blocks)",n.noiseScale,v->n.noiseScale=Math.max(0.25,v));
+                Ui.tooltip("Feature size: about how many blocks one blob or cell spans.");
+                if (free(n,"offset")) vector3d("Offset",n.vector,v->n.vector=v);
+                if (free(n,"seed")) integer("Seed",n.seed,v->n.seed=v);
+                if (n.noise!=Noise.Kind.WHITE && n.noise!=Noise.Kind.CELLS) {
+                    if (free(n,"octaves")) integer("Octaves",n.octaves,v->n.octaves=Math.clamp(v,1,Noise.Settings.MAX_OCTAVES));
+                    Ui.tooltip("Layers of finer detail, each half the size of the one before.");
+                    if (free(n,"roughness")) number("Roughness",n.roughness,v->n.roughness=Math.clamp(v,0,1));
+                    Ui.tooltip("How strong each finer octave is: 0 smooth, 1 rough.");
+                    if (ImGui.checkbox("Ridged",n.noiseRidged)) edit("Ridged noise",()->n.noiseRidged=!n.noiseRidged);
+                    Ui.tooltip("Fold the noise into sharp crests: veins, cracks, rivers.");
+                }
+                if (ImGui.checkbox("Flat (same on every layer)",n.noiseFlat)) edit("Flat noise",()->n.noiseFlat=!n.noiseFlat);
+                Ui.tooltip("Ignore height: every Y layer gets the same pattern, like a texture seen from above.\nOff: the noise also changes with height, for walls and volumes.");
+            }
+            case FIELD_MATH -> {
+                if (parameterCombo("Operation",n.fieldCombine.label)) {
+                    for (Field.Combine c:Field.Combine.values()) {
+                        if (ImGui.selectable(c.label,c==n.fieldCombine) && c!=n.fieldCombine)
+                            edit("Field operation",()->{ n.fieldCombine=c; n.inputs.keySet().retainAll(n.sockets()); n.refs.keySet().retainAll(n.sockets()); });
+                        Ui.tooltip(c.hint);
+                    }
+                    ImGui.endCombo();
+                }
+                if (!n.inputs.containsKey("field2")) number("B (constant)",n.mathC,v->n.mathC=v);
+                if (n.fieldCombine==Field.Combine.MIX && free(n,"factor")) number("Factor",n.value,v->n.value=v);
+                if (ImGui.checkbox("Clamp (0..1)",n.mathClamp)) edit("Clamp output",()->n.mathClamp=!n.mathClamp);
+            }
+            case FIELD_REMAP -> {
+                if (parameterCombo("Mode",n.fieldRemap.label)) {
+                    for (Field.Remap m:Field.Remap.values()) {
+                        if (ImGui.selectable(m.label,m==n.fieldRemap) && m!=n.fieldRemap) edit("Remap mode",()->n.fieldRemap=m);
+                        Ui.tooltip(m.hint);
+                    }
+                    ImGui.endCombo();
+                }
+                if (free(n,"low")) number(n.fieldRemap==Field.Remap.THRESHOLD?"Threshold":"Low",n.mathA,v->n.mathA=v);
+                if (n.fieldRemap!=Field.Remap.THRESHOLD && free(n,"high")) number("High",n.mathC,v->n.mathC=v);
+                if (ImGui.checkbox("Invert",n.fieldInvert)) edit("Invert field",()->n.fieldInvert=!n.fieldInvert);
+            }
+            case SAMPLE_FIELD -> { if (free(n,"vector")) vector3d("Position",n.vector,v->n.vector=v); }
+            case FILTER_POINTS -> {
+                if (ImGui.checkbox("Random by value",n.fieldChance)) edit("Filter mode",()->n.fieldChance=!n.fieldChance);
+                Ui.tooltip("Off: keep the points where the field is at least Threshold.\nOn: keep each point with the field's value as its chance (0.25 keeps about a quarter).");
+                if (!n.fieldChance && free(n,"threshold")) number("Threshold",n.value,v->n.value=v);
+                if (n.fieldChance && free(n,"seed")) integer("Seed",n.seed,v->n.seed=v);
+            }
+            case PAINT_BY_FIELD -> drawPalette(n);
+            case SCATTER -> {
+                if (n.inputs.containsKey("density")) ImGui.textDisabled("Density: points pick in proportion to the field; 0 never.");
+                else ImGui.textDisabled("Wire a field into Density to scatter more where it is high.");
+            }
+            default -> {}
+        }
+    }
+
+    /** Paint by field's palette: one row per entry, value threshold and block; a blank block keeps the original. */
+    private void drawPalette(Node n) {
+        ImGui.separatorText("Palette");
+        ImGui.textDisabled("Each block gets the last entry its value reaches. Blank keeps the block.");
+        for (int i=0;i<n.paint.size();i++) {
+            int index=i;
+            PaintStop stop=n.paint.get(i);
+            ImGui.pushID("stop"+i);
+            float[] at={(float)stop.at()};
+            ImGui.setNextItemWidth(70*Ui.s());
+            boolean dragged=ImGui.dragFloat("##at",at,0.01f,-Float.MAX_VALUE,Float.MAX_VALUE,"%.2f");
+            if (ImGui.isItemActivated()) numericEdited=false;
+            if (dragged && Float.isFinite(at[0])) numericChange(()->n.paint.set(index,new PaintStop(at[0],n.paint.get(index).block())));
+            if (ImGui.isItemDeactivated()) numericEdited=false;
+            ImGui.sameLine();
+            float browseWidth=ImGui.calcTextSizeX(BlockBrowser.BUTTON_LABEL)+2*ImGui.getStyle().getFramePaddingX()+ImGui.getStyle().getItemSpacingX();
+            float removeWidth=ImGui.getFrameHeight()+ImGui.getStyle().getItemSpacingX();
+            ImGui.setNextItemWidth(Math.max(60,ImGui.getContentRegionAvailX()-browseWidth-removeWidth));
+            ImString block=new ImString(stop.block(),256);
+            if (ImGui.inputTextWithHint("##block","keep",block))
+                edit("Palette block",()->n.paint.set(index,new PaintStop(n.paint.get(index).at(),block.get().trim())));
+            ImGui.sameLine();
+            blockBrowser.draw(stop.block(),id->edit("Palette block",()->n.paint.set(index,new PaintStop(n.paint.get(index).at(),id))));
+            ImGui.sameLine();
+            if (ImGui.button("x")) { edit("Remove palette entry",()->n.paint.remove(index)); ImGui.popID(); break; }
+            ImGui.popID();
+        }
+        if (ImGui.button("Add entry")) edit("Add palette entry",()->{
+            double next=n.paint.isEmpty()?0:Math.min(1,n.paint.stream().mapToDouble(PaintStop::at).max().orElse(0)+0.2);
+            n.paint.add(new PaintStop(next,"minecraft:stone"));
+        });
+        ImGui.sameLine();
+        if (ImGui.button("Sort")) edit("Sort palette",()->n.paint.sort(Comparator.comparingDouble(PaintStop::at)));
+    }
+
+    /** The field node's image as the last evaluation sampled it, with the square it covers. */
+    private void drawFieldPreview(Node n) {
+        ImGui.separatorText("Field preview");
+        Field.Image image=fieldImage(n);
+        float size=Math.max(64,Math.min(ImGui.getContentRegionAvailX(),256*Ui.s()));
+        if (image==null) ImGui.textDisabled("Not evaluated: preview this node or one downstream of it");
+        else {
+            float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
+            ImGui.invisibleButton("##field-image",size,size);
+            var dl=ImGui.getWindowDrawList();
+            FieldPreview.draw(dl,x,y,size,image,image.size(),statsStale()?0.55f:1f);
+            dl.addRect(x,y,x+size,y+size,ImGui.getColorU32(ImGuiCol.Border));
+            if (ImGui.isItemHovered()) {
+                float u=(ImGui.getMousePosX()-x)/size,v=(ImGui.getMousePosY()-y)/size;
+                int bx=Math.clamp((int)(u*image.size()),0,image.size()-1),bz=Math.clamp((int)(v*image.size()),0,image.size()-1);
+                ImGui.setTooltip(String.format(Locale.ROOT,"Block %d, %d, %d\nValue %.3f",image.originX()+bx,image.y(),
+                        image.originZ()+bz,image.values()[bz*image.size()+bx]));
+            }
+            float[] r=FieldPreview.range(image);
+            ImGui.textDisabled(String.format(Locale.ROOT,"Top view, X right, Z down   /   %.2f to %.2f, mean %.2f",r[0],r[1],r[2]));
+        }
+        integer("Preview size (blocks)",n.previewSize,v->n.previewSize=Math.clamp(v,Field.Image.MIN_SIZE,Field.Image.MAX_SIZE));
+        vector("Preview corner (layer Y)",new Vec3i(n.previewX,n.previewY,n.previewZ),v->{ n.previewX=v.x(); n.previewY=v.y(); n.previewZ=v.z(); });
+        number("Viewport relief (blocks)",n.previewRelief,v->n.previewRelief=Math.clamp(v,0,64));
+        Ui.tooltip("Lift each block of the viewport image by its value times this many blocks, like a height map.");
+    }
+
     /** What the node made in the last preview: counts, bounds and its own evaluation time. */
     private void nodeInfo(Node n) {
         GraphEvaluator.NodeStats s=stats(n);
@@ -1098,9 +1245,9 @@ public final class WorkbenchWindow {
                 ImGui.endCombo();
             }
         }
-        if (n.type()==Type.GEOMETRY || n.type()==Type.CURVE) {
+        if (n.type()==Type.GEOMETRY || n.type()==Type.CURVE || n.type()==Type.FIELD) {
             if (ImGui.button(flag.equals(n.id)?"Previewing":"Preview (Ctrl Shift click)")) preview(n);
-            ImGui.sameLine(); if (ImGui.button("Bake this node...")) bakeDialog(n.id);
+            if (n.type()!=Type.FIELD) { ImGui.sameLine(); if (ImGui.button("Bake this node...")) bakeDialog(n.id); }
         }
         for (String socket:n.sockets()) {
             String id=n.inputs.get(socket);
@@ -1173,6 +1320,8 @@ public final class WorkbenchWindow {
             number("Value",n.value,v->n.value=v);
         if (n.op==Op.VECTOR_INPUT && n.refs.containsKey(NodeRefs.VALUE)) { ImGui.textDisabled("Value"); refMenu(n,NodeRefs.VALUE); }
         if (n.op==Op.CURVE) drawCurve(n);
+        drawFieldSettings(n);
+        if (n.type()==Type.FIELD) drawFieldPreview(n);
         if (n.op==Op.CURVE_LINE) {
             if (free(n,"start")) vector3d("Start",n.vector,v->n.vector=v);
             if (free(n,"end")) vector3d("End",n.otherVector,v->n.otherVector=v);

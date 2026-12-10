@@ -127,6 +127,20 @@ The viewport draws a ground grid on y = 0 with a line per block (coarser when zo
 - A Repeat runs at most 4096 iterations, and all of them share the graph's evaluation budget.
 - **Random value** (`Shift A -> Math -> Random value`) outputs a number from **Min** to **Max**, picked by **Seed**. The same seed always gives the same number. Enable **Whole numbers** to get integers with both ends included. Inside a Repeat body, wire **Index** (or Index plus an offset) into Seed to get a different value each iteration.
 
+## Noise and fields
+
+A **field** gives every block position a value, normally from 0 to 1. Field sockets and wires are light blue. Use fields to scatter by density and to texture geometry automatically.
+
+- **Noise** (`Shift A -> Field -> Noise`) makes a seeded field. **Noise type** is Perlin, Simplex, Value, Voronoi distance, Voronoi cells or White. **Scale** is the feature size in blocks. **Octaves** adds finer layers, and **Roughness** sets how strong they are. **Ridged** folds the noise into sharp crests for veins, cracks and rivers. **Flat** gives every Y layer the same pattern. Turn it off to texture walls and volumes. **Offset** slides the pattern. Every setting except the type can be wired or referenced.
+- **Field math** combines A and B with Add, Subtract, Multiply, Minimum, Maximum, Mix, Difference or Screen. An unwired B is a constant. Multiply masks one field by another, Minimum intersects masks and Maximum unites them.
+- **Remap** maps Low to 0 and High to 1, either Linear or Smooth. **Threshold** turns a field into a 0 or 1 mask, and **Band** keeps the values between Low and High. **Invert** flips the result.
+- **Sample field** reads a field at one position as a number.
+- **Scatter** has a **Density** input. With a field wired in, points are picked in proportion to the field, and never where the field is 0. Without it, Scatter picks exactly as before.
+- **Filter points** keeps the points where a field reaches **Threshold**. With **Random by value** on, it keeps each point with the field's value as its chance.
+- **Paint by field** textures geometry automatically. Each block gets the last palette entry its field value reaches. A blank entry keeps the original block. For example: 0 keeps the block, 0.45 gives cobblestone and 0.7 gives mossy cobblestone.
+
+**Previewing a field:** every field node that the preview evaluated shows a thumbnail left of its pill. The Parameters panel shows a larger top view, and hovering it gives the block and its value. Flag a field node to show it in the viewport as an image lying on the ground. **Viewport relief** lifts each block by its value, like a height map. Hover the viewport to read values. **Preview size** and **Preview corner** choose the square that is sampled. The Y of the corner is the layer shown.
+
 ## Align to a bounding-box face
 
 Connect the geometry you want to move to **asset** and the fixed geometry to **support**. Choose **Side** in **Align to side**. It puts the asset against that outside face and centers it on the other two axes. The node outputs the moved asset. Use **Merge** with the support if you want to keep both. Existing **Align Top** nodes default to **Top (+Y)**.

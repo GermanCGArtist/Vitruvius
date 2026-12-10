@@ -25,9 +25,9 @@ public final class GraphEdits {
         return previewable(n.type()) ? base + FLAG_W : base;
     }
 
-    /** Types the 3D view can show: geometry, and curves as guide lines. These nodes get a display-flag bar. */
+    /** Types the 3D view can show: geometry, curves as guide lines and fields as images. These nodes get a display-flag bar. */
     public static boolean previewable(Type type) {
-        return type == Type.GEOMETRY || type == Type.CURVE;
+        return type == Type.GEOMETRY || type == Type.CURVE || type == Type.FIELD;
     }
 
     /** A dot's canvas size: a small circle that only reroutes a wire. */
@@ -597,7 +597,7 @@ public final class GraphEdits {
     static boolean wholeNumber(Node target, String socket) {
         if (target.bodySocket(socket)) return target.assembly.find(socket).integer;
         return switch (socket) {
-            case "count", "seed", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2", "axis", "index", "clearance" -> true;
+            case "count", "seed", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2", "axis", "index", "clearance", "octaves" -> true;
             default -> false;
         };
     }
@@ -677,6 +677,7 @@ public final class GraphEdits {
             case POINTS -> Op.POINTS_INPUT;
             case BLOCK_STATE -> Op.BLOCK_STATE_INPUT;
             case CURVE -> Op.CURVE_INPUT;
+            case FIELD -> Op.FIELD_INPUT;
         };
     }
 

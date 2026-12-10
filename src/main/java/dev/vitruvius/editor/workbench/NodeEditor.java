@@ -119,6 +119,7 @@ final class NodeEditor {
             case SURFACE -> 0xE0B84F;
             case POINTS -> 0xD9739B;
             case CURVE -> 0x9CCC65;
+            case FIELD -> 0x5FC8E8;
         };
     }
 
@@ -143,7 +144,10 @@ final class NodeEditor {
             case CURVE, CURVE_LINE, CURVE_CIRCLE -> 0x8FB86A;
             case CURVE_POINTS -> 0xBA7E96;
             case CURVE_INSTANCE, CURVE_BLOCKS -> 0x7A90AD;
-            case GEOMETRY_INPUT, NUMBER_INPUT, VECTOR_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT, CURVE_INPUT -> 0xB5A170;
+            case GEOMETRY_INPUT, NUMBER_INPUT, VECTOR_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT, CURVE_INPUT, FIELD_INPUT -> 0xB5A170;
+            case NOISE, FIELD_MATH, FIELD_REMAP, SAMPLE_FIELD -> 0x72AFC4;
+            case FILTER_POINTS -> 0xBA7E96;
+            case PAINT_BY_FIELD -> 0x7A90AD;
         };
     }
 
@@ -1097,6 +1101,17 @@ final class NodeEditor {
             }
         }
 
+        // Field nodes: a thumbnail of the field left of the pill, from the last evaluation
+        if (n.type() == Type.FIELD && !n.collapsed && zoom >= 0.3f) {
+            Field.Image image = w.fieldImage(n);
+            if (image != null) {
+                float ts = 54f * zoom, tx = x - ts - 8f * zoom, ty = y + H * 0.5f - ts * 0.5f;
+                FieldPreview.draw(dl, tx, ty, ts, image, 32, w.statsStale() ? 0.5f : 0.95f);
+                dl.addRect(tx, ty, tx + ts, ty + ts, flagged ? Ui.c(0x28D7B0) : Ui.c(0x141822, 0.9f), 2f * zoom, ImDrawFlags.None,
+                        flagged ? 1.8f : 1.1f);
+            }
+        }
+
         // External type + name labels placed to the right of the pill (Houdini style)
         if (zoom >= 0.25f) {
             float lx = x + W + 8f * zoom;
@@ -1235,6 +1250,13 @@ final class NodeEditor {
             case CURVE, CURVE_LINE, CURVE_CIRCLE -> "shape";
             case CURVE_POINTS -> "loose";
             case CURVE_BLOCKS -> "brush";
+            case NOISE -> "map";
+            case FIELD_MATH -> "math";
+            case FIELD_REMAP -> "arrange";
+            case SAMPLE_FIELD -> "cursor";
+            case FILTER_POINTS -> "loose";
+            case PAINT_BY_FIELD -> "brush";
+            case FIELD_INPUT -> "input";
         };
     }
 
@@ -1270,8 +1292,15 @@ final class NodeEditor {
             case VECTOR -> n.vector.format();
             case BOUNDS -> n.measure;
             case COMPONENT, SURFACE -> "xyz".charAt(Math.clamp(n.axis, 0, 2)) + "";
-            case SCATTER -> n.count + " points" + (n.inputs.containsKey("spacing") || n.refs.containsKey("spacing") || n.value <= 1 ? "" : " · " + Vec3d.fmt(n.value) + " apart");
+            case SCATTER -> n.count + " points" + (n.inputs.containsKey("spacing") || n.refs.containsKey("spacing") || n.value <= 1 ? "" : " · " + Vec3d.fmt(n.value) + " apart")
+                    + (n.inputs.containsKey("density") ? " · density" : "");
             case MASK -> maskSummary(n);
+            case NOISE -> n.noise.label.toLowerCase(Locale.ROOT) + (n.inputs.containsKey("scale") ? "" : " · " + Vec3d.fmt(n.noiseScale))
+                    + (n.noiseRidged ? " ridged" : "") + (n.noiseFlat ? " flat" : "");
+            case FIELD_MATH -> n.fieldCombine.label.toLowerCase(Locale.ROOT);
+            case FIELD_REMAP -> n.fieldRemap.label.toLowerCase(Locale.ROOT) + (n.fieldInvert ? " inverted" : "");
+            case FILTER_POINTS -> n.fieldChance ? "chance" : n.inputs.containsKey("threshold") ? "" : "≥ " + Vec3d.fmt(n.value);
+            case PAINT_BY_FIELD -> n.paint.size() + " entries";
             case EDIT -> n.edits.size() + " strokes";
             case ASSEMBLY -> n.assembly.nodes.size() + " nodes";
             case REPEAT -> (n.inputs.containsKey("count") ? "" : n.count + " x ") + (n.feedback ? "feedback" : "merged");
@@ -1696,11 +1725,12 @@ final class NodeEditor {
             Map.entry("Measure", List.of(Op.BOUNDS)),
             Map.entry("Math", List.of(Op.MATH, Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE, Op.RANDOM)),
             Map.entry("Vector", List.of(Op.VECTOR_MATH, Op.VECTOR_MEASURE, Op.SEPARATE_XYZ, Op.VECTOR, Op.COMPONENT)),
-            Map.entry("Points", List.of(Op.SURFACE, Op.MASK, Op.SCATTER)),
+            Map.entry("Points", List.of(Op.SURFACE, Op.MASK, Op.SCATTER, Op.FILTER_POINTS)),
+            Map.entry("Field", List.of(Op.NOISE, Op.FIELD_MATH, Op.FIELD_REMAP, Op.SAMPLE_FIELD, Op.PAINT_BY_FIELD)),
             Map.entry("Curve", List.of(Op.CURVE, Op.CURVE_LINE, Op.CURVE_CIRCLE, Op.CURVE_INSTANCE, Op.CURVE_POINTS, Op.CURVE_BLOCKS)),
             Map.entry("Groups", List.of(Op.GROUP, Op.BLAST, Op.REPLACE)),
             Map.entry("Utility", List.of(Op.SWITCH, Op.NULL, Op.OBJECT_MERGE, Op.DOT)),
-            Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.REPEAT, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT, Op.BLOCK_STATE_INPUT, Op.CURVE_INPUT)));
+            Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.REPEAT, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT, Op.BLOCK_STATE_INPUT, Op.CURVE_INPUT, Op.FIELD_INPUT)));
 
     private boolean offered(Op op) {
         if (op.name().endsWith("_INPUT") && !w.inSubnet()) return false;
@@ -1749,7 +1779,7 @@ final class NodeEditor {
             String lbl = op == Op.NUMBER ? "Integer" : "Integer input";
             entries.add(new CommandSearch.Entry(lbl, "Input Int Whole number", "", () -> add(op, n -> { n.integer = true; n.name = lbl; })));
         }
-        if (offered(Op.SWITCH)) for (Type t : List.of(Type.NUMBER, Type.VECTOR, Type.BLOCK_STATE, Type.CURVE)) {
+        if (offered(Op.SWITCH)) for (Type t : List.of(Type.NUMBER, Type.VECTOR, Type.BLOCK_STATE, Type.CURVE, Type.FIELD)) {
             String lbl = "Switch · " + t.name().charAt(0) + t.name().substring(1).toLowerCase(Locale.ROOT).replace('_', ' ');
             entries.add(new CommandSearch.Entry(lbl, "Utility Switch", "", () -> add(Op.SWITCH, n -> { n.switchType = t; n.name = "Switch"; })));
         }
