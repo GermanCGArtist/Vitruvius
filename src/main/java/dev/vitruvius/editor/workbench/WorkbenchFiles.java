@@ -36,6 +36,8 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
     private final Path directory;
     private final Set<Path> ancestors;
     final Set<Path> dependencies;
+    /** The files each linked .lasm read when it was last loaded, so its stamp covers them too. */
+    private static final Map<Path,List<Path>> LINKED = new java.util.concurrent.ConcurrentHashMap<>();
     public WorkbenchFiles(Path directory) { this(directory,new HashSet<>(),new LinkedHashSet<>()); }
     private WorkbenchFiles(Path directory,Set<Path> ancestors,Set<Path> dependencies) {
         this.directory = directory; this.ancestors = ancestors; this.dependencies=dependencies;
@@ -50,12 +52,32 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
                 if (path.endsWith(".lasm")) {
                     var graph = AssemblyIo.read(file).graph;
                     if (graph == null) throw new IOException("Open a procedural assembly or import its schematic");
-                    return new GraphEvaluator(graph,new WorkbenchFiles(file.getParent(),ancestors,dependencies)).geometry(graph.output);
+                    Set<Path> linked = new LinkedHashSet<>();
+                    Geometry result = new GraphEvaluator(graph,new WorkbenchFiles(file.getParent(),ancestors,linked)).geometry(graph.output);
+                    dependencies.addAll(linked);
+                    LINKED.put(file, List.copyOf(linked));
+                    return result;
                 }
                 if (!path.endsWith(".litematic")) throw new IOException("Choose a .litematic, .heavymatic or .lasm");
                 return schematic(file);
             } finally { ancestors.remove(file); }
         } catch (IOException e) { throw new IllegalArgumentException(e.getMessage(),e); }
+    }
+    /** Paths, modification times and sizes of the file and, for a linked assembly, every file it read. */
+    @Override public Object stamp(String path) {
+        try {
+            Path file = directory.resolve(path).toRealPath();
+            List<Path> files = new ArrayList<>(List.of(file));
+            if (path.endsWith(".lasm")) {
+                List<Path> linked = LINKED.get(file);
+                if (linked == null) return null;                // not loaded yet: its dependencies are unknown
+                files.addAll(linked);
+            }
+            StringBuilder stamp = new StringBuilder();
+            for (Path f : files)
+                stamp.append(f).append('@').append(Files.getLastModifiedTime(f).toMillis()).append(':').append(Files.size(f)).append(';');
+            return stamp.toString();
+        } catch (IOException | RuntimeException e) { return null; }
     }
     @Override public UnaryOperator<String> blockRotation(GridRotation rotation) {
         var orientation = new BlockOrientation(rotation);

@@ -19,6 +19,7 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
 
 /** Per-session workbench document, camera, evaluation and undo state. */
@@ -46,6 +47,10 @@ public final class WorkbenchWindow {
     private String previewError="";
     private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"vitruvius-assembly-preview");t.setDaemon(true);return t;});
     private CompletableFuture<GraphEvaluator.Geometry> pending;
+    /** Tells the running preview to stop: CompletableFuture.cancel cannot interrupt the worker. */
+    private AtomicBoolean pendingCancelled;
+    /** Node results from earlier previews; only the worker thread touches it. */
+    private final EvaluationCache previewCache=new EvaluationCache();
     private List<Path> choices=List.of();
     private final Deque<Path> parents=new ArrayDeque<>();
     private String lastSaved;
@@ -391,13 +396,16 @@ public final class WorkbenchWindow {
             pending=null;
         }
         if (changed && pending!=null) {
+            pendingCancelled.set(true);
             pending.cancel(true);
             pending=null;
         }
         if (changed && pending==null
                 && (lastNumericChange==0 || System.nanoTime()-lastNumericChange>=NUMERIC_PREVIEW_DELAY)) {
             AssemblyGraph snapshot=root.copy(); String id=flag; Path base=directory; var path=List.copyOf(scope);
-            pending=CompletableFuture.supplyAsync(()->evaluate(snapshot,path,base,id),WORKER);
+            AtomicBoolean cancelled=new AtomicBoolean(); EvaluationCache cache=previewCache;
+            pendingCancelled=cancelled;
+            pending=CompletableFuture.supplyAsync(()->evaluatePreview(snapshot,path,base,id,cache,cancelled),WORKER);
             changed=false; previewError="";                                  // the last preview stays up until the new one is ready
         }
     }
@@ -750,6 +758,18 @@ public final class WorkbenchWindow {
         flag=graph.nodes.stream().anyMatch(n->n.id.equals(camera.flag))?camera.flag:graph.output;
         nodes.picked.clear(); nodes.picked.addAll(camera.picked);
         changed=true; tool="Inspect"; fitOnPreviewArrival=true;
+    }
+    /** Runs on the worker: reuses results of nodes the edit did not touch, and stops once cancelled. */
+    private static GraphEvaluator.Geometry evaluatePreview(AssemblyGraph graph,List<String> scope,Path dir,String id,
+                                                           EvaluationCache cache,AtomicBoolean cancelled) {
+        synchronized (cache) {
+            cache.keyedBy(dir);
+            try {
+                GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir)).cached(cache).cancelWhen(cancelled::get);
+                for (String group:scope) { Node n=evaluator.graph().find(group); evaluator=evaluator.child(n); }
+                return evaluator.geometry(id);
+            } finally { cache.retain(graph); }
+        }
     }
     private static GraphEvaluator.Geometry evaluate(AssemblyGraph graph,List<String> scope,Path dir,String id) {
         GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir));
