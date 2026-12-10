@@ -90,6 +90,8 @@ final class SolidView {
     }
     /** True while the pointer is over the view (its keys: Home, Num . and the numpad views). */
     boolean hovered;
+    /** A ground grid on y = 0 (block lines, brighter every 16 blocks like chunk borders) and the corner axis gizmo. */
+    boolean grid = true, axes = true;
     /** The camera: orbit centre in blocks and pixels per block. It only changes when the player moves it or asks for a fit. */
     private double centerX, centerY, centerZ, pixels;
     private boolean fitPending = true;
@@ -182,6 +184,7 @@ final class SolidView {
         scale=pixels;
         ox=midX-scale*u(centerX,centerZ); oy=midY+scale*v(centerX,centerY,centerZ);
         dl.pushClipRect(x,y,x+w,y+h,true);
+        if (grid) drawGrid(dl,w,h);
         Hit hit=null;
         float[] sx=new float[4],syScreen=new float[4];
         float mx=ImGui.getMousePosX(),my=ImGui.getMousePosY();
@@ -220,8 +223,65 @@ final class SolidView {
             var p=box.maxExclusive();
             dl.addText(px(p.x(),p.z()),py(p.x(),p.y(),p.z()),Ui.c(MubTheme.WARN),r.metadata().get("role").getAsString());
         }
+        for (Curve curve : g.curves) drawCurve(dl,curve);
+        if (axes) drawAxes(dl,x+30,y+h-30);
         dl.popClipRect();
         return hit;
+    }
+
+    private static final int AXIS_X = 0xE05561, AXIS_Y = 0x8BC34A, AXIS_Z = 0x4F8FE0, CURVE = 0x9CCC65;
+
+    /** The ground plane y = 0 around the view centre: every block when zoomed in, coarser lines when zoomed out. */
+    private void drawGrid(ImDrawList dl,float w,float h) {
+        if (Math.abs(sp) < 0.02) return;                                     // edge-on: the grid is a line
+        int step = pixels >= 6 ? 1 : pixels >= 1.5 ? 4 : 16;
+        double reach = Math.max(w,h) / Math.max(pixels,1e-3) / Math.max(0.2,Math.abs(sp));
+        int radius = (int)Math.min(512, Math.ceil(reach * 0.75 / step) * step + 16);
+        int cx = (int)Math.floor(centerX / 16) * 16, cz = (int)Math.floor(centerZ / 16) * 16;
+        int minor = Ui.c(MubTheme.LINE, .16f), major = Ui.c(MubTheme.LINE, .42f);
+        for (int i = -radius; i <= radius; i += step) {
+            int gx = cx + i, gz = cz + i;
+            boolean majorX = Math.floorMod(gx,16) == 0, majorZ = Math.floorMod(gz,16) == 0;
+            if (gx != 0) dl.addLine(px(gx,cz-radius),py(gx,0,cz-radius),px(gx,cz+radius),py(gx,0,cz+radius),majorX?major:minor);
+            if (gz != 0) dl.addLine(px(cx-radius,gz),py(cx-radius,0,gz),px(cx+radius,gz),py(cx+radius,0,gz),majorZ?major:minor);
+        }
+        // The world axes through the origin, as in Blender: X red, Z blue
+        dl.addLine(px(cx-radius,0),py(cx-radius,0,0),px(cx+radius,0),py(cx+radius,0,0),Ui.c(AXIS_X,.75f),1.6f);
+        dl.addLine(px(0,cz-radius),py(0,0,cz-radius),px(0,cz+radius),py(0,0,cz+radius),Ui.c(AXIS_Z,.75f),1.6f);
+    }
+
+    /** A guide curve through block centres, with its points marked. */
+    private void drawCurve(ImDrawList dl,Curve curve) {
+        var pts = curve.points();
+        if (pts.isEmpty()) return;
+        int col = Ui.c(CURVE,.95f), halo = Ui.c(0x10140C,.7f);
+        int count = curve.closed() ? pts.size() + 1 : pts.size();
+        for (int pass = 0; pass < 2; pass++) for (int i = 1; i < count; i++) {
+            Vec3d a = pts.get(i-1), b = pts.get(i % pts.size());
+            dl.addLine(px(a.x()+.5,a.z()+.5),py(a.x()+.5,a.y()+.5,a.z()+.5),px(b.x()+.5,b.z()+.5),py(b.x()+.5,b.y()+.5,b.z()+.5),
+                    pass == 0 ? halo : col, pass == 0 ? 4f : 2f);
+        }
+        if (pts.size() <= 256) for (Vec3d p : pts)
+            dl.addCircleFilled(px(p.x()+.5,p.z()+.5),py(p.x()+.5,p.y()+.5,p.z()+.5),2.2f,col);
+        Vec3d first = pts.getFirst();
+        dl.addCircle(px(first.x()+.5,first.z()+.5),py(first.x()+.5,first.y()+.5,first.z()+.5),5f,col,12,1.6f);
+    }
+
+    /** Blender's navigation gizmo in miniature: which way X, Y and Z point on screen. */
+    private void drawAxes(ImDrawList dl,float cx,float cyScreen) {
+        double[][] dirs = {{1,0,0},{0,1,0},{0,0,1}};
+        int[] colors = {AXIS_X, AXIS_Y, AXIS_Z};
+        String[] names = {"X","Y","Z"};
+        Integer[] order = {0,1,2};
+        java.util.Arrays.sort(order, java.util.Comparator.comparingDouble(i -> depth(dirs[i][0],dirs[i][1],dirs[i][2])));
+        dl.addCircleFilled(cx,cyScreen,24,Ui.c(MubTheme.BG,.6f));
+        for (int i : order) {
+            double[] d = dirs[i];
+            float ex = (float)(cx + 20 * u(d[0],d[2])), ey = (float)(cyScreen - 20 * v(d[0],d[1],d[2]));
+            dl.addLine(cx,cyScreen,ex,ey,Ui.c(colors[i]),2f);
+            dl.addCircleFilled(ex,ey,6.5f,Ui.c(colors[i]));
+            dl.addText(ex-3.5f,ey-6.5f,Ui.c(0x11151E),names[i]);
+        }
     }
     private static Vec3i corner(Box b,int i) {
         return new Vec3i((i&1)==0?b.min().x():b.maxExclusive().x(),(i&2)==0?b.min().y():b.maxExclusive().y(),(i&4)==0?b.min().z():b.maxExclusive().z());

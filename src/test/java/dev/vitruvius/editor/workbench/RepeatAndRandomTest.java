@@ -85,7 +85,8 @@ class RepeatAndRandomTest {
 
     @Test void cancelledEvaluationStops() {
         var g = repeatOf(50);
-        var evaluator = eval(g).cancelWhen(()->true);
+        var evaluator = eval(g);
+        evaluator.cancelWhen(()->true);
         assertThrows(CancellationException.class,()->evaluator.geometry(g.output));
     }
 
