@@ -72,12 +72,21 @@ public final class NodeRefs {
     /** The {@code ch()} paths a reference follows: itself for a plain path, each {@code ch()} of an expression. */
     public static List<String> paths(String ref) {
         if (!isExpression(ref)) return ref == null ? List.of() : List.of(ref);
+        List<String> known = PATHS.get(ref);
+        if (known != null) return known;
+        List<String> paths;
         try {
-            return Expression.parse(expressionText(ref)).references().stream().map(Expression.Reference::path).toList();
+            paths = Expression.parse(expressionText(ref)).references().stream().map(Expression.Reference::path).toList();
         } catch (IllegalArgumentException e) {
-            return List.of();
+            paths = List.of();
         }
+        if (PATHS.size() > 1024) PATHS.clear();
+        PATHS.put(ref, paths);
+        return paths;
     }
+
+    /** Parsed expressions: the node graph draws reference lines every frame and need not parse each one again. */
+    private static final Map<String,List<String>> PATHS = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** A path's last step split into parameter and vector component: {@code size.y} is ("size", 1); {@code count} is ("count", -1). */
     public record Key(String name, int component) {
