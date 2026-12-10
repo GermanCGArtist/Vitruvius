@@ -3,6 +3,7 @@ package dev.vitruvius.editor.workbench;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import dev.vitruvius.editor.core.Box;
 import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.shape.Axis;
@@ -10,6 +11,8 @@ import dev.vitruvius.shape.BlockSlot;
 import dev.vitruvius.shape.ShapeGenerator;
 import dev.vitruvius.shape.ShapeSpec;
 import java.util.*;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
@@ -50,6 +53,11 @@ public final class GraphEvaluator {
         default UnaryOperator<String> blockRotation(GridRotation rotation) { return state -> state; }
         default void completeBlock(Geometry geometry, Cell anchor, boolean beds, boolean doors) {}
         default void connectNeighbors(Geometry geometry) {}
+        /**
+         * Identifies the current content of a source file, such as its modification times, so a cached result
+         * of a source node is reused only while the file is unchanged. Null means the source is never cached.
+         */
+        default Object stamp(String path) { return null; }
     }
     /**
      * What one node produced in the last evaluation, for the node editor's info line.
@@ -93,9 +101,19 @@ public final class GraphEvaluator {
     private record Resolving(GraphEvaluator evaluator, String node, String key) {}
     private int work;
     private java.util.function.Function<Node,Object> parameter;
+    private EvaluationCache cache;
     /** Polled during evaluation: a superseded preview stops early instead of finishing work nobody will see. */
-    private java.util.function.BooleanSupplier cancelled = () -> false;
-    public void cancelWhen(java.util.function.BooleanSupplier stop) { cancelled = stop == null ? () -> false : stop; }
+    private BooleanSupplier cancelled = () -> false;
+    /** One frame per node being evaluated: the inputs it reads, the work its inputs did, and whether it may be cached. */
+    private static final class Frame {
+        final Node node; final List<EvaluationCache.Dep> deps = new ArrayList<>(); long inputWork; boolean opaque;
+        Frame(Node node) { this.node = node; }
+    }
+    private final Deque<Frame> frames = new ArrayDeque<>();
+    /** IDs of the nodes this evaluator computed rather than took from the cache, in order. */
+    final List<String> computed = new ArrayList<>();
+    /** Budget used so far, reused results included. */
+    int work() { return work; }
     /** The evaluator of an assembly node's insides; one per node, so references into it share its results. */
     public GraphEvaluator child(Node node) {
         GraphEvaluator known = children.get(node.id);
@@ -107,8 +125,16 @@ public final class GraphEvaluator {
             catch (SocketError e) { throw new NodeError(graph,node,e.socket,e.getMessage(),e); }  // blame the assembly node's input
             return port.integer && value instanceof Number number ? (double)Math.round(number.doubleValue()) : value;
         };
+        if (cache!=null) child.cache=cache.child(node.id);
         children.put(node.id,child);
         return child;
+    }
+    /** Reuses and fills the cache: results of unchanged nodes carry over between runs. */
+    public GraphEvaluator cached(EvaluationCache cache) { this.cache=cache; return this; }
+    /** Stops the evaluation with a CancellationException soon after this turns true. */
+    public GraphEvaluator cancelWhen(BooleanSupplier stop) { cancelled = stop == null ? () -> false : stop; return this; }
+    private void checkCancelled() {
+        if (cancelled.getAsBoolean()) throw new CancellationException("Evaluation cancelled");
     }
     private static Object defaultParameter(Node port) {
         return switch(port.type()) {
@@ -195,7 +221,10 @@ public final class GraphEvaluator {
         String id = sourceId(wire);
         Node n = graph.find(id);
         Object value = evaluateNode(n);
-        return n.op == Op.SEPARATE_XYZ ? ((Vec3d)value).get(sourceIndex(wire)) : value;
+        Object out = n.op == Op.SEPARATE_XYZ ? ((Vec3d)value).get(sourceIndex(wire)) : value;
+        Frame caller = frames.peek();
+        if (caller != null) caller.deps.add(new EvaluationCache.Dep(wire, null, out));
+        return out;
     }
 
     /** Per-node results of this evaluator's graph, keyed by node id; nodes that were never pulled are absent. */
@@ -220,6 +249,11 @@ public final class GraphEvaluator {
                 at = at.parent;
                 if (at == null) throw new IllegalArgumentException("Reference " + path + " climbs above the top assembly");
             }
+            // A cached assembly node only checks the wires into it, not what its insides read from outside.
+            if (i > 0) for (GraphEvaluator up = parent; up != null; up = up.parent) {
+                Frame open = up.frames.peek();
+                if (open != null) open.opaque = true;
+            }
             for (; i < steps.length - 2; i++) {
                 Node step = NodeRefs.find(at.graph, steps[i]);
                 if (step == null || step.assembly == null) throw new IllegalArgumentException("Reference " + path + ": no assembly " + steps[i]);
@@ -232,7 +266,10 @@ public final class GraphEvaluator {
             Type want = NodeRefs.paramType(holder, key), got = NodeRefs.paramType(target, targetKey);
             if (want != got) throw new IllegalArgumentException(NodeRefs.label(holder, key) + " needs " + want.name().toLowerCase(Locale.ROOT)
                     + " but its reference gives " + got.name().toLowerCase(Locale.ROOT));
-            return at.param(target, targetKey);
+            Object value = at.param(target, targetKey);
+            Frame holding = frames.peek();
+            if (holding != null && holding.node == holder) holding.deps.add(new EvaluationCache.Dep(null, key, value));
+            return value;
         } catch (java.util.concurrent.CancellationException e) {
             throw e;
         } catch (NodeError e) {
@@ -284,30 +321,49 @@ public final class GraphEvaluator {
     private Object evaluateNode(Node n) {
         String id = n.id;
         if (memo.containsKey(id)) return memo.get(id);
-        if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Superseded");
+        checkCancelled();
         if (!visiting.add(id)) throw new NodeError(graph, n, null, "Cycle at " + n.name, null);
+        long before = work;
+        Frame frame = new Frame(n);
+        frames.push(frame);
         long[] inputs = new long[1];
         inputTime.push(inputs);
         long start = System.nanoTime();
         try {
-            Object value = compute(n);
+            JsonElement signature = cache == null ? null : signature(n);
+            Object value = signature == null ? null : reuse(n, cache.entries.get(id), signature);
+            if (value == null) {
+                frame.deps.clear();
+                value = compute(n);
+                computed.add(id);
+                if (signature != null && !frame.opaque)
+                    cache.entries.put(id, new EvaluationCache.Entry(signature, value, List.copyOf(frame.deps),
+                            work - before - frame.inputWork));
+                else if (cache != null) cache.entries.remove(id);
+            }
             memo.put(id,value);
             stats.put(id, describe(value, ownTime(start, inputs)));
             return value;
         } catch (NodeError e) {
+            if (cache != null) cache.entries.remove(id);
             if (e.graph == graph || ownedByAncestor(e)) throw e;          // an upstream node already owns it
             throw new NodeError(graph, n, null, e.getMessage(), e);        // failed inside this nested assembly
         } catch (SocketError e) {
+            if (cache != null) cache.entries.remove(id);
             throw new NodeError(graph, n, e.socket, e.getMessage(), e);
-        } catch (java.util.concurrent.CancellationException e) {
+        } catch (CancellationException e) {
             throw e;                                                       // superseded preview, not a node failure
         } catch (RuntimeException e) {
+            if (cache != null) cache.entries.remove(id);
             throw new NodeError(graph, n, null, Objects.toString(e.getMessage(), e.getClass().getSimpleName()), e);
         } finally {
+            frames.pop();
             visiting.remove(id);
+            Frame caller = frames.peek();
+            if (caller != null) caller.inputWork += work - before;
             inputTime.pop();
-            long[] caller = inputTime.peek();
-            if (caller != null) caller[0] += System.nanoTime() - start;
+            long[] callerTime = inputTime.peek();
+            if (callerTime != null) callerTime[0] += System.nanoTime() - start;
         }
     }
     private static long ownTime(long start, long[] inputs) { return Math.max(0, System.nanoTime() - start - inputs[0]); }
@@ -321,6 +377,50 @@ public final class GraphEvaluator {
     private boolean ownedByAncestor(NodeError e) {
         for (GraphEvaluator p = parent; p != null; p = p.parent) if (p.graph == e.graph) return true;
         return false;
+    }
+    /** The cached value when every input read last time still gives the same value, else null. */
+    private Object reuse(Node n, EvaluationCache.Entry entry, JsonElement signature) {
+        if (entry == null || !entry.signature().equals(signature)) return null;
+        for (var dep : entry.deps()) {
+            Object now = dep.reference() == null ? evaluate(dep.wire()) : reference(n, dep.reference(), n.refs.get(dep.reference()));
+            if (!same(now, dep.value())) return null;
+        }
+        budget(entry.cost());                                  // the budget counts reused work as if it ran again
+        return entry.value();
+    }
+    /** Geometry is compared by identity (an unchanged node keeps its object), plain values by equality. */
+    private static boolean same(Object now, Object before) {
+        return now == before || (!(now instanceof Geometry) && Objects.equals(now, before));
+    }
+    /**
+     * Everything compute() reads from the node itself, or null when the node must not be cached. Canvas layout
+     * is left out, so moving or collapsing nodes reuses their results.
+     */
+    private JsonElement signature(Node n) {
+        if (n.parameter() && parameter != null) return null;  // its value comes from outside this graph
+        JsonObject json = AssemblyGraph.JSON.toJsonTree(n).getAsJsonObject();
+        stripLayout(json);
+        JsonObject upstream = new JsonObject();                // merge winners use the upstream node's name
+        for (var input : n.inputs.entrySet()) {
+            Node from = graph.find(input.getValue());
+            upstream.addProperty(input.getKey(), from.op + " " + from.name);
+        }
+        json.add("#upstream", upstream);
+        if (n.op == Op.SOURCE) {
+            Object stamp = sources.stamp(n.path);
+            if (stamp == null) return null;
+            json.add("#stamp", new JsonPrimitive(stamp.toString()));
+        }
+        return json;
+    }
+    private static void stripLayout(JsonElement json) {
+        if (json.isJsonObject()) {
+            JsonObject o = json.getAsJsonObject();
+            o.remove("canvasX"); o.remove("canvasY"); o.remove("collapsed"); o.remove("boxes"); o.remove("layout");
+            for (var e : o.entrySet()) stripLayout(e.getValue());
+        } else if (json.isJsonArray()) {
+            for (JsonElement e : json.getAsJsonArray()) stripLayout(e);
+        }
     }
     private Object input(Node n,String key,Object fallback) { return input(n,key,fallback,null); }
     private Object input(Node n,String key,Object fallback,java.util.function.Supplier<Object> lazyFallback) {
@@ -346,7 +446,7 @@ public final class GraphEvaluator {
     private Vec3i vec3i(Node n,String key,Vec3d fallback) { return vec3d(n,key,fallback).toVec3i(); }
     private int axis(Node n) { return Math.clamp(intNumber(n,"axis",n.axis),0,2); }
     private void budget(long cells) {
-        if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Superseded");
+        checkCancelled();
         if (cells < 0 || cells > LIMIT - work) throw new IllegalArgumentException("Assembly exceeds evaluation budget");
         work += (int)cells;
     }
@@ -437,7 +537,8 @@ public final class GraphEvaluator {
                 budget((long) spec.sizeX() * spec.sizeY() * spec.sizeZ());
                 String outline = (String) input(n, "block", n.block);
                 String fill = (String) input(n, "fill", n.fill);
-                var voxels = ShapeGenerator.generate(spec, shapeSlot(outline), shapeSlot(fill), () -> false);
+                var voxels = ShapeGenerator.generate(spec, shapeSlot(outline), shapeSlot(fill), cancelled);
+                if (voxels == null) { checkCancelled(); throw new IllegalArgumentException("Shape generation stopped"); }
                 var palette = voxels.palette().stream().map(state -> new Cell(state, null)).toList();
                 for (int y=0;y<voxels.sizeY();y++) for (int z=0;z<voxels.sizeZ();z++) for (int x=0;x<voxels.sizeX();x++) {
                     int index = voxels.get(x, y, z);
@@ -530,7 +631,7 @@ public final class GraphEvaluator {
                     Box b = region.box;
                     Vec3i size=b.size();
                     budget(Math.multiplyExact(Math.multiplyExact((long)size.x(),size.y()),size.z()));
-                    for (int y=b.min().y();y<b.maxExclusive().y();y++)
+                    for (int y=b.min().y();y<b.maxExclusive().y();y++,checkCancelled())
                         for (int z=b.min().z();z<b.maxExclusive().z();z++)
                             for (int x=b.min().x();x<b.maxExclusive().x();x++) result.erase(new Vec3i(x,y,z));
                 }

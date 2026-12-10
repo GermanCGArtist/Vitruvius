@@ -55,6 +55,8 @@ public final class WorkbenchWindow {
     private List<String> statsScope=List.of();
     /** Tells a superseded preview evaluation to stop, so the newest edit is evaluated next instead of queueing behind it. */
     private java.util.concurrent.atomic.AtomicBoolean pendingStop=new java.util.concurrent.atomic.AtomicBoolean();
+    /** Node results from earlier previews, so an edit only recomputes what it affects; only the worker thread uses it. */
+    private final EvaluationCache previewCache=new EvaluationCache();
     /** Houdini's Copy Parameter: where it lives, for Paste Relative Reference. */
     private record ParamCopy(List<String> scope,String node,String key,Type type,String label) {}
     private ParamCopy paramClip;
@@ -426,9 +428,15 @@ public final class WorkbenchWindow {
         if (changed && pending==null
                 && (lastNumericChange==0 || System.nanoTime()-lastNumericChange>=NUMERIC_PREVIEW_DELAY)) {
             AssemblyGraph snapshot=root.copy(); String id=flag; Path base=directory; var path=List.copyOf(scope);
-            var stop=new java.util.concurrent.atomic.AtomicBoolean();
+            var stop=new java.util.concurrent.atomic.AtomicBoolean(); var cache=previewCache;
             pendingStop=stop;
-            pending=CompletableFuture.supplyAsync(()->evaluateWithStats(snapshot,path,base,id,stop::get),WORKER);
+            pending=CompletableFuture.supplyAsync(()->{
+                synchronized (cache) {                                      // one run at a time uses the cache
+                    cache.keyedBy(base);
+                    try { return evaluateWithStats(snapshot,path,base,id,stop::get,cache); }
+                    finally { cache.retain(snapshot); }
+                }
+            },WORKER);
             changed=false; previewError="";                                  // the last preview stays up until the new one is ready
         }
     }
@@ -836,8 +844,8 @@ public final class WorkbenchWindow {
         changed=true; tool="Inspect"; fitOnPreviewArrival=true;
     }
     private static GraphEvaluator.Geometry evaluate(AssemblyGraph graph,List<String> scope,Path dir,String id,
-                                                    java.util.function.BooleanSupplier cancelled) {
-        GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir));
+                                                    java.util.function.BooleanSupplier cancelled,EvaluationCache cache) {
+        GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir)).cached(cache);
         evaluator.cancelWhen(cancelled);
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
         return previewGeometry(evaluator.evaluate(id),graph,id);
@@ -848,7 +856,7 @@ public final class WorkbenchWindow {
         if (value instanceof Curve curve) { var guide=new GraphEvaluator.Geometry(); guide.curves.add(curve); return guide; }
         throw new IllegalArgumentException(graph.find(id).name+" makes no geometry");
     }
-    private GraphEvaluator.Geometry evaluate(String id) { return evaluate(root,id.equals(root.output)?List.of():scope,directory,id,()->false); }
+    private GraphEvaluator.Geometry evaluate(String id) { return evaluate(root,id.equals(root.output)?List.of():scope,directory,id,()->false,null); }
 
     /** The open graphs from the root down to the current level (relative references resolve against these). */
     private List<AssemblyGraph> levels() {
@@ -903,8 +911,8 @@ public final class WorkbenchWindow {
     }
     /** Like evaluate, but keeps what each node of the innermost scope made, also when the evaluation fails. */
     private static Evaluation evaluateWithStats(AssemblyGraph graph,List<String> scope,Path dir,String id,
-                                                java.util.function.BooleanSupplier cancelled) {
-        GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir));
+                                                java.util.function.BooleanSupplier cancelled,EvaluationCache cache) {
+        GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir)).cached(cache);
         evaluator.cancelWhen(cancelled);
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
         try { return new Evaluation(previewGeometry(evaluator.evaluate(id),graph,id),Map.copyOf(evaluator.stats()),scope,null,null); }
