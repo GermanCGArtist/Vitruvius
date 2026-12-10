@@ -778,10 +778,32 @@ public final class GraphEvaluator {
                 points.sort(Comparator.comparingInt(Vec3i::y).thenComparingInt(Vec3i::z).thenComparingInt(Vec3i::x));
                 return new Locations(points);
             }
+            case MASK -> {
+                Geometry g = geo(n,"geometry");
+                BlockMask mask = BlockMask.parse(n.pattern);
+                int clearance = Math.max(0, intNumber(n,"clearance",n.value));
+                budget((long)g.blocks.size() * Math.max(1, Integer.bitCount(n.faces & BlockMask.ALL_FACES)));
+                Set<Vec3i> points = new LinkedHashSet<>();
+                for (var entry : g.blocks.entrySet()) {
+                    String state = entry.getValue().state();
+                    if (BlockMask.air(state) || mask.matches(state) == n.invertMask) continue;
+                    Vec3i p = entry.getKey();
+                    for (BlockMask.Face face : BlockMask.Face.values()) {
+                        if (!face.in(n.faces)) continue;
+                        if (clear(g, p, face.normal, clearance)) points.add(p.add(face.normal));
+                    }
+                }
+                List<Vec3i> sorted = new ArrayList<>(points);
+                sorted.sort(Comparator.comparingInt(Vec3i::y).thenComparingInt(Vec3i::z).thenComparingInt(Vec3i::x));
+                return new Locations(sorted);
+            }
             case SCATTER -> {
                 List<Vec3i> points = new ArrayList<>(((Locations)input(n,"surface",null)).points);
                 Collections.shuffle(points,new Random(intNumber(n,"seed",n.seed)));
-                return new Locations(points.subList(0,Math.clamp(intNumber(n,"count",n.count),0,points.size())));
+                int count = Math.clamp(intNumber(n,"count",n.count),0,points.size());
+                double spacing = scalar(n,"spacing",n.value);
+                if (spacing <= 1) return new Locations(points.subList(0,count));
+                return new Locations(spaced(points,count,spacing));
             }
             case INSTANCE -> {
                 Geometry asset = geo(n,"asset");
@@ -798,6 +820,46 @@ public final class GraphEvaluator {
         }
         if (n.connectPanes && supportsNeighborConnections(n.op)) sources.connectNeighbors(result);
         return result;
+    }
+    /** Whether the {@code cells} cells in front of {@code p} along {@code normal} hold no block (air counts as free). */
+    private static boolean clear(Geometry g, Vec3i p, Vec3i normal, int cells) {
+        Vec3i at = p;
+        for (int i = 0; i < cells; i++) {
+            at = at.add(normal);
+            Cell cell = g.blocks.get(at);
+            if (cell != null && !BlockMask.air(cell.state())) return false;
+        }
+        return true;
+    }
+    /**
+     * Takes points in the given (shuffled) order, skipping any closer than {@code spacing} to one already taken,
+     * until {@code count} are taken. A grid of buckets {@code spacing} wide keeps the check to nearby points.
+     */
+    private List<Vec3i> spaced(List<Vec3i> points, int count, double spacing) {
+        int cell = (int)Math.ceil(spacing);
+        double limit = spacing * spacing;
+        Map<Vec3i,List<Vec3i>> buckets = new HashMap<>();
+        List<Vec3i> taken = new ArrayList<>();
+        int checked = 0;
+        for (Vec3i p : points) {
+            if (taken.size() >= count) break;
+            if ((++checked & 1023) == 0) checkCancelled();
+            Vec3i key = new Vec3i(Math.floorDiv(p.x(),cell),Math.floorDiv(p.y(),cell),Math.floorDiv(p.z(),cell));
+            boolean near = false;
+            search:
+            for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
+                List<Vec3i> bucket = buckets.get(new Vec3i(key.x()+dx,key.y()+dy,key.z()+dz));
+                if (bucket == null) continue;
+                for (Vec3i q : bucket) {
+                    double ddx = p.x()-q.x(), ddy = p.y()-q.y(), ddz = p.z()-q.z();
+                    if (ddx*ddx + ddy*ddy + ddz*ddz < limit) { near = true; break search; }
+                }
+            }
+            if (near) continue;
+            taken.add(p);
+            buckets.computeIfAbsent(key,k -> new ArrayList<>()).add(p);
+        }
+        return taken;
     }
     static boolean supportsNeighborConnections(Op op) {
         return op == Op.MERGE || op == Op.ARRAY || op == Op.INSTANCE || op == Op.CUT || op == Op.CLIP || op == Op.EDIT
