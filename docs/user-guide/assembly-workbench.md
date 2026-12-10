@@ -18,6 +18,8 @@ Nodes flow top to bottom: inputs sit along a node's top edge, its output dot on 
 
 After each preview, every node it evaluated shows an info line under its name: the block count and size of its output (or the point count for surfaces and scatters) and the time the node itself took, not counting its inputs. Times turn amber from 50 ms and red from 250 ms, so the slow node stands out. The line fades while a new preview is running. Nodes the previewed node does not pull from are not evaluated and show nothing. The Parameters panel repeats the info for the selected node, with its exact bounds. **Actions > Show node info** above the graph hides the info lines.
 
+When the preview fails, the node that caused it gets a red outline and a red **!** badge on its top-right corner. Hover the badge to read the error, such as a missing input, a wrong input type, division by zero or an assembly that exceeds the evaluation budget. If one input is to blame, its socket gets a red ring, and hovering that socket shows the same message. A failure inside an assembly node marks the assembly node; enter it to see the node inside that failed. The status bar under the viewport still shows the message too.
+
 The graph uses Blender's node editor keys while the pointer is over it. The keys under *Assembly workbench* and *Editor* in Liskov's Shortcuts window can be rebound.
 
 | Key or mouse | Does |

@@ -45,10 +45,12 @@ public final class WorkbenchWindow {
     private final Set<Vec3i> painted=new HashSet<>();
     private GraphEvaluator.Geometry preview;
     private String previewError="";
+    private GraphEvaluator.NodeError previewNodeError;                   // the node the last evaluation failed on
+    private List<String> previewErrorScope=List.of();
     private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"vitruvius-assembly-preview");t.setDaemon(true);return t;});
     private CompletableFuture<Evaluation> pending;
     /** One preview evaluation: the geometry (null when it failed) and what each node of the evaluated scope made. */
-    private record Evaluation(GraphEvaluator.Geometry geometry,Map<String,GraphEvaluator.NodeStats> stats,List<String> scope,String error) {}
+    private record Evaluation(GraphEvaluator.Geometry geometry,Map<String,GraphEvaluator.NodeStats> stats,List<String> scope,String error,GraphEvaluator.NodeError nodeError) {}
     private Map<String,GraphEvaluator.NodeStats> nodeStats=Map.of();
     private List<String> statsScope=List.of();
     /** Tells a superseded preview evaluation to stop, so the newest edit is evaluated next instead of queueing behind it. */
@@ -89,6 +91,11 @@ public final class WorkbenchWindow {
     Node active() { return selected; }
     void setActive(Node n) { if (n!=null) { selected=n; tool="Inspect"; } }
     boolean flagged(Node n) { return n.id.equals(flag); }
+    /** The last preview's failure if it is pinned to {@code n} in the graph on screen; it stays up until the next preview lands. */
+    GraphEvaluator.NodeError nodeError(Node n) {
+        var e=previewNodeError;
+        return e!=null && e.nodeId.equals(n.id) && previewErrorScope.equals(scope)?e:null;
+    }
     boolean inSubnet() { return !scope.isEmpty(); }
     void message(String text) { message=text; }
     void graphUpdated() { dirty=true; changed=true; }
@@ -396,13 +403,17 @@ public final class WorkbenchWindow {
                 try {
                     Evaluation result=pending.join();
                     nodeStats=result.stats(); statsScope=result.scope();
+                    previewNodeError=result.nodeError(); previewErrorScope=result.scope();
                     if (result.error()!=null) previewError=result.error();
                     else {
                         preview=result.geometry();
                         if (fitOnPreviewArrival) { view.fit(); fitOnPreviewArrival=false; }
                     }
                 }
-                catch (CompletionException e) { previewError=Objects.toString(e.getCause().getMessage(),e.getCause().getClass().getSimpleName()); }
+                catch (CompletionException e) {
+                    previewError=Objects.toString(e.getCause().getMessage(),e.getCause().getClass().getSimpleName());
+                    previewNodeError=null;
+                }
                 catch (CancellationException ignored) { }
             }
             pending=null;
@@ -896,9 +907,11 @@ public final class WorkbenchWindow {
         GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir));
         evaluator.cancelWhen(cancelled);
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
-        try { return new Evaluation(previewGeometry(evaluator.evaluate(id),graph,id),Map.copyOf(evaluator.stats()),scope,null); }
+        try { return new Evaluation(previewGeometry(evaluator.evaluate(id),graph,id),Map.copyOf(evaluator.stats()),scope,null,null); }
         catch (RuntimeException e) {
-            return new Evaluation(null,Map.copyOf(evaluator.stats()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()));
+            // a node failure in the shown graph gets a badge; one in an enclosing graph has no node on screen to badge
+            var nodeError=e instanceof GraphEvaluator.NodeError ne && ne.graph==graph?ne:null;
+            return new Evaluation(null,Map.copyOf(evaluator.stats()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError);
         }
     }
     /** What the node made in the last finished preview, or null when that preview did not evaluate it. */

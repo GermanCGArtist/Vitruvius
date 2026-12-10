@@ -59,6 +59,25 @@ public final class GraphEvaluator {
     public record NodeStats(int blocks, int cuts, int regions, int points, Box bounds, long nanos) {
         public boolean geometry() { return blocks >= 0; }
     }
+    /**
+     * An evaluation failure pinned to the node that caused it. {@code socket} names the input to blame
+     * (missing, wrongly typed, or the divisor), or is null when the node as a whole failed. {@code graph}
+     * is the graph (by identity) that holds the node; failures inside a nested assembly are re-pinned to
+     * the assembly node one level up.
+     */
+    public static final class NodeError extends IllegalArgumentException {
+        public final transient AssemblyGraph graph;
+        public final String nodeId, socket, reason;
+        NodeError(AssemblyGraph graph, Node node, String socket, String reason, Throwable cause) {
+            super(node.name + ": " + reason, cause);
+            this.graph = graph; this.nodeId = node.id; this.socket = socket; this.reason = reason;
+        }
+    }
+    /** A failure tied to one input socket; evaluateNode pins it to the node being computed. */
+    private static final class SocketError extends IllegalArgumentException {
+        final String socket;
+        SocketError(String socket, String message) { super(message); this.socket = socket; }
+    }
     private final AssemblyGraph graph;
     private final Sources sources;
     private final Map<String,Object> memo = new HashMap<>();
@@ -83,7 +102,9 @@ public final class GraphEvaluator {
         if (known != null) return known;
         var child=new GraphEvaluator(node.assembly,sources,this);
         child.parameter=port->{
-            Object value=input(node,port.id,null,()->child.portDefault(port));
+            Object value;
+            try { value=input(node,port.id,null,()->child.portDefault(port)); }
+            catch (SocketError e) { throw new NodeError(graph,node,e.socket,e.getMessage(),e); }  // blame the assembly node's input
             return port.integer && value instanceof Number number ? (double)Math.round(number.doubleValue()) : value;
         };
         children.put(node.id,child);
@@ -212,6 +233,16 @@ public final class GraphEvaluator {
             if (want != got) throw new IllegalArgumentException(NodeRefs.label(holder, key) + " needs " + want.name().toLowerCase(Locale.ROOT)
                     + " but its reference gives " + got.name().toLowerCase(Locale.ROOT));
             return at.param(target, targetKey);
+        } catch (java.util.concurrent.CancellationException e) {
+            throw e;
+        } catch (NodeError e) {
+            if (e.graph == graph) throw e;                                 // a node on this level failed: badge it, not the reference
+            throw new SocketError(key, e.getMessage());
+        } catch (SocketError e) {
+            if (e.socket.equals(key)) throw e;
+            throw new SocketError(key, e.getMessage());
+        } catch (RuntimeException e) {                                     // a broken reference blames the socket that holds it
+            throw new SocketError(key, Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
         } finally {
             resolving.remove(guard);
         }
@@ -254,7 +285,7 @@ public final class GraphEvaluator {
         String id = n.id;
         if (memo.containsKey(id)) return memo.get(id);
         if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Superseded");
-        if (!visiting.add(id)) throw new IllegalArgumentException("Cycle at " + n.name);
+        if (!visiting.add(id)) throw new NodeError(graph, n, null, "Cycle at " + n.name, null);
         long[] inputs = new long[1];
         inputTime.push(inputs);
         long start = System.nanoTime();
@@ -263,8 +294,15 @@ public final class GraphEvaluator {
             memo.put(id,value);
             stats.put(id, describe(value, ownTime(start, inputs)));
             return value;
+        } catch (NodeError e) {
+            if (e.graph == graph || ownedByAncestor(e)) throw e;          // an upstream node already owns it
+            throw new NodeError(graph, n, null, e.getMessage(), e);        // failed inside this nested assembly
+        } catch (SocketError e) {
+            throw new NodeError(graph, n, e.socket, e.getMessage(), e);
+        } catch (java.util.concurrent.CancellationException e) {
+            throw e;                                                       // superseded preview, not a node failure
         } catch (RuntimeException e) {
-            throw new IllegalArgumentException(n.name + ": " + e.getMessage(), e);
+            throw new NodeError(graph, n, null, Objects.toString(e.getMessage(), e.getClass().getSimpleName()), e);
         } finally {
             visiting.remove(id);
             inputTime.pop();
@@ -280,6 +318,10 @@ public final class GraphEvaluator {
         if (value instanceof Locations l) return new NodeStats(-1, 0, 0, l.points.size(), null, nanos);
         return new NodeStats(-1, 0, 0, -1, null, nanos);
     }
+    private boolean ownedByAncestor(NodeError e) {
+        for (GraphEvaluator p = parent; p != null; p = p.parent) if (p.graph == e.graph) return true;
+        return false;
+    }
     private Object input(Node n,String key,Object fallback) { return input(n,key,fallback,null); }
     private Object input(Node n,String key,Object fallback,java.util.function.Supplier<Object> lazyFallback) {
         String id = n.inputs.get(key);
@@ -289,8 +331,9 @@ public final class GraphEvaluator {
         }
         if (id == null && fallback != null) return fallback;
         if (id == null && lazyFallback != null) return lazyFallback.get();
-        if (id == null) throw new IllegalArgumentException("Connect " + n.socketLabel(key));
-        if (graph.find(id).type() != n.inputType(key)) throw new IllegalArgumentException("Wrong type for " + key);
+        if (id == null) throw new SocketError(key, "Connect " + n.socketLabel(key));
+        if (graph.find(id).type() != n.inputType(key))
+            throw new SocketError(key, n.socketLabel(key) + " needs " + n.inputType(key).name().toLowerCase(Locale.ROOT));
         return evaluate(id);
     }
     private Geometry geo(Node n,String key) { return (Geometry) input(n,key,null); }
@@ -414,7 +457,7 @@ public final class GraphEvaluator {
                         case SUBTRACT -> a - b;
                         case MULTIPLY -> a * b;
                         default -> {
-                            if (b == 0.0) throw new IllegalArgumentException("Division by zero");
+                            if (b == 0.0) throw new SocketError("b", "Division by zero");
                             yield a / b;
                         }
                     };
