@@ -585,9 +585,12 @@ final class NodeEditor {
         if (mode == Mode.LAZY_LINK || mode == Mode.LAZY_MERGE)
             wire(dl, pressX, pressY, mx, my, Ui.c(MubTheme.ACCENT), 2.4f);
 
+        errorTip = null;
         for (Node n : drawOrder()) node(dl, n, mx, my);
 
-        if (hovered && zoom >= 0.45f && mode != Mode.BOX && mode != Mode.NETBOX_DRAW && mode != Mode.KNIFE) {
+        if (errorTip != null) {
+            drawTip(dl, mx, my, errorTip, MubTheme.ERR);
+        } else if (hovered && zoom >= 0.45f && mode != Mode.BOX && mode != Mode.NETBOX_DRAW && mode != Mode.KNIFE) {
             drawSocketTooltip(dl, mx, my);
         }
 
@@ -676,6 +679,8 @@ final class NodeEditor {
             if (dst != null) {
                 label = dst.socketLabel(in[1]);
                 col = typeColor(dst.inputType(in[1]));
+                GraphEvaluator.NodeError err = w.nodeError(dst);
+                if (err != null && in[1].equals(err.socket)) { label = err.reason; col = MubTheme.ERR; }
             }
         } else {
             String out = outputAt(mouseGX, mouseGY);
@@ -700,6 +705,10 @@ final class NodeEditor {
             }
         }
         if (label == null || label.isEmpty()) return;
+        drawTip(dl, mx, my, label, col);
+    }
+
+    private void drawTip(ImDrawList dl, float mx, float my, String label, int col) {
         float padX = 7f, padY = 4f;
         float tw = ImGui.calcTextSize(label).x;
         float th = ImGui.getFontSize();
@@ -737,6 +746,9 @@ final class NodeEditor {
         return new float[]{x, y};
     }
 
+    /** Hover text of the error badge under the pointer this frame, drawn after every node. */
+    private String errorTip;
+
     private void node(ImDrawList dl, Node n, float mx, float my) {
         float x = sx(n.canvasX), y = sy(n.canvasY), W = GraphEdits.width(n) * zoom, H = GraphEdits.height(n) * zoom;
         if (!visible(x, y, x + W + GraphEdits.LABEL_CLEARANCE * zoom, y + H, 8 * zoom + 4)) return;
@@ -768,6 +780,11 @@ final class NodeEditor {
         int border = active ? Ui.c(MubTheme.ACCENT) : isPicked ? Ui.c(MubTheme.FG, .95f) : flagged ? Ui.c(0x28D7B0) : Ui.c(0x141822, 0.85f);
         float borderThick = active || isPicked ? 2.2f : flagged ? 1.8f : 1.1f;
         dl.addRect(x, y, x + W, y + H, border, r, ImDrawFlags.None, borderThick);
+        GraphEvaluator.NodeError err = w.nodeError(n);
+        if (err != null) {
+            float halo = Math.max(2f, 3f * zoom);
+            dl.addRect(x - halo, y - halo, x + W + halo, y + H + halo, Ui.c(MubTheme.ERR, 0.9f), r + halo, ImDrawFlags.None, 2f);
+        }
 
         // Crisp dark Lucide icon centered inside pill body
         if (zoom >= 0.22f) {
@@ -788,6 +805,22 @@ final class NodeEditor {
                 dl.addCircleFilled(cx, y, dotR, Ui.c(MubTheme.BG));
                 dl.addCircle(cx, y, dotR, c, 12, Math.max(1f, 1.4f * zoom));
             }
+            if (err != null && s.equals(err.socket)) {                     // the input to blame
+                float ring = dotR + Math.max(2.5f, 3f * zoom);
+                dl.addCircleFilled(cx, y, ring, Ui.c(MubTheme.ERR, 0.28f), 16);
+                dl.addCircle(cx, y, ring, Ui.c(MubTheme.ERR), 16, 2f);
+            }
+        }
+
+        // Error badge on the top-right corner; hover it for the message
+        if (err != null) {
+            float br = Math.max(7f, 8f * zoom), bx = x + W, by = y;
+            dl.addCircleFilled(bx, by, br + 1.5f, Ui.c(MubTheme.BG), 20);
+            dl.addCircleFilled(bx, by, br, Ui.c(MubTheme.ERR), 20);
+            int fs = Math.max(9, Math.round(br * 1.5f));
+            float tw = ImGui.calcTextSize("!").x * fs / ImGui.getFontSize();
+            dl.addText(ImGui.getFont(), fs, bx - tw * 0.5f, by - fs * 0.5f, Ui.c(0xFFFFFF), "!");
+            if (hovered && Math.hypot(mx - bx, my - by) <= br + 2f) errorTip = err.getMessage();
         }
         float font = ImGui.getFontSize() * zoom;
         for (int i = 0; i < outputCount(n); i++) {

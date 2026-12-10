@@ -16,6 +16,8 @@ Press **F6** and open **Windows → Assembly workbench** to start with a procedu
 
 Nodes flow top to bottom: inputs sit along a node's top edge, its output dot on the bottom edge, and a clickable display-flag bar sits on the right end of geometry pills. Type and name labels appear beside each pill. Wire colours show the type (geometry teal, number grey, vector blue, surface yellow, points pink). **Arrange selected** (`L`) applies a Houdini-style layered layout strictly to the 2+ selected nodes without moving the camera. **Box** (`Shift O`) wraps selected nodes in a colored network box or lets you drag a region around nodes. **Trackpad / Mouse** toggles between Blender macOS 2-finger pan (`Cmd`/`Ctrl`+scroll zoom) and classic wheel zoom, with **Pan: Inverted / Natural** to match Blender's swipe direction or natural scrolling.
 
+When the preview fails, the node that caused it gets a red outline and a red **!** badge on its top-right corner. Hover the badge to read the error, such as a missing input, a wrong input type, division by zero or an assembly that exceeds the evaluation budget. If one input is to blame, its socket gets a red ring, and hovering that socket shows the same message. A failure inside an assembly node marks the assembly node; enter it to see the node inside that failed. The status bar under the viewport still shows the message too.
+
 The graph uses Blender's node editor keys while the pointer is over it. The keys under *Assembly workbench* and *Editor* in Liskov's Shortcuts window can be rebound.
 
 | Key or mouse | Does |

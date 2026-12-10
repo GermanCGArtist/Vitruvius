@@ -44,8 +44,11 @@ public final class WorkbenchWindow {
     private final Set<Vec3i> painted=new HashSet<>();
     private GraphEvaluator.Geometry preview;
     private String previewError="";
+    private GraphEvaluator.NodeError previewNodeError;                   // the node the last evaluation failed on
+    private List<String> previewErrorScope=List.of();
     private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"vitruvius-assembly-preview");t.setDaemon(true);return t;});
     private CompletableFuture<GraphEvaluator.Geometry> pending;
+    private List<String> pendingScope=List.of();
     private List<Path> choices=List.of();
     private final Deque<Path> parents=new ArrayDeque<>();
     private String lastSaved;
@@ -77,6 +80,11 @@ public final class WorkbenchWindow {
     Node active() { return selected; }
     void setActive(Node n) { if (n!=null) { selected=n; tool="Inspect"; } }
     boolean flagged(Node n) { return n.id.equals(flag); }
+    /** The last preview's failure if it is pinned to {@code n} in the graph on screen; it stays up until the next preview lands. */
+    GraphEvaluator.NodeError nodeError(Node n) {
+        var e=previewNodeError;
+        return e!=null && e.nodeId.equals(n.id) && previewErrorScope.equals(scope)?e:null;
+    }
     boolean inSubnet() { return !scope.isEmpty(); }
     void message(String text) { message=text; }
     void graphUpdated() { dirty=true; changed=true; }
@@ -383,9 +391,14 @@ public final class WorkbenchWindow {
             if (!changed) {
                 try {
                     preview=pending.join();
+                    previewNodeError=null;
                     if (fitOnPreviewArrival) { view.fit(); fitOnPreviewArrival=false; }
                 }
-                catch (CompletionException e) { previewError=e.getCause().getMessage(); }
+                catch (CompletionException e) {
+                    previewError=Objects.toString(e.getCause().getMessage(),e.getCause().getClass().getSimpleName());
+                    previewNodeError=e.getCause() instanceof GraphEvaluator.NodeError ne?ne:null;
+                    previewErrorScope=pendingScope;
+                }
                 catch (CancellationException ignored) { }
             }
             pending=null;
@@ -397,7 +410,7 @@ public final class WorkbenchWindow {
         if (changed && pending==null
                 && (lastNumericChange==0 || System.nanoTime()-lastNumericChange>=NUMERIC_PREVIEW_DELAY)) {
             AssemblyGraph snapshot=root.copy(); String id=flag; Path base=directory; var path=List.copyOf(scope);
-            pending=CompletableFuture.supplyAsync(()->evaluate(snapshot,path,base,id),WORKER);
+            pending=CompletableFuture.supplyAsync(()->evaluate(snapshot,path,base,id),WORKER); pendingScope=path;
             changed=false; previewError="";                                  // the last preview stays up until the new one is ready
         }
     }
@@ -754,7 +767,11 @@ public final class WorkbenchWindow {
     private static GraphEvaluator.Geometry evaluate(AssemblyGraph graph,List<String> scope,Path dir,String id) {
         GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir));
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
-        return evaluator.geometry(id);
+        try { return evaluator.geometry(id); }
+        catch (GraphEvaluator.NodeError e) {
+            if (e.graph==graph) throw e;
+            throw new IllegalArgumentException(e.getMessage(),e);   // failed in an enclosing graph: no node on screen to badge
+        }
     }
     private GraphEvaluator.Geometry evaluate(String id) { return evaluate(root,id.equals(root.output)?List.of():scope,directory,id); }
     private void bakeDialog(String id) {

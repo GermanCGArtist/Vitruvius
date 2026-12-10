@@ -1,0 +1,10 @@
+-Xmaxerrs
+2000
+-d
+/tmp/out2
+-cp
+/tmp/jars/gson-2.11.0.jar:/tmp/jars/imgui-java-binding-1.90.0.jar
+-sourcepath
+src/main/java
+src/main/java/dev/vitruvius/editor/workbench/NodeEditor.java
+src/main/java/dev/vitruvius/editor/workbench/WorkbenchWindow.java
