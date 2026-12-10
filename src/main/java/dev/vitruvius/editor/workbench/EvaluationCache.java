@@ -9,12 +9,13 @@ import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
  * <p>
  * An entry is reused when the node's own settings (its {@link GraphEvaluator} signature) are unchanged and every
  * input it read last time still gives the same value: the same Geometry object, or an equal number, vector or
- * block state. A changed node therefore gives a new value and invalidates exactly the nodes downstream of it,
+ * block state; a followed parameter reference counts as an input too. A changed node therefore gives a new value and invalidates exactly the nodes downstream of it,
  * while a change that leaves a value equal stops there. Entries hold complete node results only, so a run that
  * was cancelled part way still leaves a valid cache. Not thread safe: one evaluation at a time.
  */
 public final class EvaluationCache {
-    record Dep(String wire, Object value) {}
+    /** An input read: a wire, or the parameter key whose reference was followed; and the value it gave. */
+    record Dep(String wire, String reference, Object value) {}
     record Entry(JsonElement signature, Object value, List<Dep> deps, long cost) {}
 
     final Map<String,Entry> entries = new HashMap<>();

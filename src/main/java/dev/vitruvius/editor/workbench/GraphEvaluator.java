@@ -28,6 +28,8 @@ public final class GraphEvaluator {
         public final Set<Vec3i> cuts = new LinkedHashSet<>();
         public final Map<Vec3i,String> winners = new HashMap<>();
         public final List<Region> regions = new ArrayList<>();
+        /** Guide curves drawn in the preview only (a flagged curve node, or the curve an instance follows). */
+        public final List<Curve> curves = new ArrayList<>();
         public int overlaps;
         public Box bounds() {
             Box bounds = Box.ofSize(Vec3i.ZERO);
@@ -61,51 +63,95 @@ public final class GraphEvaluator {
     private final Sources sources;
     private final Map<String,Object> memo = new HashMap<>();
     private final Set<String> visiting = new HashSet<>();
+    /** The evaluator of the assembly that holds this one (for {@code ..} in references), and the ones it opened. */
+    private final GraphEvaluator parent;
+    private final Map<String,GraphEvaluator> children = new HashMap<>();
+    /** Parameter references being resolved, across the whole evaluator family: a reference loop is an error, not a hang. */
+    private final Set<Object> resolving;
+    private record Resolving(GraphEvaluator evaluator, String node, String key) {}
     private int work;
     private java.util.function.Function<Node,Object> parameter;
     private EvaluationCache cache;
+    /** Polled during evaluation: a superseded preview stops early instead of finishing work nobody will see. */
     private BooleanSupplier cancelled = () -> false;
-    /** One frame per node being evaluated: the inputs it reads and the work its inputs did. */
-    private static final class Frame { final List<EvaluationCache.Dep> deps = new ArrayList<>(); long inputWork; }
+    /** One frame per node being evaluated: the inputs it reads, the work its inputs did, and whether it may be cached. */
+    private static final class Frame {
+        final Node node; final List<EvaluationCache.Dep> deps = new ArrayList<>(); long inputWork; boolean opaque;
+        Frame(Node node) { this.node = node; }
+    }
     private final Deque<Frame> frames = new ArrayDeque<>();
     /** IDs of the nodes this evaluator computed rather than took from the cache, in order. */
     final List<String> computed = new ArrayList<>();
     /** Budget used so far, reused results included. */
     int work() { return work; }
+    /** The evaluator of an assembly node's insides; one per node, so references into it share its results. */
     public GraphEvaluator child(Node node) {
-        var child=new GraphEvaluator(node.assembly,sources);
-        child.parameter=port->input(node,port.id,defaultParameter(port));
-        child.cancelled=cancelled;
+        GraphEvaluator known = children.get(node.id);
+        if (known != null) return known;
+        var child=new GraphEvaluator(node.assembly,sources,this);
+        child.parameter=port->{
+            Object value=input(node,port.id,null,()->child.portDefault(port));
+            return port.integer && value instanceof Number number ? (double)Math.round(number.doubleValue()) : value;
+        };
         if (cache!=null) child.cache=cache.child(node.id);
+        children.put(node.id,child);
         return child;
     }
     /** Reuses and fills the cache: results of unchanged nodes carry over between runs. */
     public GraphEvaluator cached(EvaluationCache cache) { this.cache=cache; return this; }
     /** Stops the evaluation with a CancellationException soon after this turns true. */
-    public GraphEvaluator cancelWhen(BooleanSupplier cancelled) { this.cancelled=cancelled; return this; }
+    public GraphEvaluator cancelWhen(BooleanSupplier stop) { cancelled = stop == null ? () -> false : stop; return this; }
     private void checkCancelled() {
         if (cancelled.getAsBoolean()) throw new CancellationException("Evaluation cancelled");
     }
     private static Object defaultParameter(Node port) {
-        return switch(port.op.type) {
-            case NUMBER -> port.value;
+        return switch(port.type()) {
+            case NUMBER -> port.integer ? (double)Math.round(port.value) : port.value;
             case VECTOR -> port.vector;
             case BLOCK_STATE -> port.block;
+            default -> empty(port.type());
+        };
+    }
+    /** An assembly input's own default: its value, or what its reference points at. */
+    private Object portDefault(Node port) {
+        String ref = port.refs.get(NodeRefs.VALUE);
+        if (ref == null) return defaultParameter(port);
+        Object value = reference(port, NodeRefs.VALUE, ref);
+        return port.integer && value instanceof Number number ? (double)Math.round(number.doubleValue()) : value;
+    }
+    /** What an unconnected input of a type stands for (a Switch input with nothing wired, say). */
+    static Object empty(Type type) {
+        return switch (type) {
             case GEOMETRY -> new Geometry();
-            default -> new Locations(List.of());
+            case NUMBER -> 0.0;
+            case VECTOR -> Vec3d.ZERO;
+            case BLOCK_STATE -> "minecraft:air";
+            case CURVE -> Curve.EMPTY;
+            case SURFACE, POINTS -> new Locations(List.of());
         };
     }
     public GraphEvaluator(AssemblyGraph graph, Sources sources) {
-        this(graph, sources, null);
+        this(graph, sources, (Map<String, JsonElement>) null);
     }
 
     public GraphEvaluator(AssemblyGraph graph, Sources sources, Map<String, JsonElement> paramOverrides) {
         graph.validate();
         this.graph = graph;
         this.sources = sources;
+        this.parent = null;
+        this.resolving = new HashSet<>();
         if (paramOverrides != null && !paramOverrides.isEmpty()) {
             this.parameter = port -> resolveOverride(port, paramOverrides);
         }
+    }
+
+    /** A subnet's evaluator: the root already validated every level. */
+    private GraphEvaluator(AssemblyGraph graph, Sources sources, GraphEvaluator parent) {
+        this.graph = graph;
+        this.sources = sources;
+        this.parent = parent;
+        this.resolving = parent.resolving;
+        this.cancelled = parent.cancelled;
     }
 
     private static Object resolveOverride(Node port, Map<String, JsonElement> overrides) {
@@ -113,8 +159,9 @@ public final class GraphEvaluator {
         if (el == null && port.name != null) el = overrides.get(port.name);
         if (el == null || el.isJsonNull()) return defaultParameter(port);
         try {
-            return switch (port.op.type) {
-                case NUMBER -> el.isJsonPrimitive() ? el.getAsDouble() : defaultParameter(port);
+            return switch (port.type()) {
+                case NUMBER -> el.isJsonPrimitive()
+                        ? (port.integer ? (double)Math.round(el.getAsDouble()) : el.getAsDouble()) : defaultParameter(port);
                 case VECTOR -> {
                     if (el.isJsonArray()) {
                         JsonArray arr = el.getAsJsonArray();
@@ -137,7 +184,6 @@ public final class GraphEvaluator {
             return defaultParameter(port);
         }
     }
-    AssemblyGraph graph() { return graph; }
     public Geometry geometry(String id) { return (Geometry)evaluate(id); }
     public Object evaluate(String wire) {
         String id = sourceId(wire);
@@ -145,8 +191,86 @@ public final class GraphEvaluator {
         Object value = evaluateNode(n);
         Object out = n.op == Op.SEPARATE_XYZ ? ((Vec3d)value).get(sourceIndex(wire)) : value;
         Frame caller = frames.peek();
-        if (caller != null) caller.deps.add(new EvaluationCache.Dep(wire, out));
+        if (caller != null) caller.deps.add(new EvaluationCache.Dep(wire, null, out));
         return out;
+    }
+
+    /** The current value of a node's parameter: its wire, its reference, or its own setting. */
+    public Object param(Node n, String key) {
+        if (NodeRefs.VALUE.equals(key) && NodeRefs.hasValue(n)) return evaluate(n.id);
+        return input(n, key, null, () -> localValue(n, key));
+    }
+
+    /** Follows a reference path from this evaluator's graph and reads the parameter it ends on. */
+    private Object reference(Node holder, String key, String path) {
+        var guard = new Resolving(this, holder.id, key);
+        if (!resolving.add(guard)) throw new IllegalArgumentException("Reference loop at " + NodeRefs.label(holder, key));
+        try {
+            String[] steps = path.split("/");
+            if (steps.length < 2) throw new IllegalArgumentException("Bad reference " + path);
+            GraphEvaluator at = this;
+            int i = 0;
+            for (; i < steps.length - 2 && steps[i].equals(".."); i++) {
+                at = at.parent;
+                if (at == null) throw new IllegalArgumentException("Reference " + path + " climbs above the top assembly");
+            }
+            // A cached assembly node only checks the wires into it, not what its insides read from outside.
+            if (i > 0) for (GraphEvaluator up = parent; up != null; up = up.parent) {
+                Frame open = up.frames.peek();
+                if (open != null) open.opaque = true;
+            }
+            for (; i < steps.length - 2; i++) {
+                Node step = NodeRefs.find(at.graph, steps[i]);
+                if (step == null || step.assembly == null) throw new IllegalArgumentException("Reference " + path + ": no assembly " + steps[i]);
+                at = at.child(step);
+            }
+            Node target = NodeRefs.find(at.graph, steps[steps.length - 2]);
+            String targetKey = steps[steps.length - 1];
+            if (target == null) throw new IllegalArgumentException("Reference " + path + ": node is missing");
+            if (!NodeRefs.params(target).contains(targetKey)) throw new IllegalArgumentException("Reference " + path + ": no parameter " + targetKey);
+            Type want = NodeRefs.paramType(holder, key), got = NodeRefs.paramType(target, targetKey);
+            if (want != got) throw new IllegalArgumentException(NodeRefs.label(holder, key) + " needs " + want.name().toLowerCase(Locale.ROOT)
+                    + " but its reference gives " + got.name().toLowerCase(Locale.ROOT));
+            Object value = at.param(target, targetKey);
+            Frame holding = frames.peek();
+            if (holding != null && holding.node == holder) holding.deps.add(new EvaluationCache.Dep(null, key, value));
+            return value;
+        } finally {
+            resolving.remove(guard);
+        }
+    }
+
+    /** The setting an unwired, unreferenced socket falls back to (the same fallbacks {@link #compute} uses). */
+    static Object localValue(Node n, String key) {
+        if (n.assembly != null) return defaultParameter(n.assembly.find(key));
+        return switch (n.inputType(key)) {
+            case NUMBER -> switch (key) {
+                case "count" -> (double) n.count;
+                case "seed" -> (double) n.seed;
+                case "turns" -> (double) n.turns;
+                case "turnsX" -> (double) n.turnsX;
+                case "turnsZ" -> (double) n.turnsZ;
+                case "thickness" -> (double) n.thickness;
+                case "param1" -> (double) n.param1;
+                case "param2" -> (double) n.param2;
+                case "axis" -> (double) n.axis;
+                case "a" -> n.op == Op.MATH ? n.mathA : 0.0;
+                case "c" -> n.mathC;
+                case "along" -> n.mathA;
+                case "x" -> n.vector.x();
+                case "y" -> n.vector.y();
+                case "z" -> n.vector.z();
+                default -> n.value;
+            };
+            case VECTOR -> switch (key) {
+                case "other", "direction", "end" -> n.otherVector;
+                case "third" -> n.thirdVector;
+                case "vector" -> n.op == Op.COMPONENT ? Vec3d.ZERO : n.vector;
+                default -> n.vector;
+            };
+            case BLOCK_STATE -> key.equals("fill") ? n.fill : n.block;
+            default -> empty(n.inputType(key));
+        };
     }
 
     private Object evaluateNode(Node n) {
@@ -155,18 +279,19 @@ public final class GraphEvaluator {
         checkCancelled();
         if (!visiting.add(id)) throw new IllegalArgumentException("Cycle at " + n.name);
         long before = work;
-        Frame frame = new Frame();
+        Frame frame = new Frame(n);
         frames.push(frame);
         try {
             JsonElement signature = cache == null ? null : signature(n);
-            Object value = signature == null ? null : reuse(cache.entries.get(id), signature, frame);
+            Object value = signature == null ? null : reuse(n, cache.entries.get(id), signature);
             if (value == null) {
                 frame.deps.clear();
                 value = compute(n);
                 computed.add(id);
-                if (signature != null)
+                if (signature != null && !frame.opaque)
                     cache.entries.put(id, new EvaluationCache.Entry(signature, value, List.copyOf(frame.deps),
                             work - before - frame.inputWork));
+                else if (cache != null) cache.entries.remove(id);
             }
             memo.put(id,value);
             return value;
@@ -183,9 +308,12 @@ public final class GraphEvaluator {
         }
     }
     /** The cached value when every input read last time still gives the same value, else null. */
-    private Object reuse(EvaluationCache.Entry entry, JsonElement signature, Frame frame) {
+    private Object reuse(Node n, EvaluationCache.Entry entry, JsonElement signature) {
         if (entry == null || !entry.signature().equals(signature)) return null;
-        for (var dep : entry.deps()) if (!same(evaluate(dep.wire()), dep.value())) return null;
+        for (var dep : entry.deps()) {
+            Object now = dep.reference() == null ? evaluate(dep.wire()) : reference(n, dep.reference(), n.refs.get(dep.reference()));
+            if (!same(now, dep.value())) return null;
+        }
         budget(entry.cost());                                  // the budget counts reused work as if it ran again
         return entry.value();
     }
@@ -223,11 +351,17 @@ public final class GraphEvaluator {
             for (JsonElement e : json.getAsJsonArray()) stripLayout(e);
         }
     }
-    private Object input(Node n,String key,Object fallback) {
+    private Object input(Node n,String key,Object fallback) { return input(n,key,fallback,null); }
+    private Object input(Node n,String key,Object fallback,java.util.function.Supplier<Object> lazyFallback) {
         String id = n.inputs.get(key);
+        if (id == null) {
+            String ref = n.refs.get(key);
+            if (ref != null) return reference(n,key,ref);
+        }
         if (id == null && fallback != null) return fallback;
-        if (id == null) throw new IllegalArgumentException("Connect " + key);
-        if (graph.find(id).op.type != n.inputType(key)) throw new IllegalArgumentException("Wrong type for " + key);
+        if (id == null && lazyFallback != null) return lazyFallback.get();
+        if (id == null) throw new IllegalArgumentException("Connect " + n.socketLabel(key));
+        if (graph.find(id).type() != n.inputType(key)) throw new IllegalArgumentException("Wrong type for " + key);
         return evaluate(id);
     }
     private Geometry geo(Node n,String key) { return (Geometry) input(n,key,null); }
@@ -271,16 +405,53 @@ public final class GraphEvaluator {
         }
         if (copyRegions) for (Region r : source.regions) dest.regions.add(new Region(r.metadata,r.box.transformed(move)));
     }
-    private record Locations(List<Vec3i> points) {}
+    record Locations(List<Vec3i> points) {}
+    private Curve curve(Node n) { return (Curve) input(n,"curve",null); }
     private Object compute(Node n) {
         Geometry result = new Geometry();
         switch (n.op) {
             case ASSEMBLY -> { return child(n).geometry(n.assembly.output); }
-            case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT -> {
-                return parameter == null ? defaultParameter(n) : parameter.apply(n);
+            case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT, CURVE_INPUT -> {
+                return parameter == null ? portDefault(n) : parameter.apply(n);
             }
             case SOURCE -> { return sources.load(n.path); }
-            case BLOCK_STATE -> { return n.block; }
+            case BLOCK_STATE -> { return n.refs.containsKey(NodeRefs.VALUE) ? reference(n,NodeRefs.VALUE,n.refs.get(NodeRefs.VALUE)) : n.block; }
+            case SWITCH -> {
+                int inputs = Math.clamp(n.switchInputs,1,MAX_SWITCH_INPUTS);
+                int index = Math.clamp(intNumber(n,"index",n.value),0,inputs-1);
+                return input(n,"in"+index,null,()->empty(n.type()));
+            }
+            case CURVE -> {
+                if (n.curvePoints.size() > 4096) throw new IllegalArgumentException("Too many curve points");
+                return n.curveSmooth ? Curve.smooth(n.curvePoints,n.curveClosed) : new Curve(n.curvePoints,n.curveClosed);
+            }
+            case CURVE_LINE -> { return new Curve(List.of(vec3d(n,"start",n.vector),vec3d(n,"end",n.otherVector)),false); }
+            case CURVE_CIRCLE -> { return Curve.circle(vec3d(n,"center",n.vector),scalar(n,"radius",n.value),Math.clamp(n.axis,0,2),n.mathC); }
+            case CURVE_POINTS -> {
+                List<Vec3i> points = new ArrayList<>();
+                for (Curve.Sample sample : curve(n).resample(scalar(n,"spacing",n.value),scalar(n,"along",n.mathA),LIMIT)) {
+                    Vec3i p = sample.block();
+                    if (points.isEmpty() || !points.getLast().equals(p)) points.add(p);
+                }
+                return new Locations(points);
+            }
+            case CURVE_INSTANCE -> {
+                Geometry asset = geo(n,"asset");
+                Curve path = curve(n);
+                for (Curve.Sample sample : path.resample(scalar(n,"spacing",n.value),scalar(n,"along",n.mathA),LIMIT)) {
+                    var rotation = n.curveAlign ? new GridRotation(0,sample.yTurns(),0) : GridRotation.NONE;
+                    overlay(result,asset,sample.block(),rotation,p -> true);
+                }
+                result.curves.add(path);
+            }
+            case CURVE_BLOCKS -> {
+                Curve path = curve(n);
+                Cell block = new Cell((String)input(n,"block",n.block),null);
+                Set<Vec3i> cells = path.rasterize(LIMIT);
+                budget(cells.size());
+                for (Vec3i p : cells) result.put(p,block);
+                result.curves.add(path);
+            }
             case BLOCK -> {
                 Cell block = new Cell((String)input(n,"block",n.block),null);
                 result.put(Vec3i.ZERO,block);
@@ -302,7 +473,11 @@ public final class GraphEvaluator {
                     if (index != 0) result.put(new Vec3i(x, y, z), palette.get(index - 1));
                 }
             }
-            case NUMBER -> { return n.value; }
+            case NUMBER -> {
+                double v = n.refs.containsKey(NodeRefs.VALUE)
+                        ? ((Number) reference(n,NodeRefs.VALUE,n.refs.get(NodeRefs.VALUE))).doubleValue() : n.value;
+                return n.integer ? (double) Math.round(v) : v;
+            }
             case ADD, SUBTRACT, MULTIPLY, DIVIDE -> {
                 double a = scalar(n,"a",0), b = scalar(n,"b",n.value);
                 yieldCheckFinite: {
@@ -475,7 +650,8 @@ public final class GraphEvaluator {
         return result;
     }
     static boolean supportsNeighborConnections(Op op) {
-        return op == Op.MERGE || op == Op.ARRAY || op == Op.INSTANCE || op == Op.CUT || op == Op.CLIP || op == Op.EDIT;
+        return op == Op.MERGE || op == Op.ARRAY || op == Op.INSTANCE || op == Op.CUT || op == Op.CLIP || op == Op.EDIT
+                || op == Op.CURVE_INSTANCE || op == Op.CURVE_BLOCKS;
     }
     private static Box clipBox(Box box, ClipMode mode, Vec3d origin, Node n, Predicate<Vec3i> keep) {
         if (mode == ClipMode.AXES) {

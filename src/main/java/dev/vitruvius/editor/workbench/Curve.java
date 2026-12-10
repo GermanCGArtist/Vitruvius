@@ -1,0 +1,128 @@
+package dev.vitruvius.editor.workbench;
+
+import dev.vitruvius.editor.core.Vec3i;
+import java.util.*;
+
+/**
+ * A polyline in block space, the workbench's curve primitive. Smooth curves are tessellated when they are made, so every
+ * curve is a list of points; a point at whole coordinates runs through the centre of that block.
+ */
+public record Curve(List<Vec3d> points, boolean closed) {
+    public static final Curve EMPTY = new Curve(List.of(), false);
+    /** Segments per control span of a smoothed curve. */
+    static final int SMOOTH_STEPS = 10;
+
+    public Curve {
+        points = List.copyOf(points);
+        closed = closed && points.size() > 2;
+    }
+
+    /** A sample along the curve: where it is and the direction the curve runs there. */
+    public record Sample(Vec3d position, Vec3d tangent) {
+        public Vec3i block() { return position.toVec3i(); }
+        /** Quarter turns about Y that point an asset's +X along the curve (one turn takes +X to +Z). */
+        public int yTurns() {
+            if (Math.abs(tangent.x()) < 1e-9 && Math.abs(tangent.z()) < 1e-9) return 0;
+            return Math.floorMod((int) Math.round(Math.atan2(tangent.z(), tangent.x()) / (Math.PI / 2)), 4);
+        }
+    }
+
+    private int segments() { return points.size() < 2 ? 0 : closed ? points.size() : points.size() - 1; }
+    private Vec3d end(int segment) { return points.get((segment + 1) % points.size()); }
+
+    public double length() {
+        double total = 0;
+        for (int i = 0; i < segments(); i++) total += points.get(i).distance(end(i));
+        return total;
+    }
+
+    /**
+     * Points every {@code spacing} blocks of arc length, starting {@code offset} blocks in. An open curve also gets its
+     * end point when the spacing lands on it.
+     */
+    public List<Sample> resample(double spacing, double offset, int limit) {
+        if (!(spacing > 0) || !Double.isFinite(spacing)) throw new IllegalArgumentException("Spacing must be above 0");
+        List<Sample> out = new ArrayList<>();
+        if (points.isEmpty()) return out;
+        if (points.size() == 1) { out.add(new Sample(points.getFirst(), new Vec3d(1, 0, 0))); return out; }
+        double total = length();
+        if (total < 1e-9) { out.add(new Sample(points.getFirst(), new Vec3d(1, 0, 0))); return out; }
+        double start = closed ? (offset % spacing + spacing) % spacing : Math.max(0, offset);
+        int segment = 0;
+        double segmentStart = 0, segmentLength = points.getFirst().distance(end(0));
+        for (double at = start; at <= total + 1e-9; at += spacing) {
+            if (closed && at >= total - 1e-9 && !out.isEmpty()) break;          // the start point is not repeated
+            while (segment < segments() - 1 && at > segmentStart + segmentLength) {
+                segmentStart += segmentLength;
+                segment++;
+                segmentLength = points.get(segment).distance(end(segment));
+            }
+            Vec3d a = points.get(segment), b = end(segment);
+            double t = segmentLength < 1e-12 ? 0 : Math.clamp((at - segmentStart) / segmentLength, 0, 1);
+            out.add(new Sample(a.add(b.sub(a).scale(t)), b.sub(a).normalize()));
+            if (out.size() > limit) throw new IllegalArgumentException("Too many points on the curve: raise the spacing");
+        }
+        return out;
+    }
+
+    /** The blocks the curve passes through, without gaps (each step moves at most a quarter block). */
+    public Set<Vec3i> rasterize(int limit) {
+        Set<Vec3i> cells = new LinkedHashSet<>();
+        if (points.size() == 1) cells.add(points.getFirst().toVec3i());
+        for (int i = 0; i < segments(); i++) {
+            Vec3d a = points.get(i), b = end(i);
+            int steps = Math.max(1, (int) Math.ceil(a.distance(b) * 4));
+            for (int s = 0; s <= steps; s++) {
+                cells.add(a.add(b.sub(a).scale((double) s / steps)).toVec3i());
+                if (cells.size() > limit) throw new IllegalArgumentException("Curve is too long to rasterize");
+            }
+        }
+        return cells;
+    }
+
+    /** A Catmull-Rom spline through the control points. */
+    public static Curve smooth(List<Vec3d> control, boolean closed) {
+        int n = control.size();
+        if (n < 3) return new Curve(control, closed);
+        List<Vec3d> out = new ArrayList<>();
+        int spans = closed ? n : n - 1;
+        for (int i = 0; i < spans; i++) {
+            Vec3d p0 = control.get(closed ? Math.floorMod(i - 1, n) : Math.max(0, i - 1));
+            Vec3d p1 = control.get(i);
+            Vec3d p2 = control.get((i + 1) % n);
+            Vec3d p3 = control.get(closed ? (i + 2) % n : Math.min(n - 1, i + 2));
+            for (int s = 0; s < SMOOTH_STEPS; s++) out.add(catmullRom(p0, p1, p2, p3, (double) s / SMOOTH_STEPS));
+        }
+        if (!closed) out.add(control.getLast());
+        return new Curve(out, closed);
+    }
+
+    private static Vec3d catmullRom(Vec3d p0, Vec3d p1, Vec3d p2, Vec3d p3, double t) {
+        double t2 = t * t, t3 = t2 * t;
+        return p1.scale(2)
+                .add(p2.sub(p0).scale(t))
+                .add(p0.scale(2).sub(p1.scale(5)).add(p2.scale(4)).sub(p3).scale(t2))
+                .add(p1.scale(3).sub(p0).sub(p2.scale(3)).add(p3).scale(t3))
+                .scale(0.5);
+    }
+
+    /** A circle or arc of {@code degrees} around {@code center}, in the plane across {@code axis} (0 X, 1 Y, 2 Z). */
+    public static Curve circle(Vec3d center, double radius, int axis, double degrees) {
+        if (!(radius > 0) || !Double.isFinite(radius)) throw new IllegalArgumentException("Radius must be above 0");
+        double sweep = Math.clamp(degrees, -360, 360);
+        boolean full = Math.abs(Math.abs(sweep) - 360) < 1e-9;
+        int steps = Math.clamp((int) Math.ceil(Math.abs(sweep) / 360 * Math.max(16, 2 * Math.PI * radius)), 3, 4096);
+        List<Vec3d> out = new ArrayList<>();
+        int count = full ? steps : steps + 1;
+        for (int i = 0; i < count; i++) {
+            double a = Math.toRadians(sweep) * i / steps;
+            double u = Math.cos(a) * radius, v = Math.sin(a) * radius;
+            out.add(center.add(switch (Math.clamp(axis, 0, 2)) {
+                case 0 -> new Vec3d(0, v, u);
+                case 2 -> new Vec3d(u, v, 0);
+                default -> new Vec3d(u, 0, v);
+            }));
+        }
+        return new Curve(out, full);
+    }
+}

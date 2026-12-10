@@ -214,4 +214,43 @@ class IncrementalEvaluationTest {
         zero.value = 2;
         assertSameGeometry(fresh(g), cachedResult(g, cache));
     }
+
+    @Test void followedReferencesInvalidateTheirHolder() {
+        var g = new AssemblyGraph();
+        var rows = g.add(Op.ARRAY, "Rows").wire("geometry", g.add(Op.BLOCK, "Block"));
+        rows.count = 4; rows.vector = new Vec3d(1, 0, 0);
+        var cols = g.add(Op.ARRAY, "Cols").wire("geometry", g.add(Op.BLOCK, "Post"));
+        cols.vector = new Vec3d(0, 0, 1);
+        cols.refs.put("count", NodeRefs.relative(List.of(), List.of(), rows.id, "count"));
+        g.output = g.add(Op.OUTPUT, "Out").wire("geometry", cols).id;
+        var cache = new EvaluationCache();
+        assertEquals(4, cachedResult(g, cache).blocks.size());
+        rows.count = 3;                                         // Cols reads this setting by reference only
+        assertEquals(3, cachedResult(g, cache).blocks.size());
+
+        // Grouped, the reference climbs out of the group: the group must not reuse its old result
+        GraphEdits.group(g, List.of(cols));
+        assertTrue(cols.refs.get("count").startsWith("../"), cols.refs.get("count"));
+        assertEquals(3, cachedResult(g, cache).blocks.size());
+        rows.count = 2;
+        assertSameGeometry(fresh(g), cachedResult(g, cache));
+        assertEquals(2, cachedResult(g, cache).blocks.size());
+    }
+
+    @Test void groupInputsReferencingTheParentFollowIt() {
+        var g = new AssemblyGraph();
+        var size = g.add(Op.NUMBER, "Size"); size.value = 5;
+        var group = g.add(Op.ASSEMBLY, "Group");
+        var sub = group.assembly;
+        var count = sub.add(Op.NUMBER_INPUT, "Count");
+        count.refs.put(NodeRefs.VALUE, "../" + size.id + "/value");
+        var arr = sub.add(Op.ARRAY, "Arr").wire("geometry", sub.add(Op.BLOCK, "B")).wire("count", count);
+        arr.vector = new Vec3d(1, 0, 0);
+        sub.find(sub.output).wire("geometry", arr);
+        g.output = g.add(Op.OUTPUT, "Out").wire("geometry", group).id;
+        var cache = new EvaluationCache();
+        assertEquals(5, cachedResult(g, cache).blocks.size());
+        size.value = 7;
+        assertEquals(7, cachedResult(g, cache).blocks.size());
+    }
 }
