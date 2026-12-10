@@ -599,8 +599,8 @@ final class NodeEditor {
         for (Node n : g().nodes) {
             if (n.refs.isEmpty()) continue;
             List<String> sockets = null;
-            for (var ref : n.refs.entrySet()) {
-                String[] steps = ref.getValue().split("/");
+            for (var ref : n.refs.entrySet()) for (String path : NodeRefs.paths(ref.getValue())) {
+                String[] steps = path.split("/");
                 if (steps.length != 2) continue;
                 Node t = byId.get(steps[0]);
                 if (t == null) t = NodeRefs.find(g(), steps[0]);
@@ -952,7 +952,7 @@ final class NodeEditor {
             case MATH -> NodeMath.label(n.math);
             case VECTOR_MATH -> NodeMath.label(n.vectorMath);
             case VECTOR_MEASURE -> NodeMath.label(n.vectorMeasure);
-            case NUMBER, NUMBER_INPUT -> (n.integer ? "int " : "") + (n.refs.containsKey(NodeRefs.VALUE) ? "ref" : Vec3d.fmt(n.integer ? Math.rint(n.value) : n.value));
+            case NUMBER, NUMBER_INPUT -> (n.integer ? "int " : "") + (n.refs.containsKey(NodeRefs.VALUE) ? (NodeRefs.isExpression(n.refs.get(NodeRefs.VALUE)) ? "expr" : "ref") : Vec3d.fmt(n.integer ? Math.rint(n.value) : n.value));
             case ADD, SUBTRACT, MULTIPLY, DIVIDE -> n.inputs.size() < 2 ? Vec3d.fmt(n.value) : "";
             case SWITCH -> n.switchType.name().toLowerCase(Locale.ROOT).replace('_', ' ')
                     + (n.inputs.containsKey("index") || n.refs.containsKey("index") ? "" : " · " + (int) Math.round(n.value));
