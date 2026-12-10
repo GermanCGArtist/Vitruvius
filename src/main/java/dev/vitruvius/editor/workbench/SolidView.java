@@ -138,7 +138,7 @@ final class SolidView {
         centerZ = b.min().z() + size.z() * .5;
     }
 
-    Hit draw(GraphEvaluator.Geometry g,float w,float h) {
+    Hit draw(GraphEvaluator.Geometry g,GraphEvaluator.Geometry ghost,float w,float h) {
         float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
         ImGui.invisibleButton("##assembly-solid",w,h,imgui.flag.ImGuiButtonFlags.MouseButtonLeft|imgui.flag.ImGuiButtonFlags.MouseButtonRight|imgui.flag.ImGuiButtonFlags.MouseButtonMiddle);
         hovered=ImGui.isItemHovered();
@@ -211,6 +211,7 @@ final class SolidView {
             if (hovered && mx>=left && mx<=right && my>=top && my<=bottom && inside(sx,syScreen,mx,my)) hit=new Hit(f.block,f.normal);
         }
         if (usingAtlas) dl.popTextureID();
+        if (ghost!=null) drawGhost(dl,ghost);
         for (var r : g.regions) {
             var box=r.box();
             for (int i=0;i<8;i++) {
@@ -227,6 +228,48 @@ final class SolidView {
         if (axes) drawAxes(dl,x+30,y+h-30);
         dl.popClipRect();
         return hit;
+    }
+
+    /** Houdini's template display: the outer faces of the ghost's blocks, see-through and outlined, back to front. */
+    private void drawGhost(ImDrawList dl,GraphEvaluator.Geometry ghost) {
+        record Quad(float[] x,float[] y,double depth) {}
+        List<Quad> quads=new ArrayList<>();
+        for (Vec3i p:ghost.blocks.keySet()) {
+            for (Vec3i n:NORMALS) {
+                if (depth(n.x(),n.y(),n.z())<=0 || ghost.blocks.containsKey(p.add(n))) continue;
+                float[] xs=new float[4], ys=new float[4];
+                double[][] corners=faceCorners(p,n);
+                double d=0;
+                for (int i=0;i<4;i++) {
+                    double[] c=corners[i];
+                    xs[i]=px(c[0],c[2]); ys[i]=py(c[0],c[1],c[2]); d+=depth(c[0],c[1],c[2]);
+                }
+                quads.add(new Quad(xs,ys,d/4));
+                if (quads.size()>60_000) break;
+            }
+            if (quads.size()>60_000) break;
+        }
+        quads.sort(Comparator.comparingDouble(Quad::depth));
+        int fill=Ui.c(0x8FB3FF,0.14f), edge=Ui.c(0x8FB3FF,0.45f);
+        for (Quad q:quads) {
+            dl.addQuadFilled(q.x[0],q.y[0],q.x[1],q.y[1],q.x[2],q.y[2],q.x[3],q.y[3],fill);
+            dl.addQuad(q.x[0],q.y[0],q.x[1],q.y[1],q.x[2],q.y[2],q.x[3],q.y[3],edge,1f);
+        }
+    }
+    /** The four corners of a block's face on the side of normal {@code n}, in order around the face. */
+    private static double[][] faceCorners(Vec3i p,Vec3i n) {
+        int axis=n.x()!=0?0:n.y()!=0?1:2;
+        double[] base={p.x(),p.y(),p.z()};
+        if (n.get(axis)>0) base[axis]+=1;
+        int u=(axis+1)%3, v=(axis+2)%3;
+        double[][] out=new double[4][];
+        int[][] steps={{0,0},{1,0},{1,1},{0,1}};
+        for (int i=0;i<4;i++) {
+            double[] c=base.clone();
+            c[u]+=steps[i][0]; c[v]+=steps[i][1];
+            out[i]=c;
+        }
+        return out;
     }
 
     private static final int AXIS_X = 0xE05561, AXIS_Y = 0x8BC34A, AXIS_Z = 0x4F8FE0, CURVE = 0x9CCC65;

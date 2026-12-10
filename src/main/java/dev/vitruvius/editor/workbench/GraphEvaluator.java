@@ -33,6 +33,8 @@ public final class GraphEvaluator {
         /** Guide curves drawn in the preview only (a flagged curve node, or the curve an instance follows). */
         public final List<Curve> curves = new ArrayList<>();
         public int overlaps;
+        /** Houdini-style named groups of block positions; a group only counts positions that still hold a block. */
+        public final Map<String,Set<Vec3i>> groups = new LinkedHashMap<>();
         public Box bounds() {
             Box bounds = Box.ofSize(Vec3i.ZERO);
             if (!blocks.isEmpty()) {
@@ -47,14 +49,22 @@ public final class GraphEvaluator {
             for (Region r : regions) bounds = bounds.union(r.box);
             return bounds;
         }
-        void erase(Vec3i p) { blocks.remove(p); winners.remove(p); cuts.add(p); }
-        public void put(Vec3i p, Cell cell) { cuts.remove(p); winners.remove(p); blocks.put(p,cell); }
+        void erase(Vec3i p) { blocks.remove(p); winners.remove(p); cuts.add(p); ungroup(p); }
+        public void put(Vec3i p, Cell cell) { cuts.remove(p); winners.remove(p); blocks.put(p,cell); ungroup(p); }
+        /** Deletes a block outright (Blast): unlike a cut, nothing below it is erased when merged. */
+        void delete(Vec3i p) { blocks.remove(p); winners.remove(p); ungroup(p); }
+        private void ungroup(Vec3i p) { if (!groups.isEmpty()) for (Set<Vec3i> g : groups.values()) g.remove(p); }
+        void group(String name, Vec3i p) { groups.computeIfAbsent(name, k -> new LinkedHashSet<>()).add(p); }
     }
     public interface Sources {
         Geometry load(String path);
         default UnaryOperator<String> blockRotation(GridRotation rotation) { return state -> state; }
         default void completeBlock(Geometry geometry, Cell anchor, boolean beds, boolean doors) {}
         default void connectNeighbors(Geometry geometry) {}
+        /** A block state mirrored across axis 0 (X), 1 (Y) or 2 (Z): stairs, doors and logs turn to match. */
+        default UnaryOperator<String> blockMirror(int axis) { return state -> state; }
+        /** {@code block} with the properties of {@code from} that it also has (facing, half...), for Replace. */
+        default String withProperties(String block, String from) { return block; }
         /**
          * Identifies the current content of a source file, such as its modification times, so a cached result
          * of a source node is reused only while the file is unchanged. Null means the source is never cached.
@@ -384,12 +394,15 @@ public final class GraphEvaluator {
         inputTime.push(inputs);
         long start = System.nanoTime();
         try {
-            JsonElement signature = cache == null ? null : signature(n);
-            Object value = signature == null ? null : reuse(n, cache.entries.get(id), signature);
+            Object held = n.frozen && cache != null ? cache.frozen.get(id) : null;
+            JsonElement signature = cache == null || held != null ? null : signature(n);
+            Object value = held != null ? held : signature == null ? null : reuse(n, cache.entries.get(id), signature);
+            if (n.frozen && cache != null && held == null && value != null) cache.frozen.put(id, value);
             if (value == null) {
                 frame.deps.clear();
                 value = compute(n);
                 computed.add(id);
+                if (n.frozen && cache != null) cache.frozen.put(id, value);
                 if (signature != null && !frame.opaque)
                     cache.entries.put(id, new EvaluationCache.Entry(signature, value, List.copyOf(frame.deps),
                             work[0] - before - frame.inputWork));
@@ -525,6 +538,14 @@ public final class GraphEvaluator {
             String winner=source.winners.get(entry.getKey());
             if (winner!=null) dest.winners.put(p,winner);
         }
+        for (var group : source.groups.entrySet()) {
+            Set<Vec3i> into = dest.groups.computeIfAbsent(group.getKey(), k -> new LinkedHashSet<>());
+            for (Vec3i p : group.getValue()) {
+                if (!source.blocks.containsKey(p)) continue;
+                Vec3i target = move.apply(p);
+                if (includes.test(target)) into.add(target);
+            }
+        }
         for (Vec3i p : source.cuts) {
             Vec3i target = move.apply(p);
             if (includes.test(target)) dest.erase(target);
@@ -543,6 +564,164 @@ public final class GraphEvaluator {
         }
         return empty(n.type());
     }
+    /** Houdini's connected pieces: blocks touching by a face, in order of each piece's lowest, then first, block. */
+    List<Geometry> pieces(Geometry whole) {
+        budget(whole.blocks.size());
+        List<Geometry> out = new ArrayList<>();
+        Set<Vec3i> seen = new HashSet<>();
+        List<Vec3i> order = new ArrayList<>(whole.blocks.keySet());
+        order.sort(Comparator.comparingInt(Vec3i::y).thenComparingInt(Vec3i::x).thenComparingInt(Vec3i::z));
+        for (Vec3i start : order) {
+            if (!seen.add(start)) continue;
+            Geometry piece = new Geometry();
+            Deque<Vec3i> queue = new ArrayDeque<>(List.of(start));
+            while (!queue.isEmpty()) {
+                Vec3i p = queue.poll();
+                piece.put(p,whole.blocks.get(p));
+                for (Vec3i side : SIDES) {
+                    Vec3i q = p.add(side);
+                    if (whole.blocks.containsKey(q) && seen.add(q)) queue.add(q);
+                }
+            }
+            for (var g : whole.groups.entrySet())
+                for (Vec3i p : g.getValue()) if (piece.blocks.containsKey(p)) piece.group(g.getKey(),p);
+            out.add(piece);
+        }
+        return out;
+    }
+    /** The positions of a named group that still hold a block; a blank name means every block. */
+    static Set<Vec3i> selection(Geometry g, String name) {
+        String group = name == null ? "" : name.strip();
+        if (group.isEmpty()) return g.blocks.keySet();
+        Set<Vec3i> members = g.groups.get(group);
+        if (members == null) throw new IllegalArgumentException("No group named " + group);
+        Set<Vec3i> present = new LinkedHashSet<>();
+        for (Vec3i p : members) if (g.blocks.containsKey(p)) present.add(p);
+        return present;
+    }
+    /** "stone_bricks[...]" to "minecraft:stone_bricks"; null for a blank filter. */
+    static String blockId(String state) {
+        if (state == null || state.isBlank()) return null;
+        String id = state.strip();
+        int props = id.indexOf('[');
+        if (props >= 0) id = id.substring(0,props);
+        return id.contains(":") ? id : "minecraft:" + id;
+    }
+    /** A stable random number in [0, 1) for a position and seed, the same in every evaluation. */
+    static double chance(long seed, Vec3i p) {
+        long h = seed * 0x9E3779B97F4A7C15L + p.x() * 0xC2B2AE3D27D4EB4FL + p.y() * 0x165667B19E3779F9L + p.z() * 0x27D4EB2F165667C5L;
+        return new SplittableRandom(h).nextDouble();
+    }
+    private Geometry mirror(Node n, Geometry source) {
+        int axis = Math.clamp(n.axis,0,2);
+        Geometry out = new Geometry();
+        if (source.blocks.isEmpty() && source.cuts.isEmpty()) return out;
+        int max = Integer.MIN_VALUE;
+        for (Vec3i p : source.blocks.keySet()) max = Math.max(max,p.get(axis));
+        if (max == Integer.MIN_VALUE) for (Vec3i p : source.cuts) max = Math.max(max,p.get(axis));
+        // A block [c, c+1] mirrored across plane q lands on [2q-c-1, 2q-c]: twice the plane is all we need
+        long twice = n.atEdge ? (n.shareMiddle ? 2L*max+1 : 2L*max+2) : Math.round(2*n.value);
+        UnaryOperator<Vec3i> flip = p -> p.with(axis,(int)(twice - 1 - p.get(axis)));
+        budget((long)source.blocks.size() + source.cuts.size());
+        var mirrorState = sources.blockMirror(axis);
+        Map<String,String> states = new HashMap<>();
+        for (var e : source.blocks.entrySet())
+            out.put(flip.apply(e.getKey()),new Cell(states.computeIfAbsent(e.getValue().state(),mirrorState),e.getValue().blockEntity()));
+        for (Vec3i p : source.cuts) out.erase(flip.apply(p));
+        for (var g : source.groups.entrySet())
+            for (Vec3i p : g.getValue()) if (source.blocks.containsKey(p)) out.group(g.getKey(),flip.apply(p));
+        return out;
+    }
+    private static final Vec3i[] SIDES = {new Vec3i(1,0,0),new Vec3i(-1,0,0),new Vec3i(0,0,1),new Vec3i(0,0,-1),new Vec3i(0,1,0),new Vec3i(0,-1,0)};
+    /** Keeps the blocks within thickness steps of the surface (layer by layer: the outline of each Y layer). */
+    private void hollow(Node n, Geometry g) {
+        int thickness = Math.clamp(intNumber(n,"thickness",n.thickness),1,256);
+        int sides = n.perLayer ? 4 : 6;
+        budget(g.blocks.size());
+        Map<Vec3i,Integer> depth = new HashMap<>();
+        Deque<Vec3i> queue = new ArrayDeque<>();
+        for (Vec3i p : g.blocks.keySet()) {
+            for (int i = 0; i < sides; i++) if (!g.blocks.containsKey(p.add(SIDES[i]))) { depth.put(p,0); queue.add(p); break; }
+        }
+        while (!queue.isEmpty()) {
+            Vec3i p = queue.poll();
+            int d = depth.get(p);
+            if (d + 1 >= thickness) continue;
+            for (int i = 0; i < sides; i++) {
+                Vec3i q = p.add(SIDES[i]);
+                if (g.blocks.containsKey(q) && !depth.containsKey(q)) { depth.put(q,d+1); queue.add(q); }
+            }
+        }
+        for (Vec3i p : new ArrayList<>(g.blocks.keySet())) if (!depth.containsKey(p)) g.delete(p);
+    }
+    /** Fills every empty cell that air from outside the bounds cannot reach (per Y layer: open tops still fill). */
+    private void fillInside(Node n, Geometry g) {
+        if (g.blocks.isEmpty()) return;
+        String block = (String)input(n,"block",n.block);
+        Box b = g.bounds();
+        Vec3i lo = b.min().sub(GraphEvaluator.ONE), hi = b.maxExclusive();      // one empty cell of margin, inclusive
+        Vec3i size = hi.sub(lo).add(GraphEvaluator.ONE);
+        long volume = Math.multiplyExact(Math.multiplyExact((long)size.x(),size.y()),size.z());
+        budget(volume);
+        int sides = n.perLayer ? 4 : 6;
+        Set<Vec3i> outside = new HashSet<>();
+        Deque<Vec3i> queue = new ArrayDeque<>();
+        if (n.perLayer) {
+            for (int y = lo.y(); y <= hi.y(); y++) {
+                for (int x = lo.x(); x <= hi.x(); x++) { seed(g,outside,queue,new Vec3i(x,y,lo.z())); seed(g,outside,queue,new Vec3i(x,y,hi.z())); }
+                for (int z = lo.z(); z <= hi.z(); z++) { seed(g,outside,queue,new Vec3i(lo.x(),y,z)); seed(g,outside,queue,new Vec3i(hi.x(),y,z)); }
+            }
+        } else seed(g,outside,queue,lo);
+        while (!queue.isEmpty()) {
+            Vec3i p = queue.poll();
+            if ((outside.size() & 4095) == 0) checkCancelled();
+            for (int i = 0; i < sides; i++) {
+                Vec3i q = p.add(SIDES[i]);
+                if (q.x() < lo.x() || q.y() < lo.y() || q.z() < lo.z() || q.x() > hi.x() || q.y() > hi.y() || q.z() > hi.z()) continue;
+                seed(g,outside,queue,q);
+            }
+        }
+        Cell fill = new Cell(block,null);
+        for (int y = b.min().y(); y < b.maxExclusive().y(); y++, checkCancelled())
+            for (int z = b.min().z(); z < b.maxExclusive().z(); z++)
+                for (int x = b.min().x(); x < b.maxExclusive().x(); x++) {
+                    Vec3i p = new Vec3i(x,y,z);
+                    if (!g.blocks.containsKey(p) && !outside.contains(p)) g.put(p,fill);
+                }
+    }
+    private static void seed(Geometry g, Set<Vec3i> outside, Deque<Vec3i> queue, Vec3i p) {
+        if (!g.blocks.containsKey(p) && outside.add(p)) queue.add(p);
+    }
+    /**
+     * Houdini's Object Merge: the output of the node at {@code path}, such as {@code OUT_walls}, {@code ../OUT_walls}
+     * or {@code Walls/OUT_trim} (into an assembly). Steps are node names or IDs.
+     */
+    private Object objectMerge(Node n) {
+        String path = n.path == null ? "" : n.path.strip();
+        if (path.isEmpty()) return new Geometry();
+        String[] steps = path.split("/");
+        GraphEvaluator at = this;
+        int i = 0;
+        for (; i < steps.length - 1 && steps[i].equals(".."); i++) {
+            at = at.parent;
+            if (at == null) throw new IllegalArgumentException("Object merge " + path + " climbs above the top assembly");
+        }
+        for (; i < steps.length - 1; i++) {
+            Node step = NodeRefs.find(at.graph, steps[i]);
+            if (step == null || step.assembly == null) throw new IllegalArgumentException("Object merge " + path + ": no assembly " + steps[i]);
+            at = at.child(step);
+        }
+        Node target = NodeRefs.find(at.graph, steps[steps.length - 1]);
+        if (target == null) throw new IllegalArgumentException("Object merge " + path + ": no node " + steps[steps.length - 1]);
+        if (target == n) throw new IllegalArgumentException("Object merge points at itself");
+        if (target.type() != Type.GEOMETRY) throw new IllegalArgumentException("Object merge " + path + " makes no geometry");
+        // the cache cannot see this dependency: never reuse this node, or assemblies around it, from it
+        for (GraphEvaluator up = this; up != null; up = up.parent) {
+            Frame open = up.frames.peek();
+            if (open != null) open.opaque = true;
+        }
+        return at.evaluate(target.id);
+    }
     private Curve curve(Node n) { return (Curve) input(n,"curve",null); }
     private Object compute(Node n) {
         if (n.bypassed && n.bypassable()) return bypass(n);
@@ -553,6 +732,18 @@ public final class GraphEvaluator {
                 int count = intNumber(n,"count",n.count);
                 if (count < 0 || count > MAX_ITERATIONS)
                     throw new IllegalArgumentException("Repeat count must be between 0 and " + MAX_ITERATIONS);
+                if (n.eachPiece) {
+                    Node port = n.assembly.nodes.stream().filter(p -> p.op == Op.GEOMETRY_INPUT).findFirst()
+                            .orElseThrow(() -> new IllegalArgumentException("For each piece needs a geometry input in the body"));
+                    List<Geometry> pieces = pieces((Geometry)input(n,port.id,new Geometry()));
+                    if (pieces.size() > MAX_ITERATIONS)
+                        throw new IllegalArgumentException(pieces.size() + " pieces: at most " + MAX_ITERATIONS);
+                    for (int i = 0; i < pieces.size(); i++) {
+                        if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Superseded");
+                        overlay(result,iteration(n,i,port,pieces.get(i)).geometry(n.assembly.output),Vec3i.ZERO);
+                    }
+                    return result;
+                }
                 Node feedbackPort = n.feedback ? n.assembly.nodes.stream()
                         .filter(p -> p.op == Op.GEOMETRY_INPUT).findFirst().orElse(null) : null;
                 Geometry carried = null;
@@ -578,7 +769,74 @@ public final class GraphEvaluator {
             }
             case SOURCE -> { return sources.load(n.path); }
             case BLOCK_STATE -> { return n.refs.containsKey(NodeRefs.VALUE) ? reference(n,NodeRefs.VALUE,n.refs.get(NodeRefs.VALUE)) : n.block; }
-            case NULL -> { return input(n,"input",null,()->empty(n.type())); }
+            case NULL, DOT -> { return input(n,"input",null,()->empty(n.type())); }
+            case OBJECT_MERGE -> { return objectMerge(n); }
+            case MIRROR -> {
+                Geometry source = geo(n,"geometry");
+                Geometry mirrored = mirror(n,source);
+                if (n.keep) overlay(result,source,Vec3i.ZERO);
+                overlay(result,mirrored,Vec3i.ZERO);
+            }
+            case GROUP -> {
+                Geometry source = geo(n,"geometry");
+                overlay(result,source,Vec3i.ZERO);
+                String name = n.group.strip();
+                if (name.isEmpty()) throw new IllegalArgumentException("Name the group");
+                Geometry mask = n.inputs.containsKey("mask") ? geo(n,"mask") : null;
+                double share = scalar(n,"percent",n.value) / 100;
+                long seed = Math.round(scalar(n,"seed",n.seed));
+                Vec3i lo = null, hi = null;
+                if (n.useBox) {
+                    Vec3i a = n.vector.toVec3i(), b = n.otherVector.toVec3i();
+                    lo = new Vec3i(Math.min(a.x(),b.x()),Math.min(a.y(),b.y()),Math.min(a.z(),b.z()));
+                    hi = new Vec3i(Math.max(a.x(),b.x()),Math.max(a.y(),b.y()),Math.max(a.z(),b.z()));
+                }
+                String match = blockId(n.match);
+                Set<Vec3i> members = new LinkedHashSet<>();
+                for (var cell : result.blocks.entrySet()) {
+                    Vec3i p = cell.getKey();
+                    if (match != null && !match.equals(blockId(cell.getValue().state()))) continue;
+                    if (lo != null && (p.x() < lo.x() || p.y() < lo.y() || p.z() < lo.z() || p.x() > hi.x() || p.y() > hi.y() || p.z() > hi.z())) continue;
+                    if (mask != null && !mask.blocks.containsKey(p)) continue;
+                    if (share < 1 && chance(seed,p) >= share) continue;
+                    members.add(p);
+                }
+                result.groups.put(name,members);
+            }
+            case BLAST -> {
+                Geometry source = geo(n,"geometry");
+                overlay(result,source,Vec3i.ZERO);
+                Set<Vec3i> chosen = selection(source,n.group);
+                for (Vec3i p : new ArrayList<>(result.blocks.keySet()))
+                    if (chosen.contains(p) != n.keepOnly) result.delete(p);
+            }
+            case REPLACE -> {
+                Geometry source = geo(n,"geometry");
+                overlay(result,source,Vec3i.ZERO);
+                String to = (String)input(n,"block",n.block);
+                double share = scalar(n,"percent",n.value) / 100;
+                long seed = Math.round(scalar(n,"seed",n.seed));
+                String match = blockId(n.match);
+                Map<String,String> states = new HashMap<>();
+                for (Vec3i p : selection(source,n.group)) {
+                    Cell old = result.blocks.get(p);
+                    if (old == null || match != null && !match.equals(blockId(old.state()))) continue;
+                    if (share < 1 && chance(seed,p) >= share) continue;
+                    String state = !n.keepProperties || to.contains("[") ? to
+                            : states.computeIfAbsent(old.state(), from -> sources.withProperties(to,from));
+                    // put() drops group membership: keep the replaced block in its groups
+                    List<Set<Vec3i>> in = new ArrayList<>();
+                    for (Set<Vec3i> g : result.groups.values()) if (g.contains(p)) in.add(g);
+                    result.put(p,new Cell(state,null));
+                    for (Set<Vec3i> g : in) g.add(p);
+                }
+            }
+            case SHELL -> {
+                Geometry source = geo(n,"geometry");
+                overlay(result,source,Vec3i.ZERO);
+                if (n.fillInside) fillInside(n,result);
+                else hollow(n,result);
+            }
             case SWITCH -> {
                 int inputs = Math.clamp(n.switchInputs,1,MAX_SWITCH_INPUTS);
                 int index = Math.clamp(intNumber(n,"index",n.value),0,inputs-1);
@@ -798,7 +1056,11 @@ public final class GraphEvaluator {
             }
             case INSTANCE -> {
                 Geometry asset = geo(n,"asset");
-                for (Vec3i p : ((Locations)input(n,"points",null)).points) overlay(result,asset,p);
+                for (Vec3i p : ((Locations)input(n,"points",null)).points) {
+                    if (!n.randomTurns) { overlay(result,asset,p); continue; }
+                    int turns = (int)Math.floor(chance(n.seed,p) * 4);
+                    overlay(result,asset,p,new GridRotation(0,turns,0),q -> true);
+                }
             }
             case EDIT -> {
                 overlay(result,(Geometry)input(n,"geometry",new Geometry()),Vec3i.ZERO);

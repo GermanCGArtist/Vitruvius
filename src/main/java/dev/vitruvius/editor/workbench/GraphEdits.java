@@ -19,6 +19,7 @@ public final class GraphEdits {
 
     /** Canvas size of a compact node pill. Geometry nodes reserve FLAG_W on the right for the display-flag bar. */
     public static float width(Node n) {
+        if (n.op == Op.DOT) return DOT;
         int ports = Math.max(n.sockets().size(), outputCount(n));
         float base = Math.max(PILL_MIN_W, 20 + ports * PORT_STEP);
         return previewable(n.type()) ? base + FLAG_W : base;
@@ -29,11 +30,16 @@ public final class GraphEdits {
         return type == Type.GEOMETRY || type == Type.CURVE;
     }
 
+    /** A dot's canvas size: a small circle that only reroutes a wire. */
+    public static final float DOT = 14;
+
     public static float height(Node n) {
+        if (n.op == Op.DOT) return DOT;
         return n.collapsed ? PILL_H_COLLAPSED : PILL_H;
     }
 
     private static float bodyWidth(Node n) {
+        if (n.op == Op.DOT) return DOT;
         return width(n) - (previewable(n.type()) ? FLAG_W : 0);
     }
 
@@ -501,7 +507,7 @@ public final class GraphEdits {
     /** Whether a node made by {@code op} could take a {@code type} input. */
     public static boolean accepts(Op op, Type type) {
         if (op == Op.ASSEMBLY) return type == Type.GEOMETRY;
-        if (op == Op.SWITCH || op == Op.NULL) return true;
+        if (op == Op.SWITCH || op == Op.NULL || op == Op.DOT) return true;
         if (op == Op.REPEAT) return type == Type.GEOMETRY || type == Type.NUMBER;
         return op.sockets.stream().anyMatch(s -> op.input(s) == type);
     }

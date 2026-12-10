@@ -52,7 +52,9 @@ public final class WorkbenchWindow {
     private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"vitruvius-assembly-preview");t.setDaemon(true);return t;});
     private CompletableFuture<Evaluation> pending;
     /** One preview evaluation: the geometry (null when it failed) and what each node of the evaluated scope made. */
-    private record Evaluation(GraphEvaluator.Geometry geometry,Map<String,GraphEvaluator.NodeStats> stats,List<String> scope,String error,GraphEvaluator.NodeError nodeError) {}
+    private record Evaluation(GraphEvaluator.Geometry geometry,Map<String,GraphEvaluator.NodeStats> stats,List<String> scope,String error,GraphEvaluator.NodeError nodeError,GraphEvaluator.Geometry ghost) {}
+    /** Geometry of the templated nodes, drawn see-through in the preview; null when none. */
+    private GraphEvaluator.Geometry ghost;
     private Map<String,GraphEvaluator.NodeStats> nodeStats=Map.of();
     private List<String> statsScope=List.of();
     /** Tells a superseded preview evaluation to stop, so the newest edit is evaluated next instead of queueing behind it. */
@@ -412,6 +414,7 @@ public final class WorkbenchWindow {
                     if (result.error()!=null) previewError=result.error();
                     else {
                         preview=result.geometry();
+                        ghost=result.ghost();
                         if (fitOnPreviewArrival) { view.fit(); fitOnPreviewArrival=false; }
                     }
                 }
@@ -500,7 +503,7 @@ public final class WorkbenchWindow {
         if (ImGui.checkbox("Axes",view.axes)) { view.axes=!view.axes; session.setFlag("workbenchAxes",view.axes); }
         Ui.tooltip("Show which way X, Y and Z point.");
         ImGui.beginChild("##solid",0,0,true,ImGuiWindowFlags.NoScrollbar|ImGuiWindowFlags.NoScrollWithMouse);
-        SolidView.Hit hit=view.draw(preview,Math.max(1,ImGui.getContentRegionAvailX()),Math.max(1,ImGui.getContentRegionAvailY()-ImGui.getFrameHeightWithSpacing()));
+        SolidView.Hit hit=view.draw(preview,ghost,Math.max(1,ImGui.getContentRegionAvailX()),Math.max(1,ImGui.getContentRegionAvailY()-ImGui.getFrameHeightWithSpacing()));
         if (!ImGui.isMouseDown(0)) { strokeActive=false; painted.clear(); }
         if (hit!=null && ImGui.isMouseClicked(0) && selected.op==Op.EDIT && !tool.equals("Inspect")) strokeActive=true;
         if (hit!=null && strokeActive) paint(hit);
@@ -809,6 +812,8 @@ public final class WorkbenchWindow {
             case VECTOR -> "combine xyz";
             case NUMBER -> "value";
             case RANDOM -> "random value";
+            case REPLACE -> "replace blocks";
+            case SHELL -> "hollow / fill";
             case CLIP -> "clip";
             case CURVE_INSTANCE -> "instance on curve";
             case CURVE_POINTS -> "curve to points";
@@ -932,12 +937,29 @@ public final class WorkbenchWindow {
         GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir)).cached(cache);
         evaluator.cancelWhen(cancelled);
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
-        try { return new Evaluation(previewGeometry(evaluator.evaluate(id),graph,id),Map.copyOf(evaluator.stats()),scope,null,null); }
+        try {
+            var shown=previewGeometry(evaluator.evaluate(id),graph,id);
+            return new Evaluation(shown,Map.copyOf(evaluator.stats()),scope,null,null,templates(evaluator,graph,id));
+        }
         catch (RuntimeException e) {
             // a node failure in the shown graph gets a badge; one in an enclosing graph has no node on screen to badge
             var nodeError=e instanceof GraphEvaluator.NodeError ne && ne.graph==graph?ne:null;
-            return new Evaluation(null,Map.copyOf(evaluator.stats()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError);
+            return new Evaluation(null,Map.copyOf(evaluator.stats()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError,null);
         }
+    }
+    /** Houdini's template flag: the templated nodes of the shown level merged into one ghost; failing ones are left out. */
+    private static GraphEvaluator.Geometry templates(GraphEvaluator evaluator,AssemblyGraph graph,String shown) {
+        GraphEvaluator.Geometry ghost=null;
+        for (Node n:graph.nodes) {
+            if (!n.template || n.id.equals(shown) || n.type()!=Type.GEOMETRY) continue;
+            try {
+                if (!(evaluator.evaluate(n.id) instanceof GraphEvaluator.Geometry g)) continue;
+                if (ghost==null) ghost=new GraphEvaluator.Geometry();
+                for (var cell:g.blocks.entrySet()) ghost.put(cell.getKey(),cell.getValue());
+            } catch (CancellationException e) { throw e; }
+            catch (RuntimeException ignored) { }
+        }
+        return ghost;
     }
     /** What the node made in the last finished preview, or null when that preview did not evaluate it. */
     GraphEvaluator.NodeStats stats(Node n) { return statsScope.equals(scope)?nodeStats.get(n.id):null; }
@@ -1061,7 +1083,12 @@ public final class WorkbenchWindow {
         nodeInfo(n);
         if (n.bypassable() && ImGui.checkbox("Bypass (Q)",n.bypassed)) edit(n.bypassed?"Enable":"Bypass",()->n.bypassed=!n.bypassed);
         Ui.tooltip("Bypassed nodes pass their first input of the same type through unchanged, or nothing when there is none.");
+        if (n.bypassable() && ImGui.checkbox("Freeze result",n.frozen)) edit(n.frozen?"Unfreeze":"Freeze",()->n.frozen=!n.frozen);
+        Ui.tooltip("Keep this node's last result and stop recomputing it, whatever happens upstream (Houdini's lock).\nIt is kept for this session: the first preview after opening the file computes it once.");
+        if (n.type()==Type.GEOMETRY && ImGui.checkbox("Template (ghost in preview)",n.template)) edit(n.template?"Untemplate":"Template",()->n.template=!n.template);
+        if (n.type()==Type.GEOMETRY) Ui.tooltip("Show this node's geometry as a see-through ghost while another node is displayed (Houdini's template flag).");
         if (n.passThrough()) drawSwitch(n);
+        drawToolNodes(n);
         if (n.op==Op.NUMBER || n.op==Op.NUMBER_INPUT) {
             // Houdini's parameter type: Float or Integer
             if (parameterCombo("Type",n.integer?"Integer":"Float")) {
@@ -1369,6 +1396,137 @@ public final class WorkbenchWindow {
                 ImGui.endCombo();
             }
         }
+    }
+    /** Parameters of Mirror, Group, Blast, Replace, Hollow / fill, Object merge, Instance, Repeat and assembly presets. */
+    private void drawToolNodes(Node n) {
+        switch (n.op) {
+            case MIRROR -> {
+                axisCombo(n,"Mirror axis");
+                Ui.tooltip("The axis the copy is flipped along: X mirrors east and west.");
+                if (ImGui.checkbox("Plane at the far side",n.atEdge)) edit("Mirror plane",()->n.atEdge=!n.atEdge);
+                Ui.tooltip("Put the mirror plane on the geometry's far face along the axis, so the copy attaches to it.");
+                if (n.atEdge && ImGui.checkbox("Share the middle row",n.shareMiddle)) edit("Share middle row",()->n.shareMiddle=!n.shareMiddle);
+                if (n.atEdge) Ui.tooltip("Mirror around the last row instead of next to it: an odd width, with one shared middle row.");
+                if (!n.atEdge) { number("Plane position",n.value,v->n.value=v); Ui.tooltip("Coordinate of the mirror plane. Whole numbers lie between blocks, .5 through the middle of a block."); }
+                if (ImGui.checkbox("Keep original",n.keep)) edit("Keep original",()->n.keep=!n.keep);
+            }
+            case GROUP -> {
+                string("Group name",n.group,v->n.group=v);
+                string("Only block",n.match,v->n.match=v);
+                Ui.tooltip("Select only this block, such as stone_bricks (properties are ignored). Leave empty for any block.");
+                if (ImGui.checkbox("Only inside a box",n.useBox)) edit("Group box",()->n.useBox=!n.useBox);
+                if (n.useBox) {
+                    vector3d("Box from",n.vector,v->n.vector=v);
+                    vector3d("Box to",n.otherVector,v->n.otherVector=v);
+                }
+                if (free(n,"percent")) { number("Percent",n.value,v->n.value=Math.clamp(v,0,100)); Ui.tooltip("Select only this share of the matching blocks, picked at random by Seed."); }
+                if (free(n,"seed")) integer("Seed",n.seed,v->n.seed=v);
+                ImGui.textDisabled("Wire geometry into Mask to select only where it has blocks.");
+            }
+            case BLAST -> {
+                string("Group",n.group,v->n.group=v);
+                Ui.tooltip("The group to delete, made by a Group node upstream. Empty means every block.");
+                if (ImGui.checkbox("Keep only the group",n.keepOnly)) edit("Blast mode",()->n.keepOnly=!n.keepOnly);
+            }
+            case REPLACE -> {
+                string("Replace block",n.match,v->n.match=v);
+                Ui.tooltip("The block to replace, such as stone_bricks. Empty replaces every block.");
+                if (free(n,"block")) blockState("With block",n);
+                if (free(n,"percent")) { number("Percent",n.value,v->n.value=Math.clamp(v,0,100)); Ui.tooltip("Replace only this share of the blocks, picked at random by Seed: 30 % mossy bricks, say."); }
+                if (free(n,"seed")) integer("Seed",n.seed,v->n.seed=v);
+                string("Only in group",n.group,v->n.group=v);
+                if (ImGui.checkbox("Keep block properties",n.keepProperties)) edit("Keep properties",()->n.keepProperties=!n.keepProperties);
+                Ui.tooltip("Stairs stay stairs facing the same way: the new block takes the old one's facing, half and so on where it has them.");
+            }
+            case SHELL -> {
+                if (parameterCombo("Mode",n.fillInside?"Fill inside":"Hollow out")) {
+                    if (ImGui.selectable("Hollow out",!n.fillInside) && n.fillInside) edit("Hollow",()->n.fillInside=false);
+                    if (ImGui.selectable("Fill inside",n.fillInside) && !n.fillInside) edit("Fill",()->n.fillInside=true);
+                    ImGui.endCombo();
+                }
+                if (!n.fillInside && free(n,"thickness")) integer("Wall thickness",n.thickness,v->n.thickness=Math.clamp(v,1,256));
+                if (n.fillInside && free(n,"block")) blockState("Fill block",n);
+                if (ImGui.checkbox("Layer by layer",n.perLayer)) edit("Layer by layer",()->n.perLayer=!n.perLayer);
+                Ui.tooltip("Work on each Y layer on its own: fills rooms without a roof, hollows walls but keeps floors.");
+            }
+            case OBJECT_MERGE -> {
+                string("Object",n.path,v->n.path=v.strip());
+                Ui.tooltip("The node to bring in, by name: OUT_walls, ../OUT_walls one level up, or Tower/OUT_roof inside an assembly.");
+                if (parameterCombo("Pick##objmerge",n.path.isBlank()?"Choose a node":n.path)) {
+                    for (Node o:graph.nodes) if (o!=n && o.type()==Type.GEOMETRY && o.op!=Op.OUTPUT && ImGui.selectable(o.name+"##om"+o.id))
+                        edit("Object merge",()->n.path=o.name);
+                    ImGui.endCombo();
+                }
+            }
+            case INSTANCE -> {
+                if (ImGui.checkbox("Random turns",n.randomTurns)) edit("Random turns",()->n.randomTurns=!n.randomTurns);
+                Ui.tooltip("Turn each copy 0, 90, 180 or 270 degrees about Y, picked by Seed and the point.");
+                if (n.randomTurns) integer("Seed",n.seed,v->n.seed=v);
+            }
+            case REPEAT -> {
+                if (ImGui.checkbox("For each connected piece",n.eachPiece)) edit("For each piece",()->n.eachPiece=!n.eachPiece);
+                Ui.tooltip("Run the body once per piece of the first geometry input (blocks touching by a face), instead of Count times.\nIndex counts the pieces.");
+            }
+            case ASSEMBLY -> drawPresets(n);
+            default -> {}
+        }
+    }
+    private void axisCombo(Node n,String label) {
+        if (parameterCombo(label,String.valueOf("XYZ".charAt(Math.clamp(n.axis,0,2))))) {
+            for (int axis=0;axis<3;axis++) {
+                int chosen=axis;
+                if (ImGui.selectable(String.valueOf("XYZ".charAt(axis)),axis==n.axis)) edit(label,()->n.axis=chosen);
+            }
+            ImGui.endCombo();
+        }
+    }
+    private final ImString presetName=new ImString("Preset",64);
+    /** Houdini's parameter presets: save the assembly inputs' current values by name, and apply them again. */
+    private void drawPresets(Node n) {
+        List<Node> ports=n.assembly.nodes.stream().filter(p->p.parameter() && presetValue(p)!=null).toList();
+        if (ports.isEmpty()) return;
+        if (parameterCombo("Presets",n.presets.isEmpty()?"None saved":"Apply...")) {
+            for (var preset:n.presets.entrySet()) if (ImGui.selectable(preset.getKey()+"##preset")) {
+                var values=preset.getValue();
+                edit("Apply preset",()->{ for (Node p:ports) if (values.containsKey(p.id)) applyPreset(p,values.get(p.id)); });
+            }
+            ImGui.endCombo();
+        }
+        ImGui.setNextItemWidth(ImGui.getContentRegionAvailX()*0.45f);
+        ImGui.inputText("##preset-name",presetName);
+        ImGui.sameLine();
+        if (ImGui.button("Save preset")) {
+            String name=presetName.get().strip();
+            if (!name.isEmpty()) edit("Save preset",()->{
+                Map<String,String> values=new LinkedHashMap<>();
+                for (Node p:ports) values.put(p.id,presetValue(p));
+                n.presets.put(name,values);
+            });
+        }
+        Ui.tooltip("Save the current default values of this assembly's inputs under this name. Wired inputs are not stored.");
+        if (!n.presets.isEmpty()) {
+            ImGui.sameLine();
+            if (ImGui.button("Delete")) { String name=presetName.get().strip(); edit("Delete preset",()->n.presets.remove(name)); }
+            Ui.tooltip("Delete the preset with the name in the field.");
+        }
+    }
+    private static String presetValue(Node port) {
+        return switch (port.type()) {
+            case NUMBER -> Double.toString(port.value);
+            case VECTOR -> port.vector.x()+","+port.vector.y()+","+port.vector.z();
+            case BLOCK_STATE -> port.block;
+            default -> null;
+        };
+    }
+    private static void applyPreset(Node port,String value) {
+        try {
+            switch (port.type()) {
+                case NUMBER -> port.value=Double.parseDouble(value);
+                case VECTOR -> { String[] xyz=value.split(","); port.vector=new Vec3d(Double.parseDouble(xyz[0]),Double.parseDouble(xyz[1]),Double.parseDouble(xyz[2])); }
+                case BLOCK_STATE -> port.block=value;
+                default -> {}
+            }
+        } catch (RuntimeException ignored) { }                              // a preset value that no longer fits is skipped
     }
     private void drawSwitch(Node n) {
         if (parameterCombo(n.op==Op.NULL?"Type":"Switch type",n.switchType.name().charAt(0)+n.switchType.name().substring(1).toLowerCase(Locale.ROOT).replace('_',' '))) {

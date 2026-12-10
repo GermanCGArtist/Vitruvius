@@ -37,7 +37,21 @@ public final class AssemblyGraph {
         /** A deterministic random number between min and max, picked by seed. */
         RANDOM(Type.NUMBER, "min", "max", "seed"),
         /** Houdini's Null: passes its input through unchanged; a fixed, named point to reference or merge from. */
-        NULL(Type.GEOMETRY, "input");
+        NULL(Type.GEOMETRY, "input"),
+        /** Houdini's Mirror: reflects geometry across a plane on one axis, keeping the original by default. */
+        MIRROR(Type.GEOMETRY, "geometry"),
+        /** Houdini's Group: names a selection of blocks (by block, box, mask geometry and a random share). */
+        GROUP(Type.GEOMETRY, "geometry", "mask", "percent", "seed"),
+        /** Houdini's Blast: deletes a group's blocks, or keeps only them. */
+        BLAST(Type.GEOMETRY, "geometry"),
+        /** Replaces blocks, optionally only some of them at random: weathering, variation. */
+        REPLACE(Type.GEOMETRY, "geometry", "block", "percent", "seed"),
+        /** Hollows a solid down to a shell, or fills the inside of a closed shell. */
+        SHELL(Type.GEOMETRY, "geometry", "block", "thickness"),
+        /** Houdini's Object Merge: brings in the output of another node by path, without a wire. */
+        OBJECT_MERGE(Type.GEOMETRY),
+        /** Houdini's dot: a small reroute point for wires that passes its input through. */
+        DOT(Type.GEOMETRY, "input");
         public final Type type;
         public final List<String> sockets;
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
@@ -45,7 +59,7 @@ public final class AssemblyGraph {
             return switch (socket) {
                 case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ", "min", "max",
                         "thickness", "param1", "param2", "axis", "direction", "distance", "index", "spacing",
-                        "radius", "along" -> Type.NUMBER;
+                        "radius", "along", "percent" -> Type.NUMBER;
                 case "offset", "step", "vector", "other", "third", "size", "center", "start", "end" -> Type.VECTOR;
                 case "curve" -> Type.CURVE;
                 case "surface" -> Type.SURFACE;
@@ -90,6 +104,8 @@ public final class AssemblyGraph {
         public String title = "Group";
         public float x, y, width = 320, height = 220;
         public int color = 0x3B4A66;
+        /** A sticky note (Houdini's Shift P) when not null: its text, drawn in the box; a note owns no nodes. */
+        public String note;
         /** IDs of the nodes this box owns and carries when it moves; null in files saved before membership existed. */
         public List<String> members;
 
@@ -165,10 +181,36 @@ public final class AssemblyGraph {
         public boolean randomInteger;
         /** Houdini's bypass flag (Blender's mute): the node passes its first input of its own type through unchanged. */
         public boolean bypassed;
+        /** Group, Blast, Replace, Shell: the group a node makes or works on; blank means every block. */
+        public String group = "";
+        /** Group and Replace: only blocks of this id (properties ignored); blank matches every block. */
+        public String match = "";
+        /** Group: also select by the box from vector (min corner) to otherVector (max corner), both included. */
+        public boolean useBox;
+        /** Mirror: keep the original next to the copy. */
+        public boolean keep = true;
+        /** Blast: keep only the group and delete the rest. */
+        public boolean keepOnly;
+        /** Replace: carry the old block's properties (facing, half...) over to the new block where it has them. */
+        public boolean keepProperties = true;
+        /** Mirror: put the plane on the geometry's far face (value is the plane otherwise); share the middle row. */
+        public boolean atEdge = true, shareMiddle;
+        /** Houdini's lock: the node keeps its last result and stops recomputing while this is on (for this session). */
+        public boolean frozen;
+        /** Houdini's template flag: the node's geometry shows as a ghost in the preview next to the displayed node. */
+        public boolean template;
+        /** Instance: turn each copy a random number of quarter turns about Y (by seed and position). */
+        public boolean randomTurns;
+        /** Repeat: run the body once for each connected piece of its first geometry input (Houdini's For-Each Connected Piece). */
+        public boolean eachPiece;
+        /** Assembly: named sets of values for its inputs (Houdini's parameter presets): preset name to port ID to value. */
+        public Map<String,Map<String,String>> presets = new LinkedHashMap<>();
+        /** Shell: fill the inside of a closed shell instead of hollowing; fill layer by layer (Y) for open tops. */
+        public boolean fillInside, perLayer;
         /** Whether this node can be bypassed: everything but the output and the assembly's input ports. */
         public boolean bypassable() { return op != Op.OUTPUT && !parameter(); }
-        /** Switch and Null pass a value of a type chosen per node. */
-        public boolean passThrough() { return op == Op.SWITCH || op == Op.NULL; }
+        /** Switch, Null and Dot pass a value of a type chosen per node. */
+        public boolean passThrough() { return op == Op.SWITCH || op == Op.NULL || op == Op.DOT; }
         public boolean parameter() { return op.name().endsWith("_INPUT"); }
         /** Whether {@code key} names an input port inside this node's body rather than a fixed socket. */
         public boolean bodySocket(String key) {
@@ -201,7 +243,7 @@ public final class AssemblyGraph {
             if (bodySocket(key)) return assembly.find(key).type();
             if (op == Op.CLIP && key.equals("direction")) return Type.VECTOR;
             if (op == Op.SWITCH && !key.equals("index")) return type();
-            if (op == Op.NULL) return type();
+            if (op == Op.NULL || op == Op.DOT) return type();
             return op.input(key);
         }
         public String socketLabel(String key) {
@@ -210,7 +252,12 @@ public final class AssemblyGraph {
             if (op == Op.RANDOM) return switch (key) { case "min" -> "Min"; case "max" -> "Max"; default -> "Seed"; };
             if (op == Op.BLOCK && key.equals("block")) return "Block state";
             if (op == Op.SWITCH) return key.equals("index") ? "Select input" : "Input " + key.substring(2);
-            if (op == Op.NULL) return "Input";
+            if (op == Op.NULL || op == Op.DOT) return "Input";
+            if (key.equals("percent")) return "Percent";
+            if (key.equals("seed")) return "Seed";
+            if (op == Op.REPLACE && key.equals("block")) return "New block";
+            if (op == Op.SHELL) return switch (key) { case "block" -> "Fill block"; case "thickness" -> "Thickness"; default -> "Geometry"; };
+            if (op == Op.GROUP && key.equals("mask")) return "Mask";
             if (op == Op.CURVE_INSTANCE || op == Op.CURVE_POINTS)
                 return switch (key) { case "spacing" -> "Spacing"; case "along" -> "Start offset"; case "asset" -> "Asset"; case "curve" -> "Curve"; default -> key; };
             if (op == Op.CURVE_LINE) return key.equals("start") ? "Start" : "End";
@@ -236,6 +283,11 @@ public final class AssemblyGraph {
             completeBeds = op == Op.BLOCK;
             if (op == Op.MATH || op == Op.SWITCH) value = 0;
             if (op == Op.RANDOM) { mathA = 0; value = 1; }
+            if (op == Op.GROUP || op == Op.REPLACE) value = 100;
+            if (op == Op.MIRROR) axis = 0;
+            if (op == Op.GROUP) group = "group1";
+            if (op == Op.REPLACE) { match = "minecraft:stone_bricks"; block = "minecraft:mossy_stone_bricks"; value = 30; }
+            if (op == Op.SHELL) { thickness = 1; block = "minecraft:stone"; }
             switch (op) {
                 case CURVE -> curvePoints = new ArrayList<>(List.of(new Vec3d(0,0,0), new Vec3d(8,0,0), new Vec3d(8,0,8), new Vec3d(16,0,8)));
                 case CURVE_LINE -> otherVector = new Vec3d(16,0,0);
@@ -267,6 +319,8 @@ public final class AssemblyGraph {
                 copy.curvePoints = curvePoints == null ? new ArrayList<>() : new ArrayList<>(curvePoints);
                 copy.edits = new ArrayList<>(edits);
                 copy.assembly = assembly == null ? null : assembly.copy();
+                copy.presets = new LinkedHashMap<>();
+                if (presets != null) presets.forEach((k, v) -> copy.presets.put(k, new LinkedHashMap<>(v)));
                 return copy;
             } catch (CloneNotSupportedException impossible) {
                 throw new AssertionError(impossible);
@@ -379,6 +433,10 @@ public final class AssemblyGraph {
             if (n.op==Op.REPEAT && n.loopIndex!=null && n.assembly.nodes.stream()
                     .noneMatch(p->p.id.equals(n.loopIndex) && p.op==Op.NUMBER_INPUT)) n.loopIndex=null;
             if (n.bypassed && !n.bypassable()) n.bypassed = false;
+            if (n.group == null) n.group = "";
+            if (n.match == null) n.match = "";
+            if (n.presets == null) n.presets = new LinkedHashMap<>();
+            n.presets.values().removeIf(Objects::isNull);
             if (n.op==Op.SHAPE && (n.shape==null || n.shape==ShapeType.CUSTOM || n.fill==null))
                 throw new IllegalArgumentException("Invalid procedural shape at "+n.name);
             if ((n.op==Op.MATH && n.math==null) || (n.op==Op.VECTOR_MATH && (n.vectorMath==null || n.otherVector==null))

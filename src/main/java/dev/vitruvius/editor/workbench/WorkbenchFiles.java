@@ -83,6 +83,48 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
         var orientation = new BlockOrientation(rotation);
         return id -> BlockStateParser.serialize(orientation.apply(state(id)));
     }
+    @Override public UnaryOperator<String> blockMirror(int axis) {
+        return id -> {
+            BlockState s = BlockParsing.parse(id);
+            if (s == null) return id;
+            BlockState m = switch (axis) {
+                case 0 -> s.mirror(net.minecraft.world.level.block.Mirror.FRONT_BACK);     // east <-> west
+                case 2 -> s.mirror(net.minecraft.world.level.block.Mirror.LEFT_RIGHT);     // north <-> south
+                default -> upsideDown(s);
+            };
+            return m == s ? id : BlockStateParser.serialize(m);
+        };
+    }
+    /** Mirrored top to bottom: stairs and trapdoors flip their half, slabs their type, up and down facings swap. */
+    private static BlockState upsideDown(BlockState s) {
+        BlockState out = s;
+        for (var property : s.getProperties()) out = flipVertical(out, property);
+        return out;
+    }
+    private static <T extends Comparable<T>> BlockState flipVertical(BlockState s, net.minecraft.world.level.block.state.properties.Property<T> property) {
+        T value = s.getValue(property);
+        Object flipped = switch (value) {
+            case net.minecraft.world.level.block.state.properties.Half h -> h == net.minecraft.world.level.block.state.properties.Half.TOP
+                    ? net.minecraft.world.level.block.state.properties.Half.BOTTOM : net.minecraft.world.level.block.state.properties.Half.TOP;
+            case net.minecraft.world.level.block.state.properties.SlabType t -> t == net.minecraft.world.level.block.state.properties.SlabType.TOP
+                    ? net.minecraft.world.level.block.state.properties.SlabType.BOTTOM
+                    : t == net.minecraft.world.level.block.state.properties.SlabType.BOTTOM ? net.minecraft.world.level.block.state.properties.SlabType.TOP : t;
+            case Direction d -> d.getAxis() == Direction.Axis.Y ? d.getOpposite() : d;
+            default -> value;
+        };
+        if (flipped == value || !property.getPossibleValues().contains(flipped)) return s;
+        return s.setValue(property, property.getValueClass().cast(flipped));
+    }
+    @Override public String withProperties(String block, String from) {
+        BlockState to = BlockParsing.parse(block), old = BlockParsing.parse(from);
+        if (to == null || old == null) return block;
+        BlockState out = to;
+        for (var property : old.getProperties()) out = copyProperty(out, old, property);
+        return BlockStateParser.serialize(out);
+    }
+    private static <T extends Comparable<T>> BlockState copyProperty(BlockState into, BlockState from, net.minecraft.world.level.block.state.properties.Property<T> property) {
+        return into.hasProperty(property) ? into.setValue(property, from.getValue(property)) : into;
+    }
     @Override public void completeBlock(Geometry geometry, Cell anchor, boolean beds, boolean doors) {
         BlockState state = BlockParsing.parse(anchor.state());
         if (state == null) return;
