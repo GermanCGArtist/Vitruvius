@@ -35,7 +35,7 @@ The graph uses Blender's node editor keys while the pointer is over it. The keys
 | Ctrl Shift RMB drag | Combine two geometry outputs with Merge or two number outputs with Add |
 | RMB | Node menu (on a node) or Add menu (on the canvas) |
 | Shift A | Open Add submenus or type to see live matches. Click a result or press Enter to add the top match. The new node follows the pointer. |
-| G | Move the selection (LMB or Enter confirms, RMB or Esc cancels, Ctrl snaps to the grid) |
+| G | Move the selected nodes, or the selected network box with its nodes and nested boxes (LMB or Enter confirms, RMB or Esc cancels, Ctrl snaps to the grid) |
 | Shift D | Duplicate the selection and move the copies |
 | Ctrl C / Ctrl V | Copy and paste selected nodes with their internal wires |
 | Drop a node onto a compatible wire | Splice the node into the highlighted connection (works on drag or `G` move) |
