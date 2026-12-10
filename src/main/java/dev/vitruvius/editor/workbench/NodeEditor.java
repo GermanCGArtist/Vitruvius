@@ -137,11 +137,25 @@ final class NodeEditor {
             case SCATTER -> 0xBA7E96;
             case BLOCK_STATE -> 0xC9986B;
             case SWITCH -> 0xA88BC9;
+            case NULL, DOT, OBJECT_MERGE -> 0x8E949E;
+            case MIRROR, REPLACE, SHELL -> 0x7A90AD;
+            case GROUP, BLAST -> 0xC98B6B;
             case CURVE, CURVE_LINE, CURVE_CIRCLE -> 0x8FB86A;
             case CURVE_POINTS -> 0xBA7E96;
             case CURVE_INSTANCE, CURVE_BLOCKS -> 0x7A90AD;
             case GEOMETRY_INPUT, NUMBER_INPUT, VECTOR_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT, CURVE_INPUT -> 0xB5A170;
         };
+    }
+
+    /** Houdini's bypass yellow. */
+    private static final int BYPASS = 0xE8C547;
+
+    /** Houdini's bypass flag (Q): bypasses the picked nodes, or enables them all again when every one is bypassed. */
+    private void toggleBypass() {
+        List<Node> nodes = pickedNodes().stream().filter(Node::bypassable).toList();
+        if (nodes.isEmpty()) return;
+        boolean bypass = nodes.stream().anyMatch(n -> !n.bypassed);
+        w.edit(bypass ? "Bypass" : "Enable", () -> nodes.forEach(n -> n.bypassed = bypass));
     }
 
     /** Node draw order: picked nodes over the rest, the active node on top. Built once a frame (hit tests reuse it). */
@@ -241,6 +255,7 @@ final class NodeEditor {
             NetworkBox b = g().boxes.get(i);
             float x0 = sx(b.x), y0 = sy(b.y), x1 = sx(b.x + b.width), y1 = sy(b.y + b.height);
             if (mx < x0 || mx > x1 || my < y0 || my > y1) continue;
+            if (b.note != null) return b;                                  // a note drags from anywhere on it
             float edge = Math.min(Math.min(mx - x0, x1 - mx), Math.min(my - y0, y1 - my));
             if (edge <= BOX_FRAME) return b;
         }
@@ -271,6 +286,41 @@ final class NodeEditor {
             return;
         }
         w.layoutEdit(() -> GraphEdits.arrangeSelected(g(), nodes));
+    }
+
+    /** Splits text into lines no wider than {@code width} at the current font size, breaking at spaces. */
+    private static List<String> wrap(String text, float width) {
+        List<String> out = new ArrayList<>();
+        for (String paragraph : text.split("\n", -1)) {
+            StringBuilder line = new StringBuilder();
+            for (String word : paragraph.split(" ")) {
+                String next = line.isEmpty() ? word : line + " " + word;
+                if (!line.isEmpty() && ImGui.calcTextSizeX(next) > width) { out.add(line.toString()); line = new StringBuilder(word); }
+                else line = new StringBuilder(next);
+            }
+            out.add(line.toString());
+        }
+        return out;
+    }
+
+    private final ImString noteText = new ImString(4096);
+    private boolean openNote;
+    private void openNoteEditor(NetworkBox b) { selectedBox = b.id; picked.clear(); noteText.set(b.note); openNote = true; }
+
+    /** Houdini's sticky note: a yellow box with text, at the add point. */
+    private void addNote() {
+        float gx = addGX, gy = addGY;
+        w.layoutEdit(() -> {
+            if (g().boxes == null) g().boxes = new ArrayList<>();
+            NetworkBox note = new NetworkBox("Note", gx - 110, gy - 50, 220, 100);
+            note.note = "";
+            note.color = 0xC9B458;
+            g().boxes.add(note);
+            selectedBox = note.id;
+            picked.clear();
+        });
+        NetworkBox b = box(selectedBox);
+        if (b != null) openNoteEditor(b);
     }
 
     void triggerNetworkBox() {
@@ -339,6 +389,7 @@ final class NodeEditor {
             w.edit("Make links", () -> { if (GraphEdits.linkChain(g(), nodes) == 0) throw new IllegalArgumentException("No compatible sockets to link"); });
             return true;
         }
+        if (is(keys, key, mods, "node.bypass")) { toggleBypass(); return true; }
         if (is(keys, key, mods, "node.collapse")) {
             List<Node> nodes = pickedNodes();
             boolean collapse = nodes.stream().anyMatch(n -> !n.collapsed);
@@ -348,7 +399,8 @@ final class NodeEditor {
         if (is(keys, key, mods, "rename")) {
             if (selectedBox != null && picked.isEmpty()) {
                 NetworkBox b = box(selectedBox);
-                if (b != null) { boxRename.set(b.title); openBoxRename = true; }
+                if (b != null && b.note != null) openNoteEditor(b);
+                else if (b != null) { boxRename.set(b.title); openBoxRename = true; }
             } else if (w.active() != null) {
                 rename.set(w.active().name);
                 openRename = true;
@@ -741,6 +793,29 @@ final class NodeEditor {
             boolean sel = b.id.equals(selectedBox);
             float r = 6 * Math.min(1f, zoom);
             float hdrH = Math.min(y1 - y0, BOX_HEADER * Math.max(0.55f, zoom));
+            if (b.note != null) {                    // sticky note: one paper-coloured sheet with wrapped text
+                dl.addRectFilled(x0, y0, x1, y1, Ui.c(b.color, 0.85f), r);
+                dl.addRect(x0, y0, x1, y1, sel ? Ui.c(MubTheme.ACCENT) : Ui.c(0x11151E, 0.5f), r, ImDrawFlags.None, sel ? 2f : 1f);
+                if (zoom >= 0.25f) {
+                    int fontSize = Math.max(9, Math.round(ImGui.getFontSize() * Math.min(1.1f, zoom)));
+                    float pad = 8 * Math.max(0.6f, zoom);
+                    dl.pushClipRect(x0 + 2, y0 + 2, x1 - 2, y1 - 2, true);
+                    float scale = fontSize / ImGui.getFontSize(), lineY = y0 + pad;
+                    for (String line : wrap(b.note.isEmpty() ? "Double-click to write" : b.note, ((x1 - x0) - 2 * pad) / scale)) {
+                        if (lineY > y1) break;
+                        dl.addText(ImGui.getFont(), fontSize, x0 + pad, lineY, Ui.c(0x161B26, 0.95f), line);
+                        lineY += fontSize * 1.15f;
+                    }
+                    dl.popClipRect();
+                }
+                float gs = Math.min(9f, (x1 - x0) * 0.2f);
+                dl.addTriangleFilled(x1 - gs, y1, x1, y1, x1, y1 - gs, Ui.c(0x161B26, 0.45f));
+                if (hovered && mode == Mode.IDLE) {
+                    int mask = boxResizeMask(b, mx, my);
+                    if (mask != 0) applyResizeCursor(mask);
+                }
+                continue;
+            }
             dl.addRectFilled(x0, y0, x1, y1, Ui.c(b.color, 0.16f), r);
             dl.addRectFilled(x0, y0, x1, y0 + hdrH, Ui.c(b.color, sel ? 0.56f : 0.40f), r, ImDrawFlags.RoundCornersTop);
             int border = sel ? Ui.c(MubTheme.ACCENT) : Ui.c(b.color, 0.78f);
@@ -869,6 +944,13 @@ final class NodeEditor {
         float x = sx(n.canvasX), y = sy(n.canvasY), W = GraphEdits.width(n) * zoom, H = GraphEdits.height(n) * zoom;
         if (!visible(x, y, x + W + GraphEdits.LABEL_CLEARANCE * zoom, y + H, 8 * zoom + 4)) return;
         boolean isPicked = picked.contains(n.id), active = n == w.active(), flagged = w.flagged(n);
+        if (n.op == Op.DOT) {                                              // a dot: a small circle in its type's colour
+            float cx = x + W * 0.5f, cy = y + H * 0.5f, rad = W * 0.5f;
+            dl.addCircleFilled(cx, cy, rad, Ui.c(typeColor(n.type()), n.bypassed ? 0.4f : 0.95f), 16);
+            int ring = active ? Ui.c(MubTheme.ACCENT) : isPicked ? Ui.c(MubTheme.FG, .95f) : flagged ? Ui.c(0x28D7B0) : Ui.c(0x141822, 0.85f);
+            dl.addCircle(cx, cy, rad, ring, 16, active || isPicked || flagged ? 2.2f : 1.1f);
+            return;
+        }
         boolean isGeo = GraphEdits.previewable(n.type());
         float flagW = isGeo ? GraphEdits.FLAG_W * zoom : 0f;
         float bodyW = W - flagW;
@@ -878,7 +960,10 @@ final class NodeEditor {
         if (n.assembly != null) {
             dl.addRectFilled(x + 3.5f * zoom, y + 3.5f * zoom, x + W + 3.5f * zoom, y + H + 3.5f * zoom, Ui.c(fill, .45f), r);
         }
-        dl.addRectFilled(x, y, x + W, y + H, Ui.c(fill, 0.96f), r);
+        dl.addRectFilled(x, y, x + W, y + H, Ui.c(fill, n.bypassed ? 0.32f : 0.96f), r);
+        if (n.bypassed) {                    // Houdini's bypass flag: a yellow bar on the left of a faded node
+            dl.addRectFilled(x, y, x + Math.max(3f, 4.5f * zoom), y + H, Ui.c(BYPASS), r, ImDrawFlags.RoundCornersLeft);
+        }
 
         // Right-edge clickable display flag strip on geometry nodes
         if (isGeo) {
@@ -893,7 +978,8 @@ final class NodeEditor {
             }
         }
 
-        int border = active ? Ui.c(MubTheme.ACCENT) : isPicked ? Ui.c(MubTheme.FG, .95f) : flagged ? Ui.c(0x28D7B0) : Ui.c(0x141822, 0.85f);
+        int border = active ? Ui.c(MubTheme.ACCENT) : isPicked ? Ui.c(MubTheme.FG, .95f) : flagged ? Ui.c(0x28D7B0)
+                : n.bypassed ? Ui.c(BYPASS, 0.9f) : Ui.c(0x141822, 0.85f);
         float borderThick = active || isPicked ? 2.2f : flagged ? 1.8f : 1.1f;
         dl.addRect(x, y, x + W, y + H, border, r, ImDrawFlags.None, borderThick);
         GraphEvaluator.NodeError err = w.nodeError(n);
@@ -963,14 +1049,14 @@ final class NodeEditor {
             GraphEvaluator.NodeStats stats = showInfo ? w.stats(n) : null;
             if (n.collapsed) {
                 dl.addText(ImGui.getFont(), nameSz, lx, y + (H - nameSz) * 0.5f,
-                        Ui.c(flagged ? MubTheme.OK : MubTheme.FG), n.name);
+                        Ui.c(flagged ? MubTheme.OK : n.bypassed ? MubTheme.DIM : MubTheme.FG), n.name);
             } else {
-                String meta = summary(n);
+                String meta = n.bypassed ? "bypassed · " + summary(n) : summary(n);
                 float totalTextH = metaSz + nameSz + 1f * zoom;
                 float ty = y + (H - totalTextH) * 0.5f;
                 dl.addText(ImGui.getFont(), metaSz, lx, ty, Ui.c(MubTheme.DIM, 0.9f), meta);
                 dl.addText(ImGui.getFont(), nameSz, lx, ty + metaSz + 1f * zoom,
-                        Ui.c(flagged ? MubTheme.OK : MubTheme.FG), n.name);
+                        Ui.c(flagged ? MubTheme.OK : n.bypassed ? MubTheme.DIM : MubTheme.FG), n.name);
                 if (stats != null && showInfo && zoom >= 0.45f) {
                     float iy = ty + metaSz + nameSz + 3f * zoom;
                     float alpha = w.statsStale() ? 0.45f : 0.9f;
@@ -1083,6 +1169,13 @@ final class NodeEditor {
             case INSTANCE, CURVE_INSTANCE -> "instance";
             case CURVE_INPUT -> "input";
             case SWITCH -> "separate";
+            case NULL, DOT -> "input";
+            case OBJECT_MERGE -> "link";
+            case MIRROR -> "mirror";
+            case GROUP -> "group";
+            case BLAST -> "trash";
+            case REPLACE -> "brush";
+            case SHELL -> "box";
             case CURVE, CURVE_LINE, CURVE_CIRCLE -> "shape";
             case CURVE_POINTS -> "loose";
             case CURVE_BLOCKS -> "brush";
@@ -1104,6 +1197,14 @@ final class NodeEditor {
             case VECTOR_MEASURE -> NodeMath.label(n.vectorMeasure);
             case NUMBER, NUMBER_INPUT -> (n.integer ? "int " : "") + (n.refs.containsKey(NodeRefs.VALUE) ? (NodeRefs.isExpression(n.refs.get(NodeRefs.VALUE)) ? "expr" : "ref") : Vec3d.fmt(n.integer ? Math.rint(n.value) : n.value));
             case ADD, SUBTRACT, MULTIPLY, DIVIDE -> n.inputs.size() < 2 ? Vec3d.fmt(n.value) : "";
+            case GROUP -> n.group + (n.match.isBlank() ? "" : " · " + n.match.replace("minecraft:", "")) + (n.value < 100 ? " · " + Vec3d.fmt(n.value) + "%" : "");
+            case BLAST -> (n.keepOnly ? "keep " : "delete ") + (n.group.isBlank() ? "all" : n.group);
+            case REPLACE -> (n.match.isBlank() ? "all" : n.match.replace("minecraft:", "")) + " → "
+                    + (n.inputs.containsKey("block") ? "" : n.block.replace("minecraft:", "")) + (n.value < 100 ? " · " + Vec3d.fmt(n.value) + "%" : "");
+            case MIRROR -> "xyz".charAt(Math.clamp(n.axis, 0, 2)) + (n.keep ? "" : " · copy only");
+            case SHELL -> n.fillInside ? "fill" : "hollow " + n.thickness;
+            case OBJECT_MERGE -> n.path.isBlank() ? "?" : n.path;
+            case NULL -> n.switchType == Type.GEOMETRY ? "" : n.switchType.name().toLowerCase(Locale.ROOT).replace('_', ' ');
             case SWITCH -> n.switchType.name().toLowerCase(Locale.ROOT).replace('_', ' ')
                     + (n.inputs.containsKey("index") || n.refs.containsKey("index") ? "" : " · " + (int) Math.round(n.value));
             case CURVE -> n.curvePoints.size() + " points" + (n.curveSmooth ? " smooth" : "") + (n.curveClosed ? " closed" : "");
@@ -1364,6 +1465,7 @@ final class NodeEditor {
             w.preview(hit);
             return;
         }
+        if (alt && hit == null && insertDot(mx, my)) return;
         String out = outputAt(mouseGX, mouseGY);
         if (out != null) { wireFrom = out; wireTo = null; mode = Mode.WIRE; return; }
         String[] in = inputAt(mouseGX, mouseGY);
@@ -1412,8 +1514,8 @@ final class NodeEditor {
                 selectedBox = hdr.id;
                 picked.clear();
                 if (ImGui.isMouseDoubleClicked(0)) {
-                    boxRename.set(hdr.title);
-                    openBoxRename = true;
+                    if (hdr.note != null) openNoteEditor(hdr);
+                    else { boxRename.set(hdr.title); openBoxRename = true; }
                     return;
                 }
                 w.snapshot();
@@ -1478,6 +1580,36 @@ final class NodeEditor {
     }
 
     /** Ctrl right drag: removes every wire the stroke crosses. */
+    /** Houdini's Alt click on a wire: puts a dot on it there, to reroute the wire. False when no wire is near. */
+    private boolean insertDot(float mx, float my) {
+        Node bestTo = null; String bestSocket = null; float best = 6f;
+        for (Node n : g().nodes) for (var wire : n.inputs.entrySet()) {
+            Node src = node(wire.getValue());
+            int index = n.sockets().indexOf(wire.getKey());
+            if (src == null || index < 0) continue;
+            float ax = sx(GraphEdits.outputX(src, wire.getValue())), ay = sy(GraphEdits.outputY(src)), bx = sx(GraphEdits.inputX(n, index)), by = sy(n.canvasY);
+            float d = Math.max(24 * zoom, Math.abs(by - ay) * .5f);
+            for (int s = 0; s <= 32; s++) {
+                float[] p = bezier(ax, ay, bx, by, d, s / 32f);
+                float gap = (float) Math.hypot(p[0] - mx, p[1] - my);
+                if (gap < best) { best = gap; bestTo = n; bestSocket = wire.getKey(); }
+            }
+        }
+        if (bestTo == null) return false;
+        Node to = bestTo; String socket = bestSocket, from = to.inputs.get(socket);
+        float gx = mouseGX, gy = mouseGY;
+        w.edit("Add dot", () -> {
+            Node source = node(from);
+            Node dot = g().add(Op.DOT, "Dot");
+            dot.switchType = source.type();
+            dot.canvasX = gx - GraphEdits.DOT / 2; dot.canvasY = gy - GraphEdits.DOT / 2;
+            dot.inputs.put("input", from);
+            to.inputs.put(socket, dot.id);
+            select(dot);
+        });
+        return true;
+    }
+
     private void cut() {
         Map<Node, List<String>> cuts = new LinkedHashMap<>();
         for (Node n : g().nodes) for (var wire : n.inputs.entrySet()) {
@@ -1515,19 +1647,20 @@ final class NodeEditor {
     private static final List<Map.Entry<String, List<Op>>> CATEGORIES = List.of(
             Map.entry("Generate", List.of(Op.BLOCK, Op.SHAPE)),
             Map.entry("Input", List.of(Op.NUMBER, Op.BLOCK_STATE)),
-            Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.CLIP, Op.INSTANCE)),
+            Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.MIRROR, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.CLIP, Op.SHELL, Op.INSTANCE)),
             Map.entry("Measure", List.of(Op.BOUNDS)),
             Map.entry("Math", List.of(Op.MATH, Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE, Op.RANDOM)),
             Map.entry("Vector", List.of(Op.VECTOR_MATH, Op.VECTOR_MEASURE, Op.SEPARATE_XYZ, Op.VECTOR, Op.COMPONENT)),
             Map.entry("Points", List.of(Op.SURFACE, Op.SCATTER)),
             Map.entry("Curve", List.of(Op.CURVE, Op.CURVE_LINE, Op.CURVE_CIRCLE, Op.CURVE_INSTANCE, Op.CURVE_POINTS, Op.CURVE_BLOCKS)),
-            Map.entry("Utility", List.of(Op.SWITCH)),
+            Map.entry("Groups", List.of(Op.GROUP, Op.BLAST, Op.REPLACE)),
+            Map.entry("Utility", List.of(Op.SWITCH, Op.NULL, Op.OBJECT_MERGE, Op.DOT)),
             Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.REPEAT, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT, Op.BLOCK_STATE_INPUT, Op.CURVE_INPUT)));
 
     private boolean offered(Op op) {
         if (op.name().endsWith("_INPUT") && !w.inSubnet()) return false;
         if (addFrom != null) { Node from = node(addFrom); return from != null && GraphEdits.accepts(op, from.type()); }
-        if (addInto != null) { Node to = node(addInto); return to != null && (op == Op.SWITCH || op.type == to.inputType(addSocket)) && op != Op.OUTPUT; }
+        if (addInto != null) { Node to = node(addInto); return to != null && (op == Op.SWITCH || op == Op.NULL || op == Op.DOT || op.type == to.inputType(addSocket)) && op != Op.OUTPUT; }
         return true;
     }
 
@@ -1552,6 +1685,7 @@ final class NodeEditor {
                 }
                 ImGui.endMenu();
             }
+            if (showAssets && ImGui.menuItem("Sticky note")) addNote();
             if (showAssets && ImGui.beginMenu("Assets")) {
                 if (ImGui.menuItem("Asset library...")) w.showLibrary();
                 ImGui.endMenu();
@@ -1574,6 +1708,10 @@ final class NodeEditor {
             String lbl = "Switch · " + t.name().charAt(0) + t.name().substring(1).toLowerCase(Locale.ROOT).replace('_', ' ');
             entries.add(new CommandSearch.Entry(lbl, "Utility Switch", "", () -> add(Op.SWITCH, n -> { n.switchType = t; n.name = "Switch"; })));
         }
+        if (offered(Op.NULL)) for (Type t : List.of(Type.NUMBER, Type.VECTOR, Type.BLOCK_STATE, Type.CURVE)) {
+            String lbl = "Null · " + t.name().charAt(0) + t.name().substring(1).toLowerCase(Locale.ROOT).replace('_', ' ');
+            entries.add(new CommandSearch.Entry(lbl, "Utility Null OUT", "", () -> add(Op.NULL, n -> { n.switchType = t; n.name = "Null"; })));
+        }
         if (offered(Op.MATH)) {
             for (NodeMath.Scalar s : NodeMath.Scalar.values()) {
                 String lbl = NodeMath.label(s);
@@ -1593,6 +1731,7 @@ final class NodeEditor {
             }
         }
         if (showAssets) entries.add(new CommandSearch.Entry("Asset library...", "Assets", "", w::showLibrary));
+        if (showAssets) entries.add(new CommandSearch.Entry("Sticky note", "Layout Note Comment", "", this::addNote));
         var matches = CommandSearch.rank(query, entries, 12);
         if (matches.isEmpty()) ImGui.textDisabled("No matching nodes");
         CommandSearch.Entry chosen = submit && !matches.isEmpty() ? matches.getFirst() : null;
@@ -1640,6 +1779,15 @@ final class NodeEditor {
                 ImGui.separator();
                 if (ImGui.menuItem("Move", "G")) beginMove(Mode.GRAB, true);
                 if (ImGui.menuItem("Duplicate", "Shift D")) duplicate();
+                if (n.bypassable() && ImGui.menuItem(n.bypassed ? "Enable" : "Bypass", "Q")) toggleBypass();
+                if (n.type() == Type.GEOMETRY && ImGui.menuItem("Template (ghost in preview)", "", n.template)) {
+                    boolean t = !n.template; List<Node> nodes = pickedNodes();
+                    w.edit(t ? "Template" : "Untemplate", () -> nodes.stream().filter(o -> o.type() == Type.GEOMETRY).forEach(o -> o.template = t));
+                }
+                if (n.bypassable() && ImGui.menuItem("Freeze result", "", n.frozen)) {
+                    boolean f = !n.frozen; List<Node> nodes = pickedNodes();
+                    w.edit(f ? "Freeze" : "Unfreeze", () -> nodes.stream().filter(Node::bypassable).forEach(o -> o.frozen = f));
+                }
                 if (ImGui.menuItem(n.collapsed ? "Expand" : "Collapse", "H")) { boolean c = !n.collapsed; w.layoutEdit(() -> pickedNodes().forEach(o -> o.collapsed = c)); }
                 if (picked.size() >= 2 && ImGui.menuItem("Arrange selected", "L")) arrangeSelected();
                 if (ImGui.menuItem("Wrap in network box", "Shift O")) triggerNetworkBox();
@@ -1684,8 +1832,9 @@ final class NodeEditor {
             NetworkBox b = box(selectedBox);
             if (b == null) ImGui.closeCurrentPopup();
             else {
-                ImGui.textDisabled(b.title);
-                if (ImGui.menuItem("Rename", "F2")) { boxRename.set(b.title); openBoxRename = true; }
+                ImGui.textDisabled(b.note != null ? "Sticky note" : b.title);
+                if (b.note != null) { if (ImGui.menuItem("Edit text", "Double-click")) openNoteEditor(b); }
+                else if (ImGui.menuItem("Rename", "F2")) { boxRename.set(b.title); openBoxRename = true; }
                 if (ImGui.menuItem("Select contained nodes")) {
                     picked.clear();
                     for (Node inside : GraphEdits.members(g(), b)) picked.add(inside.id);
@@ -1708,7 +1857,22 @@ final class NodeEditor {
                     ImGui.endMenu();
                 }
                 ImGui.separator();
-                if (ImGui.menuItem("Delete box (keep nodes)", "X")) removeSelectedBox();
+                if (ImGui.menuItem(b.note != null ? "Delete note" : "Delete box (keep nodes)", "X")) removeSelectedBox();
+            }
+            ImGui.endPopup();
+        }
+        if (openNote) { ImGui.openPopup("##wb-note"); openNote = false; }
+        if (ImGui.beginPopup("##wb-note")) {
+            NetworkBox b = box(selectedBox);
+            if (b == null || b.note == null) ImGui.closeCurrentPopup();
+            else {
+                if (ImGui.isWindowAppearing()) ImGui.setKeyboardFocusHere();
+                ImGui.inputTextMultiline("##wb-note-text", noteText, 320 * Ui.s(), 140 * Ui.s());
+                if (ImGui.button("Done") || ImGui.isKeyPressed(ImGuiKey.Escape)) {
+                    String text = noteText.get();
+                    if (!text.equals(b.note)) w.layoutEdit(() -> b.note = text);
+                    ImGui.closeCurrentPopup();
+                }
             }
             ImGui.endPopup();
         }
@@ -1730,7 +1894,7 @@ final class NodeEditor {
         w.edit("Add " + WorkbenchWindow.label(op), () -> {
             Node n = g().add(op, WorkbenchWindow.title(op));
             if (configure != null) configure.accept(n);
-            if (op == Op.SWITCH && configure == null) {
+            if ((op == Op.SWITCH || op == Op.NULL || op == Op.DOT) && configure == null) {
                 Node src = node(from), dst = node(into);
                 if (src != null) n.switchType = src.type();
                 else if (dst != null) n.switchType = dst.inputType(socket);

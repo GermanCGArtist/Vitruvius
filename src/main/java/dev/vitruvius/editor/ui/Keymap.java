@@ -108,6 +108,7 @@ public final class Keymap {
             new Binding("node.link", "Node editor", "Make links between selected nodes", KEY_F, 0),
             new Binding("node.dissolve", "Node editor", "Dissolve (delete and reconnect)", KEY_X, CTRL),
             new Binding("node.collapse", "Node editor", "Collapse / expand nodes", KEY_H, 0),
+            new Binding("node.bypass", "Node editor", "Bypass / enable nodes", KEY_Q, 0),
             new Binding("node.ungroup", "Node editor", "Ungroup assembly node", KEY_G, CTRL | ALT),
             new Binding("node.group.edit", "Node editor", "Enter / leave assembly node", KEY_TAB, 0),
             new Binding("node.group.exit", "Node editor", "Leave assembly node", KEY_TAB, CTRL));

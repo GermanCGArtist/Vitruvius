@@ -46,6 +46,7 @@ The graph uses Blender's node editor keys while the pointer is over it. The keys
 | Ctrl X | Dissolve: delete and join what fed the nodes to what they fed |
 | F | Make links from each selected node into the next one below it |
 | H | Collapse or expand the selected nodes |
+| Q | Bypass or enable the selected nodes |
 | Ctrl G / Ctrl Alt G | Group the selection into an assembly node / ungroup it |
 | F2 | Rename |
 | A / Alt A / B | Select all / none / box select |
@@ -78,12 +79,33 @@ The 3D preview keeps its camera while you edit: changing or moving the model nev
 - **Connect panes, bars, and fences** is available on Array, Merge, Instance, Cut, Clip and Block Edit. Enable it where neighbors are added or removed to rebuild horizontal connections for glass panes, stained panes, iron bars, and fences. Preview and bake use the resulting states. With the option off, each cell keeps its authored state.
 - A heavymatic carries its regions, roles and colors through transforms, arrays and merges. Volumes draw as outlines in the workbench. Wire a region into **Cut** to use it as a block cutter.
 
-## Switch, integers and relative references
+## Switch, Null, bypass, integers and relative references
 
 - **Switch** (`Shift A -> Utility -> Switch`) passes one of its inputs through, like Houdini's Switch or Blender's. **Select input** picks the input (0 is the leftmost); wire or reference it to switch procedurally. Choose **Switch type** (geometry, number, vector, block state, curve, ...) and the number of **Inputs**. An empty input gives empty geometry, 0, or air. Type `switch` in `Shift A` for typed variants.
+- **Null** (`Shift A -> Utility -> Null`) passes its input through unchanged, like Houdini's Null. Use it as a named, fixed point in the network (for example `OUT_walls`) to put the display flag on, reference, or wire from, so you can change what is upstream without rewiring. Set its **Type** to pass numbers, vectors, block states or curves; type `null` in `Shift A` for typed variants.
+- **Bypass** (`Q`, the node's right-click menu, or **Bypass** in Parameters) switches a node off without deleting it, like Houdini's bypass flag or Blender's mute. A bypassed node fades and gets a yellow bar. It passes its first wired input of its own type through unchanged (a bypassed Transform leaves the geometry where it was, a bypassed Math gives its first input). With no such input it gives nothing: empty geometry, 0, or air. A bypassed Switch passes its first input. Press `Q` again to enable it. The flag is saved with the graph.
 - **Integer parameters.** Value nodes and number inputs have a **Type: Float / Integer** choice, as in Houdini's parameter interface. Integers round and show a whole-number field, also on the parent assembly. `Shift A -> Input -> Integer` adds one directly, and **Drive** creates Integer nodes for whole-number sockets (count, seed, turns, axis, shell thickness).
 - **Relative references** replace long wires. Right-click a parameter in Parameters and choose **Copy parameter**, then right-click another one and choose **Paste relative reference**. The parameter now follows the copied one, also across assembly levels (`../` climbs one level). The field shows `= ch("../Rows/count")`; the socket dot turns into an accent diamond, and a dotted line links nodes in the same network. You can also type a path such as `../Rows/count` in the same menu. References keep working when you rename nodes, group them (Ctrl G) or ungroup (Ctrl Alt G). A wire on the same input wins over a reference. Loops and type mismatches show as errors.
 - **Expressions** do math on references, like a Houdini parameter. Right-click a number parameter and type an expression in **Reference path or expression**, for example `ch("../Rows/count") * 2 + 1`, then press Enter. Paths follow the same rules as references, and a path with one step reads the node's own parameter (`ch("count")`). Vector parameters need a component (`ch("Wall/size.y")`). You can use `+ - * / % ^`, comparisons that give 1 or 0, `pi`, `e`, `min`, `max`, `abs`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `pow`, `clamp(x, lo, hi)`, `sin`/`cos`/`tan` in degrees, and `if(condition, then, else)`. The field shows `= ch("Rows/count") * 2 + 1`. Expressions store node IDs, so they keep working when you rename, group or ungroup nodes, just like references. Only number parameters take expressions.
+
+## Mirror, groups and replacing blocks
+
+- **Mirror** (`Shift A -> Geometry -> Mirror`) flips a copy of the geometry along X, Y or Z and keeps the original next to it, so you only build one half. By default the plane sits on the far side of the geometry, so the copy attaches to it. Turn on **Share the middle row** for an odd width with one middle row, or turn off **Plane at the far side** and type a **Plane position** (whole numbers lie between blocks). Stairs, doors, logs and other directional blocks turn to match. Along Y, stairs and slabs flip top and bottom.
+- **Group** (`Shift A -> Groups -> Group`) gives a set of blocks a name, like Houdini's Group. It picks blocks by **Only block** (such as `stone_bricks`), **Only inside a box**, a **Mask** geometry wired in (only where the mask has blocks), and a random **Percent** picked by **Seed**. All the conditions you set must hold. Groups follow the blocks through Transform, Array, Merge, Mirror, Instance and assemblies.
+- **Blast** deletes a group's blocks, or **Keep only the group**. Unlike Cut, it does not erase anything underneath when merged later.
+- **Replace blocks** swaps one block for another: every block, only **Replace block**, only a group, or only a random **Percent**. That is quick weathering, for example 30 % of `stone_bricks` to `mossy_stone_bricks`, and another Replace for cracked bricks with another seed. **Keep block properties** keeps stairs facing the same way when you swap their material.
+- **Hollow / fill** hollows a solid down to a **Wall thickness**, or **Fill inside** fills the inside of a closed shell with a block. **Layer by layer** works on each Y layer alone, which fills rooms that have no roof and hollows walls while keeping floors.
+- **Instance** has **Random turns**: each copy turns 0, 90, 180 or 270 degrees about Y, picked by Seed and position.
+- **Repeat** has **For each connected piece**, like Houdini's For-Each Connected Piece: the body runs once per piece of its first geometry input (blocks touching by a face), and Index counts the pieces.
+
+## Network tools
+
+- **Object merge** (`Shift A -> Utility -> Object merge`) brings in another node's geometry by name, without a wire: `OUT_walls` on the same level, `../OUT_walls` one level up, or `Tower/OUT_roof` inside an assembly. Pair it with Null nodes named `OUT_...`. Names are not updated when you rename the node.
+- **Dots** reroute wires: **Alt click** a wire to put a dot on it, then move the dot. `Shift A -> Utility -> Dot` adds one too.
+- **Sticky notes**: `Shift A -> Sticky note`. Double-click a note to edit its text. Drag it anywhere on it, resize it from its edges and corner, and change its colour from its right-click menu.
+- **Template (ghost in preview)** in a geometry node's right-click menu or Parameters shows its geometry as a see-through outline while another node is displayed, like Houdini's template flag.
+- **Freeze result** keeps a node's last result and stops recomputing it, whatever changes upstream, like Houdini's lock flag. Use it on slow parts that are done. It lasts for the session: after opening the file, the first preview computes the node once.
+- **Presets** on an assembly node save the current values of its inputs by name (**Save preset**) and apply them again from the **Presets** list, like Houdini's parameter presets. They are saved with the assembly, also in the group library.
 
 ## Curves
 

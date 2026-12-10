@@ -19,6 +19,8 @@ public final class EvaluationCache {
     record Entry(JsonElement signature, Object value, List<Dep> deps, long cost) {}
 
     final Map<String,Entry> entries = new HashMap<>();
+    /** Results of frozen nodes, kept whatever their inputs do until the node is unfrozen. */
+    final Map<String,Object> frozen = new HashMap<>();
     private final Map<String,EvaluationCache> children = new HashMap<>();
     private Object key;
 
@@ -30,13 +32,14 @@ public final class EvaluationCache {
         if (!Objects.equals(this.key, key)) { clear(); this.key = key; }
     }
 
-    public void clear() { entries.clear(); children.clear(); }
+    public void clear() { entries.clear(); frozen.clear(); children.clear(); }
 
     /** Forgets nodes the graph no longer has, so deleted nodes do not keep their geometry alive. */
     public void retain(AssemblyGraph graph) {
         Map<String,Node> live = new HashMap<>();
         for (Node n : graph.nodes) live.put(n.id, n);
         entries.keySet().retainAll(live.keySet());
+        frozen.keySet().removeIf(id -> live.get(id) == null || !live.get(id).frozen);
         children.entrySet().removeIf(e -> {
             Node n = live.get(e.getKey());
             if (n == null || n.assembly == null) return true;
