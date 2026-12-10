@@ -822,24 +822,15 @@ final class NodeEditor {
                 if (stats != null && showInfo && zoom >= 0.45f) {
                     float iy = ty + metaSz + nameSz + 3f * zoom;
                     float alpha = w.statsStale() ? 0.45f : 0.9f;
-                    if (stats.failed()) {
-                        dl.addText(ImGui.getFont(), metaSz, lx, iy, Ui.c(MubTheme.ERR, alpha), clip(stats.error(), 48));
-                    } else {
-                        String counts = infoCounts(stats);
-                        if (!counts.isEmpty()) {
-                            dl.addText(ImGui.getFont(), metaSz, lx, iy, Ui.c(MubTheme.DIM, alpha), counts + "   ");
-                            lx += ImGui.calcTextSizeX(counts + "   ") * metaSz / ImGui.getFontSize();
-                        }
-                        dl.addText(ImGui.getFont(), metaSz, lx, iy, Ui.c(timeColor(stats.nanos()), alpha), time(stats.nanos()));
+                    String counts = infoCounts(stats);
+                    if (!counts.isEmpty()) {
+                        dl.addText(ImGui.getFont(), metaSz, lx, iy, Ui.c(MubTheme.DIM, alpha), counts + "   ");
+                        lx += ImGui.calcTextSizeX(counts + "   ") * metaSz / ImGui.getFontSize();
                     }
+                    dl.addText(ImGui.getFont(), metaSz, lx, iy, Ui.c(timeColor(stats.nanos()), alpha), time(stats.nanos()));
                 }
             }
         }
-        // A node where the evaluation failed gets a red outline even with the info line hidden.
-        GraphEvaluator.NodeStats failed = w.stats(n);
-        if (failed != null && failed.failed())
-            dl.addRect(x - 2.5f * zoom, y - 2.5f * zoom, x + W + 2.5f * zoom, y + H + 2.5f * zoom,
-                    Ui.c(MubTheme.ERR, w.statsStale() ? 0.5f : 0.95f), r + 2.5f * zoom, ImDrawFlags.None, 1.6f);
     }
 
     /** "1,234 blocks · 12×8×5" for geometry, "40 points" for locations, empty for values. */
@@ -870,9 +861,6 @@ final class NodeEditor {
         return ms >= 250 ? MubTheme.ERR : ms >= 50 ? 0xE0A040 : MubTheme.DIM;
     }
 
-    private static String clip(String text, int max) {
-        return text.length() <= max ? text : text.substring(0, max - 1) + "…";
-    }
 
     private static String icon(Op op) {
         return switch (op) {

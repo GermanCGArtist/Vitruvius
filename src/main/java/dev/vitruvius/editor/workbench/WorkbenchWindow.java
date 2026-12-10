@@ -607,7 +607,6 @@ public final class WorkbenchWindow {
     /** ImGui colours for text (ImGui wants float RGBA here). */
     private static final class MubThemeColors {
         static final ImVec4 WARN=rgba(dev.liskov.ui.theme.MubTheme.WARN);
-        static final ImVec4 ERR=rgba(dev.liskov.ui.theme.MubTheme.ERR);
         private static ImVec4 rgba(int rgb) { return new ImVec4(((rgb>>16)&255)/255f,((rgb>>8)&255)/255f,(rgb&255)/255f,1); }
     }
 
@@ -826,11 +825,6 @@ public final class WorkbenchWindow {
             return;
         }
         String stale=statsStale()?"   (updating)":"";
-        if (s.failed()) {
-            ImGui.textColored(MubThemeColors.ERR,"Error: "+s.error());
-            ImGui.textDisabled("Failed after "+NodeEditor.time(s.nanos())+stale);
-            return;
-        }
         String counts=NodeEditor.infoCounts(s);
         ImGui.textDisabled((counts.isEmpty()?"":counts+"   /   ")+NodeEditor.time(s.nanos())+stale);
         Ui.tooltip("Time spent in this node itself, not counting the nodes it pulls from.");

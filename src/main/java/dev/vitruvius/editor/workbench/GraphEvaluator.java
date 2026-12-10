@@ -52,17 +52,10 @@ public final class GraphEvaluator {
     /**
      * What one node produced in the last evaluation, for the node editor's info line.
      * blocks is -1 for nodes that do not make geometry; points is -1 for nodes that do not make locations.
-     * nanos is the node's own time, without the time spent pulling its inputs. error is set only on
-     * the node where a failure started, not on the nodes downstream that it took down with it.
+     * nanos is the node's own time, without the time spent pulling its inputs. Nodes that failed have no entry.
      */
-    public record NodeStats(int blocks, int cuts, int regions, int points, Box bounds, long nanos, String error) {
-        public boolean failed() { return error != null; }
+    public record NodeStats(int blocks, int cuts, int regions, int points, Box bounds, long nanos) {
         public boolean geometry() { return blocks >= 0; }
-    }
-    /** An error that already names the node it came from, so the nodes it passes through are not blamed. */
-    private static final class NodeFailure extends IllegalArgumentException {
-        final GraphEvaluator source;
-        NodeFailure(GraphEvaluator source, String message, Throwable cause) { super(message, cause); this.source = source; }
     }
     private final AssemblyGraph graph;
     private final Sources sources;
@@ -150,12 +143,10 @@ public final class GraphEvaluator {
         try {
             Object value = compute(n);
             memo.put(id,value);
-            stats.put(id, describe(value, ownTime(start, inputs), null));
+            stats.put(id, describe(value, ownTime(start, inputs)));
             return value;
         } catch (RuntimeException e) {
-            boolean origin = !(e instanceof NodeFailure f) || f.source != this;
-            if (origin) stats.put(id, describe(null, ownTime(start, inputs), Objects.toString(e.getMessage(), e.getClass().getSimpleName())));
-            throw new NodeFailure(this, n.name + ": " + e.getMessage(), e);
+            throw new IllegalArgumentException(n.name + ": " + e.getMessage(), e);
         } finally {
             visiting.remove(id);
             inputTime.pop();
@@ -164,12 +155,12 @@ public final class GraphEvaluator {
         }
     }
     private static long ownTime(long start, long[] inputs) { return Math.max(0, System.nanoTime() - start - inputs[0]); }
-    private static NodeStats describe(Object value, long nanos, String error) {
+    private static NodeStats describe(Object value, long nanos) {
         if (value instanceof Geometry g)
             return new NodeStats(g.blocks.size(), g.cuts.size(), g.regions.size(), -1,
-                    g.blocks.isEmpty() && g.regions.isEmpty() ? null : g.bounds(), nanos, error);
-        if (value instanceof Locations l) return new NodeStats(-1, 0, 0, l.points.size(), null, nanos, error);
-        return new NodeStats(-1, 0, 0, -1, null, nanos, error);
+                    g.blocks.isEmpty() && g.regions.isEmpty() ? null : g.bounds(), nanos);
+        if (value instanceof Locations l) return new NodeStats(-1, 0, 0, l.points.size(), null, nanos);
+        return new NodeStats(-1, 0, 0, -1, null, nanos);
     }
     private Object input(Node n,String key,Object fallback) {
         String id = n.inputs.get(key);

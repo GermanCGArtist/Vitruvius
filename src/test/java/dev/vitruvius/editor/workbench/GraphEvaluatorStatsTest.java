@@ -25,7 +25,6 @@ class GraphEvaluatorStatsTest {
         var r = stats.get(row.id);
         assertEquals(4,r.blocks());
         assertEquals(new Box(new Vec3i(0,0,0),new Vec3i(7,1,1)),r.bounds());
-        assertFalse(r.failed());
         assertTrue(r.nanos() >= 0);
         assertEquals(4,stats.get(g.output).blocks());
         assertFalse(stats.containsKey(unused.id),"nodes the output does not pull are not evaluated");
@@ -46,7 +45,7 @@ class GraphEvaluatorStatsTest {
         assertEquals(3,evaluator.stats().get(row.id).blocks());
     }
 
-    @Test void errorIsPinnedOnTheNodeWhereItStarted() {
+    @Test void failedNodesHaveNoStatsButTheirInputsKeepTheirs() {
         var g = new AssemblyGraph();
         var zero = g.add(Op.NUMBER,"Zero"); zero.value = 0;
         var divide = g.add(Op.DIVIDE,"Divide").wire("b",zero);
@@ -54,12 +53,11 @@ class GraphEvaluatorStatsTest {
         var row = g.add(Op.ARRAY,"Row").wire("geometry",block).wire("count",divide);
         g.output = g.add(Op.OUTPUT,"Output").wire("geometry",row).id;
         var evaluator = eval(g);
-        var e = assertThrows(IllegalArgumentException.class,()->evaluator.geometry(g.output));
-        assertTrue(e.getMessage().contains("Division by zero"),e.getMessage());
+        assertThrows(IllegalArgumentException.class,()->evaluator.geometry(g.output));
         var stats = evaluator.stats();
-        assertEquals("Division by zero",stats.get(divide.id).error());
-        assertFalse(stats.containsKey(row.id),"downstream nodes are not blamed");
-        assertFalse(stats.containsKey(g.output));
-        assertFalse(stats.get(zero.id).failed());
+        assertTrue(stats.containsKey(zero.id));
+        assertTrue(stats.containsKey(block.id));
+        assertFalse(stats.containsKey(divide.id));
+        assertFalse(stats.containsKey(row.id));
     }
 }
