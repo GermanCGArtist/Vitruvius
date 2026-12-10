@@ -12,6 +12,7 @@ import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.io.*;
 import dev.vitruvius.editor.ui.Keymap;
 import dev.vitruvius.shape.mc.BlockParsing;
+import dev.liskov.ui.theme.MubTheme;
 import imgui.*;
 import imgui.flag.*;
 import imgui.type.ImString;
@@ -67,7 +68,7 @@ public final class WorkbenchWindow {
     private boolean numericEdited;
     private long lastNumericChange;
     private static final long NUMERIC_PREVIEW_DELAY = TimeUnit.MILLISECONDS.toNanos(75);
-    private float viewerFraction=.54f, parameterFraction=.36f;
+    private float viewerFraction=.50f, parameterFraction=.26f;
     private int thumbnailRevision;
     private EditorSession session;
     /** Keys arrive between frames: they run at the start of the next frame, in the panel the pointer was over. */
@@ -432,6 +433,7 @@ public final class WorkbenchWindow {
         ImGui.setNextWindowSize(vp.getSizeX(),vp.getSizeY());
         ImGui.setNextWindowBgAlpha(1);
         ImGui.begin("Assembly workbench",ImGuiWindowFlags.NoTitleBar|ImGuiWindowFlags.NoMove|ImGuiWindowFlags.NoResize|ImGuiWindowFlags.NoDocking);
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing,8*Ui.s(),6*Ui.s());
         toolbar(session);
         drawBake();
         drawSaveDialog(session);
@@ -440,8 +442,10 @@ public final class WorkbenchWindow {
         float w=ImGui.getContentRegionAvailX(), h=ImGui.getContentRegionAvailY();
         float side=Math.min(210,w*.19f);
         ImGui.beginChild("##side",side,h,true);
-        ImGui.textDisabled("ASSEMBLIES");
-        if (ImGui.selectable(name.get()+"##root",scope.isEmpty())) while (!scope.isEmpty()) leave();
+        panelTitle("Assemblies");
+        if (ImGui.selectable(Ui.fitEnd(name.get(),ImGui.getContentRegionAvailX())+"###root",scope.isEmpty()))
+            while (!scope.isEmpty()) leave();
+        Ui.tooltip(name.get());
         hierarchy(root,new ArrayList<>(),0);
         if (library) drawLibrary();
         ImGui.endChild();
@@ -456,7 +460,7 @@ public final class WorkbenchWindow {
             gridLoaded=true;
         }
         ImGui.alignTextToFramePadding();
-        ImGui.textDisabled("VIEWPORT");
+        panelTitle("Viewport");
         ImGui.sameLine();
         if (ImGui.checkbox("Grid",view.grid)) { view.grid=!view.grid; session.setFlag("workbenchGrid",view.grid); }
         Ui.tooltip("Ground grid on y = 0: one line per block, brighter every 16 (chunk borders). X axis red, Z axis blue.");
@@ -480,47 +484,75 @@ public final class WorkbenchWindow {
             viewerFraction=Math.clamp(viewerFraction+ImGui.getIO().getMouseDelta().x/mainWidth,.28f,.72f);
         ImGui.sameLine();
         ImGui.beginChild("##workspace",0,h,false);
-        float inspectorH=Math.max(1,h*parameterFraction);
+        graphToolbar(session);
+        float dividerHeight=5*Ui.s();
+        float available=ImGui.getContentRegionAvailY()-dividerHeight-2*ImGui.getStyle().getItemSpacingY();
+        float minParameterFraction=Math.clamp(110*Ui.s()/Math.max(1,available),.15f,.33f);
+        float inspectorH=Math.max(1,available*Math.max(minParameterFraction,parameterFraction));
+        nodes.draw(0,showInspector?Math.max(1,available-inspectorH):0);
         if (showInspector) {
+            if (splitter("Resize parameters",ImGui.getContentRegionAvailX(),dividerHeight,ImGuiMouseCursor.ResizeNS))
+                parameterFraction=Math.clamp(inspectorH/Math.max(1,available)-ImGui.getIO().getMouseDelta().y/Math.max(1,available),
+                        minParameterFraction,.7f);
             ImGui.beginChild("##inspector",0,inspectorH,true);
-            ImGui.textDisabled("PARAMETERS");
-            inspector();
+            ImGui.pushID(selected.id);
+            inspector(selected);
+            ImGui.popID();
             ImGui.endChild();
-            if (splitter("Resize parameters",ImGui.getContentRegionAvailX(),4,ImGuiMouseCursor.ResizeNS))
-                parameterFraction=Math.clamp(parameterFraction+ImGui.getIO().getMouseDelta().y/h,.15f,.7f);
         }
+        ImGui.endChild();
+        area=nodes.hovered?Area.GRAPH:view.hovered?Area.VIEW:Area.NONE;
+        ImGui.popStyleVar();
+        ImGui.end();
+    }
+
+    private static void panelTitle(String title) {
+        MubTheme.push(MubTheme.uiBold());
+        ImGui.textUnformatted(title);
+        ImGui.popFont();
+    }
+
+    private void graphToolbar(EditorSession session) {
         ImGui.alignTextToFramePadding();
-        ImGui.textDisabled(scopeName());
-        ImGui.sameLine();
-        if (ImGui.button("Arrange selected")) nodes.arrangeSelected();
-        Ui.tooltip("Arrange selected nodes using Houdini-style layout (L).");
-        ImGui.sameLine();
-        if (ImGui.button("Box")) nodes.triggerNetworkBox();
-        Ui.tooltip("Wrap selected nodes in a network box, or draw a region (Shift O).");
-        ImGui.sameLine();
-        if (ImGui.button(nodes.trackpadNav?"Trackpad":"Mouse")) {
-            nodes.trackpadNav=!nodes.trackpadNav;
-            session.setFlag("nodeTrackpadNav",nodes.trackpadNav);
-        }
-        Ui.tooltip(nodes.trackpadNav
-                ?"Blender trackpad nav: 2-finger scroll pans, Cmd/Ctrl+scroll zooms. Click to switch to Mouse."
-                :"Mouse wheel nav: scroll zooms, Ctrl/Shift+scroll pans. Click to switch to Trackpad.");
-        if (nodes.trackpadNav) {
-            ImGui.sameLine();
-            if (ImGui.button(nodes.invertTrackpadPan?"Pan: Inverted":"Pan: Natural")) {
+        panelTitle("Graph");
+        toolbarItem("Actions");
+        if (ImGui.button("Actions")) ImGui.openPopup("Graph actions");
+        if (ImGui.beginPopup("Graph actions")) {
+            if (ImGui.menuItem("Arrange selected","L",false,nodes.picked.size()>1)) nodes.arrangeSelected();
+            if (ImGui.menuItem("Network box","Shift O")) nodes.triggerNetworkBox();
+            Ui.tooltip("Wrap selected nodes in a network box or draw a region.");
+            ImGui.separator();
+            if (ImGui.menuItem("Trackpad navigation","",nodes.trackpadNav)) {
+                nodes.trackpadNav=!nodes.trackpadNav;
+                session.setFlag("nodeTrackpadNav",nodes.trackpadNav);
+            }
+            Ui.tooltip("Trackpad: two-finger scroll pans, Cmd/Ctrl+scroll zooms. Mouse: scroll zooms, Ctrl/Shift+scroll pans.");
+            if (ImGui.menuItem("Invert trackpad pan","",nodes.invertTrackpadPan,nodes.trackpadNav)) {
                 nodes.invertTrackpadPan=!nodes.invertTrackpadPan;
                 session.setFlag("nodeTrackpadInvert",nodes.invertTrackpadPan);
             }
-            Ui.tooltip(nodes.invertTrackpadPan
-                    ?"Inverted pan (Blender style: swipe left to move right). Click for Natural."
-                    :"Natural pan (swipe right to move right). Click for Inverted (Blender style).");
+            ImGui.endPopup();
         }
-        ImGui.sameLine();
-        if (ImGui.smallButton("Preview output")) preview(graph.find(graph.output));
-        nodes.draw(0,0);
-        ImGui.endChild();
-        area=nodes.hovered?Area.GRAPH:view.hovered?Area.VIEW:Area.NONE;
-        ImGui.end();
+        toolbarItem("Parameters",ImGui.getFrameHeight());
+        if (ImGui.checkbox("Parameters",showInspector)) showInspector=!showInspector;
+        Ui.tooltip("Toggle node parameters (N or P over the graph).");
+        toolbarItem("Preview output");
+        if (Ui.button("Preview output",flag.equals(graph.output),true,0,null)) preview(graph.find(graph.output));
+        if (inSubnet()) {
+            String path=scopeName();
+            ImGui.textDisabled(Ui.fitMiddle(path,ImGui.getContentRegionAvailX()));
+            Ui.tooltip(path);
+        }
+    }
+
+    private static void toolbarItem(String label) {
+        toolbarItem(label,2*ImGui.getStyle().getFramePaddingX());
+    }
+
+    private static void toolbarItem(String label,float extraWidth) {
+        float width=ImGui.calcTextSizeX(label)+extraWidth+ImGui.getStyle().getItemSpacingX();
+        if (ImGui.getItemRectMaxX()+width<=ImGui.getCursorScreenPosX()+ImGui.getContentRegionAvailX())
+            ImGui.sameLine();
     }
 
     private static boolean splitter(String label,float width,float height,int cursor) {
@@ -577,11 +609,6 @@ public final class WorkbenchWindow {
         if (ImGui.beginPopup("Assembly edit")) {
             if (ImGui.menuItem("Undo","Ctrl Z",false,!undo.isEmpty())) history(false);
             if (ImGui.menuItem("Redo","Ctrl Shift Z",false,!redo.isEmpty())) history(true);
-            if (ImGui.menuItem("Show parameters","N",showInspector)) showInspector=!showInspector;
-            if (ImGui.menuItem("Invert trackpad pan","",nodes.invertTrackpadPan)) {
-                nodes.invertTrackpadPan=!nodes.invertTrackpadPan;
-                session.setFlag("nodeTrackpadInvert",nodes.invertTrackpadPan);
-            }
             if (ImGui.menuItem("Refresh sources")) { changed=true; refreshLibrary(); }
             ImGui.endPopup();
         }
@@ -590,6 +617,7 @@ public final class WorkbenchWindow {
             if (ImGui.button("Parent assembly")) { Path p=parents.peek(); requestOpen(p); if (p.equals(file)) parents.pop(); }
         }
         if (!scope.isEmpty()) { ImGui.sameLine(); if (ImGui.button("Up one assembly")) leave(); }
+        ImGui.separator();
         if (Ui.button("Undo",false,!undo.isEmpty(),0,null)) history(false);
         Ui.tooltip("Undo · Cmd Z / Ctrl Z");
         ImGui.sameLine();
@@ -597,8 +625,13 @@ public final class WorkbenchWindow {
         Ui.tooltip("Redo · Cmd Shift Z / Ctrl Shift Z");
         ImGui.sameLine();
         ImGui.alignTextToFramePadding();
-        ImGui.text((dirty?"* ":"")+name.get()+"   /   "+graph.find(flag).name);
-        if (!message.isEmpty()) { ImGui.sameLine(); ImGui.textColored(MubThemeColors.WARN,message); }
+        String title=name.get()+(dirty?" *":"");
+        float statusWidth=ImGui.getContentRegionAvailX();
+        String text=message.isEmpty()?title+"   ·   Preview: "+graph.find(flag).name:title+"   ·   "+message;
+        if (!message.isEmpty()) ImGui.pushStyleColor(ImGuiCol.Text,MubThemeColors.WARN);
+        ImGui.textUnformatted(Ui.fitMiddle(text,statusWidth));
+        if (!message.isEmpty()) ImGui.popStyleColor();
+        Ui.tooltip(text);
     }
 
     private Node addShape() {
@@ -872,10 +905,24 @@ public final class WorkbenchWindow {
         if (ImGui.button("Close")) { bakeId=null; ImGui.closeCurrentPopup(); }
         ImGui.textWrapped(message); ImGui.endPopup();
     }
-    private void inspector() {
-        Node n=selected;
-        ImGui.text(n.name+"   /   "+label(n.op));
-        if (nodes.picked.size()>1) { ImGui.sameLine(); ImGui.textDisabled("("+nodes.picked.size()+" selected)"); }
+    private void inspector(Node n) {
+        if (n.op!=Op.OUTPUT) {
+            if (ImGui.button("Node")) ImGui.openPopup("Node actions");
+            if (ImGui.beginPopup("Node actions")) {
+                boolean remove=ImGui.menuItem("Remove node","X");
+                ImGui.endPopup();
+                if (remove) {
+                    removeNodes(List.of(n));
+                    return;
+                }
+            }
+            ImGui.sameLine();
+        }
+        ImGui.alignTextToFramePadding();
+        String title=label(n.op);
+        if (nodes.picked.size()>1) title+="   ·   "+nodes.picked.size()+" selected";
+        panelTitle(Ui.fitMiddle(title,ImGui.getContentRegionAvailX()));
+        ImGui.separator();
         string("Name",n.name,v->n.name=v);
         if (n.assembly!=null) {
             if (ImGui.button("Enter assembly (Tab)")) { enter(n); return; }
@@ -897,7 +944,7 @@ public final class WorkbenchWindow {
         if (n.op==Op.SWITCH) drawSwitch(n);
         if (n.op==Op.NUMBER || n.op==Op.NUMBER_INPUT) {
             // Houdini's parameter type: Float or Integer
-            if (ImGui.beginCombo("Type",n.integer?"Integer":"Float")) {
+            if (parameterCombo("Type",n.integer?"Integer":"Float")) {
                 if (ImGui.selectable("Float",!n.integer) && n.integer) edit("Float parameter",()->n.integer=false);
                 if (ImGui.selectable("Integer",n.integer) && !n.integer) edit("Integer parameter",()->{ n.integer=true; n.value=Math.rint(n.value); });
                 ImGui.endCombo();
@@ -910,27 +957,6 @@ public final class WorkbenchWindow {
         for (String socket:n.sockets()) {
             String id=n.inputs.get(socket);
             Type type=n.inputType(socket);
-            if (id==null && GraphEdits.canDrive(type)) {
-                boolean drive = ImGui.smallButton("Drive##"+socket);
-                Ui.tooltip("Create and connect a node using this input's current value.");
-                if (drive) {
-                    edit("Create parameter driver",()->nodes.select(GraphEdits.drive(graph,n,socket)));
-                    return;
-                }
-                ImGui.sameLine();
-            }
-            if (inSubnet() && id==null) {
-                boolean expose = ImGui.smallButton("Expose##"+socket);
-                Ui.tooltip("Add this input to the parent assembly's interface.");
-                if (expose) {
-                    edit("Expose parameter",()->GraphEdits.expose(graph,n,socket));
-                    id=n.inputs.get(socket);
-                }
-                ImGui.sameLine();
-            }
-            if (!scope.isEmpty() && id!=null && graph.find(id).parameter()) {
-                ImGui.textDisabled("Exposed: "+n.socketLabel(socket));
-            }
             String label = n.socketLabel(socket);
             if (n.op == Op.MERGE && socket.equals("mask")) label = "Upper layer mask";
             if (id==null && n.refs.containsKey(socket)) label += " (ref)";
@@ -941,7 +967,7 @@ public final class WorkbenchWindow {
                 default -> label;
             };
             String unwired = n.op == Op.MERGE && socket.equals("mask") ? "None" : n.refs.containsKey(socket) ? "Reference" : "Default";
-            if (ImGui.beginCombo(label+"##"+socket,id==null?unwired:outputLabel(graph.find(id),id))) {
+            if (parameterCombo(label+"##"+socket,id==null?unwired:outputLabel(graph.find(id),id))) {
                 if (ImGui.selectable("Disconnect")) edit("Disconnect",()->n.inputs.remove(socket));
                 for (Node source:graph.nodes) {
                     if (source==n || source.type()!=type || graph.dependsOn(source,n.id)) continue;
@@ -954,6 +980,26 @@ public final class WorkbenchWindow {
                 ImGui.endCombo();
             }
             refMenu(n,socket);
+            id=n.inputs.get(socket);
+            if (id==null && GraphEdits.canDrive(type)) {
+                boolean drive=ImGui.smallButton("Drive##"+socket);
+                Ui.tooltip("Create and connect a node using this input's current value.");
+                if (drive) {
+                    edit("Create parameter driver",()->nodes.select(GraphEdits.drive(graph,n,socket)));
+                    return;
+                }
+                if (inSubnet()) toolbarItem("Expose");
+            }
+            if (inSubnet() && id==null) {
+                boolean expose=ImGui.smallButton("Expose##"+socket);
+                Ui.tooltip("Add this input to the parent assembly's interface.");
+                if (expose) {
+                    edit("Expose parameter",()->GraphEdits.expose(graph,n,socket));
+                    id=n.inputs.get(socket);
+                }
+            }
+            if (inSubnet() && id!=null && graph.find(id).parameter())
+                ImGui.textDisabled("Exposed on parent");
             if (id==null && n.assembly!=null && !n.refs.containsKey(socket)) {
                 Node port=n.assembly.find(socket);
                 if (type==Type.NUMBER && port.integer) integer(port.name+"##default"+port.id,(int)Math.round(port.value),v->port.value=v);
@@ -986,7 +1032,7 @@ public final class WorkbenchWindow {
         if (n.op==Op.CURVE_CIRCLE) {
             if (free(n,"center")) vector3d("Center",n.vector,v->n.vector=v);
             if (free(n,"radius")) number("Radius",n.value,v->n.value=Math.max(0.5,v));
-            if (ImGui.beginCombo("Axis",String.valueOf("XYZ".charAt(Math.clamp(n.axis,0,2))))) {
+            if (parameterCombo("Axis",String.valueOf("XYZ".charAt(Math.clamp(n.axis,0,2))))) {
                 for (int axis=0;axis<3;axis++) {
                     int chosen=axis;
                     if (ImGui.selectable(String.valueOf("XYZ".charAt(axis)),axis==n.axis)) edit("Circle axis",()->n.axis=chosen);
@@ -1030,13 +1076,13 @@ public final class WorkbenchWindow {
         if (n.op==Op.ARRAY && free(n,"step") || n.op==Op.TRANSFORM && free(n,"offset")
                 || n.op==Op.VECTOR || n.op==Op.VECTOR_INPUT)
             vector3d("XYZ",n.vector,v->n.vector=v);
-        if (n.op==Op.BOUNDS && ImGui.beginCombo("Measure",n.measure)) {
+        if (n.op==Op.BOUNDS && parameterCombo("Measure",n.measure)) {
             for (String mode:List.of("min","max","size")) if (ImGui.selectable(mode)) edit("Measure",()->n.measure=mode);
             ImGui.endCombo();
         }
         if (n.op==Op.ALIGN_TOP) {
             AlignmentSide side = n.alignmentSide == null ? AlignmentSide.TOP : n.alignmentSide;
-            if (ImGui.beginCombo("Side",side.label)) {
+            if (parameterCombo("Side",side.label)) {
                 for (AlignmentSide option : AlignmentSide.values()) {
                     if (ImGui.selectable(option.label,option==side))
                         edit("Align to side",()->n.alignmentSide=option);
@@ -1044,9 +1090,13 @@ public final class WorkbenchWindow {
                 ImGui.endCombo();
             }
         }
-        if ((n.op==Op.BLOCK_STATE || n.op==Op.BLOCK_STATE_INPUT) && !n.refs.containsKey(NodeRefs.VALUE) || n.op==Op.BLOCK && free(n,"block"))
-            blockState("Block state",n);
-        if (n.op==Op.BLOCK_STATE || n.op==Op.BLOCK_STATE_INPUT) refMenu(n,NodeRefs.VALUE);
+        if (n.op==Op.BLOCK_STATE || n.op==Op.BLOCK_STATE_INPUT) {
+            if (n.refs.containsKey(NodeRefs.VALUE)) {
+                ImGui.textDisabled("Block state");
+                refMenu(n,NodeRefs.VALUE);
+            } else blockState("Block state",n,NodeRefs.VALUE);
+        }
+        if (n.op==Op.BLOCK && free(n,"block")) blockState("Block state",n);
         if (n.op==Op.BLOCK) {
             if (ImGui.checkbox("Complete beds",n.completeBeds)) edit("Complete beds",()->n.completeBeds=!n.completeBeds);
             if (ImGui.isItemHovered()) ImGui.setTooltip("Generate the matching head or foot beside the bed block.");
@@ -1065,27 +1115,61 @@ public final class WorkbenchWindow {
             if (n.path.endsWith(".lasm") && ImGui.button("Enter assembly")) openLinked(n);
         }
         if (n.op==Op.EDIT) {
-            ImString b=new ImString(brush,256); if (ImGui.inputText("Brush block",b)) brush=b.get();
-            if (ImGui.beginCombo("Tool",tool)) {
+            ImString b=new ImString(brush,256);
+            if (ImGui.inputText(parameterField("Brush block",0),b)) brush=b.get();
+            if (parameterCombo("Tool",tool)) {
                 for (String m:List.of("Inspect","Add","Replace","Erase")) if (ImGui.selectable(m)) {tool=m; if (!flag.equals(n.id)) { flag=n.id; changed=true; fitOnPreviewArrival=true; }}
                 ImGui.endCombo();
             }
             if (ImGui.button("Place at origin")) safely(()->stroke(Vec3i.ZERO,brush));
         }
-        if (n.op!=Op.OUTPUT && ImGui.button("Remove node (X)")) removeNodes(List.of(n));
     }
+
+    private static String parameterField(String label,float trailingWidth) {
+        int marker=label.indexOf("##");
+        String caption=marker<0?label:label.substring(0,marker);
+        float scale=Ui.s();
+        float available=ImGui.getContentRegionAvailX();
+        float labelWidth=Math.min(152*scale,available*.32f);
+        float fieldX=ImGui.getCursorPosX()+labelWidth;
+        ImGui.alignTextToFramePadding();
+        if (ImGui.calcTextSizeX(caption)+ImGui.getStyle().getItemSpacingX()<labelWidth) {
+            ImGui.textUnformatted(caption);
+            ImGui.sameLine(0,0);
+            ImGui.setCursorPosX(fieldX);
+        } else ImGui.textWrapped(caption);
+        float fieldWidth=ImGui.getContentRegionAvailX();
+        if (fieldWidth-trailingWidth>=100*scale) fieldWidth-=trailingWidth;
+        ImGui.setNextItemWidth(Math.clamp(fieldWidth,1,360*scale));
+        return "##"+label;
+    }
+
+    private static boolean parameterCombo(String label,String current) {
+        return ImGui.beginCombo(parameterField(label,0),current);
+    }
+
     private void string(String label,String current,java.util.function.Consumer<String> setter) {
+        string(label,current,setter,0);
+    }
+    private void string(String label,String current,java.util.function.Consumer<String> setter,float trailingWidth) {
         ImString field=new ImString(current,512);
-        if (ImGui.inputText(label,field)) edit(label,()->setter.accept(field.get()));
+        if (ImGui.inputText(parameterField(label,trailingWidth),field)) edit(label,()->setter.accept(field.get()));
     }
     private void blockState(String label,Node node) {
-        string(label,node.block,v->node.block=v);
+        blockState(label,node,null);
+    }
+    private void blockState(String label,Node node,String reference) {
+        String browse=BlockBrowser.BUTTON_LABEL;
+        float browseWidth=ImGui.calcTextSizeX(browse)+2*ImGui.getStyle().getFramePaddingX()+ImGui.getStyle().getItemSpacingX();
+        string(label,node.block,v->node.block=v,browseWidth);
+        if (reference!=null) refMenu(node,reference);
+        toolbarItem(browse);
         ImGui.pushID(node.id);
         blockBrowser.draw(node.block,id->edit("Choose block",()->node.block=id));
         ImGui.popID();
     }
     private void mathModeScalar(Node n) {
-        if (!ImGui.beginCombo("Operation",NodeMath.label(n.math))) return;
+        if (!parameterCombo("Operation",NodeMath.label(n.math))) return;
         for (NodeMath.Category cat : NodeMath.Category.values()) {
             ImGui.separatorText(cat.label);
             for (NodeMath.Scalar option : NodeMath.Scalar.values()) {
@@ -1117,7 +1201,7 @@ public final class WorkbenchWindow {
     }
     private void drawClip(Node n) {
         ClipMode cm=n.clipMode==null?ClipMode.AXES:n.clipMode;
-        if (ImGui.beginCombo("Mode",cm.label)) {
+        if (parameterCombo("Mode",cm.label)) {
             for (ClipMode opt : ClipMode.values()) {
                 if (ImGui.selectable(opt.label,opt==cm) && opt!=cm) {
                     edit("Clip mode",()->{ n.clipMode=opt; n.inputs.keySet().retainAll(n.sockets()); });
@@ -1145,7 +1229,7 @@ public final class WorkbenchWindow {
             }
             if (free(n,"distance")) number("Distance",n.value,v->n.value=v);
             String keepLabel=n.clipKeepPositive?"Above plane (+)":"Below plane (-)";
-            if (ImGui.beginCombo("Keep",keepLabel)) {
+            if (parameterCombo("Keep",keepLabel)) {
                 if (ImGui.selectable("Above plane (+)",n.clipKeepPositive)) edit("Clip keep",()->n.clipKeepPositive=true);
                 if (ImGui.selectable("Below plane (-)",!n.clipKeepPositive)) edit("Clip keep",()->n.clipKeepPositive=false);
                 ImGui.endCombo();
@@ -1153,7 +1237,7 @@ public final class WorkbenchWindow {
         }
     }
     private void drawSwitch(Node n) {
-        if (ImGui.beginCombo("Switch type",n.switchType.name().charAt(0)+n.switchType.name().substring(1).toLowerCase(Locale.ROOT).replace('_',' '))) {
+        if (parameterCombo("Switch type",n.switchType.name().charAt(0)+n.switchType.name().substring(1).toLowerCase(Locale.ROOT).replace('_',' '))) {
             for (Type t:Type.values()) {
                 if (!ImGui.selectable(t.name().charAt(0)+t.name().substring(1).toLowerCase(Locale.ROOT).replace('_',' '),t==n.switchType) || t==n.switchType) continue;
                 edit("Switch type",()->{
@@ -1206,14 +1290,14 @@ public final class WorkbenchWindow {
         if (ImGui.smallButton(label+"##clipdir")) edit("Clip direction",()->n.otherVector=dir);
     }
     private void clipAxisCombo(String label,ClipSide current,java.util.function.Consumer<ClipSide> setter) {
-        if (!ImGui.beginCombo(label,current.label)) return;
+        if (!parameterCombo(label,current.label)) return;
         for (ClipSide side : ClipSide.values()) {
             if (ImGui.selectable(side.label,side==current) && side!=current) edit("Clip axis",()->setter.accept(side));
         }
         ImGui.endCombo();
     }
     private <E extends Enum<E>> void mathMode(Node n,E current,E[] options,java.util.function.Consumer<E> setter) {
-        if (!ImGui.beginCombo("Operation",NodeMath.label(current))) return;
+        if (!parameterCombo("Operation",NodeMath.label(current))) return;
         for (E option : options) {
             if (!ImGui.selectable(NodeMath.label(option),option==current) || option==current) continue;
             edit("Change operation",()->{
@@ -1225,7 +1309,7 @@ public final class WorkbenchWindow {
     }
     private void rotation(String label,int turns,java.util.function.IntConsumer setter) {
         int current = Math.floorMod(turns,4);
-        if (ImGui.beginCombo(label,ROTATIONS.get(current))) {
+        if (parameterCombo(label,ROTATIONS.get(current))) {
             for (int i=0;i<ROTATIONS.size();i++) {
                 int rotation=i;
                 if (ImGui.selectable(ROTATIONS.get(i),current==i))
@@ -1235,14 +1319,14 @@ public final class WorkbenchWindow {
         }
     }
     private void drawShape(Node node) {
-        if (ImGui.beginCombo("Shape",node.shape.displayName)) {
+        if (parameterCombo("Shape",node.shape.displayName)) {
             for (ShapeType type:ShapeType.values()) if (type!=ShapeType.CUSTOM && ImGui.selectable(type.displayName,type==node.shape))
                 edit("Change shape",()->node.shape=type);
             ImGui.endCombo();
         }
         if (free(node,"size")) vector("Size",node.vector.toVec3i(),v->node.vector=Vec3d.of(v));
         if (node.shape.usesAxis() && free(node,"axis")
-                && ImGui.beginCombo("Axis",String.valueOf("XYZ".charAt(Math.clamp(node.axis,0,2))))) {
+                && parameterCombo("Axis",String.valueOf("XYZ".charAt(Math.clamp(node.axis,0,2))))) {
             for (int axis=0;axis<3;axis++) {
                 int selectedAxis=axis;
                 if (ImGui.selectable(String.valueOf("XYZ".charAt(axis)),axis==node.axis))
@@ -1265,7 +1349,7 @@ public final class WorkbenchWindow {
 
     private void number(String label,double value,java.util.function.DoubleConsumer setter) {
         float[] field={(float)value};
-        boolean edited=ImGui.dragFloat(label,field,0.05f,-Float.MAX_VALUE,Float.MAX_VALUE,"%.4g");
+        boolean edited=ImGui.dragFloat(parameterField(label,0),field,0.05f,-Float.MAX_VALUE,Float.MAX_VALUE,"%.4g");
         if (ImGui.isItemActivated()) numericEdited=false;
         if (edited && Float.isFinite(field[0])) numericChange(()->setter.accept(field[0]));
         if (ImGui.isItemDeactivated()) numericEdited=false;
@@ -1284,7 +1368,7 @@ public final class WorkbenchWindow {
 
     private void integer(String label,int value,java.util.function.IntConsumer setter) {
         int[] field={value};
-        boolean edited=ImGui.dragInt(label,field,0.2f);
+        boolean edited=ImGui.dragInt(parameterField(label,0),field,0.2f);
         if (ImGui.isItemActivated()) numericEdited=false;
         if (edited) numericChange(()->setter.accept(field[0]));
         if (ImGui.isItemDeactivated()) numericEdited=false;

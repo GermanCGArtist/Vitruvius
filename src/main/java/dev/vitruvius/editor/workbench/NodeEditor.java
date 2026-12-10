@@ -518,9 +518,10 @@ final class NodeEditor {
             maxY = Math.max(maxY, n.canvasY + GraphEdits.height(n));
         }
         float bw = maxX - minX + 80, bh = maxY - minY + 80;
-        zoom = Math.clamp(Math.min(winW / bw, (winH - 20) / bh), .15f, 1.25f);
+        float canvasHeight = winH - hintBarHeight();
+        zoom = Math.clamp(Math.min(winW / bw, canvasHeight / bh), .15f, 1.25f);
         panX = winW / 2 - (minX + maxX) / 2 * zoom;
-        panY = bh * zoom <= winH - 20 ? (winH - 20) / 2 - (minY + maxY) / 2 * zoom : 40 - minY * zoom;
+        panY = bh * .15f <= canvasHeight ? canvasHeight / 2 - (minY + maxY) / 2 * zoom : 40 - minY * zoom;
     }
 
     private void zoomAt(float mx, float my, float factor) {
@@ -685,13 +686,15 @@ final class NodeEditor {
                     ? "2-finger pan   Cmd/Ctrl+scroll zoom   Shift A add   Shift O box   L arrange selected"
                     : "Shift A add   Shift O box   L arrange selected   Alt RMB connect   Ctrl RMB cut   R preview";
         };
-        float bar = ImGui.getFontSize() + 10;
+        float bar = hintBarHeight();
         dl.addRectFilled(winX, winY + winH - bar, winX + winW, winY + winH, Ui.c(MubTheme.BG, .92f));
-        dl.addText(winX + 8, winY + winH - bar + 5, Ui.c(MubTheme.DIM, .9f), hint);
+        dl.addText(winX + 8, winY + winH - bar + 5, Ui.c(MubTheme.DIM, .9f), Ui.fitEnd(hint, winW - 16));
         dl.popClipRect();
         menus();
         ImGui.endChild();
     }
+
+    private static float hintBarHeight() { return ImGui.getFontSize() + 10; }
 
     private void drawNetworkBoxes(ImDrawList dl, float mx, float my) {
         if (g().boxes == null) return;
