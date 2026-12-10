@@ -61,7 +61,7 @@ public final class VitruviusWorldRenderer {
     private static int diffTickCounter;
     private static long lastPerfLogNs;
 
-    private record DrawItem(SectionMeshCache.GpuLayer layer, float offX, float offY, float offZ) {}
+    private record DrawItem(SectionMeshCache.GpuLayer layer, float offX, float offY, float offZ, float opacity) {}
     private record Batch(RenderType renderType, Vector4f colorModulator, List<DrawItem> items) {}
 
     private VitruviusWorldRenderer() {}
@@ -104,6 +104,14 @@ public final class VitruviusWorldRenderer {
 
     public static void setGhostAlpha(float alpha) {
         ghostAlpha = Math.max(0.1f, Math.min(1.0f, alpha));
+    }
+
+    public static boolean usesGhostTint(float alpha) {
+        return alpha < 0.99f;
+    }
+
+    public static ChunkHandoff chunkHandoff(Minecraft mc, Vec3 camera) {
+        return new ChunkHandoff(camera.x, camera.z, mc.options.getEffectiveRenderDistance() * 16.0);
     }
 
     public static boolean showDiffOverlays() {
@@ -160,12 +168,10 @@ public final class VitruviusWorldRenderer {
         Vec3 camPos = camState.pos;
         var frustum = camState.cullFrustum;
 
-        int renderDistBlocks = mc.options.renderDistance().get() * 16;
-        double maxDistSq = (double) renderDistBlocks * renderDistBlocks;
-        double maxDiffDistSq = maxDistSq;
+        ChunkHandoff handoff = chunkHandoff(mc, camPos);
 
         float alpha = ghostAlpha;
-        boolean ghosted = alpha < 0.99f;
+        boolean ghosted = usesGhostTint(alpha);
 
         record VisibleSection(SectionMeshCache.GpuSection sec, double distSq, float ox, float oy, float oz) {}
         List<VisibleSection> visible = new ArrayList<>();
@@ -174,6 +180,7 @@ public final class VitruviusWorldRenderer {
             boolean wantBlocks = sec.hasBlocks();
             boolean wantDiffs = showDiffOverlays && sec.diffs != null;
             if (!wantBlocks && !wantDiffs) continue;
+            if (!handoff.drawsDetail(sec.sx, sec.sz)) continue;
 
             double cx = (sec.sx << 4) + 8.0;
             double cy = (sec.sy << 4) + 8.0;
@@ -182,7 +189,6 @@ public final class VitruviusWorldRenderer {
             double dy = cy - camPos.y;
             double dz = cz - camPos.z;
             double distSq = dx * dx + dy * dy + dz * dz;
-            if (distSq > maxDistSq) continue;
             if (frustum != null && !isInFrustum(frustum, sec)) continue;
 
             float ox = (float) ((sec.sx << 4) - camPos.x);
@@ -204,20 +210,23 @@ public final class VitruviusWorldRenderer {
             SectionMeshCache.GpuSection sec = vs.sec();
             float ox = vs.ox(), oy = vs.oy(), oz = vs.oz();
             if (sec.solid != null) {
-                solids.add(new DrawItem(sec.solid, ox, oy, oz));
+                solids.add(new DrawItem(sec.solid, ox, oy, oz, 1));
                 maxIndices = Math.max(maxIndices, sec.solid.indexCount);
             }
             if (sec.cutout != null) {
-                cutouts.add(new DrawItem(sec.cutout, ox, oy, oz));
+                cutouts.add(new DrawItem(sec.cutout, ox, oy, oz, 1));
                 maxIndices = Math.max(maxIndices, sec.cutout.indexCount);
             }
             if (sec.translucent != null) {
-                translucents.add(new DrawItem(sec.translucent, ox, oy, oz));
+                translucents.add(new DrawItem(sec.translucent, ox, oy, oz, 1));
                 maxIndices = Math.max(maxIndices, sec.translucent.indexCount);
             }
-            if (showDiffOverlays && sec.diffs != null && vs.distSq() <= maxDiffDistSq) {
-                diffs.add(new DrawItem(sec.diffs, ox, oy, oz));
-                maxIndices = Math.max(maxIndices, sec.diffs.indexCount);
+            if (showDiffOverlays && sec.diffs != null) {
+                float opacity = handoff.overlayOpacity(sec.sx, sec.sz);
+                if (opacity > 0) {
+                    diffs.add(new DrawItem(sec.diffs, ox, oy, oz, opacity));
+                    maxIndices = Math.max(maxIndices, sec.diffs.indexCount);
+                }
             }
         }
 
@@ -271,7 +280,8 @@ public final class VitruviusWorldRenderer {
                 Matrix4f sectionMv = new Matrix4f(modelView).translate(item.offX(), item.offY(), item.offZ());
                 transforms[i] = new DynamicGpuData.Transform(
                         sectionMv,
-                        b.colorModulator(),
+                        item.opacity() == 1 ? b.colorModulator()
+                                : new Vector4f(b.colorModulator()).mul(1f, 1f, 1f, item.opacity()),
                         ZERO_OFFSET,
                         IDENTITY
                 );

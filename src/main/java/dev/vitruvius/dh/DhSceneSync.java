@@ -6,6 +6,10 @@ import com.seibel.distanthorizons.api.interfaces.render.IDhApiCustomRenderObject
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiCustomRenderRegister;
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiRenderableBoxGroup;
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper;
+import com.seibel.distanthorizons.api.methods.events.DhApiEventRegister;
+import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeRenderSetupEvent;
+import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiEventParam;
+import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
 import com.seibel.distanthorizons.api.objects.math.DhApiVec3d;
 import com.seibel.distanthorizons.api.objects.render.DhApiRenderableBox;
 import dev.vitruvius.api.SceneGraphApi;
@@ -19,7 +23,9 @@ import dev.vitruvius.heavymatica.place.HeavymaticPlacement;
 import dev.vitruvius.heavymatica.place.PlacementStore;
 import dev.vitruvius.heavymatica.render.HeavymaticRender;
 import dev.vitruvius.heavymatica.ui.ProxySync;
+import dev.vitruvius.render.ChunkHandoff;
 import dev.vitruvius.render.VitruviusLayerState;
+import dev.vitruvius.render.VitruviusWorldRenderer;
 import dev.vitruvius.scene.LiveScene;
 import dev.vitruvius.shape.mc.BlockParsing;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -28,6 +34,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
 import java.awt.Color;
 import java.util.ArrayList;
@@ -44,15 +51,14 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Synchronizes {@link LiveScene} (greedy-meshed schematics) and {@link SceneGraphApi.ResolvedHeavymatic}
- * translucent volumes with Distant Horizons' {@link IDhApiCustomRenderRegister}, culling box groups
- * inside vanilla chunk render distance for a seamless handoff.
+ * translucent volumes with Distant Horizons' {@link IDhApiCustomRenderRegister}.
  */
 final class DhSceneSync {
-    private record BuiltDhSection(long key, int baseX, int baseY, int baseZ, List<DhApiRenderableBox> boxes, long generation) {}
+    private record BuiltDhColumn(long key, List<DhApiRenderableBox> boxes, long generation) {}
 
     private static final Map<Long, IDhApiRenderableBoxGroup> SCHEMATIC_GROUPS = new ConcurrentHashMap<>();
     private static final Map<String, IDhApiRenderableBoxGroup> HEAVYMATIC_GROUPS = new ConcurrentHashMap<>();
-    private static final ConcurrentLinkedQueue<BuiltDhSection> READY_SECTIONS = new ConcurrentLinkedQueue<>();
+    private static final ConcurrentLinkedQueue<BuiltDhColumn> READY_COLUMNS = new ConcurrentLinkedQueue<>();
     private static final AtomicLong BUILD_GEN = new AtomicLong(0L);
     private static final ExecutorService DH_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "vitruvius-dh-mesher");
@@ -62,6 +68,8 @@ final class DhSceneSync {
 
     private static volatile long lastSceneVersion = -1L;
     private static volatile LayerView lastLayers;
+    private static float lastOpacity = -1;
+    private static IDhApiCustomRenderRegister currentRegister;
     private static volatile boolean heavymaticsDirty = true;
     private static volatile int tickCounter;
 
@@ -73,65 +81,79 @@ final class DhSceneSync {
         PlacementStore.addListener(() -> heavymaticsDirty = true);
         HeavymaticRender.addOutlineListener(() -> heavymaticsDirty = true);
 
+        DhApiEventRegister.on(DhApiBeforeRenderSetupEvent.class, new DhApiBeforeRenderSetupEvent() {
+            @Override
+            public void beforeSetup(DhApiEventParam<DhApiRenderParam> event) {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc.level == null || event.value.clientLevelWrapper == null
+                        || event.value.clientLevelWrapper.getWrappedMcObject() != mc.level) return;
+                updateVanillaDistanceHandoff(mc);
+            }
+        });
+
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.level == null || mc.player == null) {
-                clearAllGroups();
+                if (currentRegister != null) clearAllGroups();
                 return;
             }
-            if (++tickCounter < 10) return;
-            tickCounter = 0;
-
             if (DhApi.Delayed.worldProxy == null || DhApi.Delayed.customRenderObjectFactory == null) {
                 return;
             }
-            sync(mc);
+            if (++tickCounter >= 10) {
+                tickCounter = 0;
+                sync(mc);
+            }
+            if (currentRegister != null && LiveScene.shared().isRenderingEnabled()
+                    && !READY_COLUMNS.isEmpty()) {
+                applyReadyColumns(currentRegister);
+            }
         });
     }
 
     private static void sync(Minecraft mc) {
-        IDhApiCustomRenderRegister register = activeRenderRegister();
+        IDhApiCustomRenderRegister register = activeRenderRegister(mc);
+        if (register != currentRegister) {
+            clearAllGroups();
+            currentRegister = register;
+        }
         if (register == null) return;
 
         LiveScene scene = LiveScene.shared();
         LayerView layers = VitruviusLayerState.shared().read();
-        boolean rendering = scene.isRenderingEnabled();
-
-        if (!rendering) {
-            for (IDhApiRenderableBoxGroup g : SCHEMATIC_GROUPS.values()) g.setActive(false);
-            for (IDhApiRenderableBoxGroup g : HEAVYMATIC_GROUPS.values()) g.setActive(false);
-            return;
-        }
+        if (!scene.isRenderingEnabled()) return;
 
         long ver = scene.version();
+        float opacity = VitruviusWorldRenderer.ghostAlpha();
         boolean sceneChanged = ver != lastSceneVersion;
-        if (sceneChanged || !layers.equals(lastLayers)) {
+        boolean layersChanged = !layers.equals(lastLayers);
+        if (sceneChanged || layersChanged || opacity != lastOpacity) {
             lastSceneVersion = ver;
             lastLayers = layers;
-            scheduleSchematicRebuild(register, scene, layers);
-            heavymaticsDirty = true;
+            lastOpacity = opacity;
+            scheduleSchematicRebuild(register, scene, layers, opacity);
+            if (sceneChanged || layersChanged) heavymaticsDirty = true;
         }
         if (heavymaticsDirty) {
             heavymaticsDirty = false;
             rebuildHeavymaticGroups(register);
         }
 
-        applyReadySections(register);
-        updateVanillaDistanceHandoff(mc);
     }
 
     private static void scheduleSchematicRebuild(
             IDhApiCustomRenderRegister register,
             LiveScene scene,
-            LayerView layers
+            LayerView layers,
+            float opacity
     ) {
         Set<Long> populated = Set.copyOf(scene.populatedSections());
-        Set<Long> populatedRegions = new java.util.HashSet<>();
+        Map<Long, List<Long>> byColumn = new HashMap<>();
         for (long key : populated) {
-            populatedRegions.add(LiveScene.sectionKey(
-                    SectionPos.x(key) >> 2, SectionPos.y(key) >> 2, SectionPos.z(key) >> 2));
+            long column = LiveScene.sectionKey(SectionPos.x(key), 0, SectionPos.z(key));
+            byColumn.computeIfAbsent(column, unused -> new ArrayList<>()).add(key);
         }
         SCHEMATIC_GROUPS.entrySet().removeIf(e -> {
-            if (!populatedRegions.contains(e.getKey())) {
+            if (!byColumn.containsKey(e.getKey())) {
                 register.remove(e.getValue().getId());
                 return true;
             }
@@ -139,28 +161,13 @@ final class DhSceneSync {
         });
 
         long gen = BUILD_GEN.incrementAndGet();
-        READY_SECTIONS.clear();
+        READY_COLUMNS.clear();
         DH_EXECUTOR.execute(() -> {
-            // Group 16x16x16 sections into 4x4x4 section regions (64x64x64 blocks) so DH issues
-            // ~64x fewer instanced draw calls and uniform buffer uploads per frame.
-            Map<Long, List<Long>> byRegion = new HashMap<>();
-            for (long key : populated) {
-                int rx = SectionPos.x(key) >> 2;
-                int ry = SectionPos.y(key) >> 2;
-                int rz = SectionPos.z(key) >> 2;
-                long rKey = LiveScene.sectionKey(rx, ry, rz);
-                byRegion.computeIfAbsent(rKey, k -> new ArrayList<>()).add(key);
-            }
-
+            // A whole vertical column shares one draw group and changes detail together.
             Map<String, Integer> colorCache = new HashMap<>();
-            for (Map.Entry<Long, List<Long>> entry : byRegion.entrySet()) {
+            for (Map.Entry<Long, List<Long>> entry : byColumn.entrySet()) {
                 if (BUILD_GEN.get() != gen) return;
-                long rKey = entry.getKey();
-                int rBaseX = SectionPos.x(rKey) << 6;
-                int rBaseY = SectionPos.y(rKey) << 6;
-                int rBaseZ = SectionPos.z(rKey) << 6;
-
-                List<DhApiRenderableBox> regionBoxes = new ArrayList<>();
+                List<DhApiRenderableBox> columnBoxes = new ArrayList<>();
                 for (long key : entry.getValue()) {
                     if (BUILD_GEN.get() != gen) return;
                     int sx = SectionPos.x(key);
@@ -175,7 +182,7 @@ final class DhSceneSync {
                     boolean[] any = {false};
                     scene.forEachBlockInSection(sx, sy, sz, (wx, wy, wz, stateStr) -> {
                         if (!layers.contains(wx, wy, wz)) return;
-                        int argb = colorCache.computeIfAbsent(stateStr, DhSceneSync::resolveBlockColor);
+                        int argb = colorCache.computeIfAbsent(stateStr, state -> resolveBlockColor(state, opacity));
                         if (argb == 0) return;
                         int lx = (wx - baseX) >> 1;
                         int ly = (wy - baseY) >> 1;
@@ -190,28 +197,18 @@ final class DhSceneSync {
                     if (!any[0]) continue;
 
                     List<DhGreedyMesher.Box> merged = DhGreedyMesher.mesh(0, 0, 0, coarse);
-                    int offX = baseX - rBaseX;
-                    int offY = baseY - rBaseY;
-                    int offZ = baseZ - rBaseZ;
                     for (DhGreedyMesher.Box b : merged) {
-                        int a = (b.argb() >>> 24) & 0xFF;
-                        int r = (b.argb() >> 16) & 0xFF;
-                        int g = (b.argb() >> 8) & 0xFF;
-                        int bl = b.argb() & 0xFF;
-                        // Subtle hologram translucency so DH schematic LODs are distinguishable from real DH terrain
-                        int dhAlpha = Math.min(a, 195);
-                        Color col = new Color(r, g, bl, dhAlpha);
+                        Color col = new Color(b.argb(), true);
                         // Inset slightly (0.06 blocks) so already-built DH terrain LODs sit cleanly in front without z-fighting
                         double eps = 0.06;
-                        double minX = offX + b.minX() * 2.0 + eps;
-                        double minY = offY + b.minY() * 2.0 + eps;
-                        double minZ = offZ + b.minZ() * 2.0 + eps;
-                        double maxX = offX + b.maxX() * 2.0 - eps;
-                        double maxY = offY + b.maxY() * 2.0 - eps;
-                        double maxZ = offZ + b.maxZ() * 2.0 - eps;
-                        if (maxX <= minX || maxY <= minY || maxZ <= minZ) continue;
-                        EDhApiBlockMaterial mat = a < 240 ? EDhApiBlockMaterial.WATER : EDhApiBlockMaterial.STONE;
-                        regionBoxes.add(new DhApiRenderableBox(
+                        double minX = b.minX() * 2.0 + eps;
+                        double minY = baseY + b.minY() * 2.0 + eps;
+                        double minZ = b.minZ() * 2.0 + eps;
+                        double maxX = b.maxX() * 2.0 - eps;
+                        double maxY = baseY + b.maxY() * 2.0 - eps;
+                        double maxZ = b.maxZ() * 2.0 - eps;
+                        EDhApiBlockMaterial mat = col.getAlpha() < 255 ? EDhApiBlockMaterial.WATER : EDhApiBlockMaterial.STONE;
+                        columnBoxes.add(new DhApiRenderableBox(
                                 new DhApiVec3d(minX, minY, minZ),
                                 new DhApiVec3d(maxX, maxY, maxZ),
                                 col,
@@ -219,18 +216,18 @@ final class DhSceneSync {
                         ));
                     }
                 }
-                READY_SECTIONS.add(new BuiltDhSection(rKey, rBaseX, rBaseY, rBaseZ, regionBoxes, gen));
+                READY_COLUMNS.add(new BuiltDhColumn(entry.getKey(), columnBoxes, gen));
             }
         });
     }
 
-    private static void applyReadySections(IDhApiCustomRenderRegister register) {
+    private static void applyReadyColumns(IDhApiCustomRenderRegister register) {
         IDhApiCustomRenderObjectFactory factory = DhApi.Delayed.customRenderObjectFactory;
         if (factory == null) return;
         long gen = BUILD_GEN.get();
-        int budget = 8;
-        BuiltDhSection built;
-        while (budget-- > 0 && (built = READY_SECTIONS.poll()) != null) {
+        int budget = 32;
+        BuiltDhColumn built;
+        while (budget-- > 0 && (built = READY_COLUMNS.poll()) != null) {
             if (built.generation() != gen) continue;
             IDhApiRenderableBoxGroup old = SCHEMATIC_GROUPS.remove(built.key());
             if (old != null) {
@@ -239,7 +236,7 @@ final class DhSceneSync {
             if (built.boxes().isEmpty()) continue;
             IDhApiRenderableBoxGroup group = factory.createRelativePositionedGroup(
                     "vitruvius:schematic_section",
-                    new DhApiVec3d(built.baseX(), built.baseY(), built.baseZ()),
+                    new DhApiVec3d(SectionPos.x(built.key()) << 4, 0, SectionPos.z(built.key()) << 4),
                     built.boxes()
             );
             group.setSkyLight(15);
@@ -344,84 +341,82 @@ final class DhSceneSync {
     }
 
     private static void updateVanillaDistanceHandoff(Minecraft mc) {
-        if (mc.player == null) return;
-        double px = mc.player.getX();
-        double pz = mc.player.getZ();
-        // Hide DH LODs inside vanilla chunk render distance (+1 chunk margin) so they never overlap VitruviusWorldRenderer
-        double handoffBlocks = Math.max(32.0, (mc.options.renderDistance().get() + 1) * 16.0);
-        double handoffSq = handoffBlocks * handoffBlocks;
+        Vec3 camera = mc.gameRenderer.mainCamera().position();
+        ChunkHandoff handoff = VitruviusWorldRenderer.chunkHandoff(mc, camera);
+        boolean rendering = LiveScene.shared().isRenderingEnabled();
 
         for (Map.Entry<Long, IDhApiRenderableBoxGroup> entry : SCHEMATIC_GROUPS.entrySet()) {
-            long rKey = entry.getKey();
-            double cx = (SectionPos.x(rKey) << 6) + 32.0;
-            double cz = (SectionPos.z(rKey) << 6) + 32.0;
-            double dx = cx - px;
-            double dz = cz - pz;
-            boolean active = dx * dx + dz * dz >= handoffSq;
+            long column = entry.getKey();
+            boolean active = rendering && !handoff.drawsDetail(SectionPos.x(column), SectionPos.z(column));
             if (entry.getValue().isActive() != active) {
                 entry.getValue().setActive(active);
             }
         }
 
+        double handoffBlocks = Math.max(32.0, (mc.options.renderDistance().get() + 1) * 16.0);
+        double handoffSq = handoffBlocks * handoffBlocks;
         for (IDhApiRenderableBoxGroup group : HEAVYMATIC_GROUPS.values()) {
             if (group.isEmpty()) continue;
             DhApiRenderableBox first = group.get(0);
             double cx = (first.minPos.x + first.maxPos.x) * 0.5;
             double cz = (first.minPos.z + first.maxPos.z) * 0.5;
-            double dx = cx - px;
-            double dz = cz - pz;
-            group.setActive(dx * dx + dz * dz >= handoffSq);
+            double dx = cx - camera.x;
+            double dz = cz - camera.z;
+            boolean active = rendering && dx * dx + dz * dz >= handoffSq;
+            if (group.isActive() != active) group.setActive(active);
         }
     }
 
     private static void clearAllGroups() {
-        IDhApiCustomRenderRegister register = activeRenderRegister();
-        if (register != null) {
-            for (IDhApiRenderableBoxGroup g : SCHEMATIC_GROUPS.values()) register.remove(g.getId());
-            for (IDhApiRenderableBoxGroup g : HEAVYMATIC_GROUPS.values()) register.remove(g.getId());
+        if (currentRegister != null) {
+            for (IDhApiRenderableBoxGroup g : SCHEMATIC_GROUPS.values()) currentRegister.remove(g.getId());
+            for (IDhApiRenderableBoxGroup g : HEAVYMATIC_GROUPS.values()) currentRegister.remove(g.getId());
+            currentRegister = null;
+            BUILD_GEN.incrementAndGet();
         }
+        READY_COLUMNS.clear();
         SCHEMATIC_GROUPS.clear();
         HEAVYMATIC_GROUPS.clear();
         lastSceneVersion = -1L;
         heavymaticsDirty = true;
     }
 
-    private static IDhApiCustomRenderRegister activeRenderRegister() {
+    private static IDhApiCustomRenderRegister activeRenderRegister(Minecraft mc) {
+        if (!DhApi.Delayed.worldProxy.worldLoaded()) return null;
         try {
             for (IDhApiLevelWrapper wrapper : DhApi.Delayed.worldProxy.getAllLoadedLevelWrappers()) {
-                IDhApiCustomRenderRegister reg = wrapper.getRenderRegister();
-                if (reg != null) return reg;
+                if (wrapper.getWrappedMcObject() == mc.level) return wrapper.getRenderRegister();
             }
-        } catch (Throwable ignored) {
+        } catch (IllegalStateException ignored) {
+            // DH can unload its world while switching dimensions or disconnecting.
         }
         return null;
     }
 
-    private static int resolveBlockColor(String stateStr) {
+    private static int resolveBlockColor(String stateStr, float opacity) {
         BlockState state = BlockParsing.parse(stateStr);
         if (state == null || state.isAir()) return 0;
         String id = stateStr.toLowerCase(java.util.Locale.ROOT);
         int col = state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
+        int alpha = 255;
         if (id.contains("glass")) {
             if (col == 0) col = 0xC8E6F5;
-            return (0x88 << 24) | (col & 0xFFFFFF);
-        }
-        if (id.contains("ice")) {
-            return (0xB0 << 24) | (col != 0 ? (col & 0xFFFFFF) : 0x9AD0FF);
-        }
-        if (id.contains("water")) {
-            return (0x90 << 24) | 0x3F76E4;
+            alpha = 0x88;
+        } else if (id.contains("ice")) {
+            if (col == 0) col = 0x9AD0FF;
+            alpha = 0xB0;
+        } else if (id.contains("water")) {
+            col = 0x3F76E4;
+            alpha = 0x90;
         }
         if (col == 0) col = 0x9AA4B0;
-        // Blend slightly toward a cool cyan-white hologram tint so schematic LODs read clearly against real DH terrain
-        int r = (col >> 16) & 0xFF;
-        int g = (col >> 8) & 0xFF;
-        int b = col & 0xFF;
-        r = (r * 4 + 140) / 5;
-        g = (g * 4 + 200) / 5;
-        b = (b * 4 + 255) / 5;
-        int alpha = state.isSolidRender() ? 0xC8 : 0x90;
-        return (alpha << 24) | (r << 16) | (g << 8) | b;
+        if (VitruviusWorldRenderer.usesGhostTint(opacity)) {
+            int r = Math.round(((col >> 16) & 0xFF) * 0.90f);
+            int g = Math.round(((col >> 8) & 0xFF) * 0.96f);
+            col = (r << 16) | (g << 8) | (col & 0xFF);
+            alpha = Math.round(alpha * opacity);
+        }
+        return (alpha << 24) | (col & 0xFFFFFF);
     }
 
     private static Color heavymaticColor(String role) {

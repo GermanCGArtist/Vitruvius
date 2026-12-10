@@ -1,0 +1,34 @@
+name: Build Vitruvius
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: GermanCGArtist/Liskov
+          ref: 3c585db567bd97be62a0b52d5f5895c3220ff393 # v0.4.0+mc26.3
+          path: .ci/liskov
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Publish Liskov to the local Maven repository
+        working-directory: .ci/liskov
+        run: bash ./gradlew :liskov-core:publishToMavenLocal :liskov-net:publishToMavenLocal :liskov-ui:publishToMavenLocal --stacktrace
+      - name: Build and test Vitruvius
+        run: bash ./gradlew build --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vitruvius-${{ github.sha }}
+          path: build/libs/vitruvius-*.jar
+          if-no-files-found: error
