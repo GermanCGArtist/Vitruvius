@@ -21,7 +21,12 @@ public final class GraphEdits {
     public static float width(Node n) {
         int ports = Math.max(n.sockets().size(), outputCount(n));
         float base = Math.max(PILL_MIN_W, 20 + ports * PORT_STEP);
-        return n.op.type == Type.GEOMETRY ? base + FLAG_W : base;
+        return previewable(n.type()) ? base + FLAG_W : base;
+    }
+
+    /** Types the 3D view can show: geometry, and curves as guide lines. These nodes get a display-flag bar. */
+    public static boolean previewable(Type type) {
+        return type == Type.GEOMETRY || type == Type.CURVE;
     }
 
     public static float height(Node n) {
@@ -29,7 +34,7 @@ public final class GraphEdits {
     }
 
     private static float bodyWidth(Node n) {
-        return width(n) - (n.op.type == Type.GEOMETRY ? FLAG_W : 0);
+        return width(n) - (previewable(n.type()) ? FLAG_W : 0);
     }
 
     /** Canvas position of an input socket (top edge) and of the output (bottom edge). */
@@ -340,7 +345,7 @@ public final class GraphEdits {
     }
 
     /** The output type of a node. */
-    public static Type type(Node n) { return n.op.type; }
+    public static Type type(Node n) { return n.type(); }
 
     /** True if any node in {@code g} consumes {@code n}'s output. */
     public static boolean hasOutgoingWires(AssemblyGraph g, Node n) {
@@ -496,13 +501,14 @@ public final class GraphEdits {
     /** Whether a node made by {@code op} could take a {@code type} input. */
     public static boolean accepts(Op op, Type type) {
         if (op == Op.ASSEMBLY) return type == Type.GEOMETRY;
+        if (op == Op.SWITCH) return true;
         return op.sockets.stream().anyMatch(s -> op.input(s) == type);
     }
 
     /** Wires {@code from}'s output into {@code to}; false when no socket takes it or it would make a cycle. */
     public static boolean link(AssemblyGraph g, Node from, Node to) {
         if (from == to || from.op == Op.OUTPUT || g.dependsOn(from, to.id)) return false;
-        String socket = socketFor(to, from.op.type);
+        String socket = socketFor(to, from.type());
         if (socket == null) return false;
         to.wire(socket, from);
         return true;
@@ -535,7 +541,7 @@ public final class GraphEdits {
                 if (!sourceId(wire.getValue()).equals(n.id)) continue;
                 Type need = o.inputType(wire.getKey());
                 String through = null;
-                for (String src : n.inputs.values()) if (g.find(src).op.type == need) { through = src; break; }
+                for (String src : n.inputs.values()) if (g.find(src).type() == need) { through = src; break; }
                 wire.setValue(through == null ? "" : through);
             }
             for (Node o : g.nodes) o.inputs.values().removeIf(String::isEmpty);
@@ -577,7 +583,16 @@ public final class GraphEdits {
     /** Turns a constant into a group input without changing its ID, defaults or outgoing wires. */
     static void promote(Node node) {
         if (!canPromote(node)) throw new IllegalArgumentException("Select an unwired constant");
-        node.op = parameterOp(node.op.type);
+        node.op = parameterOp(node.type());
+    }
+
+    /** Sockets that only take whole numbers: a Value made for them is an Integer, like Houdini's int parameters. */
+    static boolean wholeNumber(Node target, String socket) {
+        if (target.assembly != null) return target.assembly.find(socket).integer;
+        return switch (socket) {
+            case "count", "seed", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2", "axis", "index" -> true;
+            default -> false;
+        };
     }
 
     static boolean canDrive(Type type) {
@@ -620,35 +635,18 @@ public final class GraphEdits {
             port.value = original.value;
             port.vector = original.vector;
             port.block = original.block;
+            port.integer = original.integer;
         } else if (type == Type.NUMBER) {
-            port.value = switch (socket) {
-                case "count" -> target.count;
-                case "seed" -> target.seed;
-                case "turns" -> target.turns;
-                case "turnsX" -> target.turnsX;
-                case "turnsZ" -> target.turnsZ;
-                case "thickness" -> target.thickness;
-                case "param1" -> target.param1;
-                case "param2" -> target.param2;
-                case "axis" -> target.axis;
-                case "direction", "b", "factor", "distance" -> target.value;
-                case "a" -> target.op == Op.MATH ? target.mathA : 0;
-                case "c" -> target.mathC;
-                case "x" -> target.vector.x();
-                case "y" -> target.vector.y();
-                case "z" -> target.vector.z();
-                default -> 0;
-            };
+            port.value = ((Number) GraphEvaluator.localValue(target, socket)).doubleValue();
+            port.integer = wholeNumber(target, socket);
         } else if (type == Type.VECTOR) {
-            port.vector = switch (socket) {
-                case "other", "direction" -> target.otherVector;
-                case "third" -> target.thirdVector;
-                case "vector" -> target.op == Op.COMPONENT ? Vec3d.ZERO : target.vector;
-                default -> target.vector;
-            };
+            port.vector = (Vec3d) GraphEvaluator.localValue(target, socket);
         } else if (type == Type.BLOCK_STATE) {
-            port.block = socket.equals("fill") ? target.fill : target.block;
+            port.block = (String) GraphEvaluator.localValue(target, socket);
         }
+        // A reference on the socket moves onto the new node's value, so the driver still follows it.
+        String ref = target.refs.remove(socket);
+        if (ref != null && NodeRefs.hasValue(port)) port.refs.put(NodeRefs.VALUE, ref);
         port.canvasX = target.canvasX;
         port.canvasY = target.canvasY - ROW;
         var neighbors = graph.nodes.stream().filter(n -> n != port
@@ -671,7 +669,87 @@ public final class GraphEdits {
             case SURFACE -> Op.SURFACE_INPUT;
             case POINTS -> Op.POINTS_INPUT;
             case BLOCK_STATE -> Op.BLOCK_STATE_INPUT;
+            case CURVE -> Op.CURVE_INPUT;
         };
+    }
+
+    // ------------------------------------------------------------------ relative references across group edits
+
+    private record Held(Node holder, String key, String[] steps, int escapes, int depth, Node top) {
+        String rebuilt(int escapes, List<String> rest) {
+            List<String> out = new ArrayList<>(Collections.nCopies(escapes, ".."));
+            out.addAll(rest);
+            return String.join("/", out);
+        }
+        List<String> rest() { return Arrays.asList(steps).subList(this.escapes, steps.length); }
+    }
+
+    /** Every reference held in {@code g} and the subnets below it, with how far it climbs and how deep its holder sits. */
+    private static List<Held> held(AssemblyGraph g) {
+        List<Held> out = new ArrayList<>();
+        walk(g, 0, null, out);
+        return out;
+    }
+
+    private static void walk(AssemblyGraph level, int depth, Node top, List<Held> out) {
+        for (Node n : level.nodes) {
+            Node t = top == null ? n : top;
+            if (n.refs != null) for (var ref : n.refs.entrySet()) {
+                String[] steps = ref.getValue().split("/");
+                int up = 0;
+                while (up < steps.length - 2 && steps[up].equals("..")) up++;
+                out.add(new Held(n, ref.getKey(), steps, up, depth, t));
+            }
+            if (n.assembly != null) walk(n.assembly, depth + 1, t, out);
+        }
+    }
+
+    /** Before Ctrl G: references keep pointing at the same parameters once the nodes sit one level down. */
+    private static void rebaseRefsForGroup(AssemblyGraph g, Set<String> moved, String groupId) {
+        for (Held h : held(g)) {
+            boolean inside = moved.contains(h.top.id);
+            if (h.escapes < h.depth) continue;                                  // stays inside its own subnet
+            Node landing = h.escapes == h.depth ? NodeRefs.find(g, h.steps[h.escapes]) : null;
+            boolean toMoved = landing != null && moved.contains(landing.id);
+            String path = null;
+            if (inside && (h.escapes > h.depth || !toMoved)) path = h.rebuilt(h.escapes + 1, h.rest());
+            else if (!inside && toMoved) {
+                List<String> rest = new ArrayList<>(List.of(groupId));
+                rest.addAll(h.rest());
+                path = h.rebuilt(h.escapes, rest);
+            }
+            if (path != null) h.holder.refs.put(h.key, path);
+        }
+    }
+
+    /** Before Ctrl Alt G: references follow the nodes up one level and onto their new IDs. */
+    private static void rebaseRefsForUngroup(AssemblyGraph g, Node group, Map<String,String> ids) {
+        for (Held h : held(g)) {
+            String path = null;
+            if (h.top != group) {
+                if (h.escapes == h.depth && h.steps.length - h.escapes >= 3 && NodeRefs.find(g, h.steps[h.escapes]) == group) {
+                    Node inner = NodeRefs.find(group.assembly, h.steps[h.escapes + 1]);
+                    String renamed = inner == null ? null : ids.get(inner.id);
+                    if (renamed != null) {
+                        List<String> rest = new ArrayList<>(List.of(renamed));
+                        rest.addAll(h.rest().subList(2, h.rest().size()));
+                        path = h.rebuilt(h.escapes, rest);
+                    }
+                }
+            } else if (h.holder != group) {
+                if (h.escapes >= h.depth) path = h.rebuilt(h.escapes - 1, h.rest());
+                else if (h.escapes == h.depth - 1) {
+                    Node sibling = NodeRefs.find(group.assembly, h.steps[h.escapes]);
+                    String renamed = sibling == null ? null : ids.get(sibling.id);
+                    if (renamed != null) {
+                        List<String> rest = new ArrayList<>(h.rest());
+                        rest.set(0, renamed);
+                        path = h.rebuilt(h.escapes, rest);
+                    }
+                }
+            }
+            if (path != null) h.holder.refs.put(h.key, path);
+        }
     }
 
     /**
@@ -689,11 +767,12 @@ public final class GraphEdits {
         for (Node o : g.nodes) if (!ids.contains(o.id)) for (String src : o.inputs.values()) if (ids.contains(sourceId(src))) used.add(src);
         if (used.size() > 1) throw new IllegalArgumentException("A group publishes one geometry, but " + used.size() + " of these nodes feed the rest of the graph");
         String published = used.isEmpty() ? lowestUnused(g, nodes, ids) : used.iterator().next();
-        if (published == null || g.find(published).op.type != Type.GEOMETRY)
+        if (published == null || g.find(published).type() != Type.GEOMETRY)
             throw new IllegalArgumentException("A group publishes geometry: the node that leaves it must make geometry");
 
         Node group = new Node(Op.ASSEMBLY, "Group");
         AssemblyGraph sub = group.assembly = new AssemblyGraph();
+        rebaseRefsForGroup(g, ids, group.id);
         float cx = 0, cy = 0;
         for (Node n : nodes) { cx += n.canvasX + width(n) / 2; cy += n.canvasY; }
         group.canvasX = cx / nodes.size() - width(group) / 2;
@@ -708,7 +787,7 @@ public final class GraphEdits {
                 if (ids.contains(sourceId(src))) continue;
                 Node outside = g.find(src);
                 Node p = parameters.computeIfAbsent(src, k -> {
-                    Node param = new Node(parameterOp(outside.op.type), outputLabel(outside,src));
+                    Node param = new Node(parameterOp(outside.type()), outputLabel(outside,src));
                     sub.nodes.add(param);
                     group.inputs.put(param.id, k);
                     return param;
@@ -729,7 +808,7 @@ public final class GraphEdits {
     private static String lowestUnused(AssemblyGraph g, Collection<Node> nodes, Set<String> ids) {
         Set<String> consumed = new HashSet<>();
         for (Node n : nodes) for (String src : n.inputs.values()) if (ids.contains(sourceId(src))) consumed.add(sourceId(src));
-        return nodes.stream().filter(n -> !consumed.contains(n.id) && n.op.type == Type.GEOMETRY)
+        return nodes.stream().filter(n -> !consumed.contains(n.id) && n.type() == Type.GEOMETRY)
                 .max(Comparator.comparingDouble(n -> n.canvasY)).map(n -> n.id).orElse(null);
     }
 
@@ -743,6 +822,7 @@ public final class GraphEdits {
             ids.put(n.id, UUID.randomUUID().toString());
             moved.add(n);
         }
+        rebaseRefsForUngroup(g, group, ids);
         Map<String,String> defaults = new HashMap<>();
         java.util.function.Function<String,String> outside = src -> {
             if (src == null) return null;
@@ -764,6 +844,8 @@ public final class GraphEdits {
                 node.value = inner.value;
                 node.vector = inner.vector;
                 node.block = inner.block;
+                node.integer = inner.integer;
+                node.refs = new LinkedHashMap<>(inner.refs);
                 node.canvasX = group.canvasX;
                 node.canvasY = group.canvasY - ROW;
                 return node.id;
