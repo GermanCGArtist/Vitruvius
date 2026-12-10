@@ -373,6 +373,102 @@ public final class GraphEdits {
         return inside;
     }
 
+    /** The nodes {@code box} owns, in graph order. Missing IDs (deleted or grouped nodes) are skipped. */
+    public static List<Node> members(AssemblyGraph g, NetworkBox box) {
+        List<Node> out = new ArrayList<>();
+        if (box == null || box.members == null || box.members.isEmpty()) return out;
+        Set<String> ids = new HashSet<>(box.members);
+        for (Node n : g.nodes) if (ids.contains(n.id)) out.add(n);
+        return out;
+    }
+
+    /** The network box that owns {@code n}, or null. */
+    public static NetworkBox ownerBox(AssemblyGraph g, Node n) {
+        if (g.boxes == null || n == null) return null;
+        for (NetworkBox b : g.boxes) if (b.members != null && b.members.contains(n.id)) return b;
+        return null;
+    }
+
+    /** Makes {@code box} the only owner of {@code nodes}. */
+    public static void claim(AssemblyGraph g, NetworkBox box, Collection<Node> nodes) {
+        if (box.members == null) box.members = new ArrayList<>();
+        for (Node n : nodes) {
+            if (g.boxes != null) for (NetworkBox other : g.boxes) if (other != box && other.members != null) other.members.remove(n.id);
+            if (!box.members.contains(n.id)) box.members.add(n.id);
+        }
+    }
+
+    /** Smallest box whose rectangle contains the graph point, or null. */
+    public static NetworkBox innermostBoxAt(AssemblyGraph g, float gx, float gy) {
+        NetworkBox best = null;
+        if (g.boxes == null) return null;
+        for (NetworkBox b : g.boxes) {
+            if (gx < b.x || gx > b.x + b.width || gy < b.y || gy > b.y + b.height) continue;
+            if (best == null || b.width * b.height < best.width * best.height) best = b;
+        }
+        return best;
+    }
+
+    /** True if the pill of {@code n} overlaps the rectangle of {@code box} at all. */
+    public static boolean overlaps(NetworkBox box, Node n) {
+        return n.canvasX < box.x + box.width && n.canvasX + width(n) > box.x
+                && n.canvasY < box.y + box.height && n.canvasY + height(n) > box.y;
+    }
+
+    /** Boxes whose center lies inside {@code box} (nested boxes that travel with it), excluding {@code box}. */
+    public static List<NetworkBox> nestedBoxes(AssemblyGraph g, NetworkBox box) {
+        List<NetworkBox> out = new ArrayList<>();
+        if (g.boxes == null) return out;
+        for (NetworkBox other : g.boxes) {
+            if (other == box || other.width * other.height >= box.width * box.height) continue;
+            float cx = other.x + other.width * 0.5f, cy = other.y + other.height * 0.5f;
+            if (cx >= box.x && cx <= box.x + box.width && cy >= box.y && cy <= box.y + box.height) out.add(other);
+        }
+        return out;
+    }
+
+    /** Grows {@code box} (never shrinks it) until every member node fits inside with the usual padding. */
+    public static void growToFit(AssemblyGraph g, NetworkBox box) {
+        List<Node> inside = members(g, box);
+        if (inside.isEmpty()) return;
+        NetworkBox fit = wrapSelection(inside, box.title);
+        float x0 = Math.min(box.x, fit.x), y0 = Math.min(box.y, fit.y);
+        float x1 = Math.max(box.x + box.width, fit.x + fit.width), y1 = Math.max(box.y + box.height, fit.y + fit.height);
+        box.x = x0; box.y = y0; box.width = x1 - x0; box.height = y1 - y0;
+    }
+
+    /**
+     * Houdini-style membership after nodes were dropped: a node dropped inside a smaller box joins it,
+     * a node still touching its own box stays (and the box grows to hold it), and a node dragged fully out leaves.
+     */
+    public static void updateMembership(AssemblyGraph g, Collection<Node> moved) {
+        if (g.boxes == null || g.boxes.isEmpty()) return;
+        Set<NetworkBox> grow = new LinkedHashSet<>();
+        for (Node n : moved) {
+            NetworkBox current = ownerBox(g, n);
+            NetworkBox target = innermostBoxAt(g, n.canvasX + width(n) * 0.5f, n.canvasY + height(n) * 0.5f);
+            if (target != null && target != current
+                    && (current == null || target.width * target.height < current.width * current.height || !overlaps(current, n))) {
+                claim(g, target, List.of(n));
+                grow.add(target);
+            } else if (current != null && overlaps(current, n)) {
+                grow.add(current);
+            } else if (current != null) {
+                current.members.remove(n.id);
+            }
+        }
+        for (NetworkBox b : grow) growToFit(g, b);
+    }
+
+    /** After a box was resized: members fully outside leave, free nodes centred inside join. */
+    public static void refreshAfterResize(AssemblyGraph g, NetworkBox box) {
+        if (box.members == null) box.members = new ArrayList<>();
+        for (Node n : members(g, box)) if (!overlaps(box, n)) box.members.remove(n.id);
+        List<Node> joined = new ArrayList<>();
+        for (Node n : nodesInside(g, box)) if (ownerBox(g, n) == null) joined.add(n);
+        claim(g, box, joined);
+    }
+
     /** Creates a NetworkBox comfortably wrapping the given nodes and their external right-side labels. */
     public static NetworkBox wrapSelection(Collection<Node> nodes, String title) {
         if (nodes == null || nodes.isEmpty()) return new NetworkBox(title, -160, -110, 320, 220);

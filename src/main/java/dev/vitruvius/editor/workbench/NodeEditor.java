@@ -65,10 +65,20 @@ final class NodeEditor {
 
     private static final float GRID = 24;
     private static final float BOX_HEADER = 24;
+    /** Width in screen pixels of the band inside a box's edge that drags the box like its title bar. */
+    private static final float BOX_FRAME = 12;
     private static final int[] NETBOX_COLORS = {
             0x3B4A66, 0x2F5E5B, 0x344E78, 0x534073,
             0x6E5632, 0x355E42, 0x6E3B4A, 0x3D424D
     };
+
+    /** Swatches for node pills: bright enough to read the dark icon on. */
+    private static final int[] NODE_COLORS = {
+            0xC9645A, 0xD08A4E, 0xCDB65C, 0x76AD6B,
+            0x5EA8A0, 0x6A8FC9, 0x9A7BC4, 0xC47BA6
+    };
+    /** Undo step for the color popups: taken on the first change after the popup opened. */
+    private boolean colorSnapshotTaken;
 
     private static boolean isMacOs() {
         return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
@@ -220,15 +230,31 @@ final class NodeEditor {
         return null;
     }
 
+    /** Box under a screen point on its title bar or its inner frame band, the parts that drag the box. */
+    private NetworkBox boxGrabAt(float mx, float my) {
+        NetworkBox hdr = boxHeaderAt((mx - ox) / zoom, (my - oy) / zoom);
+        if (hdr != null) return hdr;
+        if (g().boxes == null) return null;
+        for (int i = g().boxes.size() - 1; i >= 0; i--) {
+            NetworkBox b = g().boxes.get(i);
+            float x0 = sx(b.x), y0 = sy(b.y), x1 = sx(b.x + b.width), y1 = sy(b.y + b.height);
+            if (mx < x0 || mx > x1 || my < y0 || my > y1) continue;
+            float edge = Math.min(Math.min(mx - x0, x1 - mx), Math.min(my - y0, y1 - my));
+            if (edge <= BOX_FRAME) return b;
+        }
+        return null;
+    }
+
     private int boxResizeMask(NetworkBox b, float mx, float my) {
         float x0 = sx(b.x), y0 = sy(b.y), x1 = sx(b.x + b.width), y1 = sy(b.y + b.height);
-        float m = 8f;
-        if (mx < x0 - m || mx > x1 + m || my < y0 - m || my > y1 + m) return 0;
+        // Resize on a thin band across the edge (mostly outside); the band just inside the edge drags the box.
+        float out = 7f, in = 3f;
+        if (mx < x0 - out || mx > x1 + out || my < y0 - out || my > y1 + out) return 0;
         int mask = 0;
-        if (Math.abs(mx - x0) <= m) mask |= 1;
-        else if (Math.abs(mx - x1) <= m) mask |= 2;
-        if (Math.abs(my - y0) <= m) mask |= 4;
-        else if (Math.abs(my - y1) <= m) mask |= 8;
+        if (mx >= x0 - out && mx <= x0 + in) mask |= 1;
+        else if (mx >= x1 - in && mx <= x1 + out) mask |= 2;
+        if (my >= y0 - out && my <= y0 + in) mask |= 4;
+        else if (my >= y1 - in && my <= y1 + out) mask |= 8;
         // Also allow bottom-right corner triangle easily
         if (mx >= x1 - 14 && mx <= x1 + 4 && my >= y1 - 14 && my <= y1 + 4) mask = 2 | 8;
         return mask;
@@ -252,6 +278,7 @@ final class NodeEditor {
                 if (g().boxes == null) g().boxes = new ArrayList<>();
                 NetworkBox created = GraphEdits.wrapSelection(nodes, "Group");
                 g().boxes.add(created);
+                GraphEdits.claim(g(), created, nodes);
                 picked.clear();
                 selectedBox = created.id;
             });
@@ -488,6 +515,9 @@ final class NodeEditor {
     }
 
     private void confirmMove() {
+        List<Node> moved = new ArrayList<>();
+        for (String id : moveStart.keySet()) { Node n = node(id); if (n != null) moved.add(n); }
+        GraphEdits.updateMembership(g(), moved);
         Node inserted = activeInsertCandidate();
         if (inserted != null) {
             WireHit wire = insertTarget(inserted);
@@ -726,6 +756,7 @@ final class NodeEditor {
             if (hovered && mode == Mode.IDLE) {
                 int mask = boxResizeMask(b, mx, my);
                 if (mask != 0) applyResizeCursor(mask);
+                else if (nodeAt((mx - ox) / zoom, (my - oy) / zoom) == null && boxGrabAt(mx, my) == b) ImGui.setMouseCursor(ImGuiMouseCursor.ResizeAll);
             }
         }
     }
@@ -840,7 +871,7 @@ final class NodeEditor {
         float flagW = isGeo ? GraphEdits.FLAG_W * zoom : 0f;
         float bodyW = W - flagW;
         float r = 6f * zoom;
-        int fill = pillColor(n.op);
+        int fill = n.color != null ? n.color : pillColor(n.op);
 
         if (n.assembly != null) {
             dl.addRectFilled(x + 3.5f * zoom, y + 3.5f * zoom, x + W + 3.5f * zoom, y + H + 3.5f * zoom, Ui.c(fill, .45f), r);
@@ -872,7 +903,8 @@ final class NodeEditor {
         // Crisp dark Lucide icon centered inside pill body
         if (zoom >= 0.22f) {
             float iconR = Math.min(H * 0.36f, bodyW * 0.26f);
-            EditorIcons.draw(dl, icon(n.op), x + bodyW * 0.5f, y + H * 0.5f, iconR, Ui.c(0x11151E, 0.92f));
+            int ink = luminance(fill) < 0.42f ? Ui.c(0xF2F4F8, 0.95f) : Ui.c(0x11151E, 0.92f);
+            EditorIcons.draw(dl, icon(n.op), x + bodyW * 0.5f, y + H * 0.5f, iconR, ink);
         }
 
         // Socket dots along top and bottom edges
@@ -979,6 +1011,45 @@ final class NodeEditor {
         return ms >= 250 ? MubTheme.ERR : ms >= 50 ? 0xE0A040 : MubTheme.DIM;
     }
 
+
+    private static float luminance(int rgb) {
+        return (0.2126f * ((rgb >> 16) & 255) + 0.7152f * ((rgb >> 8) & 255) + 0.0722f * (rgb & 255)) / 255f;
+    }
+
+    private static float[] rgb(int c) {
+        return new float[]{((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f};
+    }
+
+    private static int packed(float[] c) {
+        int r = Math.round(Math.max(0, Math.min(1, c[0])) * 255), gr = Math.round(Math.max(0, Math.min(1, c[1])) * 255),
+                b = Math.round(Math.max(0, Math.min(1, c[2])) * 255);
+        return (r << 16) | (gr << 8) | b;
+    }
+
+    /** Records one undo step for a run of color changes made from the same popup. */
+    private void colorChange(Runnable change) {
+        if (!colorSnapshotTaken) { w.snapshot(); colorSnapshotTaken = true; }
+        change.run();
+    }
+
+    /**
+     * Swatch row plus a full picker with hex entry. Returns the chosen color, or null when nothing changed.
+     * {@code reset} adds a button returning -1 to restore the default.
+     */
+    private Integer colorChooser(String id, int[] swatches, int current, String reset) {
+        Integer chosen = null;
+        for (int i = 0; i < swatches.length; i++) {
+            if (i > 0) ImGui.sameLine();
+            if (ImGui.colorButton("##" + id + i, new float[]{rgb(swatches[i])[0], rgb(swatches[i])[1], rgb(swatches[i])[2], 1f},
+                    ImGuiColorEditFlags.NoTooltip, 18, 18)) chosen = swatches[i];
+        }
+        float[] col = rgb(current);
+        ImGui.setNextItemWidth(200);
+        if (ImGui.colorPicker3("##" + id + "-picker", col,
+                ImGuiColorEditFlags.NoSidePreview | ImGuiColorEditFlags.DisplayHex | ImGuiColorEditFlags.PickerHueBar)) chosen = packed(col);
+        if (reset != null && ImGui.button(reset + "##" + id + "-reset")) chosen = -1;
+        return chosen;
+    }
 
     private static String icon(Op op) {
         return switch (op) {
@@ -1174,7 +1245,10 @@ final class NodeEditor {
                     if ((resizeEdges & 8) != 0) y1 = Math.max(y0 + minH, y1 + dy);
                     b.x = x0; b.y = y0; b.width = x1 - x0; b.height = y1 - y0;
                 }
-                if (!ImGui.isMouseDown(0)) mode = Mode.IDLE;
+                if (!ImGui.isMouseDown(0)) {
+                    if (b != null) GraphEdits.refreshAfterResize(g(), b);
+                    mode = Mode.IDLE;
+                }
             }
             case NETBOX_DRAW -> {
                 if (!ImGui.isMouseDown(0)) {
@@ -1185,6 +1259,12 @@ final class NodeEditor {
                             if (g().boxes == null) g().boxes = new ArrayList<>();
                             NetworkBox b = new NetworkBox("Group", x0, y0, x1 - x0, y1 - y0);
                             g().boxes.add(b);
+                            List<Node> taken = new ArrayList<>();
+                            for (Node inside : GraphEdits.nodesInside(g(), b)) {
+                                NetworkBox owner = GraphEdits.ownerBox(g(), inside);
+                                if (owner == null || owner.width * owner.height > b.width * b.height) taken.add(inside);
+                            }
+                            GraphEdits.claim(g(), b, taken);
                             selectedBox = b.id;
                             picked.clear();
                         });
@@ -1221,7 +1301,7 @@ final class NodeEditor {
                             if (!picked.contains(n.id)) select(n); else w.setActive(n);
                             openNodeMenu = true;
                         } else {
-                            NetworkBox hdr = boxHeaderAt(pressGX, pressGY);
+                            NetworkBox hdr = boxGrabAt(pressX, pressY);
                             if (hdr != null) {
                                 selectedBox = hdr.id;
                                 picked.clear();
@@ -1320,7 +1400,7 @@ final class NodeEditor {
                     return;
                 }
             }
-            NetworkBox hdr = boxHeaderAt(mouseGX, mouseGY);
+            NetworkBox hdr = boxGrabAt(mx, my);
             if (hdr != null) {
                 selectedBox = hdr.id;
                 picked.clear();
@@ -1332,17 +1412,15 @@ final class NodeEditor {
                 w.snapshot();
                 boxStart = new float[]{hdr.x, hdr.y, hdr.width, hdr.height};
                 boxMoveNodes.clear();
-                for (Node inside : GraphEdits.nodesInside(g(), hdr)) {
-                    boxMoveNodes.put(inside.id, new float[]{inside.canvasX, inside.canvasY});
-                }
                 boxMoveChildBoxes.clear();
-                for (NetworkBox other : g().boxes) {
-                    if (other == hdr) continue;
-                    float cx = other.x + other.width * 0.5f, cy = other.y + other.height * 0.5f;
-                    if (cx >= hdr.x && cx <= hdr.x + hdr.width && cy >= hdr.y && cy <= hdr.y + hdr.height) {
-                        boxMoveChildBoxes.put(other.id, new float[]{other.x, other.y});
-                    }
+                List<NetworkBox> carried = new ArrayList<>(List.of(hdr));
+                for (NetworkBox child : GraphEdits.nestedBoxes(g(), hdr)) {
+                    carried.add(child);
+                    boxMoveChildBoxes.put(child.id, new float[]{child.x, child.y});
                 }
+                for (NetworkBox carry : carried)
+                    for (Node inside : GraphEdits.members(g(), carry))
+                        boxMoveNodes.put(inside.id, new float[]{inside.canvasX, inside.canvasY});
                 mode = Mode.NETBOX_MOVE;
                 return;
             }
@@ -1543,6 +1621,7 @@ final class NodeEditor {
             ImGui.endPopup();
         }
         if (ImGui.beginPopup("##wb-node")) {
+            if (ImGui.isWindowAppearing()) colorSnapshotTaken = false;
             Node n = w.active();
             if (n == null) ImGui.closeCurrentPopup();
             else {
@@ -1557,6 +1636,20 @@ final class NodeEditor {
                 if (ImGui.menuItem(n.collapsed ? "Expand" : "Collapse", "H")) { boolean c = !n.collapsed; w.layoutEdit(() -> pickedNodes().forEach(o -> o.collapsed = c)); }
                 if (picked.size() >= 2 && ImGui.menuItem("Arrange selected", "L")) arrangeSelected();
                 if (ImGui.menuItem("Wrap in network box", "Shift O")) triggerNetworkBox();
+                NetworkBox owner = GraphEdits.ownerBox(g(), n);
+                if (owner != null && ImGui.menuItem("Remove from network box")) {
+                    List<Node> nodes = pickedNodes();
+                    w.layoutEdit(() -> { for (NetworkBox b : g().boxes) if (b.members != null) nodes.forEach(o -> b.members.remove(o.id)); });
+                }
+                if (ImGui.beginMenu("Color")) {
+                    Integer c = colorChooser("nodecol", NODE_COLORS, n.color != null ? n.color : pillColor(n.op), "Default color");
+                    if (c != null) {
+                        List<Node> nodes = pickedNodes();
+                        Integer value = c == -1 ? null : c;
+                        colorChange(() -> nodes.forEach(o -> o.color = value));
+                    }
+                    ImGui.endMenu();
+                }
                 if (ImGui.menuItem("Make links", "F")) { List<Node> nodes = pickedNodes(); w.edit("Make links", () -> GraphEdits.linkChain(g(), nodes)); }
                 if (ImGui.menuItem("Group", "Ctrl G")) { List<Node> nodes = pickedNodes(); w.edit("Group", () -> select(GraphEdits.group(g(), nodes))); }
                 if (n.assembly != null && ImGui.menuItem("Ungroup", "Ctrl Alt G")) w.edit("Ungroup", () -> {
@@ -1580,6 +1673,7 @@ final class NodeEditor {
             ImGui.endPopup();
         }
         if (ImGui.beginPopup("##wb-box")) {
+            if (ImGui.isWindowAppearing()) colorSnapshotTaken = false;
             NetworkBox b = box(selectedBox);
             if (b == null) ImGui.closeCurrentPopup();
             else {
@@ -1587,26 +1681,24 @@ final class NodeEditor {
                 if (ImGui.menuItem("Rename", "F2")) { boxRename.set(b.title); openBoxRename = true; }
                 if (ImGui.menuItem("Select contained nodes")) {
                     picked.clear();
-                    for (Node inside : GraphEdits.nodesInside(g(), b)) picked.add(inside.id);
+                    for (Node inside : GraphEdits.members(g(), b)) picked.add(inside.id);
                     if (!picked.isEmpty()) w.setActive(node(picked.iterator().next()));
                 }
-                if (ImGui.menuItem("Fit box to nodes inside")) {
-                    List<Node> inside = GraphEdits.nodesInside(g(), b);
+                if (ImGui.menuItem("Fit box to its nodes")) {
+                    List<Node> inside = GraphEdits.members(g(), b);
                     if (!inside.isEmpty()) w.layoutEdit(() -> {
                         NetworkBox fit = GraphEdits.wrapSelection(inside, b.title);
                         b.x = fit.x; b.y = fit.y; b.width = fit.width; b.height = fit.height;
                     });
                 }
                 ImGui.separator();
-                ImGui.textDisabled("Color");
-                for (int i = 0; i < NETBOX_COLORS.length; i++) {
-                    if (i > 0) ImGui.sameLine();
-                    int c = NETBOX_COLORS[i];
-                    float r = ((c >> 16) & 255) / 255f, gCol = ((c >> 8) & 255) / 255f, bl = (c & 255) / 255f;
-                    if (ImGui.colorButton("##boxcol" + i, new float[]{r, gCol, bl, 1f}, ImGuiColorEditFlags.NoTooltip, 18, 18)) {
-                        w.layoutEdit(() -> b.color = c);
-                        ImGui.closeCurrentPopup();
+                if (ImGui.beginMenu("Color")) {
+                    Integer c = colorChooser("boxcol", NETBOX_COLORS, b.color, "Default color");
+                    if (c != null) {
+                        int value = c == -1 ? NETBOX_COLORS[0] : c;
+                        colorChange(() -> b.color = value);
                     }
+                    ImGui.endMenu();
                 }
                 ImGui.separator();
                 if (ImGui.menuItem("Delete box (keep nodes)", "X")) removeSelectedBox();

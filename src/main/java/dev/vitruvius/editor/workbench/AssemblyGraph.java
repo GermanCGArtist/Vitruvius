@@ -84,6 +84,8 @@ public final class AssemblyGraph {
         public String title = "Group";
         public float x, y, width = 320, height = 220;
         public int color = 0x3B4A66;
+        /** IDs of the nodes this box owns and carries when it moves; null in files saved before membership existed. */
+        public List<String> members;
 
         public NetworkBox() {}
         public NetworkBox(String title, float x, float y, float width, float height) {
@@ -92,11 +94,14 @@ public final class AssemblyGraph {
             this.y = y;
             this.width = width;
             this.height = height;
+            this.members = new ArrayList<>();
         }
 
         NetworkBox copy() {
             try {
-                return (NetworkBox) super.clone();
+                NetworkBox copy = (NetworkBox) super.clone();
+                copy.members = members == null ? null : new ArrayList<>(members);
+                return copy;
             } catch (CloneNotSupportedException impossible) {
                 throw new AssertionError(impossible);
             }
@@ -117,6 +122,8 @@ public final class AssemblyGraph {
         public String fill;
         public int thickness, param1, param2;
         public float canvasX, canvasY;
+        /** Custom pill color (0xRRGGBB) chosen in the node editor; null keeps the color of the node's category. */
+        public Integer color;
         /** Drawn as its title bar only (H in the node editor). */
         public boolean collapsed;
         public boolean connectPanes, completeBeds, singleDoorHalf, invertMask;
@@ -342,6 +349,20 @@ public final class AssemblyGraph {
                 throw new IllegalArgumentException(n.name+": invalid wire "+input.getKey());
         }
         if (find(output).op != Op.OUTPUT) throw new IllegalArgumentException("Missing Assembly Output");
+        for (Node n : nodes) if (n.color != null) n.color &= 0xFFFFFF;
+        Set<String> claimed = new HashSet<>();
+        for (NetworkBox b : boxes) {
+            b.color &= 0xFFFFFF;
+            if (b.members != null) b.members.removeIf(id -> id == null || !ids.contains(id) || !claimed.add(id));
+        }
+        // Older files: each box adopts the unclaimed nodes inside it, innermost box first, as the editor did before membership was stored.
+        List<NetworkBox> legacy = new ArrayList<>();
+        for (NetworkBox b : boxes) if (b.members == null) legacy.add(b);
+        legacy.sort(Comparator.comparingDouble(b -> (double) b.width * b.height));
+        for (NetworkBox b : legacy) {
+            b.members = new ArrayList<>();
+            for (Node n : GraphEdits.nodesInside(this, b)) if (claimed.add(n.id)) b.members.add(n.id);
+        }
     }
     public boolean dependsOn(Node node,String id) {
         Set<String> seen=new HashSet<>();
