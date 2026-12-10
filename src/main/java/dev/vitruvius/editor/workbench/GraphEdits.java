@@ -501,7 +501,7 @@ public final class GraphEdits {
     /** Whether a node made by {@code op} could take a {@code type} input. */
     public static boolean accepts(Op op, Type type) {
         if (op == Op.ASSEMBLY) return type == Type.GEOMETRY;
-        if (op == Op.SWITCH) return true;
+        if (op == Op.SWITCH || op == Op.NULL) return true;
         if (op == Op.REPEAT) return type == Type.GEOMETRY || type == Type.NUMBER;
         return op.sockets.stream().anyMatch(s -> op.input(s) == type);
     }

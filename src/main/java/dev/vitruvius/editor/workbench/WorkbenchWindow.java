@@ -1059,7 +1059,9 @@ public final class WorkbenchWindow {
         if (n.op==Op.VECTOR_MEASURE) mathMode(n,n.vectorMeasure,NodeMath.Measure.values(),value->n.vectorMeasure=value);
         if (n.op==Op.CLIP) drawClip(n);
         nodeInfo(n);
-        if (n.op==Op.SWITCH) drawSwitch(n);
+        if (n.bypassable() && ImGui.checkbox("Bypass (Q)",n.bypassed)) edit(n.bypassed?"Enable":"Bypass",()->n.bypassed=!n.bypassed);
+        Ui.tooltip("Bypassed nodes pass their first input of the same type through unchanged, or nothing when there is none.");
+        if (n.passThrough()) drawSwitch(n);
         if (n.op==Op.NUMBER || n.op==Op.NUMBER_INPUT) {
             // Houdini's parameter type: Float or Integer
             if (parameterCombo("Type",n.integer?"Integer":"Float")) {
@@ -1369,7 +1371,7 @@ public final class WorkbenchWindow {
         }
     }
     private void drawSwitch(Node n) {
-        if (parameterCombo("Switch type",n.switchType.name().charAt(0)+n.switchType.name().substring(1).toLowerCase(Locale.ROOT).replace('_',' '))) {
+        if (parameterCombo(n.op==Op.NULL?"Type":"Switch type",n.switchType.name().charAt(0)+n.switchType.name().substring(1).toLowerCase(Locale.ROOT).replace('_',' '))) {
             for (Type t:Type.values()) {
                 if (!ImGui.selectable(t.name().charAt(0)+t.name().substring(1).toLowerCase(Locale.ROOT).replace('_',' '),t==n.switchType) || t==n.switchType) continue;
                 edit("Switch type",()->{
@@ -1381,7 +1383,8 @@ public final class WorkbenchWindow {
             }
             ImGui.endCombo();
         }
-        Ui.tooltip("What the switch passes through. Changing it disconnects wires of the old type.");
+        Ui.tooltip("What the "+(n.op==Op.NULL?"null":"switch")+" passes through. Changing it disconnects wires of the old type.");
+        if (n.op==Op.NULL) return;
         integer("Inputs",n.switchInputs,v->{
             n.switchInputs=Math.clamp(v,1,MAX_SWITCH_INPUTS);
             n.inputs.keySet().retainAll(n.sockets());

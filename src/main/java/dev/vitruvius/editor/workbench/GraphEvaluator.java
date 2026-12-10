@@ -532,8 +532,20 @@ public final class GraphEvaluator {
         if (copyRegions) for (Region r : source.regions) dest.regions.add(new Region(r.metadata,r.box.transformed(move)));
     }
     record Locations(List<Vec3i> points) {}
+    /**
+     * Houdini's bypass flag: the first wired input of the node's own output type passes through unchanged, and with no
+     * such input the node gives an empty value (no blocks, 0, air). A bypassed Switch passes its first wired input.
+     */
+    private Object bypass(Node n) {
+        for (String socket : n.sockets()) {
+            if (n.op == Op.SWITCH && socket.equals("index")) continue;
+            if (n.inputs.containsKey(socket) && n.inputType(socket) == n.type()) return input(n,socket,null);
+        }
+        return empty(n.type());
+    }
     private Curve curve(Node n) { return (Curve) input(n,"curve",null); }
     private Object compute(Node n) {
+        if (n.bypassed && n.bypassable()) return bypass(n);
         Geometry result = new Geometry();
         switch (n.op) {
             case ASSEMBLY -> { return child(n).geometry(n.assembly.output); }
@@ -566,6 +578,7 @@ public final class GraphEvaluator {
             }
             case SOURCE -> { return sources.load(n.path); }
             case BLOCK_STATE -> { return n.refs.containsKey(NodeRefs.VALUE) ? reference(n,NodeRefs.VALUE,n.refs.get(NodeRefs.VALUE)) : n.block; }
+            case NULL -> { return input(n,"input",null,()->empty(n.type())); }
             case SWITCH -> {
                 int inputs = Math.clamp(n.switchInputs,1,MAX_SWITCH_INPUTS);
                 int index = Math.clamp(intNumber(n,"index",n.value),0,inputs-1);

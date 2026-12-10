@@ -35,7 +35,9 @@ public final class AssemblyGraph {
         /** Runs its body subgraph once per iteration; sockets are "count" plus the body's inputs (minus the index). */
         REPEAT(Type.GEOMETRY, "count"),
         /** A deterministic random number between min and max, picked by seed. */
-        RANDOM(Type.NUMBER, "min", "max", "seed");
+        RANDOM(Type.NUMBER, "min", "max", "seed"),
+        /** Houdini's Null: passes its input through unchanged; a fixed, named point to reference or merge from. */
+        NULL(Type.GEOMETRY, "input");
         public final Type type;
         public final List<String> sockets;
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
@@ -147,7 +149,7 @@ public final class AssemblyGraph {
         public Map<String,String> refs = new LinkedHashMap<>();
         /** Value and number-input nodes: Houdini's Integer parameter type (whole values) instead of Float. */
         public boolean integer;
-        /** Switch: the type it passes through and how many inputs it has. */
+        /** Switch and Null: the type it passes through. Switch: how many inputs it has. */
         public Type switchType = Type.GEOMETRY;
         public int switchInputs = 2;
         /** Curve: control points, Catmull-Rom smoothing and closing; Instance on curve: turn copies along the curve. */
@@ -161,13 +163,19 @@ public final class AssemblyGraph {
         public boolean feedback;
         /** Random: round to whole numbers, min and max included. */
         public boolean randomInteger;
+        /** Houdini's bypass flag (Blender's mute): the node passes its first input of its own type through unchanged. */
+        public boolean bypassed;
+        /** Whether this node can be bypassed: everything but the output and the assembly's input ports. */
+        public boolean bypassable() { return op != Op.OUTPUT && !parameter(); }
+        /** Switch and Null pass a value of a type chosen per node. */
+        public boolean passThrough() { return op == Op.SWITCH || op == Op.NULL; }
         public boolean parameter() { return op.name().endsWith("_INPUT"); }
         /** Whether {@code key} names an input port inside this node's body rather than a fixed socket. */
         public boolean bodySocket(String key) {
             return assembly != null && !(op == Op.REPEAT && key.equals("count"));
         }
-        /** What this node outputs: its operator's type, or the chosen type of a Switch. */
-        public Type type() { return op == Op.SWITCH && switchType != null ? switchType : op.type; }
+        /** What this node outputs: its operator's type, or the chosen type of a Switch or Null. */
+        public Type type() { return passThrough() && switchType != null ? switchType : op.type; }
         public List<String> sockets() {
             if (op == Op.REPEAT && assembly != null) {
                 List<String> sockets = new ArrayList<>(List.of("count"));
@@ -193,6 +201,7 @@ public final class AssemblyGraph {
             if (bodySocket(key)) return assembly.find(key).type();
             if (op == Op.CLIP && key.equals("direction")) return Type.VECTOR;
             if (op == Op.SWITCH && !key.equals("index")) return type();
+            if (op == Op.NULL) return type();
             return op.input(key);
         }
         public String socketLabel(String key) {
@@ -201,6 +210,7 @@ public final class AssemblyGraph {
             if (op == Op.RANDOM) return switch (key) { case "min" -> "Min"; case "max" -> "Max"; default -> "Seed"; };
             if (op == Op.BLOCK && key.equals("block")) return "Block state";
             if (op == Op.SWITCH) return key.equals("index") ? "Select input" : "Input " + key.substring(2);
+            if (op == Op.NULL) return "Input";
             if (op == Op.CURVE_INSTANCE || op == Op.CURVE_POINTS)
                 return switch (key) { case "spacing" -> "Spacing"; case "along" -> "Start offset"; case "asset" -> "Asset"; case "curve" -> "Curve"; default -> key; };
             if (op == Op.CURVE_LINE) return key.equals("start") ? "Start" : "End";
@@ -368,6 +378,7 @@ public final class AssemblyGraph {
             if ((n.op==Op.ASSEMBLY || n.op==Op.REPEAT)!=(n.assembly!=null)) throw new IllegalArgumentException("Invalid assembly at "+n.name);
             if (n.op==Op.REPEAT && n.loopIndex!=null && n.assembly.nodes.stream()
                     .noneMatch(p->p.id.equals(n.loopIndex) && p.op==Op.NUMBER_INPUT)) n.loopIndex=null;
+            if (n.bypassed && !n.bypassable()) n.bypassed = false;
             if (n.op==Op.SHAPE && (n.shape==null || n.shape==ShapeType.CUSTOM || n.fill==null))
                 throw new IllegalArgumentException("Invalid procedural shape at "+n.name);
             if ((n.op==Op.MATH && n.math==null) || (n.op==Op.VECTOR_MATH && (n.vectorMath==null || n.otherVector==null))
