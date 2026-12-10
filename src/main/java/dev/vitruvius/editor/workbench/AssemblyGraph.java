@@ -24,7 +24,9 @@ public final class AssemblyGraph {
         MATH(Type.NUMBER, "a", "b", "c"), VECTOR_MATH(Type.VECTOR, "vector", "other", "factor"),
         VECTOR_MEASURE(Type.NUMBER, "vector", "other"),
         VECTOR(Type.VECTOR, "x", "y", "z"), COMPONENT(Type.NUMBER, "vector", "axis"), SEPARATE_XYZ(Type.NUMBER, "vector"),
-        SURFACE(Type.SURFACE, "geometry", "axis", "direction"), SCATTER(Type.POINTS, "surface", "count", "seed"),
+        SURFACE(Type.SURFACE, "geometry", "axis", "direction"), SCATTER(Type.POINTS, "surface", "count", "seed", "spacing"),
+        /** Exposed faces of the blocks that match a block pattern, on the chosen sides, with free cells in front. */
+        MASK(Type.SURFACE, "geometry", "clearance"),
         INSTANCE(Type.GEOMETRY, "asset", "points"),
         /** Houdini's Switch / Blender's Switch: passes one of its inputs through; the output type is chosen per node. */
         SWITCH(Type.GEOMETRY, "index"),
@@ -59,7 +61,7 @@ public final class AssemblyGraph {
             return switch (socket) {
                 case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ", "min", "max",
                         "thickness", "param1", "param2", "axis", "direction", "distance", "index", "spacing",
-                        "radius", "along", "percent" -> Type.NUMBER;
+                        "radius", "along", "percent", "clearance" -> Type.NUMBER;
                 case "offset", "step", "vector", "other", "third", "size", "center", "start", "end" -> Type.VECTOR;
                 case "curve" -> Type.CURVE;
                 case "surface" -> Type.SURFACE;
@@ -211,6 +213,9 @@ public final class AssemblyGraph {
         public boolean bypassable() { return op != Op.OUTPUT && !parameter(); }
         /** Switch, Null and Dot pass a value of a type chosen per node. */
         public boolean passThrough() { return op == Op.SWITCH || op == Op.NULL || op == Op.DOT; }
+        /** Mask: which blocks count (see {@link BlockMask}), blank for all; and the faces it looks at, one bit per {@link BlockMask.Face}. */
+        public String pattern;
+        public int faces;
         public boolean parameter() { return op.name().endsWith("_INPUT"); }
         /** Whether {@code key} names an input port inside this node's body rather than a fixed socket. */
         public boolean bodySocket(String key) {
@@ -249,6 +254,8 @@ public final class AssemblyGraph {
         public String socketLabel(String key) {
             if (bodySocket(key)) return assembly.find(key).name;
             if (op == Op.REPEAT) return "Count";
+            if (op == Op.MASK) return key.equals("clearance") ? "Clearance" : "Geometry";
+            if (op == Op.SCATTER) return switch (key) { case "surface" -> "Surface"; case "count" -> "Count"; case "seed" -> "Seed"; default -> "Min spacing"; };
             if (op == Op.RANDOM) return switch (key) { case "min" -> "Min"; case "max" -> "Max"; default -> "Seed"; };
             if (op == Op.BLOCK && key.equals("block")) return "Block state";
             if (op == Op.SWITCH) return key.equals("index") ? "Select input" : "Input " + key.substring(2);
@@ -294,6 +301,7 @@ public final class AssemblyGraph {
                 case CURVE_CIRCLE -> { value = 8; mathC = 360; }
                 case CURVE_POINTS, CURVE_INSTANCE -> value = 2;
                 case CURVE_BLOCKS -> block = "minecraft:stone_bricks";
+                case MASK -> { pattern = ""; faces = BlockMask.Face.UP.bit(); value = 1; }
                 default -> {}
             }
             if (op == Op.CLIP) {
@@ -422,6 +430,8 @@ public final class AssemblyGraph {
             if (n.otherVector == null) n.otherVector = Vec3d.ZERO;
             if (n.refs == null) n.refs = new LinkedHashMap<>();
             if (n.curvePoints == null) n.curvePoints = new ArrayList<>();
+            if (n.op == Op.MASK && n.pattern == null) n.pattern = "";
+            n.faces &= BlockMask.ALL_FACES;
             if (n.switchType == null) n.switchType = Type.GEOMETRY;
             n.switchInputs = Math.clamp(n.switchInputs, 1, MAX_SWITCH_INPUTS);
             n.refs.values().removeIf(Objects::isNull);

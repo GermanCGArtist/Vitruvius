@@ -818,6 +818,7 @@ public final class WorkbenchWindow {
             case CURVE_INSTANCE -> "instance on curve";
             case CURVE_POINTS -> "curve to points";
             case CURVE_BLOCKS -> "curve to blocks";
+            case MASK -> "block mask";
             default -> op.name().replace('_',' ').toLowerCase(Locale.ROOT);
         };
     }
@@ -1213,6 +1214,11 @@ public final class WorkbenchWindow {
         }
         if ((n.op==Op.ARRAY || n.op==Op.SCATTER) && free(n,"count")) integer("Count",n.count,v->n.count=v);
         if (n.op==Op.SCATTER && free(n,"seed")) integer("Seed",n.seed,v->n.seed=v);
+        if (n.op==Op.SCATTER && free(n,"spacing")) {
+            number("Min spacing",n.value,v->n.value=Math.max(0,v));
+            Ui.tooltip("No two picked points are closer than this many blocks.\nSet 8 to keep saplings more than 7 blocks apart. 1 or less: no limit.\nCount is then the most points to pick: fewer fit when the spacing is wide.");
+        }
+        if (n.op==Op.MASK) drawMask(n);
         if (n.op==Op.REPEAT) {
             if (free(n,"count"))
                 integer("Iterations",n.count,v->n.count=Math.clamp(v,0,GraphEvaluator.MAX_ITERATIONS));
@@ -1283,6 +1289,22 @@ public final class WorkbenchWindow {
                 ImGui.endCombo();
             }
             if (ImGui.button("Place at origin")) safely(()->stroke(Vec3i.ZERO,brush));
+        }
+    }
+
+    private void drawMask(Node n) {
+        string("Blocks",n.pattern==null?"":n.pattern,v->n.pattern=v);
+        Ui.tooltip("Blocks to pick, separated by commas: dirt, grass_block, *_log.\nAdd state properties to pick by orientation: oak_log[axis=y], *_stairs[facing=north].\nLeave blank for every block.");
+        if (ImGui.checkbox("Exclude these blocks",n.invertMask)) edit("Exclude blocks",()->n.invertMask=!n.invertMask);
+        Ui.tooltip("Pick every block except the ones listed.");
+        ImGui.textDisabled("Faces");
+        for (BlockMask.Face face:BlockMask.Face.values()) {
+            if (face.ordinal()%2==1) ImGui.sameLine(160*Ui.s());
+            if (ImGui.checkbox(face.label+"##face"+face.ordinal(),face.in(n.faces))) edit("Mask faces",()->n.faces^=face.bit());
+        }
+        if (free(n,"clearance")) {
+            integer("Clearance",(int)Math.round(n.value),v->n.value=Math.max(0,v));
+            Ui.tooltip("Free cells needed in front of a face: 1 means the face is exposed,\n8 means 8 empty blocks above an upward face. 0 picks covered faces too.");
         }
     }
 

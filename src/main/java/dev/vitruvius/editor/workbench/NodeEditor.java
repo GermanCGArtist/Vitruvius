@@ -133,7 +133,7 @@ final class NodeEditor {
             case OUTPUT -> 0x5EA885;
             case NUMBER, MATH, ADD, SUBTRACT, MULTIPLY, DIVIDE -> 0x9BA3B0;
             case VECTOR, VECTOR_MATH, VECTOR_MEASURE, SEPARATE_XYZ, COMPONENT, BOUNDS -> 0x8B96C9;
-            case SURFACE -> 0xBA9372;
+            case SURFACE, MASK -> 0xBA9372;
             case SCATTER -> 0xBA7E96;
             case BLOCK_STATE -> 0xC9986B;
             case SWITCH -> 0xA88BC9;
@@ -1164,7 +1164,7 @@ final class NodeEditor {
             case MERGE -> "combine";
             case CUT -> "cutter";
             case CLIP -> "clip";
-            case BOUNDS, SURFACE -> "areas";
+            case BOUNDS, SURFACE, MASK -> "areas";
             case SCATTER -> "loose";
             case INSTANCE, CURVE_INSTANCE -> "instance";
             case CURVE_INPUT -> "input";
@@ -1214,7 +1214,8 @@ final class NodeEditor {
             case VECTOR -> n.vector.format();
             case BOUNDS -> n.measure;
             case COMPONENT, SURFACE -> "xyz".charAt(Math.clamp(n.axis, 0, 2)) + "";
-            case SCATTER -> n.count + " points";
+            case SCATTER -> n.count + " points" + (n.inputs.containsKey("spacing") || n.refs.containsKey("spacing") || n.value <= 1 ? "" : " · " + Vec3d.fmt(n.value) + " apart");
+            case MASK -> maskSummary(n);
             case EDIT -> n.edits.size() + " strokes";
             case ASSEMBLY -> n.assembly.nodes.size() + " nodes";
             case REPEAT -> (n.inputs.containsKey("count") ? "" : n.count + " x ") + (n.feedback ? "feedback" : "merged");
@@ -1223,6 +1224,15 @@ final class NodeEditor {
             default -> "";
         };
         return detail.isEmpty() ? op : op + " · " + detail;
+    }
+
+    private static String maskSummary(Node n) {
+        String blocks = n.pattern == null || n.pattern.isBlank() ? "any block" : n.pattern.replace("minecraft:", "");
+        if (blocks.length() > 24) blocks = blocks.substring(0, 23) + "…";
+        String faces = BlockMask.facesLabel(n.faces);
+        boolean clearanceWired = n.inputs.containsKey("clearance") || n.refs.containsKey("clearance");
+        return (n.invertMask ? "not " : "") + blocks + " · " + faces
+                + (clearanceWired ? "" : " · " + (int) Math.round(n.value) + " clear");
     }
 
     private static String transformSummary(Node n) {
@@ -1651,7 +1661,7 @@ final class NodeEditor {
             Map.entry("Measure", List.of(Op.BOUNDS)),
             Map.entry("Math", List.of(Op.MATH, Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE, Op.RANDOM)),
             Map.entry("Vector", List.of(Op.VECTOR_MATH, Op.VECTOR_MEASURE, Op.SEPARATE_XYZ, Op.VECTOR, Op.COMPONENT)),
-            Map.entry("Points", List.of(Op.SURFACE, Op.SCATTER)),
+            Map.entry("Points", List.of(Op.SURFACE, Op.MASK, Op.SCATTER)),
             Map.entry("Curve", List.of(Op.CURVE, Op.CURVE_LINE, Op.CURVE_CIRCLE, Op.CURVE_INSTANCE, Op.CURVE_POINTS, Op.CURVE_BLOCKS)),
             Map.entry("Groups", List.of(Op.GROUP, Op.BLAST, Op.REPLACE)),
             Map.entry("Utility", List.of(Op.SWITCH, Op.NULL, Op.OBJECT_MERGE, Op.DOT)),
