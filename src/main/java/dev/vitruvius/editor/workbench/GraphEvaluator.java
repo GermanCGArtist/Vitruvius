@@ -256,32 +256,21 @@ public final class GraphEvaluator {
         var guard = new Resolving(this, holder.id, key);
         if (!resolving.add(guard)) throw new IllegalArgumentException("Reference loop at " + NodeRefs.label(holder, key));
         try {
-            String[] steps = path.split("/");
-            if (steps.length < 2) throw new IllegalArgumentException("Bad reference " + path);
-            GraphEvaluator at = this;
-            int i = 0;
-            for (; i < steps.length - 2 && steps[i].equals(".."); i++) {
-                at = at.parent;
-                if (at == null) throw new IllegalArgumentException("Reference " + path + " climbs above the top assembly");
+            Object expression = null;
+            if (NodeRefs.isExpression(path)) {
+                if (NodeRefs.paramType(holder, key) != Type.NUMBER)
+                    throw new IllegalArgumentException(NodeRefs.label(holder, key) + ": only number parameters take expressions");
+                expression = Expression.parse(NodeRefs.expressionText(path)).evaluate(p -> channel(holder, p));
             }
-            // A cached assembly node only checks the wires into it, not what its insides read from outside.
-            if (i > 0) for (GraphEvaluator up = parent; up != null; up = up.parent) {
-                Frame open = up.frames.peek();
-                if (open != null) open.opaque = true;
+            Object value;
+            if (expression != null) value = expression;
+            else {
+                Located target = locate(holder, path);
+                Type want = NodeRefs.paramType(holder, key), got = NodeRefs.paramType(target.node(), target.key());
+                if (want != got) throw new IllegalArgumentException(NodeRefs.label(holder, key) + " needs " + want.name().toLowerCase(Locale.ROOT)
+                        + " but its reference gives " + got.name().toLowerCase(Locale.ROOT));
+                value = target.at().param(target.node(), target.key());
             }
-            for (; i < steps.length - 2; i++) {
-                Node step = NodeRefs.find(at.graph, steps[i]);
-                if (step == null || step.assembly == null) throw new IllegalArgumentException("Reference " + path + ": no assembly " + steps[i]);
-                at = at.child(step);
-            }
-            Node target = NodeRefs.find(at.graph, steps[steps.length - 2]);
-            String targetKey = steps[steps.length - 1];
-            if (target == null) throw new IllegalArgumentException("Reference " + path + ": node is missing");
-            if (!NodeRefs.params(target).contains(targetKey)) throw new IllegalArgumentException("Reference " + path + ": no parameter " + targetKey);
-            Type want = NodeRefs.paramType(holder, key), got = NodeRefs.paramType(target, targetKey);
-            if (want != got) throw new IllegalArgumentException(NodeRefs.label(holder, key) + " needs " + want.name().toLowerCase(Locale.ROOT)
-                    + " but its reference gives " + got.name().toLowerCase(Locale.ROOT));
-            Object value = at.param(target, targetKey);
             Frame holding = frames.peek();
             if (holding != null && holding.node == holder) holding.deps.add(new EvaluationCache.Dep(null, key, value));
             return value;
@@ -298,6 +287,55 @@ public final class GraphEvaluator {
         } finally {
             resolving.remove(guard);
         }
+    }
+
+    private record Located(GraphEvaluator at, Node node, String key) {}
+
+    /** The evaluator, node and parameter a path ends on. A one-step path names a parameter of {@code holder} itself. */
+    private Located locate(Node holder, String path) {
+        String[] steps = path.split("/");
+        if (steps.length == 1 && !steps[0].isBlank()) {
+            if (!NodeRefs.params(holder).contains(steps[0])) throw new IllegalArgumentException("Reference " + path + ": no parameter " + steps[0]);
+            return new Located(this, holder, steps[0]);
+        }
+        if (steps.length < 2) throw new IllegalArgumentException("Bad reference " + path);
+        GraphEvaluator at = this;
+        int i = 0;
+        for (; i < steps.length - 2 && steps[i].equals(".."); i++) {
+            at = at.parent;
+            if (at == null) throw new IllegalArgumentException("Reference " + path + " climbs above the top assembly");
+        }
+        // A cached assembly node only checks the wires into it, not what its insides read from outside.
+        if (i > 0) for (GraphEvaluator up = parent; up != null; up = up.parent) {
+            Frame open = up.frames.peek();
+            if (open != null) open.opaque = true;
+        }
+        for (; i < steps.length - 2; i++) {
+            Node step = NodeRefs.find(at.graph, steps[i]);
+            if (step == null || step.assembly == null) throw new IllegalArgumentException("Reference " + path + ": no assembly " + steps[i]);
+            at = at.child(step);
+        }
+        Node target = NodeRefs.find(at.graph, steps[steps.length - 2]);
+        String targetKey = steps[steps.length - 1];
+        if (target == null) throw new IllegalArgumentException("Reference " + path + ": node is missing");
+        if (!NodeRefs.params(target).contains(targetKey)) throw new IllegalArgumentException("Reference " + path + ": no parameter " + targetKey);
+        return new Located(at, target, targetKey);
+    }
+
+    /** The number a {@code ch()} in an expression reads; a vector parameter needs a component, as in {@code size.y}. */
+    private double channel(Node holder, String path) {
+        int slash = path.lastIndexOf('/');
+        var key = NodeRefs.Key.parse(path.substring(slash + 1));
+        Located target = locate(holder, path.substring(0, slash + 1) + key.name());
+        Object value = target.at().param(target.node(), target.key());
+        if (value instanceof Vec3i v) value = Vec3d.of(v);
+        if (value instanceof Vec3d v) {
+            if (key.component() < 0) throw new IllegalArgumentException("ch(\"" + path + "\") is a vector: add .x, .y or .z");
+            return v.get(key.component());
+        }
+        if (!(value instanceof Number number)) throw new IllegalArgumentException("ch(\"" + path + "\") is not a number");
+        if (key.component() >= 0) throw new IllegalArgumentException("ch(\"" + path + "\") is not a vector");
+        return number.doubleValue();
     }
 
     /** The setting an unwired, unreferenced socket falls back to (the same fallbacks {@link #compute} uses). */

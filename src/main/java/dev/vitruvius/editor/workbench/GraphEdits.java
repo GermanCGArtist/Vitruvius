@@ -676,7 +676,8 @@ public final class GraphEdits {
 
     // ------------------------------------------------------------------ relative references across group edits
 
-    private record Held(Node holder, String key, String[] steps, int escapes, int depth, Node top) {
+    /** One reference path held by a node: a plain reference, or one {@code ch()} of an expression (start..end in its text). */
+    private record Held(Node holder, String key, String[] steps, int escapes, int depth, Node top, int start, int end) {
         String rebuilt(int escapes, List<String> rest) {
             List<String> out = new ArrayList<>(Collections.nCopies(escapes, ".."));
             out.addAll(rest);
@@ -696,17 +697,43 @@ public final class GraphEdits {
         for (Node n : level.nodes) {
             Node t = top == null ? n : top;
             if (n.refs != null) for (var ref : n.refs.entrySet()) {
-                String[] steps = ref.getValue().split("/");
-                int up = 0;
-                while (up < steps.length - 2 && steps[up].equals("..")) up++;
-                out.add(new Held(n, ref.getKey(), steps, up, depth, t));
+                if (!NodeRefs.isExpression(ref.getValue())) {
+                    add(out, n, ref.getKey(), ref.getValue(), depth, t, -1, -1);
+                    continue;
+                }
+                List<Expression.Reference> paths;
+                try { paths = Expression.parse(NodeRefs.expressionText(ref.getValue())).references(); }
+                catch (IllegalArgumentException e) { continue; }
+                int offset = NodeRefs.EXPRESSION.length();
+                for (var path : paths) add(out, n, ref.getKey(), path.path(), depth, t, path.start() + offset, path.end() + offset);
             }
             if (n.assembly != null) walk(n.assembly, depth + 1, t, out);
         }
     }
 
+    private static void add(List<Held> out, Node holder, String key, String path, int depth, Node top, int start, int end) {
+        String[] steps = path.split("/");
+        if (steps.length < 2) return;                                           // a node's own parameter needs no rebasing
+        int up = 0;
+        while (up < steps.length - 2 && steps[up].equals("..")) up++;
+        out.add(new Held(holder, key, steps, up, depth, top, start, end));
+    }
+
+    /** Writes rebased paths back: a plain reference is replaced, an expression has each moved {@code ch()} path swapped in place. */
+    private static void apply(Map<Held,String> rebased) {
+        List<Map.Entry<Held,String>> edits = new ArrayList<>(rebased.entrySet());
+        edits.sort(Comparator.comparingInt((Map.Entry<Held,String> e) -> e.getKey().start()).reversed());
+        for (var e : edits) {
+            Held h = e.getKey();
+            if (h.start() < 0) { h.holder().refs.put(h.key(), e.getValue()); continue; }
+            String text = h.holder().refs.get(h.key());
+            h.holder().refs.put(h.key(), text.substring(0, h.start()) + NodeRefs.quote(e.getValue()) + text.substring(h.end()));
+        }
+    }
+
     /** Before Ctrl G: references keep pointing at the same parameters once the nodes sit one level down. */
     private static void rebaseRefsForGroup(AssemblyGraph g, Set<String> moved, String groupId) {
+        Map<Held,String> rebased = new LinkedHashMap<>();
         for (Held h : held(g)) {
             boolean inside = moved.contains(h.top.id);
             if (h.escapes < h.depth) continue;                                  // stays inside its own subnet
@@ -719,12 +746,14 @@ public final class GraphEdits {
                 rest.addAll(h.rest());
                 path = h.rebuilt(h.escapes, rest);
             }
-            if (path != null) h.holder.refs.put(h.key, path);
+            if (path != null) rebased.put(h, path);
         }
+        apply(rebased);
     }
 
     /** Before Ctrl Alt G: references follow the nodes up one level and onto their new IDs. */
     private static void rebaseRefsForUngroup(AssemblyGraph g, Node group, Map<String,String> ids) {
+        Map<Held,String> rebased = new LinkedHashMap<>();
         for (Held h : held(g)) {
             String path = null;
             if (h.top != group) {
@@ -749,8 +778,9 @@ public final class GraphEdits {
                     }
                 }
             }
-            if (path != null) h.holder.refs.put(h.key, path);
+            if (path != null) rebased.put(h, path);
         }
+        apply(rebased);
     }
 
     /**

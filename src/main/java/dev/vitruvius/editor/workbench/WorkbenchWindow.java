@@ -895,19 +895,32 @@ public final class WorkbenchWindow {
                 ImGui.textDisabled("Copied "+paramClip.type().name().toLowerCase(Locale.ROOT)+" does not fit here");
             if (ref!=null && ImGui.menuItem("Delete reference")) edit("Delete reference",()->n.refs.remove(key));
             ImGui.separator();
-            ImGui.textDisabled("Reference path");
-            if (ImGui.isWindowAppearing()) refPath.set(ref==null?"":ref);
-            ImGui.setNextItemWidth(260*Ui.s());
-            if (ImGui.inputTextWithHint("##ref-path","../Node/parameter",refPath,ImGuiInputTextFlags.EnterReturnsTrue)) {
+            boolean number=NodeRefs.paramType(n,key)==Type.NUMBER;
+            ImGui.textDisabled(number?"Reference path or expression":"Reference path");
+            if (ImGui.isWindowAppearing()) refPath.set(ref==null?"":shownRef(ref));
+            ImGui.setNextItemWidth(300*Ui.s());
+            if (ImGui.inputTextWithHint("##ref-path",number?"../Node/parameter  or  ch(\"../Node/count\") * 2":"../Node/parameter",
+                    refPath,ImGuiInputTextFlags.EnterReturnsTrue)) {
                 String path=refPath.get().strip();
                 if (path.isEmpty()) edit("Delete reference",()->n.refs.remove(key));
+                else if (NodeRefs.looksLikeExpression(path)) {
+                    String expression=number?storedExpression(n,path):null;
+                    if (!number) message=NodeRefs.label(n,key)+" is not a number: only a path fits here";
+                    else if (expression!=null) edit("Set expression",()->{ n.inputs.remove(key); n.refs.put(key,expression); });
+                }
                 else if (NodeRefs.resolve(levels(),path)==null) message="No parameter at "+path;
                 else edit("Set reference",()->{ n.inputs.remove(key); n.refs.put(key,path); });
                 ImGui.closeCurrentPopup();
             }
+            if (number) ImGui.textDisabled("Math: + - * / % ^, min, max, round, floor, ceil, clamp, if, ...");
             ImGui.endPopup();
         }
-        if (ref!=null && !n.inputs.containsKey(key)) {
+        if (ref!=null && !n.inputs.containsKey(key) && NodeRefs.isExpression(ref)) {
+            boolean ok=NodeRefs.paths(ref).stream().allMatch(p->NodeRefs.canonical(levels(),n,p)!=null);
+            ImGui.textColored(ok?0.45f:1f,ok?0.85f:0.45f,ok?0.75f:0.4f,1f,"   = "+shownRef(ref)+(ok?"":"  missing"));
+            if (ImGui.isItemHovered()) ImGui.setTooltip("Expression: recomputed from the parameters it reads.\nRight-click the field above to change or delete it.");
+        }
+        else if (ref!=null && !n.inputs.containsKey(key)) {
             boolean ok=NodeRefs.resolve(levels(),ref)!=null;
             ImGui.textColored(ok?0.45f:1f,ok?0.85f:0.45f,ok?0.75f:0.4f,1f,"   = ch(\""+NodeRefs.describe(levels(),ref)+"\")"+(ok?"":"  missing"));
             if (ImGui.isItemHovered()) ImGui.setTooltip("Relative reference: follows "+NodeRefs.describe(levels(),ref)+"\nRight-click the field above to change or delete it.");
@@ -930,6 +943,34 @@ public final class WorkbenchWindow {
     GraphEvaluator.NodeStats stats(Node n) { return statsScope.equals(scope)?nodeStats.get(n.id):null; }
     /** True while the info shown on nodes may be out of date. */
     boolean statsStale() { return changed || pending!=null; }
+    /** A reference as the user edits it: node names instead of IDs, and an expression without its marker. */
+    private String shownRef(String ref) {
+        if (!NodeRefs.isExpression(ref)) return ref;
+        var levels=levels();
+        String text=NodeRefs.expressionText(ref);
+        try {
+            String shown=NodeRefs.rewritePaths(text,p->NodeRefs.named(levels,p));
+            return shown==null?text:shown;
+        } catch (IllegalArgumentException e) { return text; }
+    }
+    /** Typed expression text checked and stored with node IDs in its ch() paths; null (with a message) when it does not fit. */
+    private String storedExpression(Node n,String typed) {
+        String text=NodeRefs.isExpression(typed)?NodeRefs.expressionText(typed).strip():typed;
+        var levels=levels();
+        try {
+            String[] missing={null};
+            String stored=NodeRefs.rewritePaths(text,p->{
+                String id=NodeRefs.canonical(levels,n,p);
+                if (id==null && missing[0]==null) missing[0]=p;
+                return id;
+            });
+            if (stored==null) { message="No number parameter at "+missing[0]+" (vectors need .x, .y or .z)"; return null; }
+            return NodeRefs.EXPRESSION+stored;
+        } catch (IllegalArgumentException e) {
+            message="Expression: "+e.getMessage();
+            return null;
+        }
+    }
     private void bakeDialog(String id) {
         safely(()->{
             bakeResult=evaluate(id); bakeId=id;
