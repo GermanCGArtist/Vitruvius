@@ -52,7 +52,7 @@ The graph uses Blender's node editor keys while the pointer is over it. The keys
 | Home / Num . | Frame all nodes / the selection |
 | MMB drag, Wheel / Trackpad | Trackpad mode: 2-finger scroll pans 2D, `Cmd`/`Ctrl`+scroll zooms (`Ctrl`+MMB drag also zooms). Mouse mode: wheel zooms, `Ctrl`/`Shift`+wheel pans. |
 | P | Show or hide Parameters |
-| Cmd Z / Ctrl Z, Cmd Shift Z / Ctrl Shift Z | Undo and redo (moves included). The Workbench also has Undo and Redo buttons. |
+| Cmd Z / Ctrl Z, Cmd Shift Z / Ctrl Shift Z | Undo and redo (moves included). The Workbench also has Undo and Redo buttons. Each step stores only the nodes that changed. |
 
 The 3D preview keeps its camera while you edit: changing or moving the model never moves the view. It frames the model when an assembly opens, when another node is previewed, and on Home or Num . with the pointer over it. MMB drag orbits (right drag too), Shift MMB drag pans and the wheel zooms about the pointer. Num 1, 3 and 7 give the front, right and top views (Ctrl for the opposite side), Num 9 turns around, Num 4, 6, 8 and 2 orbit in steps.
 
@@ -94,6 +94,13 @@ The 3D preview keeps its camera while you edit: changing or moving the model nev
 ## Viewport
 
 The viewport draws a ground grid on y = 0 with a line per block (coarser when zoomed out) and brighter lines every 16 blocks, the X axis in red and the Z axis in blue, plus a small axis gizmo. Toggle them with **Grid** and **Axes** above the viewport.
+
+## Repeat and random values
+
+- **Repeat** (`Shift A -> Assembly -> Repeat`) runs its body once per iteration. Press **Tab** to edit the body like a group. Its **Index** input counts 0, 1, 2... and stays inside the body. Every other body input appears as a socket on the Repeat node, next to **Count**. A new Repeat moves its input one block along X per iteration, so it starts out as a row.
+- By default the results of all iterations merge, later iterations on top. Enable **Feed back each iteration** to pass each result into the body's first geometry input and output only the last one, for growth that builds on itself. With a count of 0 the input passes through unchanged.
+- A Repeat runs at most 4096 iterations, and all of them share the graph's evaluation budget.
+- **Random value** (`Shift A -> Math -> Random value`) outputs a number from **Min** to **Max**, picked by **Seed**. The same seed always gives the same number. Enable **Whole numbers** to get integers with both ends included. Inside a Repeat body, wire **Index** (or Index plus an offset) into Seed to get a different value each iteration.
 
 ## Align to a bounding-box face
 

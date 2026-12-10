@@ -31,13 +31,17 @@ public final class AssemblyGraph {
         CURVE(Type.CURVE), CURVE_LINE(Type.CURVE, "start", "end"), CURVE_CIRCLE(Type.CURVE, "center", "radius"),
         CURVE_POINTS(Type.POINTS, "curve", "spacing"), CURVE_INSTANCE(Type.GEOMETRY, "asset", "curve", "spacing", "along"),
         CURVE_BLOCKS(Type.GEOMETRY, "curve", "block"),
-        OUTPUT(Type.GEOMETRY, "geometry");
+        OUTPUT(Type.GEOMETRY, "geometry"),
+        /** Runs its body subgraph once per iteration; sockets are "count" plus the body's inputs (minus the index). */
+        REPEAT(Type.GEOMETRY, "count"),
+        /** A deterministic random number between min and max, picked by seed. */
+        RANDOM(Type.NUMBER, "min", "max", "seed");
         public final Type type;
         public final List<String> sockets;
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
         public Type input(String socket) {
             return switch (socket) {
-                case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ",
+                case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ", "min", "max",
                         "thickness", "param1", "param2", "axis", "direction", "distance", "index", "spacing",
                         "radius", "along" -> Type.NUMBER;
                 case "offset", "step", "vector", "other", "third", "size", "center", "start", "end" -> Type.VECTOR;
@@ -151,10 +155,25 @@ public final class AssemblyGraph {
         public boolean curveSmooth, curveClosed, curveAlign = true;
         public List<Stroke> edits = new ArrayList<>();
         public AssemblyGraph assembly;
+        /** Repeat: the body's number input that receives the iteration index (0, 1, 2...). */
+        public String loopIndex;
+        /** Repeat: feed each iteration's result into the body's first geometry input instead of merging all results. */
+        public boolean feedback;
+        /** Random: round to whole numbers, min and max included. */
+        public boolean randomInteger;
         public boolean parameter() { return op.name().endsWith("_INPUT"); }
+        /** Whether {@code key} names an input port inside this node's body rather than a fixed socket. */
+        public boolean bodySocket(String key) {
+            return assembly != null && !(op == Op.REPEAT && key.equals("count"));
+        }
         /** What this node outputs: its operator's type, or the chosen type of a Switch. */
         public Type type() { return op == Op.SWITCH && switchType != null ? switchType : op.type; }
         public List<String> sockets() {
+            if (op == Op.REPEAT && assembly != null) {
+                List<String> sockets = new ArrayList<>(List.of("count"));
+                for (Node port : assembly.nodes) if (port.parameter() && !port.id.equals(loopIndex)) sockets.add(port.id);
+                return sockets;
+            }
             if (assembly != null) return assembly.nodes.stream().filter(Node::parameter).map(n->n.id).toList();
             return switch (op) {
                 case SWITCH -> {
@@ -171,13 +190,15 @@ public final class AssemblyGraph {
             };
         }
         public Type inputType(String key) {
-            if (assembly != null) return assembly.find(key).type();
+            if (bodySocket(key)) return assembly.find(key).type();
             if (op == Op.CLIP && key.equals("direction")) return Type.VECTOR;
             if (op == Op.SWITCH && !key.equals("index")) return type();
             return op.input(key);
         }
         public String socketLabel(String key) {
-            if (assembly != null) return assembly.find(key).name;
+            if (bodySocket(key)) return assembly.find(key).name;
+            if (op == Op.REPEAT) return "Count";
+            if (op == Op.RANDOM) return switch (key) { case "min" -> "Min"; case "max" -> "Max"; default -> "Seed"; };
             if (op == Op.BLOCK && key.equals("block")) return "Block state";
             if (op == Op.SWITCH) return key.equals("index") ? "Select input" : "Input " + key.substring(2);
             if (op == Op.CURVE_INSTANCE || op == Op.CURVE_POINTS)
@@ -204,6 +225,7 @@ public final class AssemblyGraph {
             this.name = name;
             completeBeds = op == Op.BLOCK;
             if (op == Op.MATH || op == Op.SWITCH) value = 0;
+            if (op == Op.RANDOM) { mathA = 0; value = 1; }
             switch (op) {
                 case CURVE -> curvePoints = new ArrayList<>(List.of(new Vec3d(0,0,0), new Vec3d(8,0,0), new Vec3d(8,0,8), new Vec3d(16,0,8)));
                 case CURVE_LINE -> otherVector = new Vec3d(16,0,0);
@@ -272,10 +294,21 @@ public final class AssemblyGraph {
     public String output;
     public Node add(Op op, String name) {
         Node node = new Node(op, name);
-        if (op==Op.ASSEMBLY) {
+        if (op==Op.ASSEMBLY || op==Op.REPEAT) {
             node.assembly=new AssemblyGraph();
             Node input=node.assembly.add(Op.GEOMETRY_INPUT,"Geometry");
-            node.assembly.output=node.assembly.add(Op.OUTPUT,"Assembly Output").wire("geometry",input).id;
+            if (op==Op.REPEAT) {
+                Node index=node.assembly.add(Op.NUMBER_INPUT,"Index");
+                index.value=0;
+                index.integer=true;
+                node.loopIndex=index.id;
+                Node offset=node.assembly.add(Op.VECTOR,"Step"); offset.vector=new Vec3d(1,0,0);
+                Node step=node.assembly.add(Op.VECTOR_MATH,"Offset").wire("vector",offset).wire("factor",index);
+                step.vectorMath=NodeMath.Vector.SCALE;
+                Node move=node.assembly.add(Op.TRANSFORM,"Move").wire("geometry",input).wire("offset",step);
+                node.assembly.output=node.assembly.add(Op.OUTPUT,"Repeat Output").wire("geometry",move).id;
+                GraphEdits.arrangeAll(node.assembly);
+            } else node.assembly.output=node.assembly.add(Op.OUTPUT,"Assembly Output").wire("geometry",input).id;
         }
         node.canvasX = (nodes.size() % 4) * GraphEdits.COLUMN;
         node.canvasY = (nodes.size() / 4) * GraphEdits.ROW;
@@ -332,7 +365,9 @@ public final class AssemblyGraph {
             if (n.clipX == null) n.clipX = ClipSide.OFF;
             if (n.clipY == null) n.clipY = ClipSide.KEEP_NEGATIVE;
             if (n.clipZ == null) n.clipZ = ClipSide.OFF;
-            if ((n.op==Op.ASSEMBLY)!=(n.assembly!=null)) throw new IllegalArgumentException("Invalid assembly at "+n.name);
+            if ((n.op==Op.ASSEMBLY || n.op==Op.REPEAT)!=(n.assembly!=null)) throw new IllegalArgumentException("Invalid assembly at "+n.name);
+            if (n.op==Op.REPEAT && n.loopIndex!=null && n.assembly.nodes.stream()
+                    .noneMatch(p->p.id.equals(n.loopIndex) && p.op==Op.NUMBER_INPUT)) n.loopIndex=null;
             if (n.op==Op.SHAPE && (n.shape==null || n.shape==ShapeType.CUSTOM || n.fill==null))
                 throw new IllegalArgumentException("Invalid procedural shape at "+n.name);
             if ((n.op==Op.MATH && n.math==null) || (n.op==Op.VECTOR_MATH && (n.vectorMath==null || n.otherVector==null))

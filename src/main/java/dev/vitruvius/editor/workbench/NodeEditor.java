@@ -128,6 +128,8 @@ final class NodeEditor {
             case BLOCK, SHAPE, SOURCE -> 0x6E9F94;
             case TRANSFORM, ARRAY, ALIGN_TOP, MERGE, CUT, CLIP, EDIT, INSTANCE -> 0x7A90AD;
             case ASSEMBLY -> 0xC7AE7A;
+            case REPEAT -> 0xB79BD0;
+            case RANDOM -> 0xA9B48C;
             case OUTPUT -> 0x5EA885;
             case NUMBER, MATH, ADD, SUBTRACT, MULTIPLY, DIVIDE -> 0x9BA3B0;
             case VECTOR, VECTOR_MATH, VECTOR_MEASURE, SEPARATE_XYZ, COMPONENT, BOUNDS -> 0x8B96C9;
@@ -360,7 +362,7 @@ final class NodeEditor {
         }
         if (is(keys, key, mods, "node.ungroup")) {
             Node n = w.active();
-            if (n != null && n.assembly != null) w.edit("Ungroup", () -> {
+            if (n != null && n.op == Op.ASSEMBLY) w.edit("Ungroup", () -> {
                 List<Node> moved = GraphEdits.ungroup(g(), n);
                 picked.clear();
                 moved.forEach(m -> picked.add(m.id));
@@ -1056,6 +1058,8 @@ final class NodeEditor {
             case SHAPE -> "shape";
             case BLOCK, BLOCK_STATE -> "object";
             case ASSEMBLY -> "assembly";
+            case REPEAT -> "sync";
+            case RANDOM -> "explode";
             case GEOMETRY_INPUT, NUMBER_INPUT, VECTOR_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT -> "input";
             case OUTPUT -> "flag";
             case NUMBER -> "number";
@@ -1112,6 +1116,9 @@ final class NodeEditor {
             case SCATTER -> n.count + " points";
             case EDIT -> n.edits.size() + " strokes";
             case ASSEMBLY -> n.assembly.nodes.size() + " nodes";
+            case REPEAT -> (n.inputs.containsKey("count") ? "" : n.count + " x ") + (n.feedback ? "feedback" : "merged");
+            case RANDOM -> n.inputs.containsKey("min") || n.inputs.containsKey("max") ? ""
+                    : Vec3d.fmt(n.mathA) + " to " + Vec3d.fmt(n.value) + (n.randomInteger ? " int" : "");
             default -> "";
         };
         return detail.isEmpty() ? op : op + " · " + detail;
@@ -1510,12 +1517,12 @@ final class NodeEditor {
             Map.entry("Input", List.of(Op.NUMBER, Op.BLOCK_STATE)),
             Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.CLIP, Op.INSTANCE)),
             Map.entry("Measure", List.of(Op.BOUNDS)),
-            Map.entry("Math", List.of(Op.MATH, Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE)),
+            Map.entry("Math", List.of(Op.MATH, Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE, Op.RANDOM)),
             Map.entry("Vector", List.of(Op.VECTOR_MATH, Op.VECTOR_MEASURE, Op.SEPARATE_XYZ, Op.VECTOR, Op.COMPONENT)),
             Map.entry("Points", List.of(Op.SURFACE, Op.SCATTER)),
             Map.entry("Curve", List.of(Op.CURVE, Op.CURVE_LINE, Op.CURVE_CIRCLE, Op.CURVE_INSTANCE, Op.CURVE_POINTS, Op.CURVE_BLOCKS)),
             Map.entry("Utility", List.of(Op.SWITCH)),
-            Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT, Op.BLOCK_STATE_INPUT, Op.CURVE_INPUT)));
+            Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.REPEAT, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT, Op.BLOCK_STATE_INPUT, Op.CURVE_INPUT)));
 
     private boolean offered(Op op) {
         if (op.name().endsWith("_INPUT") && !w.inSubnet()) return false;
@@ -1652,7 +1659,7 @@ final class NodeEditor {
                 }
                 if (ImGui.menuItem("Make links", "F")) { List<Node> nodes = pickedNodes(); w.edit("Make links", () -> GraphEdits.linkChain(g(), nodes)); }
                 if (ImGui.menuItem("Group", "Ctrl G")) { List<Node> nodes = pickedNodes(); w.edit("Group", () -> select(GraphEdits.group(g(), nodes))); }
-                if (n.assembly != null && ImGui.menuItem("Ungroup", "Ctrl Alt G")) w.edit("Ungroup", () -> {
+                if (n.op == Op.ASSEMBLY && ImGui.menuItem("Ungroup", "Ctrl Alt G")) w.edit("Ungroup", () -> {
                     List<Node> moved = GraphEdits.ungroup(g(), n);
                     picked.clear(); moved.forEach(m -> picked.add(m.id));
                 });

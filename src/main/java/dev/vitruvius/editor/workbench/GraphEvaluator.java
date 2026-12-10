@@ -23,6 +23,8 @@ public final class GraphEvaluator {
     public record Region(JsonObject metadata, Box box) {}
     public static final Vec3i ONE = new Vec3i(1,1,1);
     public static final int LIMIT = 1_000_000;
+    /** Most iterations one Repeat node may run. */
+    public static final int MAX_ITERATIONS = 4096;
     public static final class Geometry {
         public final Map<Vec3i,Cell> blocks = new LinkedHashMap<>();
         public final Set<Vec3i> cuts = new LinkedHashSet<>();
@@ -99,7 +101,8 @@ public final class GraphEvaluator {
     /** Parameter references being resolved, across the whole evaluator family: a reference loop is an error, not a hang. */
     private final Set<Object> resolving;
     private record Resolving(GraphEvaluator evaluator, String node, String key) {}
-    private int work;
+    /** Cells spent so far; shared by the iterations of a Repeat node so a loop cannot multiply the budget. */
+    private int[] work = new int[1];
     private java.util.function.Function<Node,Object> parameter;
     private EvaluationCache cache;
     /** Polled during evaluation: a superseded preview stops early instead of finishing work nobody will see. */
@@ -113,7 +116,7 @@ public final class GraphEvaluator {
     /** IDs of the nodes this evaluator computed rather than took from the cache, in order. */
     final List<String> computed = new ArrayList<>();
     /** Budget used so far, reused results included. */
-    int work() { return work; }
+    int work() { return work[0]; }
     /** The evaluator of an assembly node's insides; one per node, so references into it share its results. */
     public GraphEvaluator child(Node node) {
         GraphEvaluator known = children.get(node.id);
@@ -135,6 +138,18 @@ public final class GraphEvaluator {
     public GraphEvaluator cancelWhen(BooleanSupplier stop) { cancelled = stop == null ? () -> false : stop; return this; }
     private void checkCancelled() {
         if (cancelled.getAsBoolean()) throw new CancellationException("Evaluation cancelled");
+    }
+    /** One pass of a Repeat body: the index port gets {@code index}, a fed-back port gets {@code carried}. */
+    private GraphEvaluator iteration(Node node, int index, Node feedbackPort, Geometry carried) {
+        var body=new GraphEvaluator(node.assembly,sources,this);
+        body.work=work;
+        body.parameter=port->{
+            if (port.id.equals(node.loopIndex)) return (double)index;
+            if (port==feedbackPort && carried!=null) return carried;
+            Object value=input(node,port.id,null,()->body.portDefault(port));
+            return port.integer && value instanceof Number number ? (double)Math.round(number.doubleValue()) : value;
+        };
+        return body;
     }
     private static Object defaultParameter(Node port) {
         return switch(port.type()) {
@@ -287,7 +302,7 @@ public final class GraphEvaluator {
 
     /** The setting an unwired, unreferenced socket falls back to (the same fallbacks {@link #compute} uses). */
     static Object localValue(Node n, String key) {
-        if (n.assembly != null) return defaultParameter(n.assembly.find(key));
+        if (n.bodySocket(key)) return defaultParameter(n.assembly.find(key));
         return switch (n.inputType(key)) {
             case NUMBER -> switch (key) {
                 case "count" -> (double) n.count;
@@ -300,6 +315,7 @@ public final class GraphEvaluator {
                 case "param2" -> (double) n.param2;
                 case "axis" -> (double) n.axis;
                 case "a" -> n.op == Op.MATH ? n.mathA : 0.0;
+                case "min" -> n.mathA;
                 case "c" -> n.mathC;
                 case "along" -> n.mathA;
                 case "x" -> n.vector.x();
@@ -323,7 +339,7 @@ public final class GraphEvaluator {
         if (memo.containsKey(id)) return memo.get(id);
         checkCancelled();
         if (!visiting.add(id)) throw new NodeError(graph, n, null, "Cycle at " + n.name, null);
-        long before = work;
+        long before = work[0];
         Frame frame = new Frame(n);
         frames.push(frame);
         long[] inputs = new long[1];
@@ -338,7 +354,7 @@ public final class GraphEvaluator {
                 computed.add(id);
                 if (signature != null && !frame.opaque)
                     cache.entries.put(id, new EvaluationCache.Entry(signature, value, List.copyOf(frame.deps),
-                            work - before - frame.inputWork));
+                            work[0] - before - frame.inputWork));
                 else if (cache != null) cache.entries.remove(id);
             }
             memo.put(id,value);
@@ -360,7 +376,7 @@ public final class GraphEvaluator {
             frames.pop();
             visiting.remove(id);
             Frame caller = frames.peek();
-            if (caller != null) caller.inputWork += work - before;
+            if (caller != null) caller.inputWork += work[0] - before;
             inputTime.pop();
             long[] callerTime = inputTime.peek();
             if (callerTime != null) callerTime[0] += System.nanoTime() - start;
@@ -447,8 +463,8 @@ public final class GraphEvaluator {
     private int axis(Node n) { return Math.clamp(intNumber(n,"axis",n.axis),0,2); }
     private void budget(long cells) {
         checkCancelled();
-        if (cells < 0 || cells > LIMIT - work) throw new IllegalArgumentException("Assembly exceeds evaluation budget");
-        work += (int)cells;
+        if (cells < 0 || cells > LIMIT - work[0]) throw new IllegalArgumentException("Assembly exceeds evaluation budget");
+        work[0] += (int)cells;
     }
     private void overlay(Geometry dest, Geometry source, Vec3i offset) {
         overlay(dest,source,offset,GridRotation.NONE,p -> true,true);
@@ -483,6 +499,30 @@ public final class GraphEvaluator {
         Geometry result = new Geometry();
         switch (n.op) {
             case ASSEMBLY -> { return child(n).geometry(n.assembly.output); }
+            case REPEAT -> {
+                int count = intNumber(n,"count",n.count);
+                if (count < 0 || count > MAX_ITERATIONS)
+                    throw new IllegalArgumentException("Repeat count must be between 0 and " + MAX_ITERATIONS);
+                Node feedbackPort = n.feedback ? n.assembly.nodes.stream()
+                        .filter(p -> p.op == Op.GEOMETRY_INPUT).findFirst().orElse(null) : null;
+                Geometry carried = null;
+                for (int i = 0; i < count; i++) {
+                    if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Superseded");
+                    Geometry pass = iteration(n,i,feedbackPort,carried).geometry(n.assembly.output);
+                    if (feedbackPort != null) carried = pass;
+                    else overlay(result,pass,Vec3i.ZERO);
+                }
+                if (feedbackPort != null) return carried != null ? carried : input(n,feedbackPort.id,new Geometry());
+            }
+            case RANDOM -> {
+                double min = scalar(n,"min",n.mathA), max = scalar(n,"max",n.value);
+                double seed = scalar(n,"seed",n.seed);
+                double u = new SplittableRandom(Double.doubleToLongBits(seed + 0.0)).nextDouble();
+                if (!n.randomInteger) return min + u * (max - min);
+                double lo = Math.ceil(Math.min(min,max)), hi = Math.floor(Math.max(min,max));
+                if (lo > hi) throw new IllegalArgumentException("No whole number between min and max");
+                return Math.min(hi, lo + Math.floor(u * (hi - lo + 1)));
+            }
             case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT, CURVE_INPUT -> {
                 return parameter == null ? portDefault(n) : parameter.apply(n);
             }

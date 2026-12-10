@@ -502,6 +502,7 @@ public final class GraphEdits {
     public static boolean accepts(Op op, Type type) {
         if (op == Op.ASSEMBLY) return type == Type.GEOMETRY;
         if (op == Op.SWITCH) return true;
+        if (op == Op.REPEAT) return type == Type.GEOMETRY || type == Type.NUMBER;
         return op.sockets.stream().anyMatch(s -> op.input(s) == type);
     }
 
@@ -588,7 +589,7 @@ public final class GraphEdits {
 
     /** Sockets that only take whole numbers: a Value made for them is an Integer, like Houdini's int parameters. */
     static boolean wholeNumber(Node target, String socket) {
-        if (target.assembly != null) return target.assembly.find(socket).integer;
+        if (target.bodySocket(socket)) return target.assembly.find(socket).integer;
         return switch (socket) {
             case "count", "seed", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2", "axis", "index" -> true;
             default -> false;
@@ -626,11 +627,11 @@ public final class GraphEdits {
                 case "turnsZ" -> target.op == Op.TRANSFORM ? "Z rotation" : label;
                 default -> label;
             };
-            if (target.assembly == null && !label.isEmpty()) label = label.substring(0,1).toUpperCase(Locale.ROOT) + label.substring(1);
+            if (!target.bodySocket(socket) && !label.isEmpty()) label = label.substring(0,1).toUpperCase(Locale.ROOT) + label.substring(1);
         }
         Node port = graph.add(op,label);
         Type type = target.inputType(socket);
-        if (target.assembly != null) {
+        if (target.bodySocket(socket)) {
             Node original = target.assembly.find(socket);
             port.value = original.value;
             port.vector = original.vector;
@@ -814,7 +815,7 @@ public final class GraphEdits {
 
     /** Blender's Ctrl Alt G: puts an assembly node's insides back into this graph, wired as they were. */
     public static List<Node> ungroup(AssemblyGraph g, Node group) {
-        if (group.assembly == null) throw new IllegalArgumentException("Only an assembly node can be ungrouped");
+        if (group.assembly == null || group.op != Op.ASSEMBLY) throw new IllegalArgumentException("Only an assembly node can be ungrouped");
         AssemblyGraph sub = group.assembly;
         Map<String,String> ids = new HashMap<>();
         List<Node> moved = new ArrayList<>();
