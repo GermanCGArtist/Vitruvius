@@ -1,5 +1,6 @@
 package dev.vitruvius.editor.workbench;
 
+import dev.vitruvius.editor.view.Ui;
 import imgui.ImGui;
 import imgui.ImGuiListClipper;
 import imgui.flag.ImGuiCond;
@@ -13,6 +14,8 @@ import java.util.function.Consumer;
 
 /** Registry-backed picker for the Block node's editable state. */
 final class BlockBrowser {
+    static final String BUTTON_LABEL = "Browse…";
+
     private enum Category {
         ALL("All"), BUILDING("Building"), WOOD("Wood"), GLASS("Glass and panes"),
         NATURAL("Natural"), DECORATION("Decoration"), REDSTONE("Redstone"), OTHER("Other");
@@ -31,7 +34,7 @@ final class BlockBrowser {
 
     void draw(String state, Consumer<String> choose) {
         String popup = "Block browser";
-        if (ImGui.button("Browse blocks…")) {
+        if (ImGui.button(BUTTON_LABEL)) {
             catalog = BuiltInRegistries.BLOCK.stream().filter(block -> !block.defaultBlockState().isAir())
                     .map(block -> {
                         var key = BuiltInRegistries.BLOCK.getKey(block);
@@ -44,6 +47,7 @@ final class BlockBrowser {
             filter();
             ImGui.openPopup(popup);
         }
+        Ui.tooltip("Browse Minecraft blocks.");
         ImGui.setNextWindowSize(420,420,ImGuiCond.Appearing);
         if (!ImGui.beginPopup(popup)) return;
         if (ImGui.isWindowAppearing()) ImGui.setKeyboardFocusHere();
