@@ -38,7 +38,7 @@ final class NodeEditor {
 
     private enum Mode {
         IDLE, PRESS, MOVE, BOX, BOX_ARMED, WIRE, KNIFE, KNIFE_ARMED, GRAB, RIGHT, LAZY_LINK, LAZY_MERGE,
-        NETBOX_ARMED, NETBOX_DRAW, NETBOX_MOVE, NETBOX_RESIZE
+        NETBOX_ARMED, NETBOX_DRAW, NETBOX_MOVE, NETBOX_GRAB, NETBOX_RESIZE
     }
     private Mode mode = Mode.IDLE;
     private float pressX, pressY, pressGX, pressGY;
@@ -299,6 +299,11 @@ final class NodeEditor {
             else if (enter) confirmMove();
             return true;
         }
+        if (mode == Mode.NETBOX_GRAB) {
+            if (esc) cancelBoxMove();
+            else if (enter) mode = Mode.IDLE;
+            return true;
+        }
         if (esc) {
             if (mode != Mode.IDLE) {
                 if (mode == Mode.MOVE) cancelMove();
@@ -328,7 +333,11 @@ final class NodeEditor {
             return true;
         }
         if (is(keys, key, mods, "duplicate")) { duplicate(); return true; }
-        if (is(keys, key, mods, "tool.move")) { if (!picked.isEmpty()) beginMove(Mode.GRAB, true); return true; }
+        if (is(keys, key, mods, "tool.move")) {
+            if (!picked.isEmpty()) beginMove(Mode.GRAB, true);
+            else if (box(selectedBox) != null) beginBoxMove(box(selectedBox), Mode.NETBOX_GRAB);
+            return true;
+        }
         if (is(keys, key, mods, "select.all")) { for (Node n : g().nodes) picked.add(n.id); selectedBox = null; return true; }
         if (is(keys, key, mods, "select.none")) { picked.clear(); selectedBox = null; return true; }
         if (is(keys, key, mods, "box")) { mode = Mode.BOX_ARMED; return true; }
@@ -432,6 +441,52 @@ final class NodeEditor {
         pressGX = mouseGX;
         pressGY = mouseGY;
         mode = m;
+    }
+
+    /** Starts moving {@code b} with its member nodes and nested boxes: a mouse drag (NETBOX_MOVE) or G grab (NETBOX_GRAB). */
+    private void beginBoxMove(NetworkBox b, Mode m) {
+        w.snapshot();
+        selectedBox = b.id;
+        boxStart = new float[]{b.x, b.y, b.width, b.height};
+        boxMoveNodes.clear();
+        boxMoveChildBoxes.clear();
+        List<NetworkBox> carried = new ArrayList<>(List.of(b));
+        for (NetworkBox child : GraphEdits.nestedBoxes(g(), b)) {
+            carried.add(child);
+            boxMoveChildBoxes.put(child.id, new float[]{child.x, child.y});
+        }
+        for (NetworkBox carry : carried)
+            for (Node inside : GraphEdits.members(g(), carry))
+                boxMoveNodes.put(inside.id, new float[]{inside.canvasX, inside.canvasY});
+        pressGX = mouseGX;
+        pressGY = mouseGY;
+        mode = m;
+    }
+
+    private void applyBoxMove(boolean snap) {
+        NetworkBox b = box(selectedBox);
+        if (b == null || boxStart == null) return;
+        float dx = mouseGX - pressGX, dy = mouseGY - pressGY;
+        if (snap) { dx = Math.round(dx / GRID) * GRID; dy = Math.round(dy / GRID) * GRID; }
+        b.x = boxStart[0] + dx;
+        b.y = boxStart[1] + dy;
+        for (var e : boxMoveNodes.entrySet()) {
+            Node n = node(e.getKey());
+            if (n != null) { n.canvasX = e.getValue()[0] + dx; n.canvasY = e.getValue()[1] + dy; }
+        }
+        for (var e : boxMoveChildBoxes.entrySet()) {
+            NetworkBox cb = box(e.getKey());
+            if (cb != null) { cb.x = e.getValue()[0] + dx; cb.y = e.getValue()[1] + dy; }
+        }
+    }
+
+    /** Puts a grabbed box, its nodes and nested boxes back where they started. */
+    private void cancelBoxMove() {
+        float x = mouseGX, y = mouseGY;
+        mouseGX = pressGX; mouseGY = pressGY;
+        applyBoxMove(false);
+        mouseGX = x; mouseGY = y;
+        mode = Mode.IDLE;
     }
 
     private void cancelMove() {
@@ -709,6 +764,7 @@ final class NodeEditor {
             case GRAB -> liveInsert != null
                     ? "Drop to insert into link   LMB/Enter confirm   RMB/Esc cancel"
                     : "Move: LMB or Enter confirm   RMB or Esc cancel   Ctrl snap";
+            case NETBOX_GRAB -> "Move box: LMB or Enter confirm   RMB or Esc cancel   Ctrl snap";
             case MOVE -> liveInsert != null
                     ? "Release to splice into highlighted link"
                     : "Dragging nodes   Ctrl snap";
@@ -1223,22 +1279,13 @@ final class NodeEditor {
                 if (!ImGui.isMouseDown(0)) confirmMove();
             }
             case NETBOX_MOVE -> {
-                NetworkBox b = box(selectedBox);
-                if (b != null && boxStart != null) {
-                    float dx = mouseGX - pressGX, dy = mouseGY - pressGY;
-                    if (ctrl) { dx = Math.round(dx / GRID) * GRID; dy = Math.round(dy / GRID) * GRID; }
-                    b.x = boxStart[0] + dx;
-                    b.y = boxStart[1] + dy;
-                    for (var e : boxMoveNodes.entrySet()) {
-                        Node n = node(e.getKey());
-                        if (n != null) { n.canvasX = e.getValue()[0] + dx; n.canvasY = e.getValue()[1] + dy; }
-                    }
-                    for (var e : boxMoveChildBoxes.entrySet()) {
-                        NetworkBox cb = box(e.getKey());
-                        if (cb != null) { cb.x = e.getValue()[0] + dx; cb.y = e.getValue()[1] + dy; }
-                    }
-                }
+                applyBoxMove(ctrl);
                 if (!ImGui.isMouseDown(0)) mode = Mode.IDLE;
+            }
+            case NETBOX_GRAB -> {
+                applyBoxMove(ctrl);
+                if (ImGui.isMouseClicked(0)) mode = Mode.IDLE;
+                else if (ImGui.isMouseClicked(1)) cancelBoxMove();
             }
             case NETBOX_RESIZE -> {
                 NetworkBox b = box(selectedBox);
@@ -1416,19 +1463,7 @@ final class NodeEditor {
                     openBoxRename = true;
                     return;
                 }
-                w.snapshot();
-                boxStart = new float[]{hdr.x, hdr.y, hdr.width, hdr.height};
-                boxMoveNodes.clear();
-                boxMoveChildBoxes.clear();
-                List<NetworkBox> carried = new ArrayList<>(List.of(hdr));
-                for (NetworkBox child : GraphEdits.nestedBoxes(g(), hdr)) {
-                    carried.add(child);
-                    boxMoveChildBoxes.put(child.id, new float[]{child.x, child.y});
-                }
-                for (NetworkBox carry : carried)
-                    for (Node inside : GraphEdits.members(g(), carry))
-                        boxMoveNodes.put(inside.id, new float[]{inside.canvasX, inside.canvasY});
-                mode = Mode.NETBOX_MOVE;
+                beginBoxMove(hdr, Mode.NETBOX_MOVE);
                 return;
             }
         }
@@ -1686,6 +1721,7 @@ final class NodeEditor {
             else {
                 ImGui.textDisabled(b.title);
                 if (ImGui.menuItem("Rename", "F2")) { boxRename.set(b.title); openBoxRename = true; }
+                if (ImGui.menuItem("Move", "G")) beginBoxMove(b, Mode.NETBOX_GRAB);
                 if (ImGui.menuItem("Select contained nodes")) {
                     picked.clear();
                     for (Node inside : GraphEdits.members(g(), b)) picked.add(inside.id);
