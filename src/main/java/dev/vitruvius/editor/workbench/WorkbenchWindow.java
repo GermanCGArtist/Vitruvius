@@ -46,7 +46,11 @@ public final class WorkbenchWindow {
     private GraphEvaluator.Geometry preview;
     private String previewError="";
     private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"vitruvius-assembly-preview");t.setDaemon(true);return t;});
-    private CompletableFuture<GraphEvaluator.Geometry> pending;
+    private CompletableFuture<Evaluation> pending;
+    /** One preview evaluation: the geometry (null when it failed) and what each node of the evaluated scope made. */
+    private record Evaluation(GraphEvaluator.Geometry geometry,Map<String,GraphEvaluator.NodeStats> stats,List<String> scope,String error) {}
+    private Map<String,GraphEvaluator.NodeStats> nodeStats=Map.of();
+    private List<String> statsScope=List.of();
     /** Tells a superseded preview evaluation to stop, so the newest edit is evaluated next instead of queueing behind it. */
     private java.util.concurrent.atomic.AtomicBoolean pendingStop=new java.util.concurrent.atomic.AtomicBoolean();
     /** Houdini's Copy Parameter: where it lives, for Paste Relative Reference. */
@@ -390,10 +394,15 @@ public final class WorkbenchWindow {
         if (pending!=null && pending.isDone()) {
             if (!changed) {
                 try {
-                    preview=pending.join();
-                    if (fitOnPreviewArrival) { view.fit(); fitOnPreviewArrival=false; }
+                    Evaluation result=pending.join();
+                    nodeStats=result.stats(); statsScope=result.scope();
+                    if (result.error()!=null) previewError=result.error();
+                    else {
+                        preview=result.geometry();
+                        if (fitOnPreviewArrival) { view.fit(); fitOnPreviewArrival=false; }
+                    }
                 }
-                catch (CompletionException e) { previewError=e.getCause().getMessage(); }
+                catch (CompletionException e) { previewError=Objects.toString(e.getCause().getMessage(),e.getCause().getClass().getSimpleName()); }
                 catch (CancellationException ignored) { }
             }
             pending=null;
@@ -408,7 +417,7 @@ public final class WorkbenchWindow {
             AssemblyGraph snapshot=root.copy(); String id=flag; Path base=directory; var path=List.copyOf(scope);
             var stop=new java.util.concurrent.atomic.AtomicBoolean();
             pendingStop=stop;
-            pending=CompletableFuture.supplyAsync(()->evaluate(snapshot,path,base,id,stop::get),WORKER);
+            pending=CompletableFuture.supplyAsync(()->evaluateWithStats(snapshot,path,base,id,stop::get),WORKER);
             changed=false; previewError="";                                  // the last preview stays up until the new one is ready
         }
     }
@@ -420,6 +429,7 @@ public final class WorkbenchWindow {
         if (!navLoaded) {
             nodes.trackpadNav=session.flag("nodeTrackpadNav",nodes.trackpadNav);
             nodes.invertTrackpadPan=session.flag("nodeTrackpadInvert",nodes.invertTrackpadPan);
+            nodes.showInfo=session.flag("nodeInfo",nodes.showInfo);
             navLoaded=true;
         }
         if (directory==null) {
@@ -531,6 +541,11 @@ public final class WorkbenchWindow {
                 nodes.invertTrackpadPan=!nodes.invertTrackpadPan;
                 session.setFlag("nodeTrackpadInvert",nodes.invertTrackpadPan);
             }
+            if (ImGui.menuItem("Show node info","",nodes.showInfo)) {
+                nodes.showInfo=!nodes.showInfo;
+                session.setFlag("nodeInfo",nodes.showInfo);
+            }
+            Ui.tooltip("Block count, size and evaluation time beside each evaluated node.");
             ImGui.endPopup();
         }
         toolbarItem("Parameters",ImGui.getFrameHeight());
@@ -814,7 +829,10 @@ public final class WorkbenchWindow {
         GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir));
         evaluator.cancelWhen(cancelled);
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
-        Object value=evaluator.evaluate(id);
+        return previewGeometry(evaluator.evaluate(id),graph,id);
+    }
+    /** A flagged curve previews as a guide; anything else that is not geometry is an error. */
+    private static GraphEvaluator.Geometry previewGeometry(Object value,AssemblyGraph graph,String id) {
         if (value instanceof GraphEvaluator.Geometry geometry) return geometry;
         if (value instanceof Curve curve) { var guide=new GraphEvaluator.Geometry(); guide.curves.add(curve); return guide; }
         throw new IllegalArgumentException(graph.find(id).name+" makes no geometry");
@@ -872,6 +890,21 @@ public final class WorkbenchWindow {
             if (ImGui.isItemHovered()) ImGui.setTooltip("Relative reference: follows "+NodeRefs.describe(levels(),ref)+"\nRight-click the field above to change or delete it.");
         }
     }
+    /** Like evaluate, but keeps what each node of the innermost scope made, also when the evaluation fails. */
+    private static Evaluation evaluateWithStats(AssemblyGraph graph,List<String> scope,Path dir,String id,
+                                                java.util.function.BooleanSupplier cancelled) {
+        GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir));
+        evaluator.cancelWhen(cancelled);
+        for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
+        try { return new Evaluation(previewGeometry(evaluator.evaluate(id),graph,id),Map.copyOf(evaluator.stats()),scope,null); }
+        catch (RuntimeException e) {
+            return new Evaluation(null,Map.copyOf(evaluator.stats()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()));
+        }
+    }
+    /** What the node made in the last finished preview, or null when that preview did not evaluate it. */
+    GraphEvaluator.NodeStats stats(Node n) { return statsScope.equals(scope)?nodeStats.get(n.id):null; }
+    /** True while the info shown on nodes may be out of date. */
+    boolean statsStale() { return changed || pending!=null; }
     private void bakeDialog(String id) {
         safely(()->{
             bakeResult=evaluate(id); bakeId=id;
@@ -905,6 +938,24 @@ public final class WorkbenchWindow {
         if (ImGui.button("Close")) { bakeId=null; ImGui.closeCurrentPopup(); }
         ImGui.textWrapped(message); ImGui.endPopup();
     }
+    /** What the node made in the last preview: counts, bounds and its own evaluation time. */
+    private void nodeInfo(Node n) {
+        GraphEvaluator.NodeStats s=stats(n);
+        if (s==null) {
+            if (n.type()==Type.GEOMETRY) ImGui.textDisabled("Not evaluated: preview this node or one downstream of it");
+            return;
+        }
+        String stale=statsStale()?"   (updating)":"";
+        String counts=NodeEditor.infoCounts(s);
+        ImGui.textDisabled((counts.isEmpty()?"":counts+"   /   ")+NodeEditor.time(s.nanos())+stale);
+        Ui.tooltip("Time spent in this node itself, not counting the nodes it pulls from.");
+        if (s.geometry()) {
+            if (s.bounds()!=null) ImGui.textDisabled("Bounds "+xyz(s.bounds().min())+"  to  "+xyz(s.bounds().maxExclusive().sub(GraphEvaluator.ONE)));
+            if (s.cuts()>0 || s.regions()>0)
+                ImGui.textDisabled(String.format(Locale.ROOT,"%,d cut cells   /   %,d region boxes",s.cuts(),s.regions()));
+        }
+    }
+    private static String xyz(Vec3i v) { return v.x()+", "+v.y()+", "+v.z(); }
     private void inspector(Node n) {
         if (n.op!=Op.OUTPUT) {
             if (ImGui.button("Node")) ImGui.openPopup("Node actions");
@@ -941,6 +992,7 @@ public final class WorkbenchWindow {
         if (n.op==Op.VECTOR_MATH) mathMode(n,n.vectorMath,NodeMath.Vector.values(),value->n.vectorMath=value);
         if (n.op==Op.VECTOR_MEASURE) mathMode(n,n.vectorMeasure,NodeMath.Measure.values(),value->n.vectorMeasure=value);
         if (n.op==Op.CLIP) drawClip(n);
+        nodeInfo(n);
         if (n.op==Op.SWITCH) drawSwitch(n);
         if (n.op==Op.NUMBER || n.op==Op.NUMBER_INPUT) {
             // Houdini's parameter type: Float or Integer

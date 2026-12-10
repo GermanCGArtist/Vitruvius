@@ -51,9 +51,20 @@ public final class GraphEvaluator {
         default void completeBlock(Geometry geometry, Cell anchor, boolean beds, boolean doors) {}
         default void connectNeighbors(Geometry geometry) {}
     }
+    /**
+     * What one node produced in the last evaluation, for the node editor's info line.
+     * blocks is -1 for nodes that do not make geometry; points is -1 for nodes that do not make locations.
+     * nanos is the node's own time, without the time spent pulling its inputs. Nodes that failed have no entry.
+     */
+    public record NodeStats(int blocks, int cuts, int regions, int points, Box bounds, long nanos) {
+        public boolean geometry() { return blocks >= 0; }
+    }
     private final AssemblyGraph graph;
     private final Sources sources;
     private final Map<String,Object> memo = new HashMap<>();
+    private final Map<String,NodeStats> stats = new LinkedHashMap<>();
+    /** Time spent in nodes pulled by the node being computed, one entry per node on the evaluation stack. */
+    private final Deque<long[]> inputTime = new ArrayDeque<>();
     private final Set<String> visiting = new HashSet<>();
     /** The evaluator of the assembly that holds this one (for {@code ..} in references), and the ones it opened. */
     private final GraphEvaluator parent;
@@ -166,6 +177,9 @@ public final class GraphEvaluator {
         return n.op == Op.SEPARATE_XYZ ? ((Vec3d)value).get(sourceIndex(wire)) : value;
     }
 
+    /** Per-node results of this evaluator's graph, keyed by node id; nodes that were never pulled are absent. */
+    public Map<String,NodeStats> stats() { return Collections.unmodifiableMap(stats); }
+
     /** The current value of a node's parameter: its wire, its reference, or its own setting. */
     public Object param(Node n, String key) {
         if (NodeRefs.VALUE.equals(key) && NodeRefs.hasValue(n)) return evaluate(n.id);
@@ -241,13 +255,30 @@ public final class GraphEvaluator {
         if (memo.containsKey(id)) return memo.get(id);
         if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Superseded");
         if (!visiting.add(id)) throw new IllegalArgumentException("Cycle at " + n.name);
+        long[] inputs = new long[1];
+        inputTime.push(inputs);
+        long start = System.nanoTime();
         try {
             Object value = compute(n);
             memo.put(id,value);
+            stats.put(id, describe(value, ownTime(start, inputs)));
             return value;
         } catch (RuntimeException e) {
             throw new IllegalArgumentException(n.name + ": " + e.getMessage(), e);
-        } finally { visiting.remove(id); }
+        } finally {
+            visiting.remove(id);
+            inputTime.pop();
+            long[] caller = inputTime.peek();
+            if (caller != null) caller[0] += System.nanoTime() - start;
+        }
+    }
+    private static long ownTime(long start, long[] inputs) { return Math.max(0, System.nanoTime() - start - inputs[0]); }
+    private static NodeStats describe(Object value, long nanos) {
+        if (value instanceof Geometry g)
+            return new NodeStats(g.blocks.size(), g.cuts.size(), g.regions.size(), -1,
+                    g.blocks.isEmpty() && g.regions.isEmpty() ? null : g.bounds(), nanos);
+        if (value instanceof Locations l) return new NodeStats(-1, 0, 0, l.points.size(), null, nanos);
+        return new NodeStats(-1, 0, 0, -1, null, nanos);
     }
     private Object input(Node n,String key,Object fallback) { return input(n,key,fallback,null); }
     private Object input(Node n,String key,Object fallback,java.util.function.Supplier<Object> lazyFallback) {

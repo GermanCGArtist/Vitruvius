@@ -16,6 +16,8 @@ Press **F6** and open **Windows → Assembly workbench** to start with a procedu
 
 Nodes flow top to bottom: inputs sit along a node's top edge, its output dot on the bottom edge, and a clickable display-flag bar sits on the right end of geometry pills. Type and name labels appear beside each pill. Wire colours show the type (geometry teal, number grey, vector blue, surface yellow, points pink). In the graph's **Actions** menu, **Arrange selected** (`L`) applies a layered layout to two or more selected nodes without moving the camera. **Network box** (`Shift O`) wraps selected nodes in a colored box or lets you drag a region around nodes. Enable **Trackpad navigation** for two-finger pan with `Cmd`/`Ctrl`+scroll zoom, or clear it for mouse wheel zoom. **Invert trackpad pan** changes the swipe direction.
 
+After each preview, every node it evaluated shows an info line under its name: the block count and size of its output (or the point count for surfaces and scatters) and the time the node itself took, not counting its inputs. Times turn amber from 50 ms and red from 250 ms, so the slow node stands out. The line fades while a new preview is running. Nodes the previewed node does not pull from are not evaluated and show nothing. The Parameters panel repeats the info for the selected node, with its exact bounds. **Actions > Show node info** above the graph hides the info lines.
+
 The graph uses Blender's node editor keys while the pointer is over it. The keys under *Assembly workbench* and *Editor* in Liskov's Shortcuts window can be rebound.
 
 | Key or mouse | Does |
