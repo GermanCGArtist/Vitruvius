@@ -137,7 +137,6 @@ final class DhSceneSync {
             heavymaticsDirty = false;
             rebuildHeavymaticGroups(register);
         }
-
     }
 
     private static void scheduleSchematicRebuild(
@@ -384,6 +383,11 @@ final class DhSceneSync {
     private static IDhApiCustomRenderRegister activeRenderRegister(Minecraft mc) {
         if (!DhApi.Delayed.worldProxy.worldLoaded()) return null;
         try {
+            // The integrated server lists its server wrappers, so start with DH's client-side view.
+            if (mc.hasSingleplayerServer()) {
+                IDhApiLevelWrapper wrapper = DhApi.Delayed.worldProxy.getSinglePlayerLevel();
+                return wrapper != null && wrapper.getWrappedMcObject() == mc.level ? wrapper.getRenderRegister() : null;
+            }
             for (IDhApiLevelWrapper wrapper : DhApi.Delayed.worldProxy.getAllLoadedLevelWrappers()) {
                 if (wrapper.getWrappedMcObject() == mc.level) return wrapper.getRenderRegister();
             }
