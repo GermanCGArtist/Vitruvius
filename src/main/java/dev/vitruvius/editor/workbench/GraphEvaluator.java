@@ -20,6 +20,8 @@ public final class GraphEvaluator {
     public record Region(JsonObject metadata, Box box) {}
     public static final Vec3i ONE = new Vec3i(1,1,1);
     public static final int LIMIT = 1_000_000;
+    /** Most iterations one Repeat node may run. */
+    public static final int MAX_ITERATIONS = 4096;
     public static final class Geometry {
         public final Map<Vec3i,Cell> blocks = new LinkedHashMap<>();
         public final Set<Vec3i> cuts = new LinkedHashSet<>();
@@ -53,12 +55,37 @@ public final class GraphEvaluator {
     private final Sources sources;
     private final Map<String,Object> memo = new HashMap<>();
     private final Set<String> visiting = new HashSet<>();
-    private int work;
+    /** Cells spent so far; shared by the iterations of a Repeat node so a loop cannot multiply the budget. */
+    private int[] work = new int[1];
     private java.util.function.Function<Node,Object> parameter;
+    private java.util.function.BooleanSupplier cancelled = () -> false;
+    /** Stops evaluation with a {@link java.util.concurrent.CancellationException} once {@code cancelled} answers true. */
+    public GraphEvaluator cancelWhen(java.util.function.BooleanSupplier cancelled) {
+        this.cancelled = cancelled;
+        return this;
+    }
     public GraphEvaluator child(Node node) {
         var child=new GraphEvaluator(node.assembly,sources);
+        child.cancelled=cancelled;
         child.parameter=port->input(node,port.id,defaultParameter(port));
         return child;
+    }
+    /** One pass of a Repeat body: the index port gets {@code index}, a fed-back port gets {@code carried}. */
+    private GraphEvaluator iteration(Node node, int index, Node feedbackPort, Geometry carried) {
+        var body=new GraphEvaluator(sources,node.assembly);
+        body.cancelled=cancelled;
+        body.work=work;
+        body.parameter=port->{
+            if (port.id.equals(node.loopIndex)) return (double)index;
+            if (port==feedbackPort && carried!=null) return carried;
+            return input(node,port.id,defaultParameter(port));
+        };
+        return body;
+    }
+    /** Skips validation: a Repeat body was validated with its parent graph. */
+    private GraphEvaluator(Sources sources, AssemblyGraph graph) {
+        this.graph = graph;
+        this.sources = sources;
     }
     private static Object defaultParameter(Node port) {
         return switch(port.op.type) {
@@ -127,6 +154,8 @@ public final class GraphEvaluator {
             Object value = compute(n);
             memo.put(id,value);
             return value;
+        } catch (java.util.concurrent.CancellationException e) {
+            throw e;
         } catch (RuntimeException e) {
             throw new IllegalArgumentException(n.name + ": " + e.getMessage(), e);
         } finally { visiting.remove(id); }
@@ -148,8 +177,12 @@ public final class GraphEvaluator {
     private Vec3i vec3i(Node n,String key,Vec3d fallback) { return vec3d(n,key,fallback).toVec3i(); }
     private int axis(Node n) { return Math.clamp(intNumber(n,"axis",n.axis),0,2); }
     private void budget(long cells) {
-        if (cells < 0 || cells > LIMIT - work) throw new IllegalArgumentException("Assembly exceeds evaluation budget");
-        work += (int)cells;
+        checkCancelled();
+        if (cells < 0 || cells > LIMIT - work[0]) throw new IllegalArgumentException("Assembly exceeds evaluation budget");
+        work[0] += (int)cells;
+    }
+    private void checkCancelled() {
+        if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Evaluation cancelled");
     }
     private void overlay(Geometry dest, Geometry source, Vec3i offset) {
         overlay(dest,source,offset,GridRotation.NONE,p -> true,true);
@@ -183,6 +216,30 @@ public final class GraphEvaluator {
         Geometry result = new Geometry();
         switch (n.op) {
             case ASSEMBLY -> { return child(n).geometry(n.assembly.output); }
+            case REPEAT -> {
+                int count = intNumber(n,"count",n.count);
+                if (count < 0 || count > MAX_ITERATIONS)
+                    throw new IllegalArgumentException("Repeat count must be between 0 and " + MAX_ITERATIONS);
+                Node feedbackPort = n.feedback ? n.assembly.nodes.stream()
+                        .filter(p -> p.op == Op.GEOMETRY_INPUT).findFirst().orElse(null) : null;
+                Geometry carried = null;
+                for (int i = 0; i < count; i++) {
+                    checkCancelled();
+                    Geometry pass = iteration(n,i,feedbackPort,carried).geometry(n.assembly.output);
+                    if (feedbackPort != null) carried = pass;
+                    else overlay(result,pass,Vec3i.ZERO);
+                }
+                if (feedbackPort != null) return carried != null ? carried : input(n,feedbackPort.id,new Geometry());
+            }
+            case RANDOM -> {
+                double min = scalar(n,"min",n.mathA), max = scalar(n,"max",n.value);
+                double seed = scalar(n,"seed",n.seed);
+                double u = new SplittableRandom(Double.doubleToLongBits(seed + 0.0)).nextDouble();
+                if (!n.randomInteger) return min + u * (max - min);
+                double lo = Math.ceil(Math.min(min,max)), hi = Math.floor(Math.max(min,max));
+                if (lo > hi) throw new IllegalArgumentException("No whole number between min and max");
+                return Math.min(hi, lo + Math.floor(u * (hi - lo + 1)));
+            }
             case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT -> {
                 return parameter == null ? defaultParameter(n) : parameter.apply(n);
             }

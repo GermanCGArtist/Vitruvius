@@ -38,7 +38,9 @@ public final class WorkbenchWindow {
     private final ImString name=new ImString("Assembly",128), exportName=new ImString(128);
     private Path file, directory;
     private AssemblyIo.Lasm document=new AssemblyIo.Lasm("Assembly");
-    private final Deque<AssemblyGraph> undo=new ArrayDeque<>(), redo=new ArrayDeque<>();
+    private final GraphHistory history=new GraphHistory();
+    /** A change began after the last commit (a drag or slider): undo is possible before it is committed. */
+    private boolean marked;
     private boolean dirty, changed=true;
     private boolean strokeActive, showInspector=true, fitOnPreviewArrival, navLoaded;
     private final Set<Vec3i> painted=new HashSet<>();
@@ -46,6 +48,8 @@ public final class WorkbenchWindow {
     private String previewError="";
     private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"vitruvius-assembly-preview");t.setDaemon(true);return t;});
     private CompletableFuture<GraphEvaluator.Geometry> pending;
+    /** Set to stop the running preview: CompletableFuture.cancel does not interrupt the worker. */
+    private java.util.concurrent.atomic.AtomicBoolean pendingCancelled=new java.util.concurrent.atomic.AtomicBoolean();
     private List<Path> choices=List.of();
     private final Deque<Path> parents=new ArrayDeque<>();
     private String lastSaved;
@@ -69,7 +73,7 @@ public final class WorkbenchWindow {
     private enum Area { NONE, GRAPH, VIEW }
     private Area area=Area.NONE;
 
-    { nodes.select(selected); }
+    { nodes.select(selected); history.reset(root); }
 
     // ------------------------------------------------------------------ for the node editor
 
@@ -100,22 +104,20 @@ public final class WorkbenchWindow {
 
     /** An undoable graph change; on an error nothing changes and the message says why. */
     void edit(String what,Runnable change) {
-        AssemblyGraph before=root.copy();
+        history.commit(root); marked=false;
         try { change.run(); cleanGroupInputs(); }
         catch (RuntimeException e) {
-            restore(before);
+            restore(history.revert(root));
             message=what+": "+Objects.toString(e.getMessage(),e.getClass().getSimpleName());
             return;
         }
-        undo.push(before); while (undo.size()>60) undo.removeLast();
-        redo.clear(); dirty=true; changed=true;
+        history.commit(root); dirty=true; changed=true;
         if (graph.nodes.stream().noneMatch(n->n.id.equals(flag))) flag=graph.output;
         if (!graph.nodes.contains(selected)) selected=graph.find(graph.output);
     }
     /** Records the graph for undo before a move (node positions do not change the preview). */
     void snapshot() {
-        undo.push(root.copy()); while (undo.size()>60) undo.removeLast();
-        redo.clear(); dirty=true;
+        history.commit(root); marked=true; dirty=true;
     }
     void layoutEdit(Runnable change) { snapshot(); change.run(); }
     void removeNodes(List<Node> doomed) {
@@ -177,7 +179,7 @@ public final class WorkbenchWindow {
         name.set(example?"Shelving":"Assembly");
         document=new AssemblyIo.Lasm(name.get()); file=null; lastSaved=null;
         selected=graph.nodes.getFirst(); flag=graph.output; changed=true; dirty=false;
-        undo.clear(); redo.clear(); scope.clear(); cameras.clear(); parents.clear();
+        history.reset(root); marked=false; scope.clear(); cameras.clear(); parents.clear();
         tool="Inspect"; message="";
         reset();
     }
@@ -194,7 +196,7 @@ public final class WorkbenchWindow {
         selected=graph.add(Op.EDIT,"Paint").wire("geometry",asset);
         graph.output=graph.add(Op.OUTPUT,"Assembly Output").wire("geometry",selected).id;
         GraphEdits.arrange(graph);
-        flag=graph.output; file=null; scope.clear(); cameras.clear(); parents.clear(); undo.clear(); redo.clear();
+        flag=graph.output; file=null; scope.clear(); cameras.clear(); parents.clear(); history.reset(root); marked=false;
         name.set(source.getFileName().toString().replaceFirst("\\.litematic$","")+" assembly");
         document=new AssemblyIo.Lasm(name.get()); changed=true; dirty=true; tool="Inspect"; message="";
         reset();
@@ -219,9 +221,10 @@ public final class WorkbenchWindow {
             String saved=Files.readString(target);
             file=target.toAbsolutePath().normalize(); directory=file.getParent();
             document=next; root=graph=next.graph; scope.clear(); cameras.clear(); selected=graph.find(graph.output); flag=graph.output;
-            name.set(next.name); undo.clear(); redo.clear(); dirty=false; changed=true; tool="Inspect"; message="";
+            name.set(next.name); dirty=false; changed=true; tool="Inspect"; message="";
             lastSaved=saved;
             relayoutLegacy(root);
+            history.reset(root); marked=false;
             reset();
         } catch (Exception e) { message=e.getMessage(); }
     }
@@ -252,10 +255,12 @@ public final class WorkbenchWindow {
         selected=graph.nodes.stream().filter(n->n.id.equals(id)).findFirst().orElse(graph.find(graph.output));
         if (graph.nodes.stream().noneMatch(n->n.id.equals(flag))) flag=graph.output;
     }
+    private boolean canUndo() { return marked || history.canUndo(); }
     private void history(boolean forward) {
-        var from=forward?redo:undo; var to=forward?undo:redo;
-        if (from.isEmpty()) return;
-        to.push(root); restore(from.pop());
+        AssemblyGraph next=forward?history.redo(root):history.undo(root);
+        marked=false;
+        if (next==null) return;
+        restore(next);
         changed=true; dirty=true;
     }
 
@@ -391,13 +396,15 @@ public final class WorkbenchWindow {
             pending=null;
         }
         if (changed && pending!=null) {
+            pendingCancelled.set(true);
             pending.cancel(true);
             pending=null;
         }
         if (changed && pending==null
                 && (lastNumericChange==0 || System.nanoTime()-lastNumericChange>=NUMERIC_PREVIEW_DELAY)) {
             AssemblyGraph snapshot=root.copy(); String id=flag; Path base=directory; var path=List.copyOf(scope);
-            pending=CompletableFuture.supplyAsync(()->evaluate(snapshot,path,base,id),WORKER);
+            var stop=pendingCancelled=new java.util.concurrent.atomic.AtomicBoolean();
+            pending=CompletableFuture.supplyAsync(()->evaluate(snapshot,path,base,id,stop::get),WORKER);
             changed=false; previewError="";                                  // the last preview stays up until the new one is ready
         }
     }
@@ -553,8 +560,8 @@ public final class WorkbenchWindow {
         ImGui.sameLine(); if (ImGui.button("Assets")) toggleLibrary();
         ImGui.sameLine(); if (ImGui.button("Edit")) ImGui.openPopup("Assembly edit");
         if (ImGui.beginPopup("Assembly edit")) {
-            if (ImGui.menuItem("Undo","Ctrl Z",false,!undo.isEmpty())) history(false);
-            if (ImGui.menuItem("Redo","Ctrl Shift Z",false,!redo.isEmpty())) history(true);
+            if (ImGui.menuItem("Undo","Ctrl Z",false,canUndo())) history(false);
+            if (ImGui.menuItem("Redo","Ctrl Shift Z",false,history.canRedo())) history(true);
             if (ImGui.menuItem("Show parameters","N",showInspector)) showInspector=!showInspector;
             if (ImGui.menuItem("Invert trackpad pan","",nodes.invertTrackpadPan)) {
                 nodes.invertTrackpadPan=!nodes.invertTrackpadPan;
@@ -568,10 +575,10 @@ public final class WorkbenchWindow {
             if (ImGui.button("Parent assembly")) { Path p=parents.peek(); requestOpen(p); if (p.equals(file)) parents.pop(); }
         }
         if (!scope.isEmpty()) { ImGui.sameLine(); if (ImGui.button("Up one assembly")) leave(); }
-        if (Ui.button("Undo",false,!undo.isEmpty(),0,null)) history(false);
+        if (Ui.button("Undo",false,canUndo(),0,null)) history(false);
         Ui.tooltip("Undo · Cmd Z / Ctrl Z");
         ImGui.sameLine();
-        if (Ui.button("Redo",false,!redo.isEmpty(),0,null)) history(true);
+        if (Ui.button("Redo",false,history.canRedo(),0,null)) history(true);
         Ui.tooltip("Redo · Cmd Shift Z / Ctrl Shift Z");
         ImGui.sameLine();
         ImGui.alignTextToFramePadding();
@@ -717,6 +724,7 @@ public final class WorkbenchWindow {
             case VECTOR -> "combine xyz";
             case NUMBER -> "value";
             case CLIP -> "clip";
+            case RANDOM -> "random value";
             default -> op.name().replace('_',' ').toLowerCase(Locale.ROOT);
         };
     }
@@ -751,12 +759,13 @@ public final class WorkbenchWindow {
         nodes.picked.clear(); nodes.picked.addAll(camera.picked);
         changed=true; tool="Inspect"; fitOnPreviewArrival=true;
     }
-    private static GraphEvaluator.Geometry evaluate(AssemblyGraph graph,List<String> scope,Path dir,String id) {
-        GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir));
+    private static GraphEvaluator.Geometry evaluate(AssemblyGraph graph,List<String> scope,Path dir,String id,
+            java.util.function.BooleanSupplier cancelled) {
+        GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir)).cancelWhen(cancelled);
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
         return evaluator.geometry(id);
     }
-    private GraphEvaluator.Geometry evaluate(String id) { return evaluate(root,id.equals(root.output)?List.of():scope,directory,id); }
+    private GraphEvaluator.Geometry evaluate(String id) { return evaluate(root,id.equals(root.output)?List.of():scope,directory,id,()->false); }
     private void bakeDialog(String id) {
         safely(()->{
             bakeResult=evaluate(id); bakeId=id;
@@ -796,8 +805,8 @@ public final class WorkbenchWindow {
         if (nodes.picked.size()>1) { ImGui.sameLine(); ImGui.textDisabled("("+nodes.picked.size()+" selected)"); }
         string("Name",n.name,v->n.name=v);
         if (n.assembly!=null) {
-            if (ImGui.button("Enter assembly (Tab)")) { enter(n); return; }
-            if (ImGui.button("Save to group library")) safely(()->publishGroup(n));
+            if (ImGui.button(n.op==Op.REPEAT?"Edit loop body (Tab)":"Enter assembly (Tab)")) { enter(n); return; }
+            if (n.op==Op.ASSEMBLY && ImGui.button("Save to group library")) safely(()->publishGroup(n));
         }
         if (inSubnet() && GraphEdits.canPromote(n) && ImGui.button("Expose on parent assembly"))
             edit("Expose parameter",()->GraphEdits.promote(n));
@@ -861,7 +870,7 @@ public final class WorkbenchWindow {
                 }
                 ImGui.endCombo();
             }
-            if (id==null && n.assembly!=null) {
+            if (id==null && n.bodySocket(socket)) {
                 Node port=n.assembly.find(socket);
                 if (type==Type.NUMBER) number(port.name+"##default"+port.id,port.value,v->port.value=v);
                 if (type==Type.VECTOR) vector3d(port.name+"##default"+port.id,port.vector,v->port.vector=v);
@@ -890,6 +899,20 @@ public final class WorkbenchWindow {
             if (n.sockets().contains("factor") && !n.inputs.containsKey("factor")) number(n.vectorMath.socketLabel("factor"),n.value,v->n.value=v);
         }
         if ((n.op==Op.ARRAY || n.op==Op.SCATTER) && !n.inputs.containsKey("count")) integer("Count",n.count,v->n.count=v);
+        if (n.op==Op.REPEAT) {
+            if (!n.inputs.containsKey("count"))
+                integer("Iterations",n.count,v->n.count=Math.clamp(v,0,GraphEvaluator.MAX_ITERATIONS));
+            if (ImGui.checkbox("Feed back each iteration",n.feedback)) edit("Feed back",()->n.feedback=!n.feedback);
+            if (ImGui.isItemHovered()) ImGui.setTooltip("Off: merge every iteration's result.\nOn: pass each result into the body's geometry input and output the last one.");
+            ImGui.textDisabled("The body's Index input counts 0, 1, 2... Press Tab to edit the body.");
+        }
+        if (n.op==Op.RANDOM) {
+            if (!n.inputs.containsKey("min")) number("Min",n.mathA,v->n.mathA=v);
+            if (!n.inputs.containsKey("max")) number("Max",n.value,v->n.value=v);
+            if (!n.inputs.containsKey("seed")) integer("Seed",n.seed,v->n.seed=v);
+            if (ImGui.checkbox("Whole numbers",n.randomInteger)) edit("Whole numbers",()->n.randomInteger=!n.randomInteger);
+            if (ImGui.isItemHovered()) ImGui.setTooltip("Pick a whole number from min to max, both included.\nWire a Repeat body's Index into Seed for a new value each iteration.");
+        }
         if (n.op==Op.SCATTER && !n.inputs.containsKey("seed")) integer("Seed",n.seed,v->n.seed=v);
         if ((n.op==Op.COMPONENT || n.op==Op.SURFACE) && !n.inputs.containsKey("axis"))
             integer("Axis (0 X, 1 Y, 2 Z)",n.axis,v->n.axis=Math.clamp(v,0,2));
@@ -1138,8 +1161,11 @@ public final class WorkbenchWindow {
         if (painted.contains(p)) return;
         safely(()->{
             String block=tool.equals("Erase")?"":brush;
-            if (painted.isEmpty()) stroke(p,block);
-            else { selected.edits.add(new Stroke(p,block)); dirty=true;changed=true; }
+            if (painted.isEmpty()) {                                        // the whole drag becomes one undo step
+                if (!block.isEmpty() && BlockParsing.error(block)!=null) throw new IllegalArgumentException("Invalid brush block");
+                snapshot();
+            }
+            selected.edits.add(new Stroke(p,block)); dirty=true;changed=true;
             painted.add(p);painted.add(hit.block());
         });
     }

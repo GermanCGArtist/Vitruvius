@@ -400,6 +400,7 @@ public final class GraphEdits {
     /** Whether a node made by {@code op} could take a {@code type} input. */
     public static boolean accepts(Op op, Type type) {
         if (op == Op.ASSEMBLY) return type == Type.GEOMETRY;
+        if (op == Op.REPEAT) return type == Type.GEOMETRY || type == Type.NUMBER;
         return op.sockets.stream().anyMatch(s -> op.input(s) == type);
     }
 
@@ -515,11 +516,11 @@ public final class GraphEdits {
                 case "turnsZ" -> target.op == Op.TRANSFORM ? "Z rotation" : label;
                 default -> label;
             };
-            if (target.assembly == null && !label.isEmpty()) label = label.substring(0,1).toUpperCase(Locale.ROOT) + label.substring(1);
+            if (!target.bodySocket(socket) && !label.isEmpty()) label = label.substring(0,1).toUpperCase(Locale.ROOT) + label.substring(1);
         }
         Node port = graph.add(op,label);
         Type type = target.inputType(socket);
-        if (target.assembly != null) {
+        if (target.bodySocket(socket)) {
             Node original = target.assembly.find(socket);
             port.value = original.value;
             port.vector = original.vector;
@@ -537,6 +538,8 @@ public final class GraphEdits {
                 case "axis" -> target.axis;
                 case "direction", "b", "factor", "distance" -> target.value;
                 case "a" -> target.op == Op.MATH ? target.mathA : 0;
+                case "min" -> target.mathA;
+                case "max" -> target.value;
                 case "c" -> target.mathC;
                 case "x" -> target.vector.x();
                 case "y" -> target.vector.y();
@@ -639,7 +642,7 @@ public final class GraphEdits {
 
     /** Blender's Ctrl Alt G: puts an assembly node's insides back into this graph, wired as they were. */
     public static List<Node> ungroup(AssemblyGraph g, Node group) {
-        if (group.assembly == null) throw new IllegalArgumentException("Only an assembly node can be ungrouped");
+        if (group.assembly == null || group.op != Op.ASSEMBLY) throw new IllegalArgumentException("Only an assembly node can be ungrouped");
         AssemblyGraph sub = group.assembly;
         Map<String,String> ids = new HashMap<>();
         List<Node> moved = new ArrayList<>();
