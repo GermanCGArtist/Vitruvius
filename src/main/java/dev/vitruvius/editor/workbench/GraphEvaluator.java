@@ -32,6 +32,9 @@ public final class GraphEvaluator {
         public final List<Region> regions = new ArrayList<>();
         /** Guide curves drawn in the preview only (a flagged curve node, or the curve an instance follows). */
         public final List<Curve> curves = new ArrayList<>();
+        /** A flagged field node's preview: drawn in the viewport as a flat (or lifted) image, never placed as blocks. */
+        public Field.Image field;
+        public double fieldRelief;
         public int overlaps;
         public Box bounds() {
             Box bounds = Box.ofSize(Vec3i.ZERO);
@@ -45,6 +48,11 @@ public final class GraphEvaluator {
                 bounds = new Box(new Vec3i(minX,minY,minZ),new Vec3i(maxX+1,maxY+1,maxZ+1));
             }
             for (Region r : regions) bounds = bounds.union(r.box);
+            if (field != null) {
+                Box image = new Box(new Vec3i(field.originX(),field.y(),field.originZ()),
+                        new Vec3i(field.originX()+field.size(),field.y()+1+(int)Math.ceil(Math.max(0,fieldRelief)),field.originZ()+field.size()));
+                bounds = blocks.isEmpty() && regions.isEmpty() ? image : bounds.union(image);
+            }
             return bounds;
         }
         void erase(Vec3i p) { blocks.remove(p); winners.remove(p); cuts.add(p); }
@@ -92,6 +100,8 @@ public final class GraphEvaluator {
     private final Sources sources;
     private final Map<String,Object> memo = new HashMap<>();
     private final Map<String,NodeStats> stats = new LinkedHashMap<>();
+    /** Thumbnails of the field nodes this evaluator computed; null unless asked for with {@link #withFieldImages()}. */
+    private Map<String,Field.Image> images;
     /** Time spent in nodes pulled by the node being computed, one entry per node on the evaluation stack. */
     private final Deque<long[]> inputTime = new ArrayDeque<>();
     private final Set<String> visiting = new HashSet<>();
@@ -134,6 +144,10 @@ public final class GraphEvaluator {
     }
     /** Reuses and fills the cache: results of unchanged nodes carry over between runs. */
     public GraphEvaluator cached(EvaluationCache cache) { this.cache=cache; return this; }
+    /** Samples every field node it computes over the node's preview square, for thumbnails (see {@link #fieldImages()}). */
+    public GraphEvaluator withFieldImages() { if (images == null) images = new LinkedHashMap<>(); return this; }
+    /** The preview images of this evaluator's field nodes, keyed by node id; empty unless {@link #withFieldImages()}. */
+    public Map<String,Field.Image> fieldImages() { return images == null ? Map.of() : Collections.unmodifiableMap(images); }
     /** Stops the evaluation with a CancellationException soon after this turns true. */
     public GraphEvaluator cancelWhen(BooleanSupplier stop) { cancelled = stop == null ? () -> false : stop; return this; }
     private void checkCancelled() {
@@ -175,6 +189,7 @@ public final class GraphEvaluator {
             case BLOCK_STATE -> "minecraft:air";
             case CURVE -> Curve.EMPTY;
             case SURFACE, POINTS -> new Locations(List.of());
+            case FIELD -> Field.constant(0);
         };
     }
     public GraphEvaluator(AssemblyGraph graph, Sources sources) {
@@ -199,6 +214,7 @@ public final class GraphEvaluator {
         this.parent = parent;
         this.resolving = parent.resolving;
         this.cancelled = parent.cancelled;
+        if (parent.images != null) this.images = new LinkedHashMap<>();
     }
 
     private static Object resolveOverride(Node port, Map<String, JsonElement> overrides) {
@@ -356,6 +372,11 @@ public final class GraphEvaluator {
                 case "min" -> n.mathA;
                 case "c" -> n.mathC;
                 case "along" -> n.mathA;
+                case "scale" -> n.noiseScale;
+                case "octaves" -> (double) n.octaves;
+                case "roughness" -> n.roughness;
+                case "low" -> n.mathA;
+                case "high" -> n.mathC;
                 case "x" -> n.vector.x();
                 case "y" -> n.vector.y();
                 case "z" -> n.vector.z();
@@ -397,6 +418,8 @@ public final class GraphEvaluator {
             }
             memo.put(id,value);
             stats.put(id, describe(value, ownTime(start, inputs)));
+            if (images != null && value instanceof Field field)
+                images.put(id, Field.Image.sample(field, n.previewX, n.previewY, n.previewZ, n.previewSize));
             return value;
         } catch (NodeError e) {
             if (cache != null) cache.entries.remove(id);
@@ -533,6 +556,27 @@ public final class GraphEvaluator {
     }
     record Locations(List<Vec3i> points) {}
     private Curve curve(Node n) { return (Curve) input(n,"curve",null); }
+    private Field field(Node n, String key) { return (Field) input(n,key,null); }
+    /**
+     * Weighted random order without replacement (Efraimidis and Spirakis): each point draws an exponential key
+     * scaled by its density, smallest first. Points with no density are dropped.
+     */
+    private List<Vec3i> weightedOrder(List<Vec3i> points, Field density, int seed) {
+        budget(points.size());
+        Random random = new Random(seed);
+        record Keyed(Vec3i point, double key) {}
+        List<Keyed> keyed = new ArrayList<>(points.size());
+        for (Vec3i p : points) {
+            double u = random.nextDouble();                               // drawn for every point: stable when weights change
+            double w = density.at(p.x(),p.y(),p.z());
+            if (!(w > 0)) continue;
+            keyed.add(new Keyed(p, -Math.log(1 - u) / Math.min(w, 1)));
+        }
+        keyed.sort(Comparator.comparingDouble(Keyed::key));
+        List<Vec3i> out = new ArrayList<>(keyed.size());
+        for (Keyed k : keyed) out.add(k.point());
+        return out;
+    }
     private Object compute(Node n) {
         Geometry result = new Geometry();
         switch (n.op) {
@@ -561,7 +605,7 @@ public final class GraphEvaluator {
                 if (lo > hi) throw new IllegalArgumentException("No whole number between min and max");
                 return Math.min(hi, lo + Math.floor(u * (hi - lo + 1)));
             }
-            case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT, CURVE_INPUT -> {
+            case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT, CURVE_INPUT, FIELD_INPUT -> {
                 return parameter == null ? portDefault(n) : parameter.apply(n);
             }
             case SOURCE -> { return sources.load(n.path); }
@@ -780,8 +824,67 @@ public final class GraphEvaluator {
             }
             case SCATTER -> {
                 List<Vec3i> points = new ArrayList<>(((Locations)input(n,"surface",null)).points);
-                Collections.shuffle(points,new Random(intNumber(n,"seed",n.seed)));
+                int seed = intNumber(n,"seed",n.seed);
+                if (n.inputs.containsKey("density")) points = weightedOrder(points,field(n,"density"),seed);
+                else Collections.shuffle(points,new Random(seed));
                 return new Locations(points.subList(0,Math.clamp(intNumber(n,"count",n.count),0,points.size())));
+            }
+            case NOISE -> {
+                return Noise.field(new Noise.Settings(n.noise,scalar(n,"scale",n.noiseScale),vec3d(n,"offset",n.vector),
+                        intNumber(n,"seed",n.seed),intNumber(n,"octaves",n.octaves),scalar(n,"roughness",n.roughness),
+                        n.noiseFlat,n.noiseRidged));
+            }
+            case FIELD_MATH -> {
+                Field a = field(n,"field");
+                Field b = n.inputs.containsKey("field2") ? field(n,"field2") : Field.constant(n.mathC);
+                double factor = n.fieldCombine == Field.Combine.MIX ? scalar(n,"factor",n.value) : 0;
+                Field.Combine combine = n.fieldCombine;
+                boolean clamp = n.mathClamp;
+                return (Field)(x,y,z) -> {
+                    double v = combine.apply(a.at(x,y,z),b.at(x,y,z),factor);
+                    return clamp ? Math.clamp(v,0.0,1.0) : v;
+                };
+            }
+            case FIELD_REMAP -> {
+                Field source = field(n,"field");
+                double low = scalar(n,"low",n.mathA), high = scalar(n,"high",n.mathC);
+                Field.Remap mode = n.fieldRemap;
+                boolean invert = n.fieldInvert;
+                return (Field)(x,y,z) -> {
+                    double v = Math.clamp(mode.apply(source.at(x,y,z),low,high),0.0,1.0);
+                    return invert ? 1 - v : v;
+                };
+            }
+            case SAMPLE_FIELD -> {
+                Vec3d p = vec3d(n,"vector",n.vector);
+                return field(n,"field").at((int)Math.floor(p.x()),(int)Math.floor(p.y()),(int)Math.floor(p.z()));
+            }
+            case FILTER_POINTS -> {
+                List<Vec3i> points = ((Locations)input(n,"points",null)).points;
+                Field f = field(n,"field");
+                double threshold = scalar(n,"threshold",n.value);
+                int seed = intNumber(n,"seed",n.seed);
+                budget(points.size());
+                List<Vec3i> kept = new ArrayList<>();
+                for (Vec3i p : points) {
+                    double v = f.at(p.x(),p.y(),p.z());
+                    // chance mode hashes the point itself, so a point's fate does not depend on the others
+                    if (n.fieldChance ? Noise.unit(Noise.hash(p.x(),p.y(),p.z(),seed)) < v : v >= threshold) kept.add(p);
+                }
+                return new Locations(kept);
+            }
+            case PAINT_BY_FIELD -> {
+                overlay(result,geo(n,"geometry"),Vec3i.ZERO);
+                Field f = field(n,"field");
+                List<PaintStop> palette = new ArrayList<>(n.paint);
+                palette.sort(Comparator.comparingDouble(PaintStop::at));
+                if (!palette.isEmpty()) for (var entry : result.blocks.entrySet()) {
+                    Vec3i p = entry.getKey();
+                    double v = f.at(p.x(),p.y(),p.z());
+                    PaintStop chosen = null;
+                    for (PaintStop stop : palette) if (v >= stop.at()) chosen = stop; else break;
+                    if (chosen != null && !chosen.block().isBlank()) entry.setValue(new Cell(chosen.block(),null));
+                }
             }
             case INSTANCE -> {
                 Geometry asset = geo(n,"asset");

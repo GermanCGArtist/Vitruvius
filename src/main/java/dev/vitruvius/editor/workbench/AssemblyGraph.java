@@ -7,7 +7,7 @@ import java.util.*;
 
 /** Saved wires address a stable source node and output, and a named input socket on the destination. */
 public final class AssemblyGraph {
-    public enum Type { GEOMETRY, NUMBER, VECTOR, SURFACE, POINTS, BLOCK_STATE, CURVE }
+    public enum Type { GEOMETRY, NUMBER, VECTOR, SURFACE, POINTS, BLOCK_STATE, CURVE, FIELD }
     public enum Op {
         ASSEMBLY(Type.GEOMETRY), GEOMETRY_INPUT(Type.GEOMETRY), NUMBER_INPUT(Type.NUMBER),
         VECTOR_INPUT(Type.VECTOR), BLOCK_STATE_INPUT(Type.BLOCK_STATE), SURFACE_INPUT(Type.SURFACE), POINTS_INPUT(Type.POINTS),
@@ -24,7 +24,7 @@ public final class AssemblyGraph {
         MATH(Type.NUMBER, "a", "b", "c"), VECTOR_MATH(Type.VECTOR, "vector", "other", "factor"),
         VECTOR_MEASURE(Type.NUMBER, "vector", "other"),
         VECTOR(Type.VECTOR, "x", "y", "z"), COMPONENT(Type.NUMBER, "vector", "axis"), SEPARATE_XYZ(Type.NUMBER, "vector"),
-        SURFACE(Type.SURFACE, "geometry", "axis", "direction"), SCATTER(Type.POINTS, "surface", "count", "seed"),
+        SURFACE(Type.SURFACE, "geometry", "axis", "direction"), SCATTER(Type.POINTS, "surface", "count", "seed", "density"),
         INSTANCE(Type.GEOMETRY, "asset", "points"),
         /** Houdini's Switch / Blender's Switch: passes one of its inputs through; the output type is chosen per node. */
         SWITCH(Type.GEOMETRY, "index"),
@@ -35,7 +35,20 @@ public final class AssemblyGraph {
         /** Runs its body subgraph once per iteration; sockets are "count" plus the body's inputs (minus the index). */
         REPEAT(Type.GEOMETRY, "count"),
         /** A deterministic random number between min and max, picked by seed. */
-        RANDOM(Type.NUMBER, "min", "max", "seed");
+        RANDOM(Type.NUMBER, "min", "max", "seed"),
+        /** Seeded coherent noise (Perlin, simplex, value, Voronoi, white) as a field of 0..1 per block. */
+        NOISE(Type.FIELD, "scale", "offset", "seed", "octaves", "roughness"),
+        /** Combines two fields per block; an unwired B is a constant. */
+        FIELD_MATH(Type.FIELD, "field", "field2", "factor"),
+        /** Maps Low..High of a field onto 0..1: contrast, threshold to a mask, or a band. */
+        FIELD_REMAP(Type.FIELD, "field", "low", "high"),
+        /** A field's value at one position, as a number. */
+        SAMPLE_FIELD(Type.NUMBER, "field", "vector"),
+        /** Keeps the points where a field reaches a threshold, or each with the field's value as its chance. */
+        FILTER_POINTS(Type.POINTS, "points", "field", "threshold", "seed"),
+        /** Automatic texturing: replaces each block by the palette entry its field value falls in. */
+        PAINT_BY_FIELD(Type.GEOMETRY, "geometry", "field"),
+        FIELD_INPUT(Type.FIELD);
         public final Type type;
         public final List<String> sockets;
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
@@ -43,7 +56,8 @@ public final class AssemblyGraph {
             return switch (socket) {
                 case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ", "min", "max",
                         "thickness", "param1", "param2", "axis", "direction", "distance", "index", "spacing",
-                        "radius", "along" -> Type.NUMBER;
+                        "radius", "along", "scale", "octaves", "roughness", "low", "high", "threshold" -> Type.NUMBER;
+                case "field", "field2", "density" -> Type.FIELD;
                 case "offset", "step", "vector", "other", "third", "size", "center", "start", "end" -> Type.VECTOR;
                 case "curve" -> Type.CURVE;
                 case "surface" -> Type.SURFACE;
@@ -54,6 +68,8 @@ public final class AssemblyGraph {
         }
     }
     public record Stroke(Vec3i position, String block) {}
+    /** One entry of a Paint by field palette: blocks whose value is at least {@code at} get {@code block}; blank keeps the block. */
+    public record PaintStop(double at, String block) {}
     public enum AlignmentSide {
         TOP("Top (+Y)",1,true), BOTTOM("Bottom (-Y)",1,false),
         EAST("East (+X)",0,true), WEST("West (-X)",0,false),
@@ -161,6 +177,23 @@ public final class AssemblyGraph {
         public boolean feedback;
         /** Random: round to whole numbers, min and max included. */
         public boolean randomInteger;
+        /** Noise: kind, feature size in blocks, fractal octaves and how much each octave keeps, flat (2D) and ridged. */
+        public Noise.Kind noise = Noise.Kind.PERLIN;
+        public double noiseScale = 16, roughness = 0.5;
+        public int octaves = 3;
+        public boolean noiseFlat, noiseRidged;
+        /** Field math and Remap modes; Filter points: keep each point with the field as its chance instead of a threshold. */
+        public Field.Combine fieldCombine = Field.Combine.MULTIPLY;
+        public Field.Remap fieldRemap = Field.Remap.LINEAR;
+        public boolean fieldInvert, fieldChance;
+        /** Paint by field: the palette, lowest value first. */
+        public List<PaintStop> paint = new ArrayList<>();
+        /**
+         * Field nodes: the square the thumbnail and the viewport show, in blocks: corner (previewX, previewZ) at height
+         * previewY, previewSize blocks a side; previewRelief lifts each block by its value times this many blocks.
+         */
+        public int previewX, previewY, previewZ, previewSize = 64;
+        public double previewRelief;
         public boolean parameter() { return op.name().endsWith("_INPUT"); }
         /** Whether {@code key} names an input port inside this node's body rather than a fixed socket. */
         public boolean bodySocket(String key) {
@@ -184,6 +217,7 @@ public final class AssemblyGraph {
                 case MATH -> op.sockets.subList(0,math.arity);
                 case VECTOR_MATH -> vectorMath.sockets;
                 case VECTOR_MEASURE -> vectorMeasure == NodeMath.Measure.LENGTH ? List.of("vector") : op.sockets;
+                case FIELD_MATH -> fieldCombine == Field.Combine.MIX ? op.sockets : List.of("field", "field2");
                 case CLIP -> (clipMode == null ? ClipMode.AXES : clipMode) == ClipMode.PLANE
                         ? op.sockets : List.of("geometry", "center");
                 default -> op.sockets;
@@ -207,6 +241,18 @@ public final class AssemblyGraph {
             if (op == Op.CURVE_CIRCLE) return key.equals("center") ? "Center" : "Radius";
             if (op == Op.CURVE_BLOCKS && key.equals("block")) return "Block state";
             if (op == Op.MATH) return math.socketLabel(key);
+            switch (op) {
+                case NOISE -> { return switch (key) { case "scale" -> "Scale"; case "offset" -> "Offset"; case "seed" -> "Seed";
+                    case "octaves" -> "Octaves"; default -> "Roughness"; }; }
+                case FIELD_MATH -> { return switch (key) { case "field" -> "A"; case "field2" -> "B"; default -> "Factor"; }; }
+                case FIELD_REMAP -> { return switch (key) { case "field" -> "Field"; case "low" -> "Low"; default -> "High"; }; }
+                case SAMPLE_FIELD -> { return key.equals("field") ? "Field" : "Position"; }
+                case FILTER_POINTS -> { return switch (key) { case "points" -> "Points"; case "field" -> "Field";
+                    case "threshold" -> "Threshold"; default -> "Seed"; }; }
+                case PAINT_BY_FIELD -> { return key.equals("field") ? "Field" : "Geometry"; }
+                case SCATTER -> { if (key.equals("density")) return "Density"; }
+                default -> {}
+            }
             if (op == Op.VECTOR_MATH) return vectorMath.socketLabel(key);
             if (op == Op.VECTOR_MEASURE)
                 return switch (key) { case "vector" -> "A"; case "other" -> "B"; default -> "Scale"; };
@@ -232,6 +278,11 @@ public final class AssemblyGraph {
                 case CURVE_CIRCLE -> { value = 8; mathC = 360; }
                 case CURVE_POINTS, CURVE_INSTANCE -> value = 2;
                 case CURVE_BLOCKS -> block = "minecraft:stone_bricks";
+                case FIELD_MATH -> { mathC = 1; value = 0.5; mathClamp = true; }
+                case FIELD_REMAP -> { mathA = 0.3; mathC = 0.7; }
+                case FILTER_POINTS -> value = 0.5;
+                case PAINT_BY_FIELD -> paint = new ArrayList<>(List.of(new PaintStop(0, ""),
+                        new PaintStop(0.45, "minecraft:cobblestone"), new PaintStop(0.7, "minecraft:mossy_cobblestone")));
                 default -> {}
             }
             if (op == Op.CLIP) {
@@ -256,6 +307,7 @@ public final class AssemblyGraph {
                 copy.refs = refs == null ? new LinkedHashMap<>() : new LinkedHashMap<>(refs);
                 copy.curvePoints = curvePoints == null ? new ArrayList<>() : new ArrayList<>(curvePoints);
                 copy.edits = new ArrayList<>(edits);
+                copy.paint = paint == null ? new ArrayList<>() : new ArrayList<>(paint);
                 copy.assembly = assembly == null ? null : assembly.copy();
                 return copy;
             } catch (CloneNotSupportedException impossible) {
@@ -359,6 +411,13 @@ public final class AssemblyGraph {
             if (n.refs == null) n.refs = new LinkedHashMap<>();
             if (n.curvePoints == null) n.curvePoints = new ArrayList<>();
             if (n.switchType == null) n.switchType = Type.GEOMETRY;
+            if (n.noise == null) n.noise = Noise.Kind.PERLIN;
+            if (n.fieldCombine == null) n.fieldCombine = Field.Combine.MULTIPLY;
+            if (n.fieldRemap == null) n.fieldRemap = Field.Remap.LINEAR;
+            if (n.paint == null) n.paint = new ArrayList<>();
+            n.paint.removeIf(stop -> stop == null || !Double.isFinite(stop.at()));
+            n.paint.replaceAll(stop -> stop.block() == null ? new PaintStop(stop.at(), "") : stop);
+            n.previewSize = Math.clamp(n.previewSize, Field.Image.MIN_SIZE, Field.Image.MAX_SIZE);
             n.switchInputs = Math.clamp(n.switchInputs, 1, MAX_SWITCH_INPUTS);
             n.refs.values().removeIf(Objects::isNull);
             if (n.clipMode == null) n.clipMode = ClipMode.AXES;
