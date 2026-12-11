@@ -234,7 +234,7 @@ public final class FolderExport {
             }
             if (j.totalParts > 1) {
                 ExportQueue.chat("Saved " + j.folderName + ": " + j.written + " heavymatics in " + j.totalParts
-                        + " parts (" + lines + " lines) to " + j.dir.resolve(j.baseName + ".part-*.txt"));
+                        + " parts (" + lines + " lines) to " + j.dir + java.io.File.separator + j.baseName + ".part-*.txt");   // "*" is not a legal Windows path char: no resolve()
             } else if (copied) {
                 ExportQueue.chat("Copied folder " + j.folderName + ": " + j.written + " heavymatics (" + lines
                         + " lines), also saved to " + j.file);
