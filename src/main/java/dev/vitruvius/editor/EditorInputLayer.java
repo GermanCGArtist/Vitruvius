@@ -253,6 +253,12 @@ public final class EditorInputLayer implements UiLayer {
 
     @Override
     public void onScroll(double dx, double dy) {
+        try {
+            EditorSession fs = EditorSession.get();                               // the workbench viewport flies: the wheel sets its speed
+            if (fs != null && fs.workbench.flyScroll(dy)) return;
+        } catch (Throwable ignored) {
+            // no session (Litematica missing)
+        }
         if (LiskovUiHost.imguiWantsMouse()) return;                              // over a window: it scrolls
         Minecraft mc = Minecraft.getInstance();
         if (mc.gui.screen() != null) return;

@@ -7,8 +7,7 @@ import dev.vitruvius.editor.view.BlockIcons;
 import dev.vitruvius.editor.view.Ui;
 import dev.vitruvius.shape.gui.ThumbnailMesh;
 import imgui.*;
-import imgui.flag.ImGuiMouseCursor;
-import net.minecraft.client.Minecraft;
+import dev.liskov.ui.host.LiskovUiHost;
 import org.lwjgl.glfw.GLFW;
 import java.util.*;
 
@@ -124,7 +123,7 @@ final class SolidView {
     private boolean flyPending, flying;
     private double flySpeed = 1;
     private float flyStartX, flyStartY;
-    private double anchorX, anchorY;
+    private double lastCursorX, lastCursorY;
     private static final int[] FLY_KEYS = {GLFW.GLFW_KEY_W,GLFW.GLFW_KEY_A,GLFW.GLFW_KEY_S,GLFW.GLFW_KEY_D,GLFW.GLFW_KEY_Q,GLFW.GLFW_KEY_E};
     private boolean fitPending = true;
     private float lastW, lastH;
@@ -173,34 +172,32 @@ final class SolidView {
 
     /**
      * Right mouse fly, as in the scene editor: a press arms it, moving the pointer or holding a move key starts it.
-     * The pointer is hidden and held in place, so turning never runs into the screen edge; it reappears where the
-     * press was. The view turns around the eye: the centre moves so the eye stays put.
+     * The pointer is captured by Liskov's UI host (hidden, relative motion), so turning never runs into the screen
+     * edge. The view turns around the eye: the centre moves so the eye stays put.
+     * Minecraft 26.3 runs on SDL, not GLFW: never call GLFW functions here (only its int constants are safe).
      */
     private void fly(boolean down, boolean pressed) {
-        long window = Minecraft.getInstance().getWindow().handle();
         if (pressed) {
             flyPending = true;
             flyStartX = ImGui.getMousePosX(); flyStartY = ImGui.getMousePosY();
         }
+        // while captured ImGui sees no mouse, so the host's own button state says when the right button is let go
+        if (flying) down = LiskovUiHost.isMouseDown(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
         if (!down) {
-            if (flying) GLFW.glfwSetCursorPos(window, anchorX, anchorY);
-            flyPending = flying = false;
+            stopFly();
             return;
         }
         if (flyPending && (Math.hypot(ImGui.getMousePosX()-flyStartX, ImGui.getMousePosY()-flyStartY) >= 4 || moveKeyDown())) {
             flyPending = false;
             flying = true;
             perspective = true;                                              // flying needs depth
-            double[] ax = new double[1], ay = new double[1];
-            GLFW.glfwGetCursorPos(window, ax, ay);
-            anchorX = ax[0]; anchorY = ay[0];
+            LiskovUiHost.captureCursor(true);
+            lastCursorX = LiskovUiHost.cursorX(); lastCursorY = LiskovUiHost.cursorY();
         }
         if (!flying) return;
-        ImGui.setMouseCursor(ImGuiMouseCursor.None);
-        double[] ax = new double[1], ay = new double[1];
-        GLFW.glfwGetCursorPos(window, ax, ay);
-        double dx = ax[0]-anchorX, dy = ay[0]-anchorY;
-        if (dx != 0 || dy != 0) GLFW.glfwSetCursorPos(window, anchorX, anchorY);
+        double mx = LiskovUiHost.cursorX(), my = LiskovUiHost.cursorY();
+        double dx = mx-lastCursorX, dy = my-lastCursorY;
+        lastCursorX = mx; lastCursorY = my;
         double dist = focal/Math.max(pixels,1e-3);
         double ex = centerX+sy*cp*dist, ey = centerY+sp*dist, ez = centerZ+cy*cp*dist;
         if (dx != 0 || dy != 0) {
@@ -220,11 +217,22 @@ final class SolidView {
         ez += (-cy*cp*f - sy*r)*step;
         centerX = ex-sy*cp*dist; centerY = ey-sp*dist; centerZ = ez-cy*cp*dist;
     }
+    /** Ends a fly and gives the pointer back (also when the workbench closes mid fly). */
+    void stopFly() {
+        if (flying) LiskovUiHost.captureCursor(false);
+        flyPending = flying = false;
+    }
+    /** The wheel while flying sets the fly speed. ImGui sees no wheel while the pointer is captured, so the input layer passes it here. */
+    boolean flyScroll(double dy) {
+        if (!flying || dy == 0) return false;
+        flySpeed = Math.clamp(flySpeed*Math.pow(1.2,dy),.05,20);
+        return true;
+    }
     private boolean moveKeyDown() {
         for (int k : FLY_KEYS) if (key(k)) return true;
         return false;
     }
-    private static boolean key(int glfwKey) { return dev.liskov.ui.host.LiskovUiHost.isKeyDown(glfwKey); }
+    private static boolean key(int glfwKey) { return LiskovUiHost.isKeyDown(glfwKey); }
 
     private void fitTo(Box b, float w, float h) {
         if (b == null || (b.size().x() <= 0 && b.size().y() <= 0 && b.size().z() <= 0)) {
@@ -280,8 +288,8 @@ final class SolidView {
         else if (lastW>0 && (w!=lastW || h!=lastH)) pixels*=Math.min(w/lastW,h/lastH);   // a resized panel keeps the framing
         lastW=w; lastH=h;
         midX=x+w/2; midY=y+h/2;
-        if (hovered && io.getMouseWheel()!=0 && flying) {
-            flySpeed=Math.clamp(flySpeed*Math.pow(1.2,io.getMouseWheel()),.05,20);
+        if (flying) {
+            // the wheel sets the fly speed through flyScroll: the captured pointer gives ImGui no wheel
         } else if (hovered && io.getMouseWheel()!=0) {
             // zoom about the pointer: the point under it stays under it
             double f=Math.pow(1.15,io.getMouseWheel());

@@ -256,14 +256,11 @@ public final class BoxEdit {
     // ------------------------------------------------------------------ mouse and keys
 
     private static double[] cursor(Minecraft mc) {
-        double[] x = new double[1], y = new double[1];
-        GLFW.glfwGetCursorPos(mc.getWindow().handle(), x, y);
-        return new double[] {x[0], y[0]};
+        return new double[] {LiskovUiHost.cursorX(), LiskovUiHost.cursorY()};   // 26.3 runs on SDL: no GLFW calls
     }
 
     private static boolean shiftHeld(Minecraft mc) {
-        long w = mc.getWindow().handle();
-        return GLFW.glfwGetKey(w, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS || GLFW.glfwGetKey(w, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+        return LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_LEFT_SHIFT) || LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_RIGHT_SHIFT);
     }
 
     /** A left press on the viewport. True when it grabbed a side (picking must not see it). */
@@ -501,7 +498,7 @@ public final class BoxEdit {
         double[] c = cursor(mc);
         boolean over = LiskovUiHost.imguiWantsMouse();
         if (dragging) {
-            if (GLFW.glfwGetMouseButton(mc.getWindow().handle(), GLFW.GLFW_MOUSE_BUTTON_LEFT) != GLFW.GLFW_PRESS) {
+            if (!LiskovUiHost.isMouseDown(GLFW.GLFW_MOUSE_BUTTON_LEFT)) {
                 commit();                                                          // the release went to ImGui or was lost
             } else if (typed.isEmpty()) {
                 double[] ray = Picking.rayAt(mc, c[0], c[1]);

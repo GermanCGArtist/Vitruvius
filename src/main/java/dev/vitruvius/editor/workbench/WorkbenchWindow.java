@@ -455,6 +455,9 @@ public final class WorkbenchWindow {
 
     // ------------------------------------------------------------------ drawing
 
+    /** The wheel while the viewport flies sets the fly speed; true when it was used. */
+    public boolean flyScroll(double dy) { return open && view.flyScroll(dy); }
+
     public void draw(EditorSession session) {
         this.session=session;
         if (!navLoaded) {
