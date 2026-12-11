@@ -252,6 +252,7 @@ public final class WorkbenchTools {
             } catch (NoSuchFieldException ignored) {}
         }
         out.add("choices", choices);
+        if (op == Op.PYTHON) out.addProperty("help", PythonNode.HELP + "\nSet the script with set_node params {\"code\": \"...\"}.");
         out.addProperty("note", "Most parameters only matter for some types; a socket's own value is used while nothing is wired into it. "
                 + "Set socket values by socket name (e.g. step=[1,0,0]); vectors as [x,y,z].");
         return Result.ok(out);
@@ -546,6 +547,12 @@ public final class WorkbenchTools {
                     + round(st.nanos() / 1e6) + " ms");
         });
         if (!stats.isEmpty()) o.add("per_node", stats);
+        JsonObject printed = new JsonObject();
+        for (Node n : level.nodes) if (n.op == Op.PYTHON && evaluator.stats().containsKey(n.id) && !PythonNode.printed(n.id).isEmpty()) {
+            String text = PythonNode.printed(n.id);
+            printed.addProperty(n.name, text.length() > 4000 ? text.substring(0, 4000) + "..." : text);
+        }
+        if (!printed.isEmpty()) o.add("python_output", printed);
         return new Evaluated(o, geometry);
     }
 

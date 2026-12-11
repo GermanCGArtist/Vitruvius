@@ -148,6 +148,7 @@ final class NodeEditor {
             case NOISE, FIELD_MATH, FIELD_REMAP, SAMPLE_FIELD -> 0x72AFC4;
             case FILTER_POINTS -> 0xBA7E96;
             case PAINT_BY_FIELD -> 0x7A90AD;
+            case PYTHON -> 0xC9B458;
         };
     }
 
@@ -1257,6 +1258,7 @@ final class NodeEditor {
             case FILTER_POINTS -> "loose";
             case PAINT_BY_FIELD -> "brush";
             case FIELD_INPUT -> "input";
+            case PYTHON -> "math";
         };
     }
 
@@ -1301,6 +1303,7 @@ final class NodeEditor {
             case FIELD_REMAP -> n.fieldRemap.label.toLowerCase(Locale.ROOT) + (n.fieldInvert ? " inverted" : "");
             case FILTER_POINTS -> n.fieldChance ? "chance" : n.inputs.containsKey("threshold") ? "" : "≥ " + Vec3d.fmt(n.value);
             case PAINT_BY_FIELD -> n.paint.size() + " entries";
+            case PYTHON -> PythonNode.summary(n.code);
             case EDIT -> n.edits.size() + " strokes";
             case ASSEMBLY -> n.assembly.nodes.size() + " nodes";
             case REPEAT -> (n.inputs.containsKey("count") ? "" : n.count + " x ") + (n.feedback ? "feedback" : "merged");
@@ -1729,7 +1732,7 @@ final class NodeEditor {
             Map.entry("Field", List.of(Op.NOISE, Op.FIELD_MATH, Op.FIELD_REMAP, Op.SAMPLE_FIELD, Op.PAINT_BY_FIELD)),
             Map.entry("Curve", List.of(Op.CURVE, Op.CURVE_LINE, Op.CURVE_CIRCLE, Op.CURVE_INSTANCE, Op.CURVE_POINTS, Op.CURVE_BLOCKS)),
             Map.entry("Groups", List.of(Op.GROUP, Op.BLAST, Op.REPLACE)),
-            Map.entry("Utility", List.of(Op.SWITCH, Op.NULL, Op.OBJECT_MERGE, Op.DOT)),
+            Map.entry("Utility", List.of(Op.SWITCH, Op.NULL, Op.OBJECT_MERGE, Op.DOT, Op.PYTHON)),
             Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.REPEAT, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT, Op.BLOCK_STATE_INPUT, Op.CURVE_INPUT, Op.FIELD_INPUT)));
 
     private boolean offered(Op op) {

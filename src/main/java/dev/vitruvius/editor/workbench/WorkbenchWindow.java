@@ -1229,6 +1229,7 @@ public final class WorkbenchWindow {
         if (n.type()==Type.GEOMETRY) Ui.tooltip("Show this node's geometry as a see-through ghost while another node is displayed (Houdini's template flag).");
         if (n.passThrough()) drawSwitch(n);
         drawToolNodes(n);
+        if (n.op==Op.PYTHON) drawPython(n);
         if (n.op==Op.NUMBER || n.op==Op.NUMBER_INPUT) {
             // Houdini's parameter type: Float or Integer
             if (parameterCombo("Type",n.integer?"Integer":"Float")) {
@@ -1559,6 +1560,47 @@ public final class WorkbenchWindow {
                 ImGui.endCombo();
             }
         }
+    }
+    private final ImString pyCode=new ImString(16384);
+    private String pyNode, pyLoaded, pySyntax;
+    private boolean pyEditing;
+    { pyCode.inputData.isResizable=true; }
+    /** The Python node's script editor: the change is applied when the field loses focus, or with Ctrl Enter. */
+    private void drawPython(Node n) {
+        String current=n.code==null?"":n.code;
+        if (!n.id.equals(pyNode) || !pyEditing && !current.equals(pyLoaded)) {
+            pyCode.set(current,true); pyNode=n.id; pyLoaded=current; pySyntax=syntax(current);
+        }
+        ImGui.textDisabled("Python   (Ctrl Enter or click away to run)");
+        Ui.tooltip(PythonNode.HELP);
+        float height=Math.max(160*Ui.s(),Math.min(420*Ui.s(),ImGui.getContentRegionAvailY()-80*Ui.s()));
+        boolean typed=ImGui.inputTextMultiline("##python-code",pyCode,ImGui.getContentRegionAvailX(),height,ImGuiInputTextFlags.AllowTabInput);
+        pyEditing=ImGui.isItemActive();
+        if (typed) pySyntax=syntax(pyCode.get());
+        boolean run=ImGui.isItemDeactivatedAfterEdit()
+                || ImGui.isItemActive() && ImGui.getIO().getKeyCtrl() && ImGui.isKeyPressed(ImGuiKey.Enter);
+        if (run && !pyCode.get().equals(current)) {
+            String text=pyCode.get().replace("\r","");
+            pyLoaded=text;
+            edit("Python script",()->n.code=text);
+        }
+        if (pySyntax!=null) ImGui.textColored(1f,0.45f,0.4f,1f,pySyntax);
+        if (free(n,"seed")) integer("Seed",n.seed,v->n.seed=v);
+        Ui.tooltip("Seeds the random module (random.random(), random.randint...).");
+        if (free(n,"a")) number("A",n.mathA,v->n.mathA=v);
+        if (free(n,"b")) number("B",n.value,v->n.value=v);
+        if (free(n,"c")) number("C",n.mathC,v->n.mathC=v);
+        String printed=PythonNode.printed(n.id);
+        if (!printed.isEmpty()) {
+            ImGui.textDisabled("Output");
+            ImGui.beginChild("##python-out",0,Math.min(160*Ui.s(),(printed.lines().count()+1)*ImGui.getTextLineHeightWithSpacing()),true);
+            ImGui.textUnformatted(printed.length()>8000?printed.substring(0,8000)+"\n...":printed);
+            ImGui.endChild();
+        }
+    }
+    private static String syntax(String code) {
+        try { PyScript.check(code); return null; }
+        catch (PyScript.PyError e) { return e.getMessage(); }
     }
     /** Parameters of Mirror, Group, Blast, Replace, Hollow / fill, Object merge, Instance, Repeat and assembly presets. */
     private void drawToolNodes(Node n) {

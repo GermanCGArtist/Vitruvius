@@ -98,3 +98,10 @@ display row
 - `ref.count="../Rows/count"` sets a relative reference, `ref.count="=ch(\"../Rows/count\")*2"` an expression.
 
 A script runs as one step: if any line fails, nothing changes and the error names the line.
+
+## Python nodes
+
+For logic that nodes make awkward, the AI can add a **Python** node and write its script with
+`set_node {"node": "Python", "params": {"code": "..."}}`. `list_node_types` with `type: python` gives the script API;
+`preview` returns what the script printed under `python_output`. See the
+[Assembly Workbench guide](assembly-workbench.md#python-node).

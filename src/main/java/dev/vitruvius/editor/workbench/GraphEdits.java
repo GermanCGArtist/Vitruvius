@@ -928,6 +928,7 @@ public final class GraphEdits {
             case CURVE_POINTS -> "curve to points";
             case CURVE_BLOCKS -> "curve to blocks";
             case MASK -> "block mask";
+            case PYTHON -> "python";
             default -> op.name().replace('_',' ').toLowerCase(Locale.ROOT);
         };
     }

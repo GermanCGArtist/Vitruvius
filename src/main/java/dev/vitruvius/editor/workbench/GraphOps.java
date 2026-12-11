@@ -172,7 +172,7 @@ public final class GraphOps {
         String field = switch (n.inputType(socket)) {
             case NUMBER -> switch (socket) {
                 case "count", "seed", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2", "axis", "octaves", "roughness" -> socket;
-                case "a" -> n.op == Op.MATH ? "mathA" : null;
+                case "a" -> n.op == Op.MATH || n.op == Op.PYTHON ? "mathA" : null;
                 case "min", "along", "low" -> "mathA";
                 case "c", "high" -> "mathC";
                 case "scale" -> "noiseScale";
