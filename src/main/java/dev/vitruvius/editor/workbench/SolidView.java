@@ -7,9 +7,19 @@ import dev.vitruvius.editor.view.BlockIcons;
 import dev.vitruvius.editor.view.Ui;
 import dev.vitruvius.shape.gui.ThumbnailMesh;
 import imgui.*;
+import imgui.flag.ImGuiMouseCursor;
+import net.minecraft.client.Minecraft;
+import org.lwjgl.glfw.GLFW;
 import java.util.*;
 
-/** Isolated orthographic model viewport. The same projected polygons drive drawing and face picking. */
+/**
+ * Isolated model viewport, orthographic by default. The same projected polygons drive drawing and face picking.
+ *
+ * <p>Holding the right mouse button flies, as in the scene editor: the mouse turns the view around the eye, W A S D
+ * move, Q E go down and up, Shift is faster and the wheel sets the speed. Flying switches to a perspective view;
+ * Numpad 5 (or the Perspective box) goes back. Both views share one camera: in perspective the eye sits
+ * {@code focal / pixels} in front of the orbit centre, so orbit, pan, zoom and framing work the same in either.
+ */
 final class SolidView {
     record Hit(Vec3i block, Vec3i normal) {}
     private final Map<String,ThumbnailMesh.Block> models = new HashMap<>();
@@ -21,6 +31,9 @@ final class SolidView {
     /** The geometry's faces (rebuilt with the geometry), and the ones this camera angle shows (rebuilt when it turns). */
     private FaceSet.Exposed exposed;
     private FaceSet.View faces;
+    /** The faces the perspective eye sees, and the eye they were built for. */
+    private FaceSet.Perspective eyeView;
+    private String builtEye = "";
     /** Occlusion sample spacing in blocks, at most a pixel; 0 (no culling) while the camera is being turned. */
     private double cullCell, builtCell;
     /** Per distinct quad of {@link #exposed}: atlas uv (null when flat) and draw colour. */
@@ -31,12 +44,37 @@ final class SolidView {
     private double u(double x,double z) { return x*cy-z*sy; }
     private double v(double x,double y,double z) { return y*cp-(x*sy+z*cy)*sp; }
     private double depth(double x,double y,double z) { return (x*sy+z*cy)*cp+y*sp; }
-    private float px(double x,double z) { return (float)(ox+scale*u(x,z)); }
-    private float py(double x,double y,double z) { return (float)(oy-scale*v(x,y,z)); }
+    /** Screen position of a point; NaN in perspective when it lies behind the near plane. */
+    private float px(double x,double y,double z) {
+        if (!perspective) return (float)(ox+scale*u(x,z));
+        double zc=camZ(x,y,z);
+        return zc<FaceSet.NEAR ? Float.NaN : (float)(midX+focal*camX(x,z)/zc);
+    }
+    private float py(double x,double y,double z) {
+        if (!perspective) return (float)(oy-scale*v(x,y,z));
+        double zc=camZ(x,y,z);
+        return zc<FaceSet.NEAR ? Float.NaN : (float)(midY-focal*camY(x,y,z)/zc);
+    }
+    // perspective camera space: right, up and forward distance from the eye
+    private double camX(double x,double z) { return u(x-eyeX,z-eyeZ); }
+    private double camY(double x,double y,double z) { return v(x-eyeX,y-eyeY,z-eyeZ); }
+    private double camZ(double x,double y,double z) { return -depth(x-eyeX,y-eyeY,z-eyeZ); }
+    /** A line, cut at the near plane in perspective. */
+    private void line(ImDrawList dl,double ax,double ay,double az,double bx,double by,double bz,int color,float thickness) {
+        if (perspective) {
+            double za=camZ(ax,ay,az), zb=camZ(bx,by,bz);
+            if (za<FaceSet.NEAR && zb<FaceSet.NEAR) return;
+            if (za<FaceSet.NEAR || zb<FaceSet.NEAR) {
+                double t=(FaceSet.NEAR-za)/(zb-za);
+                double cx=ax+(bx-ax)*t, cy2=ay+(by-ay)*t, cz=az+(bz-az)*t;
+                if (za<FaceSet.NEAR) { ax=cx; ay=cy2; az=cz; } else { bx=cx; by=cy2; bz=cz; }
+            }
+        }
+        dl.addLine(px(ax,ay,az),py(ax,ay,az),px(bx,by,bz),py(bx,by,bz),color,thickness);
+    }
 
     private void rebuild(GraphEvaluator.Geometry g) {
         if (previous != g || exposed == null) {
-            if (previous != g) bounds = g.bounds();
             exposed = FaceSet.exposed(g.blocks,GraphEvaluator.Cell::state,s->models.computeIfAbsent(s,ThumbnailCompat::resolveBlock));
             int n = exposed.quads.size();
             quadUv = new float[n][];
@@ -50,8 +88,13 @@ final class SolidView {
                 quadColor[i] = ImGui.getColorU32(((rgb>>16)&255)*shade,((rgb>>8)&255)*shade,(rgb&255)*shade,1f);
             }
         }
-        faces = FaceSet.view(exposed,new FaceSet.Camera(yaw,pitch),cullCell);
-        builtCell = cullCell;
+        if (perspective) {
+            eyeView = FaceSet.perspective(exposed,new FaceSet.Eye(eyeX,eyeY,eyeZ,yaw,pitch,tanX,tanY));
+            builtEye = eyeKey();
+        } else {
+            faces = FaceSet.view(exposed,new FaceSet.Camera(yaw,pitch),cullCell);
+            builtCell = cullCell;
+        }
         previous = g;
         projectionDirty = false;
     }
@@ -72,11 +115,32 @@ final class SolidView {
     boolean grid = true, axes = true;
     /** The camera: orbit centre in blocks and pixels per block. It only changes when the player moves it or asks for a fit. */
     private double centerX, centerY, centerZ, pixels;
+    /** Perspective view (Numpad 5, or a fly). The eye, focal length in pixels and half view extents as tangents. */
+    boolean perspective;
+    private static final double FOV = Math.toRadians(60);
+    private double eyeX, eyeY, eyeZ, focal = 1, tanX = 1, tanY = Math.tan(FOV/2);
+    private float midX, midY;
+    /** Right mouse fly: pending until the pointer moves or a move key is held; speed is the wheel's multiplier. */
+    private boolean flyPending, flying;
+    private double flySpeed = 1;
+    private float flyStartX, flyStartY;
+    private double anchorX, anchorY;
+    private static final int[] FLY_KEYS = {GLFW.GLFW_KEY_W,GLFW.GLFW_KEY_A,GLFW.GLFW_KEY_S,GLFW.GLFW_KEY_D,GLFW.GLFW_KEY_Q,GLFW.GLFW_KEY_E};
     private boolean fitPending = true;
     private float lastW, lastH;
 
     /** The camera as text, for the in-game self-test. */
-    String state() { return String.format(java.util.Locale.ROOT,"%.3f %.3f %.3f %.3f %.3f %.3f",centerX,centerY,centerZ,pixels,yaw,pitch); }
+    String state() { return String.format(java.util.Locale.ROOT,"%.3f %.3f %.3f %.3f %.3f %.3f",centerX,centerY,centerZ,pixels,yaw,pitch)+(perspective?" persp":""); }
+
+    /** True while the right mouse button flies the view: its keys are not shortcuts then. */
+    boolean flying() { return flying || flyPending; }
+
+    /** The fly controls and speed while flying, else null. */
+    String flyStatus() {
+        return flying ? String.format(java.util.Locale.ROOT,"Fly   %.0f blocks/s   W A S D move   Q E down / up   Shift faster   wheel speed",flyBase()*flySpeed) : null;
+    }
+    /** Blocks per second at speed 1: the distance to the orbit centre, so a large asset is crossed as fast as a small one. */
+    private double flyBase() { return Math.clamp(focal/Math.max(pixels,1e-3),4,600); }
 
     /** Frames the whole preview on the next draw (Home; a new document or another flagged node). */
     void fit() { fitPending = true; }
@@ -96,10 +160,71 @@ final class SolidView {
             case "view.orbit.right" -> yaw += step;
             case "view.orbit.up" -> pitch = Math.clamp(pitch + step, -Math.PI / 2, Math.PI / 2);
             case "view.orbit.down" -> pitch = Math.clamp(pitch - step, -Math.PI / 2, Math.PI / 2);
+            case "view.ortho" -> perspective = !perspective;
             default -> { return; }
         }
         projectionDirty = true;
     }
+
+    /** A key for the eye a perspective face list was built for: rebuilt only when the eye or the view moves. */
+    private String eyeKey() {
+        return eyeX+" "+eyeY+" "+eyeZ+" "+yaw+" "+pitch+" "+tanX+" "+tanY;
+    }
+
+    /**
+     * Right mouse fly, as in the scene editor: a press arms it, moving the pointer or holding a move key starts it.
+     * The pointer is hidden and held in place, so turning never runs into the screen edge; it reappears where the
+     * press was. The view turns around the eye: the centre moves so the eye stays put.
+     */
+    private void fly(boolean down, boolean pressed) {
+        long window = Minecraft.getInstance().getWindow().handle();
+        if (pressed) {
+            flyPending = true;
+            flyStartX = ImGui.getMousePosX(); flyStartY = ImGui.getMousePosY();
+        }
+        if (!down) {
+            if (flying) GLFW.glfwSetCursorPos(window, anchorX, anchorY);
+            flyPending = flying = false;
+            return;
+        }
+        if (flyPending && (Math.hypot(ImGui.getMousePosX()-flyStartX, ImGui.getMousePosY()-flyStartY) >= 4 || moveKeyDown())) {
+            flyPending = false;
+            flying = true;
+            perspective = true;                                              // flying needs depth
+            double[] ax = new double[1], ay = new double[1];
+            GLFW.glfwGetCursorPos(window, ax, ay);
+            anchorX = ax[0]; anchorY = ay[0];
+        }
+        if (!flying) return;
+        ImGui.setMouseCursor(ImGuiMouseCursor.None);
+        double[] ax = new double[1], ay = new double[1];
+        GLFW.glfwGetCursorPos(window, ax, ay);
+        double dx = ax[0]-anchorX, dy = ay[0]-anchorY;
+        if (dx != 0 || dy != 0) GLFW.glfwSetCursorPos(window, anchorX, anchorY);
+        double dist = focal/Math.max(pixels,1e-3);
+        double ex = centerX+sy*cp*dist, ey = centerY+sp*dist, ez = centerZ+cy*cp*dist;
+        if (dx != 0 || dy != 0) {
+            yaw -= dx*.0045;
+            pitch = Math.clamp(pitch+dy*.0045, -Math.PI/2*.999, Math.PI/2*.999);
+            cy=Math.cos(yaw); sy=Math.sin(yaw); cp=Math.cos(pitch); sp=Math.sin(pitch);
+        }
+        float dt = Math.clamp(ImGui.getIO().getDeltaTime(), 0f, .1f);
+        int f = (key(GLFW.GLFW_KEY_W)?1:0)-(key(GLFW.GLFW_KEY_S)?1:0);
+        int r = (key(GLFW.GLFW_KEY_D)?1:0)-(key(GLFW.GLFW_KEY_A)?1:0);
+        int u = (key(GLFW.GLFW_KEY_E)?1:0)-(key(GLFW.GLFW_KEY_Q)?1:0);
+        boolean fast = key(GLFW.GLFW_KEY_LEFT_SHIFT) || key(GLFW.GLFW_KEY_RIGHT_SHIFT);
+        double step = flyBase()*flySpeed*(fast?3:1)*dt;
+        // forward is where the view looks (-sy cp, -sp, -cy cp), right is (cy, 0, -sy); Q and E move straight down and up
+        ex += (-sy*cp*f + cy*r)*step;
+        ey += (-sp*f + u)*step;
+        ez += (-cy*cp*f - sy*r)*step;
+        centerX = ex-sy*cp*dist; centerY = ey-sp*dist; centerZ = ez-cy*cp*dist;
+    }
+    private boolean moveKeyDown() {
+        for (int k : FLY_KEYS) if (key(k)) return true;
+        return false;
+    }
+    private static boolean key(int glfwKey) { return dev.liskov.ui.host.LiskovUiHost.isKeyDown(glfwKey); }
 
     private void fitTo(Box b, float w, float h) {
         if (b == null || (b.size().x() <= 0 && b.size().y() <= 0 && b.size().z() <= 0)) {
@@ -110,7 +235,7 @@ final class SolidView {
         Vec3i size = b.size();
         double width = Math.abs(size.x() * cy) + Math.abs(size.z() * sy);
         double height = Math.abs(size.x() * sy * sp) + Math.abs(size.z() * cy * sp) + size.y() * cp;
-        pixels = .83 * Math.min(w / Math.max(1, width), h / Math.max(1, height));
+        pixels = (perspective ? .65 : .83) * Math.min(w / Math.max(1, width), h / Math.max(1, height));
         centerX = b.min().x() + size.x() * .5;
         centerY = b.min().y() + size.y() * .5;
         centerZ = b.min().z() + size.z() * .5;
@@ -124,14 +249,15 @@ final class SolidView {
         var io=ImGui.getIO();
         var delta=io.getMouseDelta();
         boolean shift=io.getKeyShift();
-        // Blender: middle drag orbits, Shift + middle drag pans; right drag also orbits (the workbench's first binding)
-        boolean orbit=active && (ImGui.isMouseDragging(1) || ImGui.isMouseDragging(2) && !shift);
+        // Blender: middle drag orbits, Shift + middle drag pans; the right button flies (as in the scene editor)
+        boolean orbit=active && ImGui.isMouseDragging(2) && !shift;
         boolean pan=active && ImGui.isMouseDragging(2) && shift;
         if (orbit && (delta.x!=0 || delta.y!=0)) {
             yaw+=delta.x*.012; pitch=Math.clamp(pitch+delta.y*.012,-Math.PI/2,Math.PI/2);
             projectionDirty=true;
         }
         cy=Math.cos(yaw); sy=Math.sin(yaw); cp=Math.cos(pitch); sp=Math.sin(pitch);
+        fly(active && ImGui.isMouseDown(1), hovered && ImGui.isMouseClicked(1));
         if (pan && pixels>0) {
             // screen right is (cy,0,-sy), screen up is (-sy*sp,cp,-cy*sp): the model follows the pointer
             centerX-=(cy*delta.x+sy*sp*delta.y)/pixels;
@@ -147,14 +273,16 @@ final class SolidView {
         // While the camera turns the view is rebuilt every frame, so it keeps every face then and culls on release:
         // coarser samples would drop faces that still show and leave holes in the model.
         cullCell = orbit ? 0 : Math.pow(2, Math.floor(Math.log(1/Math.max(pixels,1e-3))/Math.log(2)));
-        if (cullCell != builtCell && (cullCell < builtCell || builtCell == 0 || faces == null || !faces.culled))
+        if (!perspective && cullCell != builtCell && (cullCell < builtCell || builtCell == 0 || faces == null || !faces.culled))
             projectionDirty = true;
-        if (previous!=g || projectionDirty) rebuild(g);
+        if (previous!=g) bounds=g.bounds();
         if (fitPending || pixels<=0) { fitTo(bounds,w,h); fitPending=false; }
         else if (lastW>0 && (w!=lastW || h!=lastH)) pixels*=Math.min(w/lastW,h/lastH);   // a resized panel keeps the framing
         lastW=w; lastH=h;
-        float midX=x+w/2, midY=y+h/2;
-        if (hovered && io.getMouseWheel()!=0) {
+        midX=x+w/2; midY=y+h/2;
+        if (hovered && io.getMouseWheel()!=0 && flying) {
+            flySpeed=Math.clamp(flySpeed*Math.pow(1.2,io.getMouseWheel()),.05,20);
+        } else if (hovered && io.getMouseWheel()!=0) {
             // zoom about the pointer: the point under it stays under it
             double f=Math.pow(1.15,io.getMouseWheel());
             double next=Math.clamp(pixels*f,.5,400);
@@ -167,6 +295,13 @@ final class SolidView {
         }
         scale=pixels;
         ox=midX-scale*u(centerX,centerZ); oy=midY+scale*v(centerX,centerY,centerZ);
+        // the perspective eye: focal / pixels in front of the centre, so the centre's plane keeps the ortho scale
+        focal=h/2/Math.tan(FOV/2);
+        tanY=Math.tan(FOV/2); tanX=tanY*w/Math.max(1,h);
+        double dist=focal/Math.max(pixels,1e-3);
+        eyeX=centerX+sy*cp*dist; eyeY=centerY+sp*dist; eyeZ=centerZ+cy*cp*dist;
+        if (perspective && !eyeKey().equals(builtEye)) projectionDirty=true;
+        if (previous!=g || projectionDirty || perspective && eyeView==null || !perspective && faces==null) rebuild(g);
         dl.pushClipRect(x,y,x+w,y+h,true);
         if (grid) drawGrid(dl,w,h);
         Hit hit=null;
@@ -177,7 +312,41 @@ final class SolidView {
         float left = x, top = y, right = x+w, bottom = y+h;
         float sc = (float) scale, fx = (float) ox, fy = (float) oy;
         int hitFace = -1;
-        for (int i=0;i<view.count;i++) {
+        if (perspective) {
+            var pv = eyeView;
+            float fl = (float) focal;
+            float[] uvs = new float[8];
+            for (int i=0;i<pv.count;i++) {
+                float l = midX+fl*pv.minX[i], r = midX+fl*pv.maxX[i];
+                float t = midY-fl*pv.maxY[i], b = midY-fl*pv.minY[i];
+                if (r < left || l > right || b < top || t > bottom) continue;
+                for (int k=0;k<4;k++) {
+                    sx[k] = midX+fl*pv.x[4*i+k];
+                    syScreen[k] = midY-fl*pv.y[4*i+k];
+                }
+                int f = pv.face[i], q = exposed.quad[f];
+                float[] uv = quadUv[q];
+                boolean textured = uv != null;
+                if (usingAtlas != textured) {
+                    if (textured) dl.pushTextureID(atlas);
+                    else dl.popTextureID();
+                    usingAtlas = textured;
+                }
+                if (uv!=null) {
+                    for (int k=0;k<4;k++) {
+                        int a = pv.from[4*i+k], c = pv.to[4*i+k];
+                        float s = pv.t[4*i+k];
+                        uvs[2*k] = uv[2*a]+(uv[2*c]-uv[2*a])*s;
+                        uvs[2*k+1] = uv[2*a+1]+(uv[2*c+1]-uv[2*a+1])*s;
+                    }
+                    dl.addImageQuad(atlas,sx[0],syScreen[0],sx[1],syScreen[1],sx[2],syScreen[2],sx[3],syScreen[3],
+                            uvs[0],uvs[1],uvs[2],uvs[3],uvs[4],uvs[5],uvs[6],uvs[7],quadColor[q]);
+                }
+                else dl.addQuadFilled(sx[0],syScreen[0],sx[1],syScreen[1],sx[2],syScreen[2],sx[3],syScreen[3],quadColor[q]);
+                if (hovered && !flying && mx>=l && mx<=r && my>=t && my<=b && inside(sx,syScreen,mx,my)) hitFace=f;
+            }
+        }
+        else for (int i=0;i<view.count;i++) {
             float l = fx+sc*view.minU[i], r = fx+sc*view.maxU[i];
             float t = fy-sc*view.maxV[i], b = fy-sc*view.minV[i];
             if (r < left || l > right || b < top || t > bottom) continue;
@@ -209,11 +378,12 @@ final class SolidView {
                 Vec3i a=corner(box,i);
                 for (int bit=1;bit<=4;bit*=2) if ((i&bit)==0) {
                     Vec3i c=corner(box,i|bit);
-                    dl.addLine(px(a.x(),a.z()),py(a.x(),a.y(),a.z()),px(c.x(),c.z()),py(c.x(),c.y(),c.z()),Ui.c(MubTheme.WARN));
+                    line(dl,a.x(),a.y(),a.z(),c.x(),c.y(),c.z(),Ui.c(MubTheme.WARN),1f);
                 }
             }
             var p=box.maxExclusive();
-            dl.addText(px(p.x(),p.z()),py(p.x(),p.y(),p.z()),Ui.c(MubTheme.WARN),r.metadata().get("role").getAsString());
+            float tx=px(p.x(),p.y(),p.z()), ty=py(p.x(),p.y(),p.z());
+            if (!Float.isNaN(tx)) dl.addText(tx,ty,Ui.c(MubTheme.WARN),r.metadata().get("role").getAsString());
         }
         for (Curve curve : g.curves) drawCurve(dl,curve);
         if (axes) drawAxes(dl,x+30,y+h-30);
@@ -227,14 +397,17 @@ final class SolidView {
         List<Quad> quads=new ArrayList<>();
         for (Vec3i p:ghost.blocks.keySet()) {
             for (Vec3i n:NORMALS) {
-                if (depth(n.x(),n.y(),n.z())<=0 || ghost.blocks.containsKey(p.add(n))) continue;
+                if (!facing(p,n) || ghost.blocks.containsKey(p.add(n))) continue;
                 float[] xs=new float[4], ys=new float[4];
                 double[][] corners=faceCorners(p,n);
                 double d=0;
+                boolean behind=false;
                 for (int i=0;i<4;i++) {
                     double[] c=corners[i];
-                    xs[i]=px(c[0],c[2]); ys[i]=py(c[0],c[1],c[2]); d+=depth(c[0],c[1],c[2]);
+                    xs[i]=px(c[0],c[1],c[2]); ys[i]=py(c[0],c[1],c[2]); d+=depth(c[0]-eyeX,c[1]-eyeY,c[2]-eyeZ);
+                    behind|=Float.isNaN(xs[i]);
                 }
+                if (behind) continue;
                 quads.add(new Quad(xs,ys,d/4));
                 if (quads.size()>60_000) break;
             }
@@ -246,6 +419,12 @@ final class SolidView {
             dl.addQuadFilled(q.x[0],q.y[0],q.x[1],q.y[1],q.x[2],q.y[2],q.x[3],q.y[3],fill);
             dl.addQuad(q.x[0],q.y[0],q.x[1],q.y[1],q.x[2],q.y[2],q.x[3],q.y[3],edge,1f);
         }
+    }
+    /** The block's face on the side of {@code n} turns towards the viewer (the view direction, or the eye in perspective). */
+    private boolean facing(Vec3i p,Vec3i n) {
+        if (!perspective) return depth(n.x(),n.y(),n.z())>0;
+        double fx=p.x()+.5+.5*n.x()-eyeX, fy=p.y()+.5+.5*n.y()-eyeY, fz=p.z()+.5+.5*n.z()-eyeZ;
+        return n.x()*fx+n.y()*fy+n.z()*fz<0;
     }
     /** The four corners of a block's face on the side of normal {@code n}, in order around the face. */
     private static double[][] faceCorners(Vec3i p,Vec3i n) {
@@ -269,7 +448,8 @@ final class SolidView {
     /** A field preview as one top face per block, back to front, lifted by value times relief. */
     private void drawField(ImDrawList dl, Field.Image image, double relief, boolean hovered, float mx, float my) {
         int n = image.size();
-        boolean xUp = sy >= 0, zUp = cy >= 0;                               // farther rows first
+        boolean xUp = perspective ? eyeX < image.originX() + n / 2.0 : sy >= 0;   // farther rows first
+        boolean zUp = perspective ? eyeZ < image.originZ() + n / 2.0 : cy >= 0;
         float[] qx = new float[4], qy = new float[4];
         for (int a = 0; a < n; a++) {
             int j = zUp ? a : n - 1 - a;
@@ -278,10 +458,11 @@ final class SolidView {
                 float v = image.values()[j * n + i];
                 double h = image.y() + Math.clamp(v, 0f, 1f) * Math.max(0, relief);
                 double x0 = image.originX() + i, z0 = image.originZ() + j;
-                qx[0] = px(x0, z0);         qy[0] = py(x0, h, z0);
-                qx[1] = px(x0 + 1, z0);     qy[1] = py(x0 + 1, h, z0);
-                qx[2] = px(x0 + 1, z0 + 1); qy[2] = py(x0 + 1, h, z0 + 1);
-                qx[3] = px(x0, z0 + 1);     qy[3] = py(x0, h, z0 + 1);
+                qx[0] = px(x0, h, z0);         qy[0] = py(x0, h, z0);
+                qx[1] = px(x0 + 1, h, z0);     qy[1] = py(x0 + 1, h, z0);
+                qx[2] = px(x0 + 1, h, z0 + 1); qy[2] = py(x0 + 1, h, z0 + 1);
+                qx[3] = px(x0, h, z0 + 1);     qy[3] = py(x0, h, z0 + 1);
+                if (Float.isNaN(qx[0] + qx[1] + qx[2] + qx[3])) continue;
                 dl.addQuadFilled(qx[0], qy[0], qx[1], qy[1], qx[2], qy[2], qx[3], qy[3], FieldPreview.color(v, 1f));
                 if (hovered && inside(qx, qy, mx, my))
                     fieldHover = String.format(java.util.Locale.ROOT, "%d, %d, %d   value %.3f",
@@ -294,7 +475,7 @@ final class SolidView {
 
     /** The ground plane y = 0 around the view centre: every block when zoomed in, coarser lines when zoomed out. */
     private void drawGrid(ImDrawList dl,float w,float h) {
-        if (Math.abs(sp) < 0.02) return;                                     // edge-on: the grid is a line
+        if (Math.abs(sp) < 0.02 && !perspective) return;                     // edge-on: the grid is a line
         int step = pixels >= 6 ? 1 : pixels >= 1.5 ? 4 : 16;
         double reach = Math.max(w,h) / Math.max(pixels,1e-3) / Math.max(0.2,Math.abs(sp));
         int radius = (int)Math.min(512, Math.ceil(reach * 0.75 / step) * step + 16);
@@ -303,12 +484,12 @@ final class SolidView {
         for (int i = -radius; i <= radius; i += step) {
             int gx = cx + i, gz = cz + i;
             boolean majorX = Math.floorMod(gx,16) == 0, majorZ = Math.floorMod(gz,16) == 0;
-            if (gx != 0) dl.addLine(px(gx,cz-radius),py(gx,0,cz-radius),px(gx,cz+radius),py(gx,0,cz+radius),majorX?major:minor);
-            if (gz != 0) dl.addLine(px(cx-radius,gz),py(cx-radius,0,gz),px(cx+radius,gz),py(cx+radius,0,gz),majorZ?major:minor);
+            if (gx != 0) line(dl,gx,0,cz-radius,gx,0,cz+radius,majorX?major:minor,1f);
+            if (gz != 0) line(dl,cx-radius,0,gz,cx+radius,0,gz,majorZ?major:minor,1f);
         }
         // The world axes through the origin, as in Blender: X red, Z blue
-        dl.addLine(px(cx-radius,0),py(cx-radius,0,0),px(cx+radius,0),py(cx+radius,0,0),Ui.c(AXIS_X,.75f),1.6f);
-        dl.addLine(px(0,cz-radius),py(0,0,cz-radius),px(0,cz+radius),py(0,0,cz+radius),Ui.c(AXIS_Z,.75f),1.6f);
+        line(dl,cx-radius,0,0,cx+radius,0,0,Ui.c(AXIS_X,.75f),1.6f);
+        line(dl,0,0,cz-radius,0,0,cz+radius,Ui.c(AXIS_Z,.75f),1.6f);
     }
 
     /** A guide curve through block centres, with its points marked. */
@@ -319,13 +500,15 @@ final class SolidView {
         int count = curve.closed() ? pts.size() + 1 : pts.size();
         for (int pass = 0; pass < 2; pass++) for (int i = 1; i < count; i++) {
             Vec3d a = pts.get(i-1), b = pts.get(i % pts.size());
-            dl.addLine(px(a.x()+.5,a.z()+.5),py(a.x()+.5,a.y()+.5,a.z()+.5),px(b.x()+.5,b.z()+.5),py(b.x()+.5,b.y()+.5,b.z()+.5),
-                    pass == 0 ? halo : col, pass == 0 ? 4f : 2f);
+            line(dl,a.x()+.5,a.y()+.5,a.z()+.5,b.x()+.5,b.y()+.5,b.z()+.5,pass == 0 ? halo : col, pass == 0 ? 4f : 2f);
         }
-        if (pts.size() <= 256) for (Vec3d p : pts)
-            dl.addCircleFilled(px(p.x()+.5,p.z()+.5),py(p.x()+.5,p.y()+.5,p.z()+.5),2.2f,col);
+        if (pts.size() <= 256) for (Vec3d p : pts) {
+            float x = px(p.x()+.5,p.y()+.5,p.z()+.5);
+            if (!Float.isNaN(x)) dl.addCircleFilled(x,py(p.x()+.5,p.y()+.5,p.z()+.5),2.2f,col);
+        }
         Vec3d first = pts.getFirst();
-        dl.addCircle(px(first.x()+.5,first.z()+.5),py(first.x()+.5,first.y()+.5,first.z()+.5),5f,col,12,1.6f);
+        float fx = px(first.x()+.5,first.y()+.5,first.z()+.5);
+        if (!Float.isNaN(fx)) dl.addCircle(fx,py(first.x()+.5,first.y()+.5,first.z()+.5),5f,col,12,1.6f);
     }
 
     /** Blender's navigation gizmo in miniature: which way X, Y and Z point on screen. */
