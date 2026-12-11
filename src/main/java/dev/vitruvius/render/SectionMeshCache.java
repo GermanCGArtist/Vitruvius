@@ -312,7 +312,13 @@ public final class SectionMeshCache {
     }
 
     private void scheduleRebuild(long key, Level level) {
-        if (!inFlight.add(key)) return;
+        if (!inFlight.add(key)) {
+            // A build of this section is running with older scene or world data. Dropping the request left the old
+            // mesh up for good (a schematic chunk stayed missing until the layer was hidden and shown again), so
+            // queue it: the world-section pass below starts it once the running build is done.
+            dirtyWorldSections.add(key);
+            return;
+        }
         int sx = SectionPos.x(key);
         int sy = SectionPos.y(key);
         int sz = SectionPos.z(key);

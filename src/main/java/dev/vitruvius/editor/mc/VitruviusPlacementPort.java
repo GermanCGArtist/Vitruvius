@@ -97,9 +97,15 @@ public final class VitruviusPlacementPort implements PlacementPort {
     public void update(String hashId, Vec3i origin, Rot rot, Mirror mirror, boolean enabled, boolean render) {
         if (hashId == null) return;
         PlacementState prev = states.get(hashId);
+        if (prev == null) return;
         LivePlacement lp = scene.placement(hashId);
-        if (prev == null || lp == null) return;
         Transform transform = new Transform(origin, rot, mirror).canonical();
+        if (lp == null) {
+            // the scene lost it (cleared on leaving the world): put it back instead of silently dropping the update
+            PlacementState next = new PlacementState(prev.file(), transform.pos(), transform.rot(), transform.mirror(), enabled, render, prev.name());
+            if (!restore(hashId, next)) states.remove(hashId);
+            return;
+        }
         if (lp.transform().equals(transform) && lp.enabled() == enabled && lp.render() == render) {
             return;
         }
@@ -130,7 +136,39 @@ public final class VitruviusPlacementPort implements PlacementPort {
         LivePlacement lp = scene.placement(hashId);
         if (lp != null) {
             scene.putPlacement(lp);
+        } else {
+            PlacementState st = states.get(hashId);
+            if (st != null && !restore(hashId, st)) states.remove(hashId);
         }
+    }
+
+    /**
+     * Re-entering the same world: {@link LiveScene} was cleared on disconnect while the placements were kept here, so
+     * the reconciler saw them as existing and never created them again; the scene stayed empty until each object was
+     * hidden and shown. Puts every remembered placement back into the scene; one whose schematic cannot be read any
+     * more (or that lived only in memory) is forgotten, so the reconciler creates it afresh.
+     */
+    public void restoreScene() {
+        for (var e : List.copyOf(states.entrySet())) {
+            String id = e.getKey();
+            if (scene.placement(id) != null) continue;
+            if (!restore(id, e.getValue())) states.remove(id);
+        }
+    }
+
+    /** Entering another world: placements of the previous one are forgotten (the scene no longer has them). */
+    public void forgetMissing() {
+        states.keySet().removeIf(id -> scene.placement(id) == null);
+    }
+
+    private boolean restore(String id, PlacementState st) {
+        if (st.file() == null) return false;
+        Schematic schematic = SchematicCache.shared().getOrNull(st.file());
+        if (schematic == null) return false;
+        states.put(id, st);
+        scene.putPlacement(new LivePlacement(
+                id, st.name(), st.file(), schematic, st.transform(), st.enabled(), st.render(), 0, null, List.of(), Set.of()));
+        return true;
     }
 
     @Override
