@@ -167,3 +167,42 @@ Baking carries block states and block-entity data. Loose entities, scheduled tic
 ## Stage 2 · Redstone Test Mode
 
 Run the published assembly in an isolated Minecraft simulation with vanilla game logic. Provide pause, single-tick step, reset and lever interaction. Inspect hopper facing, destination inventory and actual item transfer. Reset should restore the authored graph output, inventories and initial test inputs. Acceptance fixtures should include a working hopper chain and one misaligned hopper, with the exact point of failure visible in the workbench.
+
+## Python node
+
+**Add > Utility > Python** is Houdini's Python SOP for the workbench: a script that edits geometry where math and
+the other nodes get awkward (terrain from formulas, L-systems, mazes, per-block rules). The script runs on a built-in
+Python subset inside the mod: no install, no file or network access, and a step limit so an endless loop stops with
+an error instead of freezing the game.
+
+`geo` is the output and starts as a copy of **Input 1**; `geo1` and `geo2` are the inputs (read only); `a`, `b`, `c`
+are the number sockets (their own values while unwired) and `seed` seeds the `random` module.
+
+```python
+import math
+for x in range(32):
+    for z in range(32):
+        h = int(4 + 3 * noise(x, 0, z, scale=12, seed=seed) + a)
+        for y in range(h):
+            geo.set(x, y, z, "minecraft:stone" if y < h - 1 else "minecraft:grass_block")
+print(geo.count(), "blocks")
+```
+
+| Call | Does |
+|---|---|
+| `geo.set(x, y, z, "minecraft:stone")` | Places a block (`stone` alone means `minecraft:stone`) |
+| `geo.get(x, y, z)`, `geo.has(x, y, z)` | The block there, or `None`; whether there is one |
+| `geo.remove(x, y, z)`, `geo.clear()` | Removes one block, or all |
+| `geo.fill(x1, y1, z1, x2, y2, z2, block)` | Fills a box (`None` empties it) |
+| `geo.blocks()`, `geo.positions()` | `[(x, y, z, block), ...]`, `[(x, y, z), ...]` |
+| `geo.bounds()`, `geo.count()` | `(minx, miny, minz, maxx, maxy, maxz)` or `None`; number of blocks |
+| `geo.merge(other, dx, dy, dz)`, `geo.copy()`, `new_geo()` | Combine geometries |
+| `geo.group(name)`, `geo.groups()`, `geo.add_to_group(name, x, y, z)` | Named groups (as the Group node makes) |
+| `noise(x, y, z, scale=16, seed=0, octaves=1)` | Perlin noise, 0 to 1 |
+| `hash(x, y, z, seed)` | A repeatable random number 0 to 1 per position |
+
+The language covers numbers, strings, lists, tuples, dicts, `if/elif/else`, `for`/`while` with `break`/`continue`,
+`def` with defaults, `lambda`, `global`, list and dict comprehensions, slicing, f-strings, `import math` and
+`import random`, and the usual built-ins (`range`, `len`, `min`, `max`, `sum`, `sorted`, `enumerate`, `zip`...). There
+are no classes, `try`, or other modules. Errors show on the node with their line; `print()` output shows under the
+code. Edit the script in the parameters panel; it runs when you click away or press **Ctrl Enter**.

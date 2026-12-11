@@ -32,6 +32,7 @@ public final class VitruviusMod implements ClientModInitializer {
 
         dev.vitruvius.api.VitruviusApi.registerObjectType(new dev.vitruvius.editor.capture.CaptureType());   // Add > Capture area
         Heavymatica.init();
+        dev.vitruvius.mcp.McpBridge.init();   // MCP server for AI clients, loopback only
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             Reconciler.onDisconnect();   // saves the open projects
         });

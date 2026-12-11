@@ -13,6 +13,7 @@ A standalone client-side Fabric 3D scene editor, persistent-VBO schematic render
 | **Built-in Heavymatica** | Press **H** (or open from Liskov) to manage dig, clear, flood, fill, protect, and stairs area presets, live Sodium + vanilla terrain cutaways, outline/cutaway visibility modes, hazard highlights, and Manhattan / LLM exports. | [Editor guide](docs/user-guide/editor.md) |
 | **Projects and assemblies (2.0)** | A project is a folder with a scene graph, like a `.blend` file. Assemblies (`.lasm`) group objects and can be linked into other projects. | [Editor guide](docs/user-guide/editor.md#projects) |
 | **Assembly Workbench** | Build procedural assemblies in a solid viewport with wired nodes, nested assemblies, block painting and live schematic evaluation. | [Workbench guide](docs/user-guide/assembly-workbench.md) · [Clickable shelf example](docs/prototypes/assembly-workbench.html) |
+| **MCP server for AI** | A built-in Model Context Protocol server: Claude Code or Claude Desktop builds node setups in the Assembly Workbench through tools and graph scripts, and sees its work through rendered previews. | [MCP server](docs/user-guide/mcp-server.md) |
 | **Front order and Boolean (2.0)** | Overlapping objects are trimmed by priority. A Boolean modifier cuts one object with another and feeds directly into Vitruvius's live scene engine and `.litematic` exports. | [Editor guide](docs/user-guide/editor.md#overlaps-front-order-and-booleans) |
 | **Outliner (2.0)** | Project tabs, views (active project, selection, visible), filter tags like `t:instance` or `p:castle`, collapse or expand all, a lock column. | [Editor guide](docs/user-guide/editor.md#scene-window) |
 | **Planning (2.0)** | What a project, folder or selection needs, in items, stacks and shulker boxes, only what is not built yet if you like, with ticks and an Excel export. | [Editor guide](docs/user-guide/editor.md#planning-what-a-build-needs) |
@@ -65,6 +66,7 @@ All documentation is in [`docs/`](docs/README.md):
 
 - [Editor guide](docs/user-guide/editor.md): the 2.0 editor, projects, assemblies, modifiers, exports, sharing
 - [Assembly Workbench](docs/user-guide/assembly-workbench.md)
+- [MCP server and graph scripts](docs/user-guide/mcp-server.md)
 - [Shape generator](docs/user-guide/shape-generator.md)
 - [Keyboard and mouse reference](docs/reference/controls.md)
 - [File formats and config files](docs/reference/file-formats.md)

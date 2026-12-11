@@ -1,0 +1,278 @@
+package dev.vitruvius.editor.workbench;
+
+import dev.vitruvius.editor.core.Vec3i;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
+import java.util.zip.DeflaterOutputStream;
+
+/**
+ * Renders what a node makes into a small PNG, without Minecraft or OpenGL, so an AI client (the MCP server) can see
+ * the result of its edits: an isometric view of the blocks from one of the four corners, or a flat top, front or side
+ * view. Block colours are guessed from the block's name; good enough to tell stone from wood, glass and wool.
+ */
+public final class PreviewImage {
+    private PreviewImage() {}
+
+    public enum View { ISO_SE, ISO_SW, ISO_NW, ISO_NE, TOP, FRONT, SIDE }
+
+    private static final int BACKGROUND = 0x24272C, CURVE = 0xFF5FD7;
+
+    /** A PNG of {@code geometry} at most {@code maxSize} pixels on its longer side. */
+    public static byte[] render(GraphEvaluator.Geometry geometry, View view, int maxSize) {
+        maxSize = Math.clamp(maxSize, 64, 2048);
+        Map<Vec3i,Integer> colors = new HashMap<>();
+        for (var e : geometry.blocks.entrySet()) colors.put(e.getKey(), color(e.getValue().state()));
+        for (Curve c : geometry.curves) for (Vec3i p : c.rasterize(200_000)) colors.putIfAbsent(p, CURVE);
+        if (geometry.field != null) return field(geometry.field, maxSize);
+        if (colors.isEmpty()) return png(new int[64 * 64], 64, 64);
+        return switch (view) {
+            case TOP, FRONT, SIDE -> flat(colors, view, maxSize);
+            default -> iso(colors, view, maxSize);
+        };
+    }
+
+    // ------------------------------------------------------------------ isometric
+
+    private static Vec3i turn(Vec3i p, View view) {
+        // looking from +X +Z (south-east); the other corners turn the model first
+        return switch (view) {
+            case ISO_SW -> new Vec3i(p.z(), p.y(), -p.x());
+            case ISO_NW -> new Vec3i(-p.x(), p.y(), -p.z());
+            case ISO_NE -> new Vec3i(-p.z(), p.y(), p.x());
+            default -> p;
+        };
+    }
+
+    private static byte[] iso(Map<Vec3i,Integer> colors, View view, int maxSize) {
+        Map<Vec3i,Integer> turned = new HashMap<>(colors.size() * 2);
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        for (var e : colors.entrySet()) {
+            Vec3i p = turn(e.getKey(), view);
+            turned.put(p, e.getValue());
+            minX = Math.min(minX, p.x()); minY = Math.min(minY, p.y()); minZ = Math.min(minZ, p.z());
+            maxX = Math.max(maxX, p.x()); maxY = Math.max(maxY, p.y()); maxZ = Math.max(maxZ, p.z());
+        }
+        int dx = maxX - minX + 1, dy = maxY - minY + 1, dz = maxZ - minZ + 1;
+        // screen: u = (x - z) * s, v = (x + z) * s / 2 - y * s
+        double unitsW = dx + dz, unitsH = (dx + dz) / 2.0 + dy;
+        double s = Math.min(24, (maxSize - 16) / Math.max(unitsW, unitsH));
+        s = Math.max(s, 0.25);
+        int w = (int) Math.ceil(unitsW * s) + 16, h = (int) Math.ceil(unitsH * s) + 16;
+        double ox = dz * s + 8, oy = dy * s + 8;
+        int[] px = new int[w * h];
+        Arrays.fill(px, BACKGROUND);
+        List<Vec3i> order = new ArrayList<>(turned.keySet());
+        order.sort(Comparator.comparingInt((Vec3i p) -> p.x() + p.y() + p.z()).thenComparingInt(Vec3i::y));
+        boolean edges = s >= 5;
+        for (Vec3i p : order) {
+            int c = turned.get(p);
+            double x = p.x() - minX, y = p.y() - minY, z = p.z() - minZ;
+            boolean top = !turned.containsKey(new Vec3i(p.x(), p.y() + 1, p.z()));
+            boolean east = !turned.containsKey(new Vec3i(p.x() + 1, p.y(), p.z()));
+            boolean south = !turned.containsKey(new Vec3i(p.x(), p.y(), p.z() + 1));
+            if (top) quad(px, w, h, s, ox, oy, edges, shade(c, 1.0),
+                    x, y + 1, z, x + 1, y + 1, z, x + 1, y + 1, z + 1, x, y + 1, z + 1);
+            if (east) quad(px, w, h, s, ox, oy, edges, shade(c, 0.78),
+                    x + 1, y, z, x + 1, y + 1, z, x + 1, y + 1, z + 1, x + 1, y, z + 1);
+            if (south) quad(px, w, h, s, ox, oy, edges, shade(c, 0.62),
+                    x, y, z + 1, x + 1, y, z + 1, x + 1, y + 1, z + 1, x, y + 1, z + 1);
+        }
+        return png(px, w, h);
+    }
+
+    /** Fills a convex quad given by four corners in block space; darkens a thin rim when the blocks are big enough. */
+    private static void quad(int[] px, int w, int h, double s, double ox, double oy, boolean edges, int color, double... c) {
+        double[] u = new double[4], v = new double[4];
+        for (int i = 0; i < 4; i++) {
+            double x = c[i * 3], y = c[i * 3 + 1], z = c[i * 3 + 2];
+            u[i] = (x - z) * s + ox;
+            v[i] = (x + z) * s / 2 - y * s + oy;
+        }
+        int x0 = (int) Math.floor(Math.min(Math.min(u[0], u[1]), Math.min(u[2], u[3])));
+        int x1 = (int) Math.ceil(Math.max(Math.max(u[0], u[1]), Math.max(u[2], u[3])));
+        int y0 = (int) Math.floor(Math.min(Math.min(v[0], v[1]), Math.min(v[2], v[3])));
+        int y1 = (int) Math.ceil(Math.max(Math.max(v[0], v[1]), Math.max(v[2], v[3])));
+        x0 = Math.max(x0, 0); y0 = Math.max(y0, 0); x1 = Math.min(x1, w - 1); y1 = Math.min(y1, h - 1);
+        double area = 0;
+        for (int i = 0; i < 4; i++) { int j = (i + 1) & 3; area += u[i] * v[j] - u[j] * v[i]; }
+        double sign = Math.signum(area);
+        if (sign == 0) return;
+        int rim = shade(color, 0.72);
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+            double pu = x + .5, pv = y + .5, nearest = Double.MAX_VALUE;
+            boolean inside = true;
+            for (int i = 0; i < 4 && inside; i++) {
+                int j = (i + 1) & 3;
+                double eu = u[j] - u[i], ev = v[j] - v[i];
+                double cross = (eu * (pv - v[i]) - ev * (pu - u[i])) * sign;
+                if (cross < -1e-9) inside = false;
+                else nearest = Math.min(nearest, cross / Math.max(1e-9, Math.hypot(eu, ev)));
+            }
+            if (inside) px[y * w + x] = edges && nearest < 1 ? rim : color;
+        }
+    }
+
+    // ------------------------------------------------------------------ flat views
+
+    private static byte[] flat(Map<Vec3i,Integer> colors, View view, int maxSize) {
+        // (a, b) is the picture plane, d the depth towards the viewer
+        int minA = Integer.MAX_VALUE, minB = Integer.MAX_VALUE, maxA = Integer.MIN_VALUE, maxB = Integer.MIN_VALUE;
+        int minD = Integer.MAX_VALUE, maxD = Integer.MIN_VALUE;
+        for (Vec3i p : colors.keySet()) {
+            int[] abd = project(p, view);
+            minA = Math.min(minA, abd[0]); maxA = Math.max(maxA, abd[0]);
+            minB = Math.min(minB, abd[1]); maxB = Math.max(maxB, abd[1]);
+            minD = Math.min(minD, abd[2]); maxD = Math.max(maxD, abd[2]);
+        }
+        int cols = maxA - minA + 1, rows = maxB - minB + 1;
+        int s = Math.max(1, Math.min(24, (maxSize - 16) / Math.max(cols, rows)));
+        int[] depth = new int[cols * rows], cell = new int[cols * rows];
+        Arrays.fill(depth, Integer.MIN_VALUE);
+        for (var e : colors.entrySet()) {
+            int[] abd = project(e.getKey(), view);
+            int i = (abd[1] - minB) * cols + (abd[0] - minA);
+            if (abd[2] > depth[i]) { depth[i] = abd[2]; cell[i] = e.getValue(); }
+        }
+        int w = cols * s + 16, h = rows * s + 16;
+        int[] px = new int[w * h];
+        Arrays.fill(px, BACKGROUND);
+        double span = Math.max(1, maxD - minD);
+        for (int r = 0; r < rows; r++) for (int c = 0; c < cols; c++) {
+            int i = r * cols + c;
+            if (depth[i] == Integer.MIN_VALUE) continue;
+            int color = shade(cell[i], 0.6 + 0.4 * (depth[i] - minD) / span);
+            int rim = shade(color, 0.8);
+            for (int y = 0; y < s; y++) for (int x = 0; x < s; x++)
+                px[(8 + r * s + y) * w + 8 + c * s + x] = s >= 5 && (x == 0 || y == 0) ? rim : color;
+        }
+        return png(px, w, h);
+    }
+
+    /** Picture column, picture row (down) and depth towards the viewer. */
+    private static int[] project(Vec3i p, View view) {
+        return switch (view) {
+            case TOP -> new int[]{p.x(), p.z(), p.y()};          // north up, east right
+            case FRONT -> new int[]{p.x(), -p.y(), p.z()};       // from the south, looking north
+            default -> new int[]{-p.z(), -p.y(), p.x()};         // SIDE: from the east, looking west
+        };
+    }
+
+    private static byte[] field(Field.Image image, int maxSize) {
+        int n = image.size();
+        int s = Math.max(1, Math.min(8, maxSize / n));
+        int w = n * s, h = n * s;
+        int[] px = new int[w * h];
+        float[] values = image.values();
+        for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) {
+            float v = Math.clamp(values[z * n + x], 0f, 1f);
+            int g = Math.round(v * 255);
+            for (int y = 0; y < s; y++) for (int k = 0; k < s; k++) px[(z * s + y) * w + x * s + k] = g << 16 | g << 8 | g;
+        }
+        return png(px, w, h);
+    }
+
+    // ------------------------------------------------------------------ colours
+
+    private static int shade(int rgb, double f) {
+        int r = (int) Math.min(255, ((rgb >> 16) & 255) * f), g = (int) Math.min(255, ((rgb >> 8) & 255) * f), b = (int) Math.min(255, (rgb & 255) * f);
+        return r << 16 | g << 8 | b;
+    }
+
+    private static final String[][] COLORS = {
+            {"white", "E9ECEC"}, {"light_gray", "8E8E86"}, {"gray", "3E4447"}, {"black", "1D1D21"}, {"brown", "835432"},
+            {"red", "A12722"}, {"orange", "F07613"}, {"yellow", "F8C527"}, {"lime", "70B919"}, {"green", "546D1B"},
+            {"cyan", "158991"}, {"light_blue", "3AAFD9"}, {"blue", "35399D"}, {"purple", "792AAC"}, {"magenta", "BD44B3"},
+            {"pink", "ED8DAC"},
+    };
+    private static final String[][] MATERIALS = {
+            {"glass", "A8D4E6"}, {"water", "3F76E4"}, {"lava", "D96415"}, {"ice", "91B7FD"}, {"snow", "F4FAFA"},
+            {"gold", "F5D74A"}, {"iron", "D8D8D8"}, {"diamond", "62DBD5"}, {"emerald", "2FC96B"}, {"copper", "C06C50"},
+            {"redstone", "AA1A0A"}, {"lapis", "26468E"}, {"quartz", "EBE5DE"}, {"amethyst", "8A63C2"},
+            {"dark_oak", "4A3020"}, {"spruce", "6E5030"}, {"birch", "C8B77A"}, {"jungle", "A07350"}, {"acacia", "A85A32"},
+            {"mangrove", "773934"}, {"cherry", "E2B2AC"}, {"bamboo", "C2AF52"}, {"crimson", "6A344B"}, {"warped", "2B6963"},
+            {"oak", "A2834F"}, {"log", "6B5132"}, {"wood", "6B5132"}, {"leaves", "3C7A2A"}, {"grass", "5D9A3A"},
+            {"moss", "5A7A2E"}, {"dirt", "866043"}, {"mud", "3C3936"}, {"clay", "A0A6B3"}, {"terracotta", "985E43"},
+            {"sandstone", "D8CB9B"}, {"sand", "DBCFA3"}, {"gravel", "837E7E"}, {"deepslate", "4D4D51"},
+            {"blackstone", "2A2328"}, {"basalt", "4E4D52"}, {"nether_brick", "2C161A"}, {"netherrack", "6F3535"},
+            {"end_stone", "DCDFA0"}, {"purpur", "A97DA9"}, {"prismarine", "5DA69A"}, {"obsidian", "1B1529"},
+            {"stone_brick", "7A7A7A"}, {"mud_brick", "8B6A4F"}, {"end_stone_brick", "DADC9E"}, {"brick", "966253"}, {"andesite", "888889"}, {"diorite", "BDBDBE"}, {"granite", "956755"},
+            {"tuff", "6C6D66"}, {"calcite", "DFE0DC"}, {"cobblestone", "7F7F7F"}, {"stone", "7D7D7D"},
+            {"bookshelf", "75603C"}, {"barrel", "8C6A3D"}, {"chest", "A3772F"}, {"lantern", "E3A24B"}, {"torch", "F2C14E"},
+            {"glowstone", "F4D58C"}, {"sea_lantern", "C5DAD6"}, {"hay", "B59E2B"}, {"pumpkin", "C77718"},
+            {"bone", "E1DDC9"}, {"coal", "2E2E2E"}, {"concrete", "8A8A8A"}, {"wool", "DADADA"},
+    };
+
+    /** A colour for a block state such as {@code minecraft:oak_stairs[facing=east]}. */
+    public static int color(String state) {
+        String id = state == null ? "" : state;
+        int bracket = id.indexOf('[');
+        if (bracket >= 0) id = id.substring(0, bracket);
+        id = id.substring(id.indexOf(':') + 1);
+        if (id.equals("air") || id.isEmpty()) return 0x404040;
+        boolean dyed = id.contains("wool") || id.contains("concrete") || id.contains("terracotta") || id.contains("glass")
+                || id.contains("carpet") || id.contains("candle") || id.contains("bed") || id.contains("banner") || id.contains("shulker");
+        if (dyed) for (String[] c : COLORS) if (id.startsWith(c[0] + "_")) return Integer.parseInt(c[1], 16);
+        for (String[] m : MATERIALS) if (id.contains(m[0])) return Integer.parseInt(m[1], 16);
+        int hash = id.hashCode();
+        return 0x505050 | (hash & 0x7F7F7F);
+    }
+
+    // ------------------------------------------------------------------ PNG
+
+    static byte[] png(int[] rgb, int w, int h) {
+        try {
+            ByteArrayOutputStream raw = new ByteArrayOutputStream();
+            try (DeflaterOutputStream z = new DeflaterOutputStream(raw, new Deflater(6))) {
+                byte[] row = new byte[1 + w * 3];
+                for (int y = 0; y < h; y++) {
+                    row[0] = 0;
+                    for (int x = 0; x < w; x++) {
+                        int c = rgb[y * w + x];
+                        row[1 + x * 3] = (byte) (c >> 16);
+                        row[2 + x * 3] = (byte) (c >> 8);
+                        row[3 + x * 3] = (byte) c;
+                    }
+                    z.write(row);
+                }
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            out.write(new byte[]{(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'});
+            byte[] header = new byte[13];
+            put(header, 0, w);
+            put(header, 4, h);
+            header[8] = 8;   // bit depth
+            header[9] = 2;   // RGB
+            chunk(out, "IHDR", header);
+            chunk(out, "IDAT", raw.toByteArray());
+            chunk(out, "IEND", new byte[0]);
+            return out.toByteArray();
+        } catch (IOException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private static void put(byte[] b, int at, int v) {
+        b[at] = (byte) (v >>> 24); b[at + 1] = (byte) (v >>> 16); b[at + 2] = (byte) (v >>> 8); b[at + 3] = (byte) v;
+    }
+
+    private static void chunk(ByteArrayOutputStream out, String type, byte[] data) throws IOException {
+        byte[] len = new byte[4];
+        put(len, 0, data.length);
+        out.write(len);
+        byte[] t = type.getBytes(StandardCharsets.US_ASCII);
+        out.write(t);
+        out.write(data);
+        CRC32 crc = new CRC32();
+        crc.update(t);
+        crc.update(data);
+        byte[] c = new byte[4];
+        put(c, 0, (int) crc.getValue());
+        out.write(c);
+    }
+}

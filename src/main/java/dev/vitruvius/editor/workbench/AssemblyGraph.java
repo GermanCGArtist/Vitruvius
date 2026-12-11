@@ -66,7 +66,9 @@ public final class AssemblyGraph {
         FILTER_POINTS(Type.POINTS, "points", "field", "threshold", "seed"),
         /** Automatic texturing: replaces each block by the palette entry its field value falls in. */
         PAINT_BY_FIELD(Type.GEOMETRY, "geometry", "field"),
-        FIELD_INPUT(Type.FIELD);
+        FIELD_INPUT(Type.FIELD),
+        /** Houdini's Python SOP: a script (Python subset, see {@link PythonNode}) that edits a copy of its first input. */
+        PYTHON(Type.GEOMETRY, "geometry", "geometry2", "a", "b", "c");
         public final Type type;
         public final List<String> sockets;
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
@@ -225,6 +227,8 @@ public final class AssemblyGraph {
         public Map<String,Map<String,String>> presets = new LinkedHashMap<>();
         /** Shell: fill the inside of a closed shell instead of hollowing; fill layer by layer (Y) for open tops. */
         public boolean fillInside, perLayer;
+        /** Python: the script. */
+        public String code;
         /** Whether this node can be bypassed: everything but the output and the assembly's input ports. */
         public boolean bypassable() { return op != Op.OUTPUT && !parameter(); }
         /** Switch, Null and Dot pass a value of a type chosen per node. */
@@ -305,6 +309,7 @@ public final class AssemblyGraph {
             if (op == Op.CURVE_CIRCLE) return key.equals("center") ? "Center" : "Radius";
             if (op == Op.CURVE_BLOCKS && key.equals("block")) return "Block state";
             if (op == Op.MATH) return math.socketLabel(key);
+            if (op == Op.PYTHON) return switch (key) { case "geometry" -> "Input 1"; case "geometry2" -> "Input 2"; default -> key.toUpperCase(Locale.ROOT); };
             switch (op) {
                 case NOISE -> { return switch (key) { case "scale" -> "Scale"; case "offset" -> "Offset"; case "seed" -> "Seed";
                     case "octaves" -> "Octaves"; default -> "Roughness"; }; }
@@ -341,6 +346,7 @@ public final class AssemblyGraph {
             if (op == Op.GROUP) group = "group1";
             if (op == Op.REPLACE) { match = "minecraft:stone_bricks"; block = "minecraft:mossy_stone_bricks"; value = 30; }
             if (op == Op.SHELL) { thickness = 1; block = "minecraft:stone"; }
+            if (op == Op.PYTHON) { code = PythonNode.DEFAULT_CODE; mathA = 0; value = 0; mathC = 0; }
             switch (op) {
                 case CURVE -> curvePoints = new ArrayList<>(List.of(new Vec3d(0,0,0), new Vec3d(8,0,0), new Vec3d(8,0,8), new Vec3d(16,0,8)));
                 case CURVE_LINE -> otherVector = new Vec3d(16,0,0);
@@ -503,6 +509,7 @@ public final class AssemblyGraph {
                     .noneMatch(p->p.id.equals(n.loopIndex) && p.op==Op.NUMBER_INPUT)) n.loopIndex=null;
             if (n.bypassed && !n.bypassable()) n.bypassed = false;
             if (n.group == null) n.group = "";
+            if (n.op == Op.PYTHON && n.code == null) n.code = "";
             if (n.match == null) n.match = "";
             if (n.presets == null) n.presets = new LinkedHashMap<>();
             n.presets.values().removeIf(Objects::isNull);

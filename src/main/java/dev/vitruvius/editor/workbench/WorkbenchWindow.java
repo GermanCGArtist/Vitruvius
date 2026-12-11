@@ -126,17 +126,20 @@ public final class WorkbenchWindow {
     void leaveGroup() { if (!scope.isEmpty()) leave(); }
 
     /** An undoable graph change; on an error nothing changes and the message says why. */
-    void edit(String what,Runnable change) {
+    void edit(String what,Runnable change) { apply(what,change); }
+    /** {@link #edit}, returning null or why the change failed (and was undone). */
+    private String apply(String what,Runnable change) {
         history.commit(root); marked=false;
         try { change.run(); cleanGroupInputs(); }
         catch (RuntimeException e) {
             restore(history.revert(root));
             message=what+": "+Objects.toString(e.getMessage(),e.getClass().getSimpleName());
-            return;
+            return message;
         }
         history.commit(root); dirty=true; changed=true;
         if (graph.nodes.stream().noneMatch(n->n.id.equals(flag))) flag=graph.output;
         if (!graph.nodes.contains(selected)) selected=graph.find(graph.output);
+        return null;
     }
     /** Records the graph for undo before a move (node positions do not change the preview). */
     void snapshot() {
@@ -812,25 +815,9 @@ public final class WorkbenchWindow {
             path.removeLast();
         }
     }
-    static String label(Op op) {
-        return switch (op) {
-            case SHAPE -> "shape generator";
-            case ALIGN_TOP -> "align to side";
-            case VECTOR -> "combine xyz";
-            case NUMBER -> "value";
-            case RANDOM -> "random value";
-            case REPLACE -> "replace blocks";
-            case SHELL -> "hollow / fill";
-            case CLIP -> "clip";
-            case CURVE_INSTANCE -> "instance on curve";
-            case CURVE_POINTS -> "curve to points";
-            case CURVE_BLOCKS -> "curve to blocks";
-            case MASK -> "block mask";
-            default -> op.name().replace('_',' ').toLowerCase(Locale.ROOT);
-        };
-    }
+    static String label(Op op) { return GraphEdits.label(op); }
     /** A new node's name, such as "Align to side" or "Geometry input". */
-    static String title(Op op) { String l=label(op); return Character.toUpperCase(l.charAt(0))+l.substring(1); }
+    static String title(Op op) { return GraphEdits.title(op); }
     Node addSource(Path asset) {
         Node[] made={null};
         edit("Add source",()->{
@@ -1242,6 +1229,7 @@ public final class WorkbenchWindow {
         if (n.type()==Type.GEOMETRY) Ui.tooltip("Show this node's geometry as a see-through ghost while another node is displayed (Houdini's template flag).");
         if (n.passThrough()) drawSwitch(n);
         drawToolNodes(n);
+        if (n.op==Op.PYTHON) drawPython(n);
         if (n.op==Op.NUMBER || n.op==Op.NUMBER_INPUT) {
             // Houdini's parameter type: Float or Integer
             if (parameterCombo("Type",n.integer?"Integer":"Float")) {
@@ -1573,6 +1561,47 @@ public final class WorkbenchWindow {
             }
         }
     }
+    private final ImString pyCode=new ImString(16384);
+    private String pyNode, pyLoaded, pySyntax;
+    private boolean pyEditing;
+    { pyCode.inputData.isResizable=true; }
+    /** The Python node's script editor: the change is applied when the field loses focus, or with Ctrl Enter. */
+    private void drawPython(Node n) {
+        String current=n.code==null?"":n.code;
+        if (!n.id.equals(pyNode) || !pyEditing && !current.equals(pyLoaded)) {
+            pyCode.set(current,true); pyNode=n.id; pyLoaded=current; pySyntax=syntax(current);
+        }
+        ImGui.textDisabled("Python   (Ctrl Enter or click away to run)");
+        Ui.tooltip(PythonNode.HELP);
+        float height=Math.max(160*Ui.s(),Math.min(420*Ui.s(),ImGui.getContentRegionAvailY()-80*Ui.s()));
+        boolean typed=ImGui.inputTextMultiline("##python-code",pyCode,ImGui.getContentRegionAvailX(),height,ImGuiInputTextFlags.AllowTabInput);
+        pyEditing=ImGui.isItemActive();
+        if (typed) pySyntax=syntax(pyCode.get());
+        boolean run=ImGui.isItemDeactivatedAfterEdit()
+                || ImGui.isItemActive() && ImGui.getIO().getKeyCtrl() && ImGui.isKeyPressed(ImGuiKey.Enter);
+        if (run && !pyCode.get().equals(current)) {
+            String text=pyCode.get().replace("\r","");
+            pyLoaded=text;
+            edit("Python script",()->n.code=text);
+        }
+        if (pySyntax!=null) ImGui.textColored(1f,0.45f,0.4f,1f,pySyntax);
+        if (free(n,"seed")) integer("Seed",n.seed,v->n.seed=v);
+        Ui.tooltip("Seeds the random module (random.random(), random.randint...).");
+        if (free(n,"a")) number("A",n.mathA,v->n.mathA=v);
+        if (free(n,"b")) number("B",n.value,v->n.value=v);
+        if (free(n,"c")) number("C",n.mathC,v->n.mathC=v);
+        String printed=PythonNode.printed(n.id);
+        if (!printed.isEmpty()) {
+            ImGui.textDisabled("Output");
+            ImGui.beginChild("##python-out",0,Math.min(160*Ui.s(),(printed.lines().count()+1)*ImGui.getTextLineHeightWithSpacing()),true);
+            ImGui.textUnformatted(printed.length()>8000?printed.substring(0,8000)+"\n...":printed);
+            ImGui.endChild();
+        }
+    }
+    private static String syntax(String code) {
+        try { PyScript.check(code); return null; }
+        catch (PyScript.PyError e) { return e.getMessage(); }
+    }
     /** Parameters of Mirror, Group, Blast, Replace, Hollow / fill, Object merge, Instance, Repeat and assembly presets. */
     private void drawToolNodes(Node n) {
         switch (n.op) {
@@ -1883,5 +1912,91 @@ public final class WorkbenchWindow {
         if (preview==null) return "";
         String owner=preview.winners.get(block);
         return owner==null?"":"   /   "+owner;
+    }
+
+    // ------------------------------------------------------------------ MCP server
+
+    /** The workbench for {@link WorkbenchTools}: every call runs on the client thread, which owns the document. */
+    public WorkbenchTools.Host mcpHost() { return new McpHost(); }
+
+    private final class McpHost implements WorkbenchTools.Host {
+        @Override public <T> T call(Callable<T> task) throws Exception {
+            var mc=net.minecraft.client.Minecraft.getInstance();
+            if (mc.isSameThread()) return task.call();
+            CompletableFuture<T> result=new CompletableFuture<>();
+            mc.execute(()->{
+                try { result.complete(task.call()); }
+                catch (Throwable t) { result.completeExceptionally(t); }
+            });
+            try { return result.get(30,TimeUnit.SECONDS); }
+            catch (ExecutionException e) {
+                if (e.getCause() instanceof Exception cause) throw cause;
+                throw e;
+            }
+            catch (TimeoutException e) { throw new IllegalStateException("The game did not answer in 30 s (paused or loading?)"); }
+        }
+        private EditorSession session() {
+            EditorSession s=session!=null?session:EditorSession.get();
+            if (s==null) throw new IllegalStateException("The Vitruvius editor is not available");
+            return s;
+        }
+        @Override public AssemblyGraph root() { return root; }
+        @Override public AssemblyGraph level() { return graph; }
+        @Override public List<String> scope() { return scope; }
+        @Override public String edit(String what,Runnable change) { return apply(what,change); }
+        @Override public String displayed() { return flag; }
+        @Override public void display(Node n) { preview(n); nodes.select(n); selected=n; }
+        @Override public void enter(Node group) { WorkbenchWindow.this.enter(group); }
+        @Override public boolean leave() { if (scope.isEmpty()) return false; WorkbenchWindow.this.leave(); return true; }
+        @Override public boolean undo() { if (!canUndo()) return false; history(false); return true; }
+        @Override public boolean redo() {
+            AssemblyGraph next=history.redo(root);
+            marked=false;
+            if (next==null) return false;
+            restore(next); changed=true; dirty=true;
+            return true;
+        }
+        @Override public Path directory() {
+            if (directory==null) {
+                var s=session();
+                var project=s.scene().activeProject();
+                directory=project==null?s.schematicsDir():s.projectDir(project);
+            }
+            return directory;
+        }
+        @Override public String documentName() { return name.get(); }
+        @Override public Path file() { return file; }
+        @Override public boolean dirty() { return dirty; }
+        @Override public com.google.gson.JsonObject previewState() {
+            var o=new com.google.gson.JsonObject();
+            o.addProperty("workbench_visible",open && dev.vitruvius.editor.EditorMode.isActive());
+            if (!previewError.isEmpty()) o.addProperty("error",previewError);
+            if (preview!=null) o.addProperty("blocks",preview.blocks.size());
+            o.addProperty("updating",changed || pending!=null);
+            return o;
+        }
+        @Override public Path save(String stem) throws Exception {
+            var s=session();
+            if (stem==null || stem.isBlank()) {
+                if (file==null) throw new IllegalArgumentException("Never saved: give a name");
+                String filename=file.getFileName().toString();
+                WorkbenchWindow.this.save(s,file.getParent(),filename.substring(0,filename.length()-".lasm".length()),false);
+            } else WorkbenchWindow.this.save(s,file==null?directory():file.getParent(),stem,false);
+            return file;
+        }
+        @Override public void open(Path target) throws Exception {
+            String before=message; message="";
+            loadFile(target);
+            if (!message.isEmpty()) { String why=message; message=before; throw new IllegalArgumentException(why); }
+            open=true;
+        }
+        @Override public void newDocument(boolean example) { newAssembly(session(),example); open=true; }
+        @Override public boolean show() {
+            var mc=net.minecraft.client.Minecraft.getInstance();
+            if (!dev.vitruvius.editor.EditorMode.isActive()) dev.vitruvius.editor.EditorMode.enter(mc);
+            open=true;
+            return dev.vitruvius.editor.EditorMode.isActive();
+        }
+        @Override public GraphEvaluator.Sources sources(Path dir) { return new WorkbenchFiles(dir); }
     }
 }

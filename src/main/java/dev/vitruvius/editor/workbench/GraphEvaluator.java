@@ -378,7 +378,7 @@ public final class GraphEvaluator {
                 case "param1" -> (double) n.param1;
                 case "param2" -> (double) n.param2;
                 case "axis" -> (double) n.axis;
-                case "a" -> n.op == Op.MATH ? n.mathA : 0.0;
+                case "a" -> n.op == Op.MATH || n.op == Op.PYTHON ? n.mathA : 0.0;
                 case "min" -> n.mathA;
                 case "c" -> n.mathC;
                 case "along" -> n.mathA;
@@ -874,6 +874,13 @@ public final class GraphEvaluator {
                     result.put(p,new Cell(state,null));
                     for (Set<Vec3i> g : in) g.add(p);
                 }
+            }
+            case PYTHON -> {
+                Geometry first = (Geometry) input(n,"geometry",null,Geometry::new);
+                Geometry second = (Geometry) input(n,"geometry2",null,Geometry::new);
+                var run = PythonNode.run(n.code, first, second, scalar(n,"a",n.mathA), scalar(n,"b",n.value), scalar(n,"c",n.mathC),
+                        n.seed, cancelled, n.id);
+                return run.geometry();
             }
             case SHELL -> {
                 Geometry source = geo(n,"geometry");
