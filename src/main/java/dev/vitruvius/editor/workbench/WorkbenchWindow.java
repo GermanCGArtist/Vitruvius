@@ -32,6 +32,8 @@ public final class WorkbenchWindow {
     private AssemblyGraph graph=emptyGraph();
     private AssemblyGraph root=graph;
     private final List<String> scope=new ArrayList<>();
+    /** The assembly parameter interface: its panel and its Type Properties style editor. */
+    private final InterfacePanel parms=new InterfacePanel(this);
     private record Camera(float x,float y,float zoom,String selected,String flag,Set<String> picked) {}
     private final Deque<Camera> cameras=new ArrayDeque<>();
     private Node selected=graph.nodes.getFirst();
@@ -105,6 +107,22 @@ public final class WorkbenchWindow {
         return e!=null && e.nodeId.equals(n.id) && previewErrorScope.equals(scope)?e:null;
     }
     boolean inSubnet() { return !scope.isEmpty(); }
+    /** The node at a path of node IDs from the root graph down, or null when it is gone. */
+    Node resolve(List<String> path) {
+        AssemblyGraph level=root;
+        Node n=null;
+        for (String id:path) {
+            if (level==null) return null;
+            n=level.nodes.stream().filter(x->x.id.equals(id)).findFirst().orElse(null);
+            if (n==null) return null;
+            level=n.assembly;
+        }
+        return n;
+    }
+    /** The path {@link #resolve} takes to a node of the graph on screen. */
+    List<String> pathTo(Node n) { List<String> out=new ArrayList<>(scope); out.add(n.id); return out; }
+    /** Opens the parameter interface editor of the assembly being edited from inside. */
+    void editOwnerInterface() { if (inSubnet()) parms.open(new ArrayList<>(scope)); }
     void message(String text) { message=text; }
     void graphUpdated() { dirty=true; changed=true; }
     void showLibrary() { if (!library) toggleLibrary(); }
@@ -473,7 +491,8 @@ public final class WorkbenchWindow {
         ImGui.setNextWindowPos(vp.getPosX(),vp.getPosY());
         ImGui.setNextWindowSize(vp.getSizeX(),vp.getSizeY());
         ImGui.setNextWindowBgAlpha(1);
-        ImGui.begin("Assembly workbench",ImGuiWindowFlags.NoTitleBar|ImGuiWindowFlags.NoMove|ImGuiWindowFlags.NoResize|ImGuiWindowFlags.NoDocking);
+        ImGui.begin("Assembly workbench",ImGuiWindowFlags.NoTitleBar|ImGuiWindowFlags.NoMove|ImGuiWindowFlags.NoResize|ImGuiWindowFlags.NoDocking
+                |ImGuiWindowFlags.NoBringToFrontOnFocus);
         ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing,8*Ui.s(),6*Ui.s());
         toolbar(session);
         drawBake();
@@ -549,6 +568,7 @@ public final class WorkbenchWindow {
         area=nodes.hovered?Area.GRAPH:view.hovered?Area.VIEW:Area.NONE;
         ImGui.popStyleVar();
         ImGui.end();
+        parms.drawEditor();
     }
 
     private static void panelTitle(String title) {
@@ -589,6 +609,9 @@ public final class WorkbenchWindow {
         toolbarItem("Preview output");
         if (Ui.button("Preview output",flag.equals(graph.output),true,0,null)) preview(graph.find(graph.output));
         if (inSubnet()) {
+            toolbarItem("Interface");
+            if (ImGui.button("Interface")) editOwnerInterface();
+            Ui.tooltip("Edit the parameter interface of the assembly you are in (Houdini's Type Properties).");
             String path=scopeName();
             ImGui.textDisabled(Ui.fitMiddle(path,ImGui.getContentRegionAvailX()));
             Ui.tooltip(path);
@@ -883,7 +906,7 @@ public final class WorkbenchWindow {
      * Houdini's parameter menu on the item just drawn: Copy Parameter, Paste Relative References, and the reference
      * itself (shown under the field, editable as a path such as {@code ../Rows/count}).
      */
-    private void refMenu(Node n,String key) {
+    void refMenu(Node n,String key) {
         if (!NodeRefs.params(n).contains(key)) return;
         String ref=n.refs.get(key);
         if (ImGui.beginPopupContextItem("##ref-"+key)) {
@@ -901,6 +924,16 @@ public final class WorkbenchWindow {
             if (paramClip!=null && !canPaste && paramClip.type()!=NodeRefs.paramType(n,key))
                 ImGui.textDisabled("Copied "+paramClip.type().name().toLowerCase(Locale.ROOT)+" does not fit here");
             if (ref!=null && ImGui.menuItem("Delete reference")) edit("Delete reference",()->n.refs.remove(key));
+            if (inSubnet()) {
+                boolean socket=n.sockets().contains(key) && !n.inputs.containsKey(key);
+                boolean value=NodeRefs.VALUE.equals(key) && GraphEdits.canPromote(n);
+                if (ImGui.menuItem("Promote to parent interface","",false,socket || value)) {
+                    if (value) edit("Promote parameter",()->GraphEdits.promote(n));
+                    else edit("Promote parameter",()->GraphEdits.expose(graph,n,key));
+                    if (socket || value) message="Promoted "+NodeRefs.label(n,key)+": set its folder, range and widget under Interface.";
+                }
+                Ui.tooltip("Houdini's promote: add this parameter to the interface of the assembly you are in, wired back here.");
+            }
             ImGui.separator();
             boolean number=NodeRefs.paramType(n,key)==Type.NUMBER;
             ImGui.textDisabled(number?"Reference path or expression":"Reference path");
@@ -1206,6 +1239,10 @@ public final class WorkbenchWindow {
         if (n.assembly!=null) {
             if (ImGui.button(n.op==Op.REPEAT?"Edit loop body (Tab)":"Enter assembly (Tab)")) { enter(n); return; }
             if (n.op==Op.ASSEMBLY && ImGui.button("Save to group library")) safely(()->publishGroup(n));
+            if (n.op==Op.ASSEMBLY) ImGui.sameLine();
+            if (ImGui.button("Edit parameter interface...")) parms.open(pathTo(n));
+            Ui.tooltip("Houdini's Type Properties: order the inputs, put them in tabs and sections, and give each a widget,\n"
+                    +"range, menu, help and hide or disable conditions. Add parameters here, or Expose them from inside.");
         }
         if (inSubnet() && GraphEdits.canPromote(n) && ImGui.button("Expose on parent assembly"))
             edit("Expose parameter",()->GraphEdits.promote(n));
@@ -1242,7 +1279,9 @@ public final class WorkbenchWindow {
             if (ImGui.button(flag.equals(n.id)?"Previewing":"Preview (Ctrl Shift click)")) preview(n);
             if (n.type()!=Type.FIELD) { ImGui.sameLine(); if (ImGui.button("Bake this node...")) bakeDialog(n.id); }
         }
+        if (n.assembly!=null) parms.draw(n);
         for (String socket:n.sockets()) {
+            if (n.bodySocket(socket) && AssemblyInterface.valued(n.assembly.find(socket))) continue;   // on the interface above
             String id=n.inputs.get(socket);
             Type type=n.inputType(socket);
             String label = n.socketLabel(socket);
@@ -1450,7 +1489,7 @@ public final class WorkbenchWindow {
         }
     }
 
-    private static String parameterField(String label,float trailingWidth) {
+    static String parameterField(String label,float trailingWidth) {
         int marker=label.indexOf("##");
         String caption=marker<0?label:label.substring(0,marker);
         float scale=Ui.s();
@@ -1469,18 +1508,18 @@ public final class WorkbenchWindow {
         return "##"+label;
     }
 
-    private static boolean parameterCombo(String label,String current) {
+    static boolean parameterCombo(String label,String current) {
         return ImGui.beginCombo(parameterField(label,0),current);
     }
 
-    private void string(String label,String current,java.util.function.Consumer<String> setter) {
+    void string(String label,String current,java.util.function.Consumer<String> setter) {
         string(label,current,setter,0);
     }
     private void string(String label,String current,java.util.function.Consumer<String> setter,float trailingWidth) {
         ImString field=new ImString(current,512);
         if (ImGui.inputText(parameterField(label,trailingWidth),field)) edit(label,()->setter.accept(field.get()));
     }
-    private void blockState(String label,Node node) {
+    void blockState(String label,Node node) {
         blockState(label,node,null);
     }
     private void blockState(String label,Node node,String reference) {
@@ -1883,6 +1922,12 @@ public final class WorkbenchWindow {
         ImGui.popID();
     }
 
+    /** Undo and preview bookkeeping for a numeric widget just drawn: one undo step per drag. */
+    void numericItem(boolean edited,Runnable change) {
+        if (ImGui.isItemActivated()) numericEdited=false;
+        if (edited) numericChange(change);
+        if (ImGui.isItemDeactivated()) numericEdited=false;
+    }
     private void numericChange(Runnable change) {
         if (!numericEdited) snapshot();
         numericEdited=true;
