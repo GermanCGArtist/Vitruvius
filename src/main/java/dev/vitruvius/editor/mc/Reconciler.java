@@ -44,6 +44,8 @@ public final class Reconciler {
     private static ProjectManager pm;
     private static ReconcileCore core;
     private static Object lastLevel;
+    /** The world left last (its placements are still remembered by the port). */
+    private static String leftWorld;
     private static int tick;
     private static int sinceJoin;
     private static boolean ready;
@@ -190,6 +192,7 @@ public final class Reconciler {
         if (pm == null) return;
         try {
             if (ready && !failed) saveRuntime(true);
+            leftWorld = pm.world();
             pm.leaveWorld();
         } catch (Throwable t) {
             System.out.println("[Vitruvius] cannot save the projects: " + t);
@@ -210,6 +213,10 @@ public final class Reconciler {
     private static void enter(String world, String dim) {
         try {
             VitruviusPlacementPort port = VitruviusPlacementPort.shared();
+            // the scene was cleared on disconnect: bring this world's placements back, or forget another world's
+            if (world.equals(leftWorld)) port.restoreScene();
+            else port.forgetMissing();
+            leftWorld = null;
             Set<String> ids = port.allHashIds();
             pm.enterWorld(world, dim, ids, id -> infoOf(port.read(id)));
             core.reset();
