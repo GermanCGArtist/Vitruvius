@@ -1258,7 +1258,7 @@ final class NodeEditor {
             case FILTER_POINTS -> "loose";
             case PAINT_BY_FIELD -> "brush";
             case FIELD_INPUT -> "input";
-            case PYTHON -> "math";
+            case PYTHON -> "python";
         };
     }
 
