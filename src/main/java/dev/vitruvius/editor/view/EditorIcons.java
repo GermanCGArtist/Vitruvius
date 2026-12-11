@@ -25,7 +25,7 @@ public final class EditorIcons {
     private static final Logger LOG = LoggerFactory.getLogger("vitruvius-icons");
     private static final String ATLAS_PATH = "/assets/vitruvius/icons/lucide-atlas.png";
     private static final int COLS = 8;
-    private static final int ROWS = 8;
+    private static final int ROWS = 9;
 
     private static final Map<String, Integer> INDEX = Map.ofEntries(
             Map.entry("cursor", 0),
@@ -91,7 +91,8 @@ public final class EditorIcons {
             Map.entry("trackpad", 60),
             Map.entry("mouse", 61),
             Map.entry("loader", 62),
-            Map.entry("flag", 63)
+            Map.entry("flag", 63),
+            Map.entry("python", 64)   // Simple Icons (CC0), not Lucide
     );
 
     private static GpuTexture atlasTex;
