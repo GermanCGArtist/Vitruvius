@@ -379,6 +379,11 @@ public final class EditorChrome {
         if (ImGui.menuItem("Properties", "", s.showProperties)) s.showProperties = !s.showProperties;
         if (ImGui.menuItem("Top view", "", s.showTopView)) s.showTopView = !s.showTopView;
         if (ImGui.menuItem("Assembly workbench")) s.workbench.open = true;
+        boolean mcp = dev.vitruvius.mcp.McpBridge.running();
+        if (ImGui.menuItem("MCP server (AI clients)", "", mcp)) dev.vitruvius.mcp.McpBridge.setEnabled(!mcp);
+        Ui.tooltip("Lets an AI client such as Claude Code build node setups in the Assembly Workbench.\n"
+                + "Server: " + dev.vitruvius.mcp.McpBridge.status() + "\n"
+                + "Claude Code: claude mcp add --transport http vitruvius " + (dev.vitruvius.mcp.McpBridge.url() != null ? dev.vitruvius.mcp.McpBridge.url() : "http://127.0.0.1:" + dev.vitruvius.mcp.McpBridge.DEFAULT_PORT + "/mcp"));
         if (ImGui.menuItem("Asset browser", "Ctrl Shift A", s.showAssets)) s.showAssets = !s.showAssets;
         if (ImGui.menuItem("Heavymatica", "", dev.vitruvius.heavymatica.ui.HeavymaticWindow.isWindowOpen())) {
             dev.vitruvius.heavymatica.ui.HeavymaticWindow.toggle();

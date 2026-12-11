@@ -912,4 +912,25 @@ public final class GraphEdits {
         g.nodes.addAll(moved);
         return moved;
     }
+
+    /** The name of an operator in menus, such as "shape generator". */
+    public static String label(Op op) {
+        return switch (op) {
+            case SHAPE -> "shape generator";
+            case ALIGN_TOP -> "align to side";
+            case VECTOR -> "combine xyz";
+            case NUMBER -> "value";
+            case RANDOM -> "random value";
+            case REPLACE -> "replace blocks";
+            case SHELL -> "hollow / fill";
+            case CLIP -> "clip";
+            case CURVE_INSTANCE -> "instance on curve";
+            case CURVE_POINTS -> "curve to points";
+            case CURVE_BLOCKS -> "curve to blocks";
+            case MASK -> "block mask";
+            default -> op.name().replace('_',' ').toLowerCase(Locale.ROOT);
+        };
+    }
+    /** A new node's name, such as "Align to side" or "Geometry input". */
+    public static String title(Op op) { String l=label(op); return Character.toUpperCase(l.charAt(0))+l.substring(1); }
 }
