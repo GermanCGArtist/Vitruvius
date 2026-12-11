@@ -50,6 +50,17 @@ class FaceSetTest {
         assertEquals(view.candidates, all.count);
     }
 
+    @Test void samplesTooFineForTheGridKeepEveryFace() {
+        Map<Vec3i,String> blocks = new HashMap<>();
+        box(blocks, 0, 5, 0, 20, 6, 20, "stone");
+        blocks.put(new Vec3i(10, 0, 10), "stone");
+        var e = exposed(blocks);
+        assertTrue(FaceSet.view(e, CAMERA, CELL).culled);
+        var tooFine = FaceSet.view(e, CAMERA, 1e-3);
+        assertFalse(tooFine.culled, "a sample spacing the grid cannot hold would drop slivers wider than it");
+        assertEquals(tooFine.candidates, tooFine.count);
+    }
+
     @Test void glassDoesNotHideWhatIsBehindIt() {
         Map<Vec3i,String> blocks = new HashMap<>();
         box(blocks, 0, 5, 0, 20, 6, 20, "glass");

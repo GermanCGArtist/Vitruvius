@@ -21,8 +21,8 @@ final class SolidView {
     /** The geometry's faces (rebuilt with the geometry), and the ones this camera angle shows (rebuilt when it turns). */
     private FaceSet.Exposed exposed;
     private FaceSet.View faces;
-    /** Occlusion sample spacing in blocks: about a pixel, coarser while the camera is being turned. */
-    private double cullCell = 1/16.0, builtCell;
+    /** Occlusion sample spacing in blocks, at most a pixel; 0 (no culling) while the camera is being turned. */
+    private double cullCell, builtCell;
     /** Per distinct quad of {@link #exposed}: atlas uv (null when flat) and draw colour. */
     private float[][] quadUv = new float[0][];
     private int[] quadColor = new int[0];
@@ -143,11 +143,12 @@ final class SolidView {
         if (g==null) return null;
         long atlas=BlockIcons.atlas();
         if (atlas!=texture) { texture=atlas; models.clear(); exposed=null; projectionDirty=true; }
-        // Hidden faces are dropped with samples about a pixel apart (a power of two, so zooming rarely re-culls).
-        // While the camera turns the view is rebuilt every frame, so it samples every half block, and refines after.
-        double pixelCell = Math.pow(2, Math.floor(Math.log(1/Math.max(pixels,1e-3))/Math.log(2)));
-        cullCell = Math.max(1/16.0, orbit ? Math.max(.5, pixelCell) : pixelCell);
-        if (cullCell < builtCell) projectionDirty = true;                    // coarser than the last build is never needed
+        // Hidden faces are dropped with samples at most a pixel apart (a power of two, so zooming rarely re-culls).
+        // While the camera turns the view is rebuilt every frame, so it keeps every face then and culls on release:
+        // coarser samples would drop faces that still show and leave holes in the model.
+        cullCell = orbit ? 0 : Math.pow(2, Math.floor(Math.log(1/Math.max(pixels,1e-3))/Math.log(2)));
+        if (cullCell != builtCell && (cullCell < builtCell || builtCell == 0 || faces == null || !faces.culled))
+            projectionDirty = true;
         if (previous!=g || projectionDirty) rebuild(g);
         if (fitPending || pixels<=0) { fitTo(bounds,w,h); fitPending=false; }
         else if (lastW>0 && (w!=lastW || h!=lastH)) pixels*=Math.min(w/lastW,h/lastH);   // a resized panel keeps the framing
