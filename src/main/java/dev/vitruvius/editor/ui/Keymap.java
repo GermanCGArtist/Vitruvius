@@ -17,7 +17,7 @@ public final class Keymap {
             KEY_O = 79, KEY_P = 80, KEY_R = 82, KEY_S = 83, KEY_V = 86, KEY_W = 87, KEY_X = 88, KEY_Y = 89, KEY_Z = 90,
             KEY_TAB = 258, KEY_DELETE = 261, KEY_PAGE_UP = 266, KEY_PAGE_DOWN = 267, KEY_F2 = 291,
             KEY_KP_DECIMAL = 330, KEY_KP_DIVIDE = 331, KEY_SLASH = 47, KEY_N = 78, KEY_SPACE = 32, KEY_GRAVE = 96, KEY_HOME = 268,
-            KEY_F3 = 292, KEY_KP_0 = 320, KEY_Q = 81, KEY_LEFT_BRACKET = 91, KEY_RIGHT_BRACKET = 93;
+            KEY_F3 = 292, KEY_KP_0 = 320, KEY_Q = 81, KEY_LEFT_BRACKET = 91, KEY_RIGHT_BRACKET = 93, KEY_T = 84, KEY_INSERT = 260;
 
     /** One rebindable shortcut. */
     public record Binding(String id, String category, String label, int key, int mods) {}
@@ -113,6 +113,16 @@ public final class Keymap {
             new Binding("node.group.edit", "Node editor", "Enter / leave assembly node", KEY_TAB, 0),
             new Binding("node.group.exit", "Node editor", "Leave assembly node", KEY_TAB, CTRL));
 
+    /**
+     * The assembly workbench viewport's handle keys (Houdini's: T move, R rotate, E scale, Insert pivot). They only
+     * act while the pointer is over the viewport, so they share keys with the graph and the scene editor.
+     */
+    public static final List<Binding> VIEWPORT_DEFAULTS = List.of(
+            new Binding("handle.move", "Workbench viewport", "Transform handle: move", KEY_T, 0),
+            new Binding("handle.rotate", "Workbench viewport", "Transform handle: rotate", KEY_R, 0),
+            new Binding("handle.scale", "Workbench viewport", "Transform handle: scale", KEY_E, 0),
+            new Binding("handle.pivot", "Workbench viewport", "Transform handle: move the pivot", KEY_INSERT, 0));
+
     /** Whether a key with modifiers is bound to an id (Liskov's registry, or the defaults). */
     public interface Lookup {
         boolean matches(String id, int key, int mods);
@@ -122,6 +132,7 @@ public final class Keymap {
     public static final Lookup DEFAULT_LOOKUP = (id, key, mods) -> {
         for (Binding b : DEFAULTS) if (b.id().equals(id) && b.key() == key && b.mods() == normalize(mods)) return true;
         for (Binding b : NODE_DEFAULTS) if (b.id().equals(id) && b.key() == key && b.mods() == normalize(mods)) return true;
+        for (Binding b : VIEWPORT_DEFAULTS) if (b.id().equals(id) && b.key() == key && b.mods() == normalize(mods)) return true;
         return false;
     };
 
@@ -141,6 +152,8 @@ public final class Keymap {
     /** The default key of an id as menu text ("Ctrl Z"), or "" when there is none. */
     public static String textOf(String id) {
         for (Binding b : DEFAULTS) if (b.id().equals(id)) return text(b.key(), b.mods());
+        for (Binding b : NODE_DEFAULTS) if (b.id().equals(id)) return text(b.key(), b.mods());
+        for (Binding b : VIEWPORT_DEFAULTS) if (b.id().equals(id)) return text(b.key(), b.mods());
         return "";
     }
 
@@ -174,6 +187,7 @@ public final class Keymap {
             case KEY_F3 -> "F3";
             case KEY_LEFT_BRACKET -> "[";
             case KEY_RIGHT_BRACKET -> "]";
+            case KEY_INSERT -> "Insert";
             default -> "#" + key;
         };
     }

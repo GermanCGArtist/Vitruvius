@@ -1326,8 +1326,11 @@ final class NodeEditor {
     private static String transformSummary(Node n) {
         String offset = n.vector.format();
         var rotation = new GridRotation(n.turnsX, n.turns, n.turnsZ);
-        if (rotation.equals(GridRotation.NONE)) return offset;
-        return offset + " / " + rotation.x() * 90 + "° " + rotation.y() * 90 + "° " + rotation.z() * 90 + "°";
+        String text = rotation.equals(GridRotation.NONE) ? offset
+                : offset + " / " + rotation.x() * 90 + "° " + rotation.y() * 90 + "° " + rotation.z() * 90 + "°";
+        var scale = GraphEvaluator.scaleFactors(n.scale == null ? Vec3d.ONE : n.scale);
+        if (scale.x() != 1 || scale.y() != 1 || scale.z() != 1) text += " / x" + scale.x() + " " + scale.y() + " " + scale.z();
+        return text;
     }
 
     // ------------------------------------------------------------------ mouse
