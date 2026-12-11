@@ -49,6 +49,15 @@ public final class GraphScript {
         for (int i = 0; i < lines.length; i++) {
             String line = stripComment(lines[i]).trim();
             if (line.isEmpty()) continue;
+            if (line.matches("(?i)code\\s+.+<<<")) {
+                int from = i;
+                StringBuilder code = new StringBuilder();
+                for (i++; i < lines.length && !lines[i].trim().equals(">>>"); i++) code.append(lines[i]).append('\n');
+                if (i >= lines.length) throw new IllegalArgumentException("Line " + (from + 1) + ": code block is missing its closing >>>");
+                try { s.setCode(line.substring(4, line.length() - 3).trim(), code.toString()); }
+                catch (IllegalArgumentException e) { throw new IllegalArgumentException("Line " + (from + 1) + " (" + line + "): " + e.getMessage(), e); }
+                continue;
+            }
             try {
                 for (String statement : splitStatements(line)) if (!statement.isBlank()) s.statement(statement.trim());
             } catch (IllegalArgumentException e) {
@@ -61,6 +70,13 @@ public final class GraphScript {
         Map<String,String> ids = new LinkedHashMap<>();
         s.vars.forEach((k, v) -> ids.put(k, v.id));
         return new Outcome(ids, s.log, s.display, s.arrange);
+    }
+
+    /** {@code code <node> <<<} block: sets the node's script (a Python node's code). */
+    private void setCode(String key, String code) {
+        Node n = node(unquote(key));
+        n.code = code;
+        log.add("code " + n.name);
     }
 
     private void statement(String line) {
