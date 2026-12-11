@@ -13,7 +13,10 @@
   "license": "MIT",
   "icon": "assets/vitruvius/icon.png",
   "environment": "client",
-  "entrypoints": { "client": ["dev.vitruvius.VitruviusMod"] },
+  "entrypoints": {
+    "client": ["dev.vitruvius.VitruviusMod"],
+    "liskov_printer_schematic": ["dev.vitruvius.compat.liskov.LiskovPrinterSchematic"]
+  },
   "mixins": ["vitruvius-editor.mixins.json"],
   "provides": ["heavymatica"],
   "depends": {
@@ -25,6 +28,7 @@
   },
   "suggests": {
     "distanthorizons": "*",
-    "manhattan": "*"
+    "manhattan": "*",
+    "liskov_extras": "*"
   }
 }
