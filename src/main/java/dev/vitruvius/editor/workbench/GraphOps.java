@@ -365,6 +365,25 @@ public final class GraphOps {
         return o;
     }
 
+    /** A node as one short text line for get_graph: {@code Name [id] TYPE: socket<-Source, socket=value; params k=v}. */
+    public static String line(AssemblyGraph g, Node n, boolean allParams) {
+        JsonObject d = describe(g, n, allParams);
+        StringBuilder out = new StringBuilder(n.name).append(" [").append(n.id).append("] ").append(n.op.name());
+        StringJoiner parts = new StringJoiner(", ");
+        for (var e : d.getAsJsonObject("sockets").entrySet()) {
+            String v = e.getValue().getAsString();
+            if (v.startsWith("<- ")) parts.add(e.getKey() + "<-" + v.substring(3).replaceAll(" \\[[^\\]]*\\]$", ""));
+            else if (v.startsWith("ref ")) parts.add(e.getKey() + " " + v);
+            else if (!v.endsWith("(unwired)")) parts.add(e.getKey() + v.substring(v.indexOf(" =")));
+        }
+        if (parts.length() > 0) out.append(": ").append(parts);
+        JsonObject p = d.getAsJsonObject(allParams ? "params" : "changed");
+        if (p != null && !p.isEmpty()) out.append(" | ").append(WorkbenchTools.flat(p));
+        if (n.assembly != null) out.append(" | subnet ").append(n.assembly.nodes.size()).append(" nodes");
+        if (n.bypassed) out.append(" | bypassed");
+        return out.toString();
+    }
+
     /** Places a new node below what feeds it, or to the right of the graph. */
     public static void place(AssemblyGraph g, Node n) { place(g, n, Set.of()); }
 
