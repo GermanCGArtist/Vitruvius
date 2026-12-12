@@ -108,6 +108,27 @@ final class SolidView {
         return Math.abs(nx)>Math.max(Math.abs(ny),Math.abs(nz)) ? NORMALS[nx>0?5:4] :
                 Math.abs(ny)>Math.abs(nz) ? NORMALS[ny>0?1:0] : NORMALS[nz>0?3:2];
     }
+    /** Drawn over the model each frame, inside the view's clip rectangle (the Transform handle). */
+    interface Overlay { void draw(ImDrawList dl, boolean hovered, float mouseX, float mouseY); }
+    Overlay overlay;
+    /** Screen position of a world point for overlays; NaN in perspective behind the eye. */
+    float screenX(double x,double y,double z) { return px(x,y,z); }
+    float screenY(double x,double y,double z) { return py(x,y,z); }
+    /** Screen pixels per block at a world point (the ortho zoom, or the perspective scale at its distance). */
+    double pixelsAt(double x,double y,double z) {
+        if (!perspective) return scale;
+        double zc=camZ(x,y,z);
+        return zc<FaceSet.NEAR ? 0 : focal/zc;
+    }
+    /** The world directions of screen right and screen up. */
+    double[] screenRight() { return new double[]{cy,0,-sy}; }
+    double[] screenUp() { return new double[]{-sy*sp,cp,-cy*sp}; }
+    /** How much a direction at a world point turns towards the viewer: positive when it points at the eye. */
+    double towardViewer(double px,double py,double pz,double dx,double dy,double dz) {
+        if (!perspective) return depth(dx,dy,dz);
+        return dx*(eyeX-px)+dy*(eyeY-py)+dz*(eyeZ-pz);
+    }
+
     /** True while the pointer is over the view (its keys: Home, Num . and the numpad views). */
     boolean hovered;
     /** A ground grid on y = 0 (block lines, brighter every 16 blocks like chunk borders) and the corner axis gizmo. */
@@ -393,6 +414,7 @@ final class SolidView {
             if (!Float.isNaN(tx)) dl.addText(tx,ty,Ui.c(MubTheme.WARN),r.metadata().get("role").getAsString());
         }
         for (Curve curve : g.curves) drawCurve(dl,curve);
+        if (overlay!=null && !flying()) overlay.draw(dl,hovered,mx,my);
         if (axes) drawAxes(dl,x+30,y+h-30);
         dl.popClipRect();
         return hit;

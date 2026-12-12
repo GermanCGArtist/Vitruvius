@@ -395,6 +395,8 @@ public final class GraphEvaluator {
             case VECTOR -> switch (key) {
                 case "other", "direction", "end" -> n.otherVector;
                 case "third" -> n.thirdVector;
+                case "scale" -> n.scale == null ? Vec3d.ONE : n.scale;
+                case "pivot" -> n.pivot == null ? Vec3d.ZERO : n.pivot;
                 case "vector" -> n.op == Op.COMPONENT ? Vec3d.ZERO : n.vector;
                 default -> n.vector;
             };
@@ -574,6 +576,49 @@ public final class GraphEvaluator {
             if (includes.test(target)) dest.erase(target);
         }
         if (copyRegions) for (Region r : source.regions) dest.regions.add(new Region(r.metadata,r.box.transformed(move)));
+    }
+    /** Transform's largest whole-block scale factor per axis. */
+    static final int MAX_SCALE = 64;
+    /** Scale factors rounded to whole blocks, 1 to {@link #MAX_SCALE}. */
+    static Vec3i scaleFactors(Vec3d scale) {
+        return new Vec3i(Math.clamp(Math.round(scale.x()),1,MAX_SCALE),Math.clamp(Math.round(scale.y()),1,MAX_SCALE),
+                Math.clamp(Math.round(scale.z()),1,MAX_SCALE));
+    }
+    /** The first cell a block {@code q} (relative to the pivot block) covers once scaled by {@code s}: the pivot block stays centred. */
+    static int scaledStart(int q, int s) { return q*s - (s-1)/2; }
+    /** Every block of {@code g} grown into s.x by s.y by s.z blocks about the pivot block (Houdini's scale, whole blocks). */
+    private Geometry scaled(Geometry g, Vec3i s, Vec3i pivot) {
+        if (s.x() == 1 && s.y() == 1 && s.z() == 1) return g;
+        long per = (long)s.x()*s.y()*s.z();
+        budget((g.blocks.size() + g.cuts.size()) * per);
+        Geometry out = new Geometry();
+        for (var e : g.blocks.entrySet()) {
+            for (Vec3i p : cells(e.getKey(),s,pivot)) {
+                out.put(p,e.getValue());
+                String winner = g.winners.get(e.getKey());
+                if (winner != null) out.winners.put(p,winner);
+            }
+        }
+        for (Vec3i c : g.cuts) for (Vec3i p : cells(c,s,pivot)) if (!out.blocks.containsKey(p)) out.cuts.add(p);
+        for (var group : g.groups.entrySet()) {
+            Set<Vec3i> into = out.groups.computeIfAbsent(group.getKey(), k -> new LinkedHashSet<>());
+            for (Vec3i p : group.getValue()) into.addAll(cells(p,s,pivot));
+        }
+        for (Region r : g.regions) {
+            Vec3i lo = cells(r.box.min(),s,pivot).getFirst();
+            Vec3i hi = cells(r.box.maxExclusive().sub(new Vec3i(1,1,1)),s,pivot).getLast();
+            out.regions.add(new Region(r.metadata,new Box(lo,hi.add(new Vec3i(1,1,1)))));
+        }
+        out.overlaps = g.overlaps;
+        return out;
+    }
+    /** The blocks one block covers once scaled, lowest corner first and highest last. */
+    private static List<Vec3i> cells(Vec3i p, Vec3i s, Vec3i pivot) {
+        int x0 = pivot.x()+scaledStart(p.x()-pivot.x(),s.x()), y0 = pivot.y()+scaledStart(p.y()-pivot.y(),s.y()),
+                z0 = pivot.z()+scaledStart(p.z()-pivot.z(),s.z());
+        List<Vec3i> out = new ArrayList<>(s.x()*s.y()*s.z());
+        for (int x=0;x<s.x();x++) for (int y=0;y<s.y();y++) for (int z=0;z<s.z();z++) out.add(new Vec3i(x0+x,y0+y,z0+z));
+        return out;
     }
     record Locations(List<Vec3i> points) {}
     /**
@@ -997,7 +1042,12 @@ public final class GraphEvaluator {
             case TRANSFORM -> {
                 var rotation = new GridRotation(intNumber(n,"turnsX",n.turnsX),intNumber(n,"turns",n.turns),
                         intNumber(n,"turnsZ",n.turnsZ));
-                overlay(result,geo(n,"geometry"),vec3i(n,"offset",n.vector),rotation,p -> true);
+                Vec3i pivot = vec3i(n,"pivot",n.pivot == null ? Vec3d.ZERO : n.pivot);
+                Vec3i factors = scaleFactors(vec3d(n,"scale",n.scale == null ? Vec3d.ONE : n.scale));
+                Geometry source = scaled(geo(n,"geometry"),factors,pivot);
+                // R(S(p - pivot)) + pivot + offset, with S already applied: R is linear, so fold the pivot into the offset
+                Vec3i offset = vec3i(n,"offset",n.vector).add(pivot).sub(rotation.apply(pivot));
+                overlay(result,source,offset,rotation,p -> true);
             }
             case ALIGN_TOP -> {
                 Geometry asset = geo(n,"asset");

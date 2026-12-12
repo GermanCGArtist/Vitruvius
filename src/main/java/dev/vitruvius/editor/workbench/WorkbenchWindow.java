@@ -26,6 +26,12 @@ import static dev.vitruvius.editor.workbench.AssemblyGraph.*;
 public final class WorkbenchWindow {
     public boolean open;
     private final SolidView view=new SolidView();
+    /** Houdini's transform handle for the selected Transform node (T move, R rotate, E scale, Insert pivot). */
+    private final TransformHandle handle=new TransformHandle(view);
+    private final TransformHandle.Host handleHost=new TransformHandle.Host() {
+        @Override public void change(Runnable change) { numericChange(change); }
+        @Override public void endDrag() { numericEdited=false; }
+    };
     private final NodeEditor nodes=new NodeEditor(this);
     private final BlockBrowser blockBrowser=new BlockBrowser();
     private static final List<String> ROTATIONS=List.of("0","90","180","270");
@@ -314,6 +320,8 @@ public final class WorkbenchWindow {
                 if (lookup.matches("frame.all",key,mods) || lookup.matches("frame.alt",key,mods) || lookup.matches("frame",key,mods)) { view.fit(); continue; }
                 String id=VIEW_KEYS.stream().filter(v->lookup.matches(v,key,mods)).findFirst().orElse(null);
                 if (id!=null) { view.view(id); continue; }
+                TransformHandle.Mode mode=java.util.Arrays.stream(TransformHandle.Mode.values()).filter(m->lookup.matches(m.key,key,mods)).findFirst().orElse(null);
+                if (mode!=null) { handle.mode=mode; handle.visible=true; continue; }
             }
             if (lookup.matches("panel.properties",key,mods) || area==Area.GRAPH && lookup.matches("node.parameters",key,mods)) showInspector=!showInspector;
         }
@@ -518,12 +526,16 @@ public final class WorkbenchWindow {
         if (ImGui.checkbox("Perspective",view.perspective)) view.view("view.ortho");
         Ui.tooltip("Perspective view (Numpad 5). Hold the right mouse button to fly: move the mouse to look, W A S D to move,"
                 +" Q E down / up, Shift faster, wheel sets the speed. Middle mouse still orbits, Shift + middle pans.");
+        if (selected!=null && selected.op==Op.TRANSFORM) handleToolbar();
         ImGui.beginChild("##solid",0,0,true,ImGuiWindowFlags.NoScrollbar|ImGuiWindowFlags.NoScrollWithMouse);
+        Node handled=selected;
+        view.overlay=(dl,over,mx,my)->handle.draw(handled,dl,over,mx,my,handleHost);
         SolidView.Hit hit=view.draw(preview,ghost,Math.max(1,ImGui.getContentRegionAvailX()),Math.max(1,ImGui.getContentRegionAvailY()-ImGui.getFrameHeightWithSpacing()));
         if (!ImGui.isMouseDown(0)) { strokeActive=false; painted.clear(); }
         if (hit!=null && ImGui.isMouseClicked(0) && selected.op==Op.EDIT && !tool.equals("Inspect")) strokeActive=true;
         if (hit!=null && strokeActive) paint(hit);
-        String status=view.flyStatus()!=null?view.flyStatus():!previewError.isEmpty()?previewError:preview==null?"Evaluating...":preview.field!=null?fieldStatus(preview):hit!=null && preview.blocks.containsKey(hit.block())?
+        if (handle.dragging() && !ImGui.isMouseDown(0)) handle.cancel(handleHost);   // released while the view drew no model
+        String status=view.flyStatus()!=null?view.flyStatus():handle.status()!=null?handle.status():!previewError.isEmpty()?previewError:preview==null?"Evaluating...":preview.field!=null?fieldStatus(preview):hit!=null && preview.blocks.containsKey(hit.block())?
                 hit.block()+"   "+preview.blocks.get(hit.block()).state()+winner(hit.block()):
                 preview.blocks.size()+" blocks   /   "+preview.regions.size()+" region boxes   /   "+preview.overlaps+" overlaps"
                         +(pending!=null?"   /   updating...":"");
@@ -1393,6 +1405,7 @@ public final class WorkbenchWindow {
         if (n.op==Op.ARRAY && free(n,"step") || n.op==Op.TRANSFORM && free(n,"offset")
                 || n.op==Op.VECTOR || n.op==Op.VECTOR_INPUT)
             vector3d("XYZ",n.vector,v->n.vector=v);
+        if (n.op==Op.TRANSFORM) drawTransformExtras(n);
         if (n.op==Op.BOUNDS && parameterCombo("Measure",n.measure)) {
             for (String mode:List.of("min","max","size")) if (ImGui.selectable(mode)) edit("Measure",()->n.measure=mode);
             ImGui.endCombo();
@@ -1813,6 +1826,32 @@ public final class WorkbenchWindow {
         }
         ImGui.endCombo();
     }
+    /** Transform: Houdini's scale (whole blocks) and pivot, and the handle's centre-pivot button. */
+    private void drawTransformExtras(Node n) {
+        if (free(n,"scale")) {
+            vector("Scale",GraphEvaluator.scaleFactors(n.scale==null?Vec3d.ONE:n.scale),v->n.scale=Vec3d.of(GraphEvaluator.scaleFactors(Vec3d.of(v))));
+            Ui.tooltip("Each block becomes this many blocks along the node's own X, Y and Z (1 to "+GraphEvaluator.MAX_SCALE+").");
+        }
+        if (free(n,"pivot")) {
+            vector3d("Pivot",n.pivot==null?Vec3d.ZERO:n.pivot,v->n.pivot=v);
+            Ui.tooltip("The input block that scaling and turning go about. Houdini's order: scale, rotate, then move by the offset.");
+        }
+        boolean shown=flag.equals(n.id) && preview!=null && !preview.blocks.isEmpty();
+        boolean movable=free(n,"offset") && free(n,"pivot");
+        if (!shown || !movable) ImGui.beginDisabled();
+        if (ImGui.button("Centre pivot")) {
+            var box=preview.bounds();
+            Vec3i size=box.size();
+            Vec3i middle=box.min().add(new Vec3i(Math.floorDiv(size.x()-1,2),Math.floorDiv(size.y()-1,2),Math.floorDiv(size.z()-1,2)));
+            TransformMath.Xform moved=TransformMath.pivotAt(TransformHandle.xform(n),middle);
+            Vec3i shift=moved.offset().sub(TransformHandle.xform(n).offset());
+            edit("Centre pivot",()->{ n.pivot=Vec3d.of(moved.pivot()); n.vector=n.vector.add(Vec3d.of(shift)); });
+        }
+        if (!shown || !movable) ImGui.endDisabled();
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.setTooltip(movable?"Move the pivot (and the handle) to the middle of this node's output; the result stays put.\nDisplay this node first (R in the graph).":"Offset or pivot is wired or referenced.");
+    }
+
     private void rotation(String label,int turns,java.util.function.IntConsumer setter) {
         int current = Math.floorMod(turns,4);
         if (parameterCombo(label,ROTATIONS.get(current))) {
@@ -1889,6 +1928,23 @@ public final class WorkbenchWindow {
             integer(String.valueOf("XYZ".charAt(axis)),value.get(axis),v->setter.accept(value.with(component,v)));
         }
         ImGui.popID();
+    }
+
+    /** The Transform handle's mode buttons in the viewport header (Houdini's T, R, E and Insert). */
+    private void handleToolbar() {
+        ImGui.sameLine();
+        if (ImGui.checkbox("Handle",handle.visible)) handle.visible=!handle.visible;
+        Ui.tooltip("Show the Transform node's handle: drag arrows, squares, rings and cubes to change its parameters.");
+        for (TransformHandle.Mode mode:TransformHandle.Mode.values()) {
+            ImGui.sameLine();
+            if (ImGui.radioButton(mode.label,handle.visible && handle.mode==mode)) { handle.mode=mode; handle.visible=true; }
+            Ui.tooltip(switch (mode) {
+                case MOVE -> "Move ("+Keymap.textOf(mode.key)+"): drag an arrow along its axis, a square in its plane, the dot in the screen plane.";
+                case ROTATE -> "Rotate ("+Keymap.textOf(mode.key)+"): drag a ring to turn in quarter turns about that world axis.";
+                case SCALE -> "Scale ("+Keymap.textOf(mode.key)+"): drag a cube to scale along the node's own axis, the centre to scale evenly. Whole blocks only.";
+                case PIVOT -> "Pivot ("+Keymap.textOf(mode.key)+"): move the point that scaling and turning go about. The result stays where it is.";
+            });
+        }
     }
 
     private void numericChange(Runnable change) {

@@ -182,6 +182,8 @@ public final class GraphOps {
             case VECTOR -> switch (socket) {
                 case "other", "direction", "end" -> "otherVector";
                 case "third" -> "thirdVector";
+                case "scale" -> "scale";
+                case "pivot" -> "pivot";
                 case "vector" -> n.op == Op.COMPONENT ? null : "vector";
                 default -> "vector";
             };
