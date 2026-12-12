@@ -261,7 +261,7 @@ final class SolidView {
         boolean orbit=active && ImGui.isMouseDragging(2) && !shift;
         boolean pan=active && ImGui.isMouseDragging(2) && shift;
         if (orbit && (delta.x!=0 || delta.y!=0)) {
-            yaw+=delta.x*.012; pitch=Math.clamp(pitch+delta.y*.012,-Math.PI/2,Math.PI/2);
+            yaw+=delta.x*.006; pitch=Math.clamp(pitch+delta.y*.006,-Math.PI/2,Math.PI/2);
             projectionDirty=true;
         }
         cy=Math.cos(yaw); sy=Math.sin(yaw); cp=Math.cos(pitch); sp=Math.sin(pitch);
@@ -277,23 +277,16 @@ final class SolidView {
         if (g==null) return null;
         long atlas=BlockIcons.atlas();
         if (atlas!=texture) { texture=atlas; models.clear(); exposed=null; projectionDirty=true; }
-        // Hidden faces are dropped with samples at most a pixel apart (a power of two, so zooming rarely re-culls).
-        // While the camera turns the view is rebuilt every frame, so it keeps every face then and culls on release:
-        // coarser samples would drop faces that still show and leave holes in the model.
-        cullCell = orbit ? 0 : Math.pow(2, Math.floor(Math.log(1/Math.max(pixels,1e-3))/Math.log(2)));
-        if (!perspective && cullCell != builtCell && (cullCell < builtCell || builtCell == 0 || faces == null || !faces.culled))
-            projectionDirty = true;
         if (previous!=g) bounds=g.bounds();
         if (fitPending || pixels<=0) { fitTo(bounds,w,h); fitPending=false; }
-        else if (lastW>0 && (w!=lastW || h!=lastH)) pixels*=Math.min(w/lastW,h/lastH);   // a resized panel keeps the framing
+        else if (lastW>0 && (w!=lastW || h!=lastH)) pixels=ViewScale.resize(pixels,lastW,lastH,w,h);   // a resized panel keeps the framing
         lastW=w; lastH=h;
         midX=x+w/2; midY=y+h/2;
         if (flying) {
             // the wheel sets the fly speed through flyScroll: the captured pointer gives ImGui no wheel
         } else if (hovered && io.getMouseWheel()!=0) {
             // zoom about the pointer: the point under it stays under it
-            double f=Math.pow(1.15,io.getMouseWheel());
-            double next=Math.clamp(pixels*f,.5,400);
+            double next=ViewScale.zoom(pixels,io.getMouseWheel());
             double rx=(ImGui.getMousePosX()-midX)/pixels, uy=(midY-ImGui.getMousePosY())/pixels;
             double keep=1-pixels/next;
             centerX+=(cy*rx-sy*sp*uy)*keep;
@@ -301,6 +294,12 @@ final class SolidView {
             centerZ+=(-sy*rx-cy*sp*uy)*keep;
             pixels=next;
         }
+        // Hidden faces are dropped with samples at most a pixel apart (a power of two, so zooming rarely re-culls).
+        // While the camera turns the view is rebuilt every frame, so it keeps every face then and culls on release:
+        // coarser samples would drop faces that still show and leave holes in the model.
+        cullCell = orbit ? 0 : Math.pow(2, Math.floor(Math.log(1/Math.max(pixels,1e-3))/Math.log(2)));
+        if (!perspective && cullCell != builtCell && (cullCell < builtCell || builtCell == 0 || faces == null || !faces.culled))
+            projectionDirty = true;
         scale=pixels;
         ox=midX-scale*u(centerX,centerZ); oy=midY+scale*v(centerX,centerY,centerZ);
         // the perspective eye: focal / pixels in front of the centre, so the centre's plane keeps the ortho scale

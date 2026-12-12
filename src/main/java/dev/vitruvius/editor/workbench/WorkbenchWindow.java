@@ -505,13 +505,16 @@ public final class WorkbenchWindow {
         }
         ImGui.alignTextToFramePadding();
         panelTitle("Viewport");
-        ImGui.sameLine();
+        toolbarItem("Fit");
+        if (ImGui.button("Fit")) view.fit();
+        Ui.tooltip("Frame the entire model. Middle drag orbits, Shift + middle drag pans, wheel zooms at the pointer.");
+        toolbarItem("Grid",ImGui.getFrameHeight());
         if (ImGui.checkbox("Grid",view.grid)) { view.grid=!view.grid; session.setFlag("workbenchGrid",view.grid); }
         Ui.tooltip("Ground grid on y = 0: one line per block, brighter every 16 (chunk borders). X axis red, Z axis blue.");
-        ImGui.sameLine();
+        toolbarItem("Axes",ImGui.getFrameHeight());
         if (ImGui.checkbox("Axes",view.axes)) { view.axes=!view.axes; session.setFlag("workbenchAxes",view.axes); }
         Ui.tooltip("Show which way X, Y and Z point.");
-        ImGui.sameLine();
+        toolbarItem("Perspective",ImGui.getFrameHeight());
         if (ImGui.checkbox("Perspective",view.perspective)) view.view("view.ortho");
         Ui.tooltip("Perspective view (Numpad 5). Hold the right mouse button to fly: move the mouse to look, W A S D to move,"
                 +" Q E down / up, Shift faster, wheel sets the speed. Middle mouse still orbits, Shift + middle pans.");
@@ -563,6 +566,8 @@ public final class WorkbenchWindow {
     private void graphToolbar(EditorSession session) {
         ImGui.alignTextToFramePadding();
         panelTitle("Graph");
+        toolbarItem("Frame all");
+        if (ImGui.button("Frame all")) nodes.frame();
         toolbarItem("Actions");
         if (ImGui.button("Actions")) ImGui.openPopup("Graph actions");
         if (ImGui.beginPopup("Graph actions")) {
@@ -644,21 +649,21 @@ public final class WorkbenchWindow {
             }
             ImGui.endPopup();
         }
-        ImGui.sameLine();
+        toolbarItem("Shape Generator");
         if (ImGui.button("Shape Generator")) ImGui.openPopup("Shape tools");
         if (ImGui.beginPopup("Shape tools")) {
             if (ImGui.menuItem("Add procedural shape node")) nodes.select(addShape());
             if (ImGui.menuItem("Open sketch and palette editor")) { open=false; ShapeWindow.open(session,null); }
             ImGui.endPopup();
         }
-        ImGui.sameLine(); if (ImGui.button("Bake...")) bakeDialog(root.output);
-        ImGui.sameLine(); if (ImGui.button("Link to scene")) safely(()->{
+        toolbarItem("Bake..."); if (ImGui.button("Bake...")) bakeDialog(root.output);
+        toolbarItem("Link to scene"); if (ImGui.button("Link to scene")) safely(()->{
             if (session.scene().activeProject()==null) throw new IOException("Create or open a scene project before linking");
             evaluate(root.output);
             saveOrPrompt(session,true);
         });
-        ImGui.sameLine(); if (ImGui.button("Assets")) toggleLibrary();
-        ImGui.sameLine(); if (ImGui.button("Edit")) ImGui.openPopup("Assembly edit");
+        toolbarItem("Assets"); if (ImGui.button("Assets")) toggleLibrary();
+        toolbarItem("Edit"); if (ImGui.button("Edit")) ImGui.openPopup("Assembly edit");
         if (ImGui.beginPopup("Assembly edit")) {
             if (ImGui.menuItem("Undo","Ctrl Z",false,canUndo())) history(false);
             if (ImGui.menuItem("Redo","Ctrl Shift Z",false,history.canRedo())) history(true);
@@ -669,7 +674,7 @@ public final class WorkbenchWindow {
             ImGui.sameLine();
             if (ImGui.button("Parent assembly")) { Path p=parents.peek(); requestOpen(p); if (p.equals(file)) parents.pop(); }
         }
-        if (!scope.isEmpty()) { ImGui.sameLine(); if (ImGui.button("Up one assembly")) leave(); }
+        if (!scope.isEmpty()) { toolbarItem("Up one assembly"); if (ImGui.button("Up one assembly")) leave(); }
         ImGui.separator();
         if (Ui.button("Undo",false,canUndo(),0,null)) history(false);
         Ui.tooltip("Undo · Cmd Z / Ctrl Z");

@@ -217,6 +217,7 @@ final class NodeEditor {
         if (zoom < 0.45f) return null;
         float r = Math.min(7.5f / zoom, GraphEdits.PILL_H * 0.30f);
         for (Node n : drawOrder().reversed()) {
+            if (Math.abs(gy - GraphEdits.outputY(n)) > r) continue;
             for (int i = 0; i < outputCount(n); i++) {
                 String wire = outputWire(n.id, i);
                 if (Math.hypot(gx - GraphEdits.outputX(n, wire), gy - GraphEdits.outputY(n)) <= r) return wire;
@@ -230,6 +231,7 @@ final class NodeEditor {
         if (zoom < 0.45f) return null;
         float r = Math.min(7.5f / zoom, GraphEdits.PILL_H * 0.30f);
         for (Node n : drawOrder().reversed()) {
+            if (Math.abs(gy - n.canvasY) > r) continue;
             List<String> sockets = n.sockets();
             if (sockets.isEmpty()) continue;
             for (int i = 0; i < sockets.size(); i++) {
@@ -591,11 +593,15 @@ final class NodeEditor {
     }
 
     private WireHit insertTarget(Node inserted) {
+        Map<String, Node> byId = HashMap.newHashMap(g().nodes.size());
+        for (Node n : g().nodes) byId.put(n.id, n);
+        return insertTarget(inserted, byId);
+    }
+
+    private WireHit insertTarget(Node inserted, Map<String, Node> byId) {
         WireHit closest = null;
         float distance = 20f;
         insertReach(inserted);
-        Map<String, Node> byId = HashMap.newHashMap(g().nodes.size());
-        for (Node n : g().nodes) byId.put(n.id, n);
         float left = sx(inserted.canvasX), top = sy(inserted.canvasY);
         float right = sx(inserted.canvasX + GraphEdits.width(inserted)), bottom = sy(inserted.canvasY + GraphEdits.height(inserted));
         for (Node target : g().nodes) {
@@ -613,6 +619,9 @@ final class NodeEditor {
                 if (sockIdx < 0) continue;
                 float bx = sx(GraphEdits.inputX(target, sockIdx)), by = sy(target.canvasY);
                 float bend = Math.max(24 * zoom, Math.abs(by - ay) * .5f);
+                // The cubic stays inside its control points' bounds.
+                if (Math.max(ax, bx) < left - distance || Math.min(ax, bx) > right + distance
+                        || Math.max(ay + bend, by) < top - distance || Math.min(ay, by - bend) > bottom + distance) continue;
                 for (int step = 0; step <= 24; step++) {
                     float[] point = bezier(ax, ay, bx, by, bend, step / 24f);
                     float dx = Math.max(0f, Math.max(left - point[0], point[0] - right));
@@ -621,6 +630,7 @@ final class NodeEditor {
                     if (gap < distance) {
                         distance = gap;
                         closest = new WireHit(source, link.getValue(), target, link.getKey(), input);
+                        if (gap == 0) return closest;
                     }
                 }
             }
@@ -723,7 +733,7 @@ final class NodeEditor {
         if (selectedBox != null && box(selectedBox) == null) selectedBox = null;
 
         Node insertCand = activeInsertCandidate();
-        WireHit liveInsert = insertCand != null ? insertTarget(insertCand) : null;
+        WireHit liveInsert = insertCand != null ? insertTarget(insertCand, byId) : null;
 
         for (Node n : g().nodes) {
             if (n.inputs.isEmpty()) continue;
@@ -1002,8 +1012,12 @@ final class NodeEditor {
     private String errorTip;
 
     private void node(ImDrawList dl, Node n, float mx, float my) {
-        float x = sx(n.canvasX), y = sy(n.canvasY), W = GraphEdits.width(n) * zoom, H = GraphEdits.height(n) * zoom;
-        if (!visible(x, y, x + W + GraphEdits.LABEL_CLEARANCE * zoom, y + H, 8 * zoom + 4)) return;
+        float x = sx(n.canvasX), y = sy(n.canvasY), H = GraphEdits.height(n) * zoom;
+        // Width needs the dynamic socket list. Reject rows and the right edge first.
+        float pad = 8 * zoom + 4;
+        if (y + H + pad < winY || y - pad > winY + winH || x - pad > winX + winW) return;
+        float W = GraphEdits.width(n) * zoom;
+        if (x + W + GraphEdits.LABEL_CLEARANCE * zoom + pad < winX) return;
         boolean isPicked = picked.contains(n.id), active = n == w.active(), flagged = w.flagged(n);
         if (n.op == Op.DOT) {                                              // a dot: a small circle in its type's colour
             float cx = x + W * 0.5f, cy = y + H * 0.5f, rad = W * 0.5f;
@@ -1048,6 +1062,8 @@ final class NodeEditor {
             float halo = Math.max(2f, 3f * zoom);
             dl.addRect(x - halo, y - halo, x + W + halo, y + H + halo, Ui.c(MubTheme.ERR, 0.9f), r + halo, ImDrawFlags.None, 2f);
         }
+
+        if (zoom < 0.22f) return; // Overview keeps selection, flags and errors.
 
         // Crisp dark Lucide icon centered inside pill body
         if (zoom >= 0.22f) {

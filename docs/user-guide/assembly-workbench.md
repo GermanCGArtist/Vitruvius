@@ -120,6 +120,8 @@ To move through a large build, hold the right mouse button and fly, as in the sc
 
 ## Viewport
 
+Use **Fit** above the viewport to bring the entire model back into view. Use **Frame all** above the graph to show every node. The two controls work independently.
+
 The viewport draws a ground grid on y = 0 with a line per block (coarser when zoomed out) and brighter lines every 16 blocks, the X axis in red and the Z axis in blue, plus a small axis gizmo. Toggle them with **Grid** and **Axes** above the viewport.
 
 ## Repeat and random values
