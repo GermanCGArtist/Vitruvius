@@ -2,7 +2,7 @@
 
 Vitruvius has a built-in [Model Context Protocol](https://modelcontextprotocol.io) server. An AI client such as
 Claude Code or Claude Desktop connects to it and edits the **Assembly Workbench** while you watch: it reads the graph,
-adds and wires nodes, runs graph scripts, and looks at what it built through rendered preview images.
+runs graph scripts, and checks what it built through text summaries or, when needed, rendered preview images.
 
 Every change is one undo step in the open document, so **Ctrl Z** takes back anything you do not like. Nothing is
 saved to disk until you (or the AI, with the `save` tool) save.
@@ -48,19 +48,21 @@ show me a preview."*
 
 ## Tools
 
+The server keeps its tool list short and its answers compact, because an AI client pays for every tool description and
+every answer on each request. The cheapest way to build is one `run_script` call per change.
+
 | Tool | What it does |
 |---|---|
-| `workbench_status` | Document, file, open graph level, displayed node, live preview state |
-| `open_workbench` | Shows the workbench in the game (enters the editor if needed) |
-| `list_node_types` | Every node type with its sockets; with `type`, its parameters, defaults and allowed values |
-| `get_graph` | Nodes of the open level: wires, socket values, references, changed parameters |
-| `add_node`, `set_node`, `connect`, `disconnect`, `delete_nodes` | Single edits |
-| `run_script` | A graph script (below): many nodes at once, one undo step, with a preview image of the result |
-| `preview` | Evaluates a node and returns images (isometric from any corner, top, front, side) and a summary: blocks, bounds, most used blocks, errors pinned to the failing node, time per node |
+| `get_graph` | Header (document, level, displayed node, preview state) and one text line per node: wires, own values, changed parameters |
+| `list_node_types` | Every node type with its sockets, one line each; with `type`, its parameters, defaults and allowed values |
+| `run_script` | A graph script (below): make, set, wire and delete many nodes at once, one undo step. Answers with a short text summary (blocks, size, errors); `image=true` adds a rendered PNG, `evaluate=false` skips the summary |
+| `preview` | Text summary of a node: blocks, bounds, most used blocks, errors pinned to the failing node. Pass `views` (isometric from any corner, top, front, side) to get PNG images, `detail` for time per node |
 | `inspect_blocks` | Exact blocks: a text map of one layer with a legend, or the blocks in a box |
-| `display_node`, `arrange`, `enter_group`, `leave_group`, `undo`, `redo` | Same as in the node editor |
-| `get_document`, `set_document` | The whole graph as `.lasm` JSON |
-| `new_assembly`, `list_assemblies`, `open_assembly`, `save` | Documents (unsaved changes are kept unless the AI passes `discard`) |
+| `level` | `enter` a group node to edit its subnet, or `up` to leave |
+| `history` | `undo` or `redo` |
+| `document` | `show` (open the workbench in the game), `list`, `new`, `open`, `save`, `get` and `set` (the whole graph as `.lasm` JSON) |
+
+Images are off by default: a PNG costs far more than the text summary. Ask for one only when the shape itself matters.
 
 ## Graph scripts
 
@@ -87,6 +89,7 @@ display row
 | `output <node>` | Wire into the level's Assembly Output |
 | `display <node>` | Show the node in the viewport |
 | `arrange` | Lay the level out |
+| `code <node> <<<` ... `>>>` | Set a Python node's script from the lines in between |
 
 - Types are the node type names (`shape`, `array`, `transform`, `repeat`, `noise`...) or menu labels (`"shape generator"`).
 - Keys are socket names or labels (setting the socket's own value while nothing is wired into it, like Array's
@@ -102,6 +105,6 @@ A script runs as one step: if any line fails, nothing changes and the error name
 ## Python nodes
 
 For logic that nodes make awkward, the AI can add a **Python** node and write its script with
-`set_node {"node": "Python", "params": {"code": "..."}}`. `list_node_types` with `type: python` gives the script API;
+a `code <node> <<<` block in a script. `list_node_types` with `type: python` gives the script API;
 `preview` returns what the script printed under `python_output`. See the
 [Assembly Workbench guide](assembly-workbench.md#python-node).

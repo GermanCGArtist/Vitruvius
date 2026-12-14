@@ -57,34 +57,23 @@ public final class WorkbenchTools {
     }
 
     private static final String SCRIPT_HELP = """
-            Vitruvius graph script, one statement per line (or separated by ;), # starts a comment:
-              name = type key=value ...     make a node (type: see list_node_types, e.g. shape, array, transform)
-              type key=value ...            make a node without a variable
-              set <node> key=value ...      change a node
-              connect <from>[#out] -> <to>[.socket]
-              disconnect <node>.<socket>
-              delete <node> ...
-              output <node>                 wire into the level's Assembly Output
-              display <node>                show the node in the viewport
-              arrange                       lay out the level
-            Values: 3, 2.5, true, [x,y,z], "text", minecraft:stone, enum names (dome, add, perlin) or JSON.
-            A value naming a script variable, or @Name / @"Name with spaces" / @id for a node already in the graph,
-            wires that node's output into the socket. ref.count="../Rows/count" sets a relative reference;
-            ref.count="=ch(\\"../Rows/count\\")*2" an expression.
-            Keys are socket names or labels (setting the socket's own value when unwired) or parameter names.
-            Example:
+            Graph script, one statement per line (or ;), # comments:
+              name = type key=value ...   make a node (types: list_node_types)
+              set <node> key=value ...    change; connect <from>[#out] -> <to>[.socket]; disconnect <node>.<socket>
+              delete <node> ...; output <node> (into the Assembly Output); display <node>; arrange
+              code <node> <<<             then lines of Python, ended by a line >>>
+            Values: 3, 2.5, true, [x,y,z], "text", minecraft:stone, enum names (dome, perlin) or JSON. A script variable or
+            @Name / @"Name with spaces" / @id as a value wires that node into the socket. ref.count="../Rows/count" is a reference.
+            Keys are socket names/labels (own value while unwired) or parameter names. Example:
               tower = shape shape=cylinder size=[7,12,7] block=minecraft:stone_bricks
-              hollow = shell geometry=tower
-              row = array geometry=hollow step=[10,0,0] count=4
+              row = array geometry=tower step=[10,0,0] count=4
               output row""";
 
     public static final String INSTRUCTIONS = """
-            Vitruvius is a Minecraft mod; its Assembly Workbench is a Houdini-style node graph that builds block \
-            structures. These tools edit the document open in the workbench, live, each change one undoable step. \
-            Start with workbench_status and get_graph; list_node_types tells what each node takes. Build with \
-            run_script (many nodes at once) or add_node / set_node / connect. Check your work with preview, which \
-            renders the result to an image, and inspect_blocks for exact blocks. Coordinates are blocks, Y is up. \
-            Nothing is written to disk until save.""";
+            Vitruvius Assembly Workbench: a Houdini-style node graph that builds Minecraft block structures, edited live \
+            (each change one undoable step). Cheapest way to work: get_graph once, then ONE run_script per change \
+            (it can make, set, wire and delete many nodes and returns a text summary). Use preview with views or \
+            run_script image=true only when you must see it; inspect_blocks gives exact blocks as text. Blocks, Y up.""";
 
     private final java.util.function.Supplier<Host> hosts;
 
@@ -99,88 +88,69 @@ public final class WorkbenchTools {
         return h;
     }
 
-    /** Registers every workbench tool on {@code server}. */
+    /** Registers every workbench tool on {@code server}. Few tools with short descriptions: every tool is sent to the model with each request. */
     public void register(McpServer server) {
-        server.add(new Tool("workbench_status", "The open assembly: name, file, the graph level being edited, its node count, "
-                + "the displayed node and the live preview's state.", schema(), a -> Result.ok(host().call(this::status))));
-        server.add(new Tool("open_workbench", "Shows the Assembly Workbench in the game (enters the editor if needed), so the player can watch.",
-                schema(), a -> Result.ok(host().call(() -> host().show() ? "The workbench is open." : "Cannot open the workbench now (no world loaded?)."))));
-        server.add(new Tool("list_node_types", "Node types. Without 'type': each type's output and sockets. With 'type': "
-                + "its sockets and every parameter with its default value and allowed values.",
-                schema(str("type", "A node type, such as ARRAY or 'shape generator'", false)), this::nodeTypes));
-        server.add(new Tool("get_graph", "The nodes of the open graph level: ID, type, name, what each socket is wired to "
-                + "(or its own value), references and changed parameters.",
-                schema(bool("all_params", "Every parameter instead of only those changed from the defaults", false)),
+        server.add(new Tool("get_graph", "Compact text list of the open graph level: header (document, level, displayed node, preview state), "
+                + "then one line per node: Name [id] TYPE, wires 'socket<-Source', own values, changed parameters.",
+                schema(bool("all_params", "Every parameter, not only those changed from the defaults", false)),
                 a -> Result.ok(host().call(() -> graph(bool(a, "all_params"))))));
-        server.add(new Tool("add_node", "Adds a node. Wire its inputs with 'inputs' and its output into other nodes with 'feeds'.",
-                schema(str("type", "Node type (list_node_types)", true), str("name", "Node name", false),
-                        obj("params", "Socket values and parameters, e.g. {\"count\": 4, \"step\": [10,0,0], \"block\": \"minecraft:stone\"}", false),
-                        obj("inputs", "Socket to source node (ID or name; 'node#1' for a second output), e.g. {\"geometry\": \"Box\"}", false),
-                        arr("feeds", "Sockets this node's output goes into: 'Node' or 'Node.socket', e.g. [\"Assembly Output.geometry\"]", false),
-                        bool("display", "Show the new node in the viewport", false)), this::addNode));
-        server.add(new Tool("set_node", "Changes a node: socket values (used while the socket is unwired), parameters, "
-                + "'name', or 'ref.<socket>' references.",
-                schema(str("node", "Node ID or name", true), obj("params", "Key to value, e.g. {\"count\": 6, \"shape\": \"DOME\"}", true)), this::setNode));
-        server.add(new Tool("connect", "Wires one node's output into another node's socket (the first socket of the right type when 'socket' is left out).",
-                schema(str("from", "Source node ID or name", true), str("to", "Destination node ID or name", true),
-                        str("socket", "Destination socket key or label", false), num("output", "Output index of the source (Separate XYZ has 0..2)", false)), this::connect));
-        server.add(new Tool("disconnect", "Removes the wire into a socket.",
-                schema(str("node", "Node ID or name", true), str("socket", "Socket key or label", true)), this::disconnect));
-        server.add(new Tool("delete_nodes", "Deletes nodes (not the Assembly Output) and their wires.",
-                schema(arr("nodes", "Node IDs or names", true)), this::deleteNodes));
-        server.add(new Tool("run_script", "Builds or changes a node setup from a short graph script, as one undoable step, and "
-                + "previews the result. " + SCRIPT_HELP,
-                schema(str("script", "The script", true), bool("preview", "Render the displayed (or output) node afterwards; default true", false)),
+        server.add(new Tool("list_node_types", "Node types with output and sockets, one line each. With 'type': its sockets, "
+                + "parameters with defaults and allowed values.",
+                schema(str("type", "A node type, such as ARRAY or 'shape generator'", false)), this::nodeTypes));
+        server.add(new Tool("run_script", "Build or change the graph with a graph script, as ONE undoable step. Prefer one script per "
+                + "change over many calls. Returns a short text summary (blocks, size, errors), no image unless image=true.\n" + SCRIPT_HELP,
+                schema(str("script", "The script", true), bool("evaluate", "Evaluate and summarize the result; default true", false),
+                        bool("image", "Also render an isometric PNG (costs many tokens); default false", false)),
                 this::runScript));
-        server.add(new Tool("preview", "Evaluates a node (default: the displayed one) and returns an image of what it makes plus a "
-                + "summary: block count, bounds, the most used blocks, and errors pinned to the failing node.",
+        server.add(new Tool("preview", "Evaluates a node (default: the displayed one): text summary with block count, bounds, "
+                + "most used blocks, errors pinned to the failing node. Images only when 'views' is given (they cost many tokens).",
                 schema(str("node", "Node ID or name; default the displayed node", false),
-                        arr("views", "Any of iso_se, iso_sw, iso_nw, iso_ne, top, front, side; default [iso_se]", false),
-                        num("size", "Longer image side in pixels, 128..1024; default 512", false)), this::preview));
-        server.add(new Tool("inspect_blocks", "Exact blocks a node makes: a top-down text map of one Y layer (with a legend), "
+                        arr("views", "Render these as PNG: iso_se, iso_sw, iso_nw, iso_ne, top, front, side", false),
+                        num("size", "Longer image side in pixels, 128..1024; default 384", false),
+                        bool("detail", "Add time and blocks per node", false)), this::preview));
+        server.add(new Tool("inspect_blocks", "Exact blocks a node makes: a text map of one Y layer with a legend, "
                 + "or a list of blocks inside a box.",
                 schema(str("node", "Node ID or name; default the displayed node", false),
                         num("y", "Layer to map; default the lowest layer", false),
                         arr("box", "List the blocks in [minX,minY,minZ,maxX,maxY,maxZ] instead of a map", false),
                         num("limit", "Most blocks to list; default 400", false)), this::inspectBlocks));
-        server.add(new Tool("display_node", "Shows a node in the workbench viewport (its display flag).",
-                schema(str("node", "Node ID or name", true)), this::displayNode));
-        server.add(new Tool("arrange", "Lays out the nodes of the open level top to bottom.", schema(),
-                a -> edit("Arrange", () -> GraphEdits.arrangeAll(host().level()), "Arranged.")));
-        server.add(new Tool("enter_group", "Opens the subnet of an assembly or repeat node for editing; the other tools then work inside it.",
-                schema(str("node", "Group node ID or name", true)), this::enterGroup));
-        server.add(new Tool("leave_group", "Goes back up one level.", schema(),
-                a -> Result.ok(host().call(() -> host().leave() ? "Now at " + levelName() : "Already at the top level."))));
-        server.add(new Tool("undo", "Undoes the last change of the document (also the player's).", schema(),
-                a -> Result.ok(host().call(() -> host().undo() ? "Undone." : "Nothing to undo."))));
-        server.add(new Tool("redo", "Redoes the last undone change.", schema(),
-                a -> Result.ok(host().call(() -> host().redo() ? "Redone." : "Nothing to redo."))));
-        server.add(new Tool("get_document", "The whole assembly graph as .lasm JSON (every level), for backup or bulk edits.",
-                schema(), a -> Result.ok(host().call(() -> AssemblyGraph.JSON.toJsonTree(host().root())))));
-        server.add(new Tool("set_document", "Replaces the whole assembly graph with .lasm graph JSON (as get_document returns), as one undoable step.",
-                schema(str("graph", "Graph JSON", true)), this::setDocument));
-        server.add(new Tool("new_assembly", "Starts a new assembly document (a shape and the output), or the shelving example.",
-                schema(bool("example", "Start from the shelving example", false), bool("discard", "Throw away unsaved changes", false)), this::newAssembly));
-        server.add(new Tool("list_assemblies", "The .lasm files in the document's folder and its subfolders.", schema(), a -> listAssemblies()));
-        server.add(new Tool("open_assembly", "Opens a .lasm file (path relative to the document's folder, as list_assemblies gives it).",
-                schema(str("path", "File path", true), bool("discard", "Throw away unsaved changes", false)), this::openAssembly));
-        server.add(new Tool("save", "Saves the document: to its file, or under a new name in its folder.",
-                schema(str("name", "File name without .lasm; needed when the document was never saved", false)), this::save));
+        server.add(new Tool("level", "Moves between graph levels: 'enter' a group node (assembly or repeat) to edit its subnet, or 'up' to leave. "
+                + "Scripts and get_graph work on the open level.",
+                schema(str("enter", "Group node ID or name", false), bool("up", "Go up one level", false)), this::level));
+        server.add(new Tool("history", "Undo or redo the last change of the document (also the player's).",
+                schema(str("action", "undo or redo", true)),
+                a -> Result.ok(host().call(() -> switch (require(a, "action").toLowerCase(Locale.ROOT)) {
+                    case "undo" -> host().undo() ? "Undone." : "Nothing to undo.";
+                    case "redo" -> host().redo() ? "Redone." : "Nothing to redo.";
+                    default -> throw new IllegalArgumentException("action is undo or redo");
+                }))));
+        server.add(new Tool("document", "Documents: action show (open the workbench so the player can watch), list (.lasm files), "
+                + "new, open, save, get (whole graph JSON, large) or set (replace the graph with JSON).",
+                schema(str("action", "show, list, new, open, save, get or set", true),
+                        str("path", "open: file as list gives it", false),
+                        str("name", "save: file name without .lasm; needed when never saved", false),
+                        str("graph", "set: graph JSON", false),
+                        bool("example", "new: start from the shelving example", false),
+                        bool("discard", "new/open: throw away unsaved changes", false)), this::document));
     }
 
     // ------------------------------------------------------------------ reading
 
-    private JsonObject status() {
-        JsonObject o = new JsonObject();
-        o.addProperty("document", host().documentName());
-        o.addProperty("file", host().file() == null ? "not saved yet" : host().file().toString());
-        o.addProperty("unsaved_changes", host().dirty());
-        o.addProperty("level", levelName());
-        o.addProperty("nodes", host().level().nodes.size());
-        Node shown = GraphOps.find(host().level(), host().displayed());
-        o.addProperty("displayed", shown == null ? host().displayed() : shown.name + " [" + shown.id + "]");
-        o.add("preview", host().previewState());
-        return o;
+    /** JSON as short text: {@code a=1, b{c=2}, d=[x, y]}; keeps tokens down against pretty JSON. */
+    static String flat(JsonElement e) {
+        if (e == null || e.isJsonNull()) return "";
+        if (e.isJsonPrimitive()) return e.getAsString();
+        if (e.isJsonArray()) {
+            StringJoiner j = new StringJoiner(", ", "[", "]");
+            for (JsonElement x : e.getAsJsonArray()) j.add(flat(x));
+            return j.toString();
+        }
+        StringJoiner j = new StringJoiner(", ");
+        for (var en : e.getAsJsonObject().entrySet()) {
+            JsonElement v = en.getValue();
+            j.add(v.isJsonObject() ? en.getKey() + "{" + flat(v) + "}" : en.getKey() + "=" + flat(v));
+        }
+        return j.toString();
     }
 
     private String levelName() {
@@ -191,170 +161,67 @@ public final class WorkbenchTools {
         return String.join(" / ", names);
     }
 
-    private JsonObject graph(boolean all) {
+    private String graph(boolean all) {
         AssemblyGraph g = host().level();
-        JsonObject o = new JsonObject();
-        o.addProperty("level", levelName());
-        o.addProperty("output", g.output);
-        o.addProperty("displayed", host().displayed());
-        JsonArray nodes = new JsonArray();
-        for (Node n : g.nodes) nodes.add(GraphOps.describe(g, n, all));
-        o.add("nodes", nodes);
-        if (!g.boxes.isEmpty()) {
-            JsonArray boxes = new JsonArray();
-            for (NetworkBox b : g.boxes) boxes.add((b.note != null ? "note: " + b.note : b.title) + (b.members == null ? "" : " " + b.members.size() + " nodes"));
-            o.add("boxes", boxes);
-        }
-        return o;
+        Node shown = GraphOps.find(g, host().displayed());
+        StringBuilder out = new StringBuilder();
+        out.append(host().documentName()).append(host().file() == null ? " (not saved)" : host().dirty() ? " (unsaved changes)" : "")
+                .append(" | level: ").append(levelName()).append(" | ").append(g.nodes.size()).append(" nodes")
+                .append(" | displayed: ").append(shown == null ? host().displayed() : shown.name);
+        JsonObject state = host().previewState();
+        if (state != null && !state.isEmpty()) out.append(" | preview: ").append(flat(state));
+        out.append('\n');
+        for (Node n : g.nodes) out.append(GraphOps.line(g, n, all)).append('\n');
+        for (NetworkBox b : g.boxes) out.append("box: ").append(b.note != null ? "note: " + b.note : b.title)
+                .append(b.members == null ? "" : " (" + b.members.size() + " nodes)").append('\n');
+        return out.toString().stripTrailing();
     }
 
     private Result nodeTypes(JsonObject a) {
         String type = str(a, "type");
         if (type == null) {
-            JsonObject out = new JsonObject();
+            StringBuilder out = new StringBuilder();
             for (Op op : Op.values()) {
                 if (op == Op.OUTPUT) continue;
                 Node n = new Node(op, GraphEdits.title(op));
-                out.addProperty(op.name(), GraphEdits.title(op) + " -> " + (op == Op.SEPARATE_XYZ ? "number x3" : op.type.name().toLowerCase(Locale.ROOT))
-                        + (n.sockets().isEmpty() ? "" : "; sockets " + GraphOps.socketList(n)));
+                out.append(op.name()).append(" -> ").append(op == Op.SEPARATE_XYZ ? "number x3" : op.type.name().toLowerCase(Locale.ROOT))
+                        .append(n.sockets().isEmpty() ? "" : "; " + GraphOps.socketList(n)).append('\n');
             }
-            out.addProperty("OUTPUT", "Assembly Output: one per level, already there; wire the result into its geometry socket");
-            return Result.ok(out);
+            out.append("OUTPUT: the level's Assembly Output, already there; wire the result into its geometry socket");
+            return Result.ok(out.toString());
         }
         Op op = GraphOps.op(type);
         AssemblyGraph scratch = new AssemblyGraph();
         Node n = scratch.add(op, GraphEdits.title(op));
-        JsonObject out = new JsonObject();
-        out.addProperty("type", op.name());
-        out.addProperty("title", GraphEdits.title(op));
-        out.addProperty("output", op == Op.SEPARATE_XYZ ? "number x3 (#0 x, #1 y, #2 z)" : n.type().name().toLowerCase(Locale.ROOT));
-        JsonObject sockets = new JsonObject();
+        StringBuilder out = new StringBuilder();
+        out.append(op.name()).append(" (").append(GraphEdits.title(op)).append(") -> ")
+                .append(op == Op.SEPARATE_XYZ ? "number x3 (#0 x, #1 y, #2 z)" : n.type().name().toLowerCase(Locale.ROOT)).append('\n');
+        out.append("sockets:");
         for (String s : n.sockets()) {
             Object local;
             try { local = GraphEvaluator.localValue(n, s); } catch (RuntimeException e) { local = null; }
-            String t = n.inputType(s).name().toLowerCase(Locale.ROOT);
             String label = n.socketLabel(s);
-            sockets.addProperty(label.equalsIgnoreCase(s) ? s : s + " (" + label + ")", t
-                    + (local instanceof Number || local instanceof String ? ", own value " + local
-                    : local instanceof Vec3d v ? ", own value [" + v.x() + ", " + v.y() + ", " + v.z() + "]" : ""));
+            out.append("\n  ").append(label.equalsIgnoreCase(s) ? s : s + " (" + label + ")").append(": ").append(n.inputType(s).name().toLowerCase(Locale.ROOT));
+            if (local instanceof Number || local instanceof String) out.append(" = ").append(local);
+            else if (local instanceof Vec3d v) out.append(" = [").append(v.x()).append(", ").append(v.y()).append(", ").append(v.z()).append(']');
         }
-        out.add("sockets", sockets);
-        out.add("params", GraphOps.params(n));
-        JsonObject choices = new JsonObject();
+        out.append("\nparams (defaults): ").append(flat(GraphOps.params(n)));
         for (String p : GraphOps.paramNames()) {
             try {
                 java.lang.reflect.Field f = Node.class.getDeclaredField(p);
                 if (f.getType().isEnum()) {
-                    JsonArray values = new JsonArray();
+                    StringJoiner values = new StringJoiner("|");
                     for (Object c : f.getType().getEnumConstants()) values.add(((Enum<?>) c).name());
-                    choices.add(p, values);
+                    out.append("\n  ").append(p).append(": ").append(values);
                 }
             } catch (NoSuchFieldException ignored) {}
         }
-        out.add("choices", choices);
-        if (op == Op.PYTHON) out.addProperty("help", PythonNode.HELP + "\nSet the script with set_node params {\"code\": \"...\"}.");
-        out.addProperty("note", "Most parameters only matter for some types; a socket's own value is used while nothing is wired into it. "
-                + "Set socket values by socket name (e.g. step=[1,0,0]); vectors as [x,y,z].");
-        return Result.ok(out);
+        if (op == Op.PYTHON) out.append("\n").append(PythonNode.HELP).append("\nSet the script with: code <node> <<< ... >>> in run_script.");
+        out.append("\nA socket's own value is used while nothing is wired into it; vectors are [x,y,z].");
+        return Result.ok(out.toString());
     }
 
     // ------------------------------------------------------------------ editing
-
-    private Result edit(String what, Runnable change, String done) throws Exception {
-        String error = host().call(() -> host().edit(what, () -> { change.run(); host().root().copy().validate(); }));
-        return error == null ? Result.ok(done) : Result.fail(error);
-    }
-
-    private Result addNode(JsonObject a) throws Exception {
-        Op op = GraphOps.op(require(a, "type"));
-        String[] made = new String[2];
-        String error = host().call(() -> {
-            String e = host().edit("Add node", () -> {
-                AssemblyGraph g = host().level();
-                Node n = GraphOps.add(g, op, str(a, "name"));
-                made[0] = n.id; made[1] = n.name;
-                if (a.has("inputs")) for (var in : a.getAsJsonObject("inputs").entrySet()) {
-                    String src = in.getValue().getAsString();
-                    GraphOps.wire(g, GraphOps.require(g, src), AssemblyGraph.sourceIndex(src.contains("#") ? src : "x"), n, in.getKey());
-                }
-                if (a.has("params")) for (var p : a.getAsJsonObject("params").entrySet()) GraphOps.set(g, n, p.getKey(), p.getValue());
-                if (a.has("feeds")) for (JsonElement f : a.getAsJsonArray("feeds")) {
-                    String target = f.getAsString();
-                    Node to = GraphOps.find(g, target);
-                    String socket = null;
-                    if (to == null && target.contains(".")) {
-                        to = GraphOps.require(g, target.substring(0, target.lastIndexOf('.')));
-                        socket = target.substring(target.lastIndexOf('.') + 1);
-                    }
-                    if (to == null) to = GraphOps.require(g, target);
-                    GraphOps.wire(g, n, 0, to, socket);
-                }
-                if (a.has("x") && a.has("y")) { n.canvasX = a.get("x").getAsFloat(); n.canvasY = a.get("y").getAsFloat(); }
-                else GraphOps.place(g, n);
-                host().root().copy().validate();
-            });
-            if (e == null && bool(a, "display")) host().display(GraphOps.require(host().level(), made[0]));
-            return e;
-        });
-        if (error != null) return Result.fail(error);
-        JsonObject out = new JsonObject();
-        out.addProperty("id", made[0]);
-        out.addProperty("name", made[1]);
-        out.add("node", host().call(() -> GraphOps.describe(host().level(), host().level().find(made[0]), false)));
-        return Result.ok(out);
-    }
-
-    private Result setNode(JsonObject a) throws Exception {
-        String key = require(a, "node");
-        JsonObject params = a.getAsJsonObject("params");
-        if (params == null) throw new IllegalArgumentException("params is required");
-        String[] id = new String[1];
-        String error = host().call(() -> host().edit("Set parameters", () -> {
-            AssemblyGraph g = host().level();
-            Node n = GraphOps.require(g, key);
-            id[0] = n.id;
-            for (var p : params.entrySet()) GraphOps.set(g, n, p.getKey(), p.getValue());
-            host().root().copy().validate();
-        }));
-        if (error != null) return Result.fail(error);
-        return Result.ok(host().call(() -> GraphOps.describe(host().level(), host().level().find(id[0]), false)));
-    }
-
-    private Result connect(JsonObject a) throws Exception {
-        String from = require(a, "from"), to = require(a, "to");
-        String[] socket = new String[1];
-        Result r = edit("Connect", () -> {
-            AssemblyGraph g = host().level();
-            int output = a.has("output") ? a.get("output").getAsInt() : from.contains("#") ? AssemblyGraph.sourceIndex(from) : 0;
-            Node src = GraphOps.require(g, from), dst = GraphOps.require(g, to);
-            socket[0] = dst.name + "." + GraphOps.wire(g, src, output, dst, str(a, "socket"));
-        }, "");
-        return r.error() ? r : Result.ok("Wired into " + socket[0]);
-    }
-
-    private Result disconnect(JsonObject a) throws Exception {
-        String node = require(a, "node"), socket = require(a, "socket");
-        return edit("Disconnect", () -> {
-            Node n = GraphOps.require(host().level(), node);
-            String key = GraphOps.socket(n, socket);
-            if (key == null) throw new IllegalArgumentException(n.name + " has no socket '" + socket + "'. Its sockets: " + GraphOps.socketList(n));
-            if (n.inputs.remove(key) == null) throw new IllegalArgumentException(n.name + "." + key + " has no wire");
-        }, "Disconnected.");
-    }
-
-    private Result deleteNodes(JsonObject a) throws Exception {
-        List<String> keys = strings(a, "nodes");
-        return edit("Delete", () -> {
-            AssemblyGraph g = host().level();
-            List<Node> doomed = new ArrayList<>();
-            for (String k : keys) {
-                Node n = GraphOps.require(g, k);
-                if (n.op == Op.OUTPUT) throw new IllegalArgumentException("The Assembly Output cannot be deleted");
-                doomed.add(n);
-            }
-            GraphEdits.remove(g, doomed);
-        }, "Deleted " + keys.size() + " node(s).");
-    }
 
     private Result runScript(JsonObject a) throws Exception {
         String script = require(a, "script");
@@ -369,35 +236,36 @@ public final class WorkbenchTools {
             return e;
         });
         if (error != null) return Result.fail(error + "\nNothing was changed.");
-        JsonObject out = new JsonObject();
-        out.add("variables", AssemblyGraph.JSON.toJsonTree(outcome[0].variables()));
-        out.add("log", AssemblyGraph.JSON.toJsonTree(outcome[0].log()));
-        if (a.has("preview") && !a.get("preview").getAsBoolean()) return Result.ok(out);
-        Snapshot s = snapshot(null);
-        Evaluated e = evaluate(s);
-        out.add("preview", e.summary());
-        if (e.geometry() == null) return Result.ok(out);
-        return Result.withImages(out, List.of(PreviewImage.render(e.geometry(), PreviewImage.View.ISO_SE, 512)));
+        StringBuilder out = new StringBuilder("OK: ").append(String.join("; ", outcome[0].log()));
+        if (a.has("evaluate") && !a.get("evaluate").getAsBoolean()) return Result.ok(out.toString());
+        Evaluated e = evaluate(snapshot(null), false);
+        out.append('\n').append(flat(e.summary()));
+        if (!bool(a, "image") || e.geometry() == null) return Result.ok(out.toString());
+        return new Result(out.toString(), false, List.of(PreviewImage.render(e.geometry(), PreviewImage.View.ISO_SE, 384)));
     }
 
-    private Result displayNode(JsonObject a) throws Exception {
-        String key = require(a, "node");
-        return Result.ok(host().call(() -> {
-            Node n = GraphOps.require(host().level(), key);
-            if (!GraphEdits.previewable(n.type())) throw new IllegalArgumentException(n.name + " makes " + n.type().name().toLowerCase(Locale.ROOT) + ", which the viewport cannot show");
-            host().display(n);
-            return "Displaying " + n.name;
-        }));
-    }
-
-    private Result enterGroup(JsonObject a) throws Exception {
-        String key = require(a, "node");
+    private Result level(JsonObject a) throws Exception {
+        if (bool(a, "up")) return Result.ok(host().call(() -> host().leave() ? "Now at " + levelName() : "Already at the top level."));
+        String key = require(a, "enter");
         return Result.ok(host().call(() -> {
             Node n = GraphOps.require(host().level(), key);
             if (n.assembly == null) throw new IllegalArgumentException(n.name + " is no assembly or repeat node");
             host().enter(n);
             return "Now in " + levelName() + "; get_graph lists its nodes.";
         }));
+    }
+
+    private Result document(JsonObject a) throws Exception {
+        return switch (require(a, "action").toLowerCase(Locale.ROOT)) {
+            case "show" -> Result.ok(host().call(() -> host().show() ? "The workbench is open." : "Cannot open the workbench now (no world loaded?)."));
+            case "list" -> listAssemblies();
+            case "new" -> newAssembly(a);
+            case "open" -> openAssembly(a);
+            case "save" -> save(a);
+            case "get" -> Result.ok(host().call(() -> AssemblyGraph.JSON.toJsonTree(host().root())));
+            case "set" -> setDocument(a);
+            default -> throw new IllegalArgumentException("action is show, list, new, open, save, get or set");
+        };
     }
 
     private Result setDocument(JsonObject a) throws Exception {
@@ -478,7 +346,7 @@ public final class WorkbenchTools {
 
     record Evaluated(JsonObject summary, GraphEvaluator.Geometry geometry) {}
 
-    Evaluated evaluate(Snapshot s) {
+    Evaluated evaluate(Snapshot s, boolean detail) {
         long deadline = System.nanoTime() + 60_000_000_000L;
         GraphEvaluator evaluator = new GraphEvaluator(s.root(), host().sources(s.directory()));
         evaluator.cancelWhen(() -> System.nanoTime() > deadline);
@@ -503,7 +371,7 @@ public final class WorkbenchTools {
                 Map<String,Integer> counts = new HashMap<>();
                 for (var cell : geo.blocks.values()) counts.merge(cell.state(), 1, Integer::sum);
                 JsonObject top = new JsonObject();
-                counts.entrySet().stream().sorted(Map.Entry.<String,Integer>comparingByValue().reversed()).limit(15)
+                counts.entrySet().stream().sorted(Map.Entry.<String,Integer>comparingByValue().reversed()).limit(8)
                         .forEach(e -> top.addProperty(e.getKey(), e.getValue()));
                 o.add("most_used", top);
                 if (!geo.groups.isEmpty()) {
@@ -546,7 +414,7 @@ public final class WorkbenchTools {
             stats.addProperty(n.name, (st.geometry() ? st.blocks() + " blocks, " : st.points() > 0 ? st.points() + " points, " : "")
                     + round(st.nanos() / 1e6) + " ms");
         });
-        if (!stats.isEmpty()) o.add("per_node", stats);
+        if (detail && !stats.isEmpty()) o.add("per_node", stats);
         JsonObject printed = new JsonObject();
         for (Node n : level.nodes) if (n.op == Op.PYTHON && evaluator.stats().containsKey(n.id) && !PythonNode.printed(n.id).isEmpty()) {
             String text = PythonNode.printed(n.id);
@@ -558,10 +426,11 @@ public final class WorkbenchTools {
 
     private Result preview(JsonObject a) throws Exception {
         Snapshot s = snapshot(str(a, "node"));
-        Evaluated e = evaluate(s);
-        if (e.geometry() == null) return e.summary().has("error") ? new Result(e.summary().toString(), true, List.of()) : Result.ok(e.summary());
-        int size = a.has("size") ? a.get("size").getAsInt() : 512;
-        List<String> views = a.has("views") ? strings(a, "views") : List.of("iso_se");
+        Evaluated e = evaluate(s, bool(a, "detail"));
+        if (e.geometry() == null) return e.summary().has("error") ? Result.fail(flat(e.summary())) : Result.ok(flat(e.summary()));
+        if (!a.has("views")) return Result.ok(flat(e.summary()));
+        int size = a.has("size") ? a.get("size").getAsInt() : 384;
+        List<String> views = strings(a, "views");
         List<byte[]> images = new ArrayList<>();
         for (String v : views.subList(0, Math.min(views.size(), 4))) {
             PreviewImage.View view;
@@ -569,18 +438,17 @@ public final class WorkbenchTools {
             catch (IllegalArgumentException x) { throw new IllegalArgumentException("Unknown view " + v + "; use " + Arrays.toString(PreviewImage.View.values())); }
             images.add(PreviewImage.render(e.geometry(), view, Math.clamp(size, 128, 1024)));
         }
-        e.summary().addProperty("views", String.join(", ", views) + " (iso_se looks from south-east: +X right-down, +Z left-down)");
-        return Result.withImages(e.summary(), images);
+        return new Result(flat(e.summary()) + "\nimages: " + String.join(", ", views) + " (iso_se looks from south-east: +X right-down, +Z left-down)", false, images);
     }
 
     private Result inspectBlocks(JsonObject a) throws Exception {
         Snapshot s = snapshot(str(a, "node"));
-        Evaluated e = evaluate(s);
+        Evaluated e = evaluate(s, false);
         GraphEvaluator.Geometry geo = e.geometry();
-        if (geo == null || geo.blocks.isEmpty()) return Result.ok(e.summary());
+        if (geo == null || geo.blocks.isEmpty()) return Result.ok(flat(e.summary()));
         int limit = a.has("limit") ? Math.clamp(a.get("limit").getAsInt(), 1, 5000) : 400;
         StringBuilder out = new StringBuilder();
-        out.append(e.summary()).append('\n');
+        out.append(flat(e.summary())).append('\n');
         if (a.has("box")) {
             JsonArray box = a.getAsJsonArray("box");
             if (box.size() != 6) throw new IllegalArgumentException("box is [minX,minY,minZ,maxX,maxY,maxZ]");
