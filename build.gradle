@@ -57,3 +57,11 @@ java {
 jar {
     from("LICENSE") { rename { "${it}_${project.archives_base_name}" } }
 }
+
+tasks.register('workbenchCli', JavaExec) {
+    group = 'application'
+    description = 'Run the headless Assembly Workbench CLI (pass args via --args="...")'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.vitruvius.editor.workbench.WorkbenchCli'
+    standardInput = System.in
+}

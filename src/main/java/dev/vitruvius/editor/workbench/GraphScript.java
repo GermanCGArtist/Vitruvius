@@ -1,6 +1,7 @@
 package dev.vitruvius.editor.workbench;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import dev.vitruvius.editor.workbench.AssemblyGraph.*;
@@ -8,7 +9,8 @@ import dev.vitruvius.editor.workbench.AssemblyGraph.*;
 import java.util.*;
 
 /**
- * Vitruvius graph script: a few lines of text that build or change a node setup on one graph level, as one step.
+ * Vitruvius graph script: a few lines of text that build or change a node setup (including nested subnets),
+ * or dump an existing graph back to text.
  * <pre>
  * # a row of four hollow towers
  * tower = shape shape=cylinder size=[7,12,7] block=minecraft:stone_bricks
@@ -19,33 +21,46 @@ import java.util.*;
  * connect row -> @"Old node".geometry
  * disconnect @Output.geometry
  * delete @"Shape Generator"
+ * enter my_group                   # enter an assembly or repeat subnet
+ * leave                            # return to parent graph
  * display hollow                   # show this node in the viewport
  * arrange                          # lay the level out
  * </pre>
- * {@code name = type key=value ...} makes a node; a bare {@code type key=value ...} makes one without a variable.
- * A value is a number, {@code true}/{@code false}, a vector {@code [x,y,z]}, any JSON in {@code [...]} or
- * {@code {...}}, a quoted string, or a bare word (block IDs, enum names). A value that names a variable, or
- * {@code @Name} / {@code @"Name with spaces"} / {@code @id} for a node already in the graph, wires that node into the
- * socket ({@code @Name#1} for a second output). {@code ref.count="../Rows/count"} sets a relative reference.
- * Keys are socket names or labels (their own value when unwired) or parameter names (see list_node_types).
  */
 public final class GraphScript {
     /** What a script did: the variables it made (name to node ID) and a line per step. */
     public record Outcome(Map<String,String> variables, List<String> log, String display, boolean arrange) {}
 
-    private final AssemblyGraph g;
-    private final Map<String,Node> vars = new LinkedHashMap<>();
+    private static final Set<String> RESERVED = Set.of(
+            "set", "connect", "wire", "disconnect", "unwire", "delete", "remove",
+            "output", "display", "show", "arrange", "layout", "code",
+            "enter", "leave", "up", "clear_subnet", "loop_index"
+    );
+
+    private static final class Scope {
+        final AssemblyGraph graph;
+        final Node owner; // null at root
+        final Map<String,Node> vars = new LinkedHashMap<>();
+        final List<Node> made = new ArrayList<>();
+        Scope(AssemblyGraph graph, Node owner) { this.graph = graph; this.owner = owner; }
+    }
+
+    private final Deque<Scope> stack = new ArrayDeque<>();
     private final List<String> log = new ArrayList<>();
-    private final List<Node> made = new ArrayList<>();
     private String display;
     private boolean arrange;
 
-    private GraphScript(AssemblyGraph g) { this.g = g; }
+    private GraphScript(AssemblyGraph g) { stack.push(new Scope(g, null)); }
+
+    private Scope cur() { return stack.peek(); }
+    private AssemblyGraph g() { return cur().graph; }
+    private Map<String,Node> vars() { return cur().vars; }
+    private List<Node> made() { return cur().made; }
 
     /** Runs {@code script} on {@code g}; throws with the line number on the first error (the caller undoes the rest). */
     public static Outcome run(AssemblyGraph g, String script) {
         GraphScript s = new GraphScript(g);
-        String[] lines = script.split("\r?\n");
+        String[] lines = script.split("\r?\n", -1);
         for (int i = 0; i < lines.length; i++) {
             String line = stripComment(lines[i]).trim();
             if (line.isEmpty()) continue;
@@ -64,12 +79,18 @@ public final class GraphScript {
                 throw new IllegalArgumentException("Line " + (i + 1) + " (" + line + "): " + e.getMessage(), e);
             }
         }
-        Set<Node> unplaced = Collections.newSetFromMap(new IdentityHashMap<>());
-        unplaced.addAll(s.made);
-        for (Node n : s.made) { unplaced.remove(n); GraphOps.place(g, n, unplaced); }
+        while (s.stack.size() > 1) s.placeScope(s.stack.pop());
+        Scope root = s.stack.peek();
+        s.placeScope(root);
         Map<String,String> ids = new LinkedHashMap<>();
-        s.vars.forEach((k, v) -> ids.put(k, v.id));
+        root.vars.forEach((k, v) -> ids.put(k, v.id));
         return new Outcome(ids, s.log, s.display, s.arrange);
+    }
+
+    private void placeScope(Scope scope) {
+        Set<Node> unplaced = Collections.newSetFromMap(new IdentityHashMap<>());
+        unplaced.addAll(scope.made);
+        for (Node n : scope.made) { unplaced.remove(n); GraphOps.place(scope.graph, n, unplaced); }
     }
 
     /** {@code code <node> <<<} block: sets the node's script (a Python node's code). */
@@ -95,7 +116,7 @@ public final class GraphScript {
                 int arrow = t.indexOf("->");
                 if (arrow != 2 || t.size() != 4) throw new IllegalArgumentException("Write: connect <from>[#output] -> <to>[.socket]");
                 Port from = port(t.get(1)), to = port(t.get(3));
-                String socket = GraphOps.wire(g, from.node, from.output, to.node, to.socket);
+                String socket = GraphOps.wire(g(), from.node, from.output, to.node, to.socket);
                 log.add("wired " + from.node.name + " -> " + to.node.name + "." + socket);
             }
             case "disconnect", "unwire" -> {
@@ -116,17 +137,17 @@ public final class GraphScript {
                     if (n.op == Op.OUTPUT) throw new IllegalArgumentException("The Assembly Output cannot be deleted");
                     doomed.add(n);
                 }
-                GraphEdits.remove(g, doomed);
-                vars.values().removeAll(doomed);
-                made.removeAll(doomed);
+                GraphEdits.remove(g(), doomed);
+                vars().values().removeAll(doomed);
+                made().removeAll(doomed);
                 log.add("deleted " + doomed.stream().map(n -> n.name).toList());
             }
             case "output" -> {
                 need(t, 2, "output <node>");
-                if (t.get(1).contains("=") && !t.get(1).startsWith("@")) { assign(g.find(g.output), t.subList(1, t.size())); log.add("set the output"); return; }
+                if (t.get(1).contains("=") && !t.get(1).startsWith("@")) { assign(g().find(g().output), t.subList(1, t.size())); log.add("set the output"); return; }
                 Port from = port(t.get(1));
-                Node out = g.find(g.output);
-                GraphOps.wire(g, from.node, from.output, out, "geometry");
+                Node out = g().find(g().output);
+                GraphOps.wire(g(), from.node, from.output, out, "geometry");
                 log.add("output <- " + from.node.name);
             }
             case "display", "show" -> {
@@ -134,8 +155,47 @@ public final class GraphScript {
                 display = node(t.get(1)).id;
             }
             case "arrange", "layout" -> arrange = true;
+            case "enter" -> {
+                need(t, 2, "enter <group> [fresh]");
+                Node group = node(t.get(1));
+                if (group.assembly == null) throw new IllegalArgumentException(group.name + " is not an assembly or repeat node");
+                boolean fresh = t.size() >= 3 && t.get(2).equalsIgnoreCase("fresh");
+                if (fresh) clearSubnet(group);
+                stack.push(new Scope(group.assembly, group));
+                log.add("entered " + group.name);
+            }
+            case "clear_subnet" -> {
+                if (cur().owner == null) throw new IllegalArgumentException("clear_subnet only runs inside an entered subnet");
+                clearSubnet(cur().owner);
+                vars().clear();
+                made().clear();
+                log.add("cleared " + cur().owner.name);
+            }
+            case "loop_index" -> {
+                need(t, 2, "loop_index <number_input>");
+                if (cur().owner == null || cur().owner.op != Op.REPEAT) throw new IllegalArgumentException("loop_index only runs inside a Repeat subnet");
+                Node idx = node(t.get(1));
+                if (idx.op != Op.NUMBER_INPUT) throw new IllegalArgumentException(idx.name + " is not a NUMBER_INPUT");
+                cur().owner.loopIndex = idx.id;
+                log.add("loop_index <- " + idx.name);
+            }
+            case "leave", "up" -> {
+                if (stack.size() <= 1) throw new IllegalArgumentException("Already at top level");
+                Scope popped = stack.pop();
+                placeScope(popped);
+                log.add("left " + popped.owner.name);
+            }
             default -> make(null, head, t.subList(1, t.size()));
         }
+    }
+
+    private static void clearSubnet(Node group) {
+        AssemblyGraph sub = group.assembly;
+        sub.nodes.removeIf(n -> n.op != Op.OUTPUT);
+        sub.boxes.clear();
+        Node out = sub.find(sub.output);
+        out.inputs.clear();
+        group.loopIndex = null;
     }
 
     private static void need(List<String> t, int n, String usage) {
@@ -152,9 +212,9 @@ public final class GraphScript {
             else rest.add(a);
         }
         if (name == null && var != null) name = pretty(var);
-        Node n = GraphOps.add(g, op, name);
-        made.add(n);
-        if (var != null) vars.put(var, n);
+        Node n = GraphOps.add(g(), op, name);
+        made().add(n);
+        if (var != null) vars().put(var, n);
         assign(n, rest);
         log.add("made " + n.name + " (" + op + ")" + (var == null ? "" : " as " + var));
     }
@@ -166,25 +226,43 @@ public final class GraphScript {
     }
 
     private void assign(Node n, List<String> args) {
+        List<String> later = new ArrayList<>();
         for (String a : args) {
             int eq = a.indexOf('=');
             if (eq <= 0) throw new IllegalArgumentException("Expected key=value, got '" + a + "'");
-            String key = a.substring(0, eq), raw = a.substring(eq + 1);
+            String key = unquote(a.substring(0, eq)), raw = a.substring(eq + 1);
             if (raw.isEmpty()) throw new IllegalArgumentException("No value for " + key);
+            if (isModeParam(key)) {
+                GraphOps.set(g(), n, key, value(raw));
+            } else {
+                later.add(a);
+            }
+        }
+        for (String a : later) {
+            int eq = a.indexOf('=');
+            String key = unquote(a.substring(0, eq)), raw = a.substring(eq + 1);
             Port source = GraphOps.socket(n, key) != null ? wireSource(raw) : null;
             if (source != null) {
-                GraphOps.wire(g, source.node, source.output, n, key);
+                GraphOps.wire(g(), source.node, source.output, n, key);
                 continue;
             }
-            GraphOps.set(g, n, key, value(raw));
+            GraphOps.set(g(), n, key, value(raw));
         }
+    }
+
+    private static boolean isModeParam(String key) {
+        return switch (key) {
+            case "math", "vectorMath", "vectorMeasure", "fieldCombine", "clipMode",
+                    "switchType", "switchInputs", "shape" -> true;
+            default -> false;
+        };
     }
 
     /** The node a value wires in: a variable, or {@code @node}; null for a plain value. */
     private Port wireSource(String raw) {
         if (raw.startsWith("@")) return port(raw);
         String base = raw.contains("#") ? raw.substring(0, raw.indexOf('#')) : raw;
-        if (vars.containsKey(base)) return port(raw);
+        if (vars().containsKey(base)) return port(raw);
         return null;
     }
 
@@ -210,9 +288,9 @@ public final class GraphScript {
         if (at) s = s.substring(1);
         String name;
         if (s.startsWith("\"")) {
-            int close = s.indexOf('"', 1);
+            int close = findClosingQuote(s, 0);
             if (close < 0) throw new IllegalArgumentException("Unclosed quote in " + text);
-            name = s.substring(1, close);
+            name = unquote(s.substring(0, close + 1));
             s = s.substring(close + 1);
         } else {
             int cut = s.length();
@@ -226,36 +304,344 @@ public final class GraphScript {
             catch (NumberFormatException e) { throw new IllegalArgumentException("Bad output number in " + text); }
             s = s.substring(end);
         }
-        if (s.startsWith(".")) socket = s.substring(1);
+        if (s.startsWith(".")) socket = unquote(s.substring(1));
         else if (!s.isEmpty()) throw new IllegalArgumentException("Cannot read '" + text + "'");
         return new Port(at ? existing(name) : node(name), output, socket);
     }
 
     private Node node(String key) {
         if (key.startsWith("@") || key.startsWith("\"")) return port(key).node;
-        Node n = vars.get(key);
+        Node n = vars().get(key);
         return n != null ? n : existing(key);
     }
 
     private Node existing(String key) {
         if (key.equalsIgnoreCase("output") || key.equalsIgnoreCase("assembly output")) {
-            Node out = GraphOps.find(g, key);
-            return out != null ? out : g.find(g.output);
+            Node out = GraphOps.find(g(), key);
+            return out != null ? out : g().find(g().output);
         }
-        return GraphOps.require(g, key);
+        return GraphOps.require(g(), key);
+    }
+
+    // ------------------------------------------------------------------ dumping (AssemblyGraph -> GraphScript)
+
+    /** Serializes {@code g} (including nested subnets and Python blocks) into a runnable GraphScript. */
+    public static String dump(AssemblyGraph g) { return dump(g, null); }
+
+    /** Serializes {@code g} into a runnable GraphScript, emitting {@code display <var>} when {@code displayId} is set. */
+    public static String dump(AssemblyGraph g, String displayId) {
+        StringBuilder out = new StringBuilder();
+        List<AssemblyGraph> levels = new ArrayList<>();
+        levels.add(g);
+        dumpLevel(g, levels, displayId, "", out, null);
+        return out.toString();
+    }
+
+    private static void dumpLevel(AssemblyGraph g, List<AssemblyGraph> levels, String displayId, String indent, StringBuilder out, Node owner) {
+        List<Node> ordered = topoOrder(g);
+        Map<String,String> varById = new LinkedHashMap<>();
+        Set<String> usedVars = new HashSet<>(RESERVED);
+        for (Node n : ordered) {
+            String base = toVarName(n.name, n.op);
+            String var = base;
+            int k = 2;
+            while (!usedVars.add(var)) var = base + "_" + k++;
+            varById.put(n.id, var);
+        }
+
+        Set<String> emittedIds = new HashSet<>();
+        List<String> deferred = new ArrayList<>();
+        for (Node n : ordered) {
+            String var = varById.get(n.id);
+            out.append(indent).append(var).append(" = ").append(n.op.name().toLowerCase(Locale.ROOT));
+            if (!pretty(var).equals(n.name)) out.append(" name=").append(quote(n.name));
+
+            Set<String> coveredFields = new HashSet<>();
+            List<String> bodyAssigns = new ArrayList<>();
+
+            if (n.assembly == null) {
+                for (String s : n.sockets()) {
+                    String wire = n.inputs.get(s);
+                    if (wire != null) {
+                        String srcId = AssemblyGraph.sourceId(wire);
+                        String srcVar = varById.get(srcId);
+                        if (srcVar != null) {
+                            String ref = srcVar + (AssemblyGraph.sourceIndex(wire) > 0 ? "#" + AssemblyGraph.sourceIndex(wire) : "");
+                            if (emittedIds.contains(srcId)) out.append(' ').append(s).append('=').append(ref);
+                            else deferred.add(indent + "connect " + ref + " -> " + var + "." + s);
+                            String f = socketField(n, s);
+                            if (f != null) coveredFields.add(f);
+                        }
+                    } else if (n.refs.containsKey(s)) {
+                        out.append(" ref.").append(s).append('=').append(quote(namedRef(levels, n.refs.get(s))));
+                        String f = socketField(n, s);
+                        if (f != null) coveredFields.add(f);
+                    }
+                }
+            }
+            for (var ref : n.refs.entrySet()) {
+                if (n.assembly == null && n.sockets().contains(ref.getKey())) continue;
+                String shown = namedRef(levels, ref.getValue());
+                if (n.assembly != null && n.bodySocket(ref.getKey())) {
+                    bodyAssigns.add("ref." + socketKeyOrName(n, ref.getKey()) + "=" + quote(shown));
+                } else {
+                    out.append(" ref.").append(ref.getKey()).append('=').append(quote(shown));
+                    if (NodeRefs.VALUE.equals(ref.getKey())) coveredFields.add(valueField(n));
+                }
+            }
+
+            JsonObject changed = GraphOps.changedParams(n);
+            for (var e : changed.entrySet()) {
+                String field = e.getKey();
+                if (field.equals("code") && n.op == Op.PYTHON) continue;
+                if (coveredFields.contains(field)) continue;
+                String paramKey = friendlyKey(n, field);
+                out.append(' ').append(paramKey).append('=').append(formatValue(e.getValue()));
+            }
+            out.append('\n');
+
+            if (n.op == Op.PYTHON) {
+                out.append(indent).append("code ").append(var).append(" <<<\n");
+                String code = n.code == null ? "" : n.code.replace("\r", "");
+                if (!code.isEmpty()) {
+                    out.append(code);
+                    if (!code.endsWith("\n")) out.append('\n');
+                }
+                out.append(indent).append(">>>\n");
+            }
+
+            if (n.assembly != null) {
+                out.append(indent).append("enter ").append(var).append(" fresh\n");
+                levels.add(n.assembly);
+                dumpLevel(n.assembly, levels, null, indent + "  ", out, n);
+                levels.removeLast();
+                out.append(indent).append("leave\n");
+                for (String s : n.sockets()) {
+                    String wire = n.inputs.get(s);
+                    String key = socketKeyOrName(n, s);
+                    if (wire != null) {
+                        String srcId = AssemblyGraph.sourceId(wire);
+                        String srcVar = varById.get(srcId);
+                        if (srcVar != null) {
+                            String ref = srcVar + (AssemblyGraph.sourceIndex(wire) > 0 ? "#" + AssemblyGraph.sourceIndex(wire) : "");
+                            if (emittedIds.contains(srcId)) bodyAssigns.add(key + "=" + ref);
+                            else deferred.add(indent + "connect " + ref + " -> " + var + "." + key);
+                        }
+                    } else if (!n.refs.containsKey(s) && n.bodySocket(s)) {
+                        Node port = n.assembly.find(s);
+                        if (port.type() == Type.NUMBER && port.value != new Node(port.op, "").value)
+                            bodyAssigns.add(key + "=" + formatNumber(port.value));
+                        else if (port.type() == Type.VECTOR && !port.vector.equals(Vec3d.ZERO))
+                            bodyAssigns.add(key + "=" + formatVec(port.vector));
+                        else if (port.type() == Type.BLOCK_STATE && !Objects.equals(port.block, new Node(port.op, "").block))
+                            bodyAssigns.add(key + "=" + formatString(port.block));
+                    }
+                }
+                if (!bodyAssigns.isEmpty()) {
+                    out.append(indent).append("set ").append(var);
+                    for (String a : bodyAssigns) out.append(' ').append(a);
+                    out.append('\n');
+                }
+            }
+            emittedIds.add(n.id);
+        }
+        for (String line : deferred) out.append(line).append('\n');
+        if (owner != null && owner.op == Op.REPEAT && owner.loopIndex != null && varById.containsKey(owner.loopIndex)) {
+            out.append(indent).append("loop_index ").append(varById.get(owner.loopIndex)).append('\n');
+        }
+        Node outputNode = g.output == null ? null : g.nodes.stream().filter(x -> x.id.equals(g.output)).findFirst().orElse(null);
+        if (outputNode != null) {
+            String outWire = outputNode.inputs.get("geometry");
+            if (outWire != null) {
+                String srcVar = varById.get(AssemblyGraph.sourceId(outWire));
+                if (srcVar != null) out.append(indent).append("output ").append(srcVar).append('\n');
+            }
+        }
+        if (displayId != null && !displayId.equals(g.output) && varById.containsKey(displayId)) {
+            out.append(indent).append("display ").append(varById.get(displayId)).append('\n');
+        }
+        for (NetworkBox b : g.boxes) {
+            out.append(indent).append("# ").append(b.note != null ? "note: " + b.note.replace('\n', ' ') : "box: " + b.title).append('\n');
+        }
+    }
+
+    private static List<Node> topoOrder(AssemblyGraph g) {
+        List<Node> nonOut = new ArrayList<>();
+        for (Node n : g.nodes) if (n.op != Op.OUTPUT) nonOut.add(n);
+        nonOut.sort(Comparator.comparingDouble((Node n) -> n.canvasY)
+                .thenComparingDouble(n -> n.canvasX)
+                .thenComparing(n -> n.name)
+                .thenComparing(n -> n.id));
+        Map<String,Node> byId = new LinkedHashMap<>();
+        for (Node n : nonOut) byId.put(n.id, n);
+        List<Node> result = new ArrayList<>(nonOut.size());
+        Set<String> visited = new HashSet<>(), active = new HashSet<>();
+        for (Node n : nonOut) visitTopo(n, byId, visited, active, result);
+        return result;
+    }
+
+    private static void visitTopo(Node n, Map<String,Node> byId, Set<String> visited, Set<String> active, List<Node> out) {
+        if (!visited.add(n.id)) return;
+        active.add(n.id);
+        for (String wire : n.inputs.values()) {
+            Node dep = byId.get(AssemblyGraph.sourceId(wire));
+            if (dep != null && !active.contains(dep.id)) visitTopo(dep, byId, visited, active, out);
+        }
+        active.remove(n.id);
+        out.add(n);
+    }
+
+    private static String toVarName(String name, Op op) {
+        String raw = (name == null || name.isBlank() ? op.name() : name).toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
+        if (raw.isEmpty() || Character.isDigit(raw.charAt(0))) raw = "n_" + raw;
+        if (RESERVED.contains(raw)) raw = raw + "_node";
+        return raw;
+    }
+
+    private static String namedRef(List<AssemblyGraph> levels, String ref) {
+        if (ref == null) return "";
+        if (!NodeRefs.isExpression(ref)) return NodeRefs.named(levels, ref);
+        try {
+            String expr = NodeRefs.rewritePaths(NodeRefs.expressionText(ref), p -> NodeRefs.named(levels, p));
+            return expr == null ? ref : NodeRefs.EXPRESSION + expr;
+        } catch (IllegalArgumentException e) {
+            return ref;
+        }
+    }
+
+    private static String socketKeyOrName(Node n, String socket) {
+        if (!n.bodySocket(socket)) return socket;
+        String label = n.assembly.find(socket).name;
+        if (label == null || label.isBlank()) return socket;
+        return formatString(label);
+    }
+
+    private static String valueField(Node n) {
+        return switch (n.op) {
+            case VECTOR_INPUT -> "vector";
+            case BLOCK_STATE, BLOCK_STATE_INPUT -> "block";
+            default -> "value";
+        };
+    }
+
+    private static String socketField(Node n, String socket) {
+        return switch (n.inputType(socket)) {
+            case NUMBER -> switch (socket) {
+                case "count", "seed", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2", "axis", "octaves", "roughness" -> socket;
+                case "a" -> n.op == Op.MATH || n.op == Op.PYTHON ? "mathA" : null;
+                case "min", "along", "low" -> "mathA";
+                case "c", "high" -> "mathC";
+                case "scale" -> "noiseScale";
+                case "x", "y", "z" -> "vector";
+                default -> "value";
+            };
+            case VECTOR -> switch (socket) {
+                case "other", "direction", "end" -> "otherVector";
+                case "third" -> "thirdVector";
+                default -> "vector";
+            };
+            case BLOCK_STATE -> socket.equals("fill") ? "fill" : "block";
+            default -> null;
+        };
+    }
+
+    private static String friendlyKey(Node n, String field) {
+        return switch (n.op) {
+            case ARRAY -> field.equals("vector") ? "step" : field;
+            case TRANSFORM -> field.equals("vector") ? "offset" : field;
+            case SHAPE -> field.equals("vector") ? "size" : field;
+            case CLIP -> field.equals("vector") ? "center" : field.equals("otherVector") ? "direction" : field.equals("value") ? "distance" : field;
+            case CURVE_LINE -> field.equals("vector") ? "start" : field.equals("otherVector") ? "end" : field;
+            case CURVE_CIRCLE -> field.equals("vector") ? "center" : field.equals("value") ? "radius" : field;
+            case CURVE_POINTS, CURVE_INSTANCE -> field.equals("value") ? "spacing" : field.equals("mathA") ? "along" : field;
+            case NOISE -> field.equals("vector") ? "offset" : field.equals("noiseScale") ? "scale" : field;
+            case MATH -> field.equals("mathA") ? "a" : field.equals("value") ? "b" : field.equals("mathC") ? "c" : field;
+            case PYTHON -> field.equals("mathA") ? "a" : field.equals("value") ? "b" : field.equals("mathC") ? "c" : field;
+            case RANDOM -> field.equals("mathA") ? "min" : field.equals("value") ? "max" : field;
+            case SHELL, GROUP, REPLACE -> field.equals("value") ? "percent" : field;
+            case FILTER_POINTS -> field.equals("value") ? "threshold" : field;
+            case FIELD_REMAP -> field.equals("mathA") ? "low" : field.equals("mathC") ? "high" : field;
+            case FIELD_MATH -> field.equals("value") ? "factor" : field;
+            case MASK -> field.equals("value") ? "clearance" : field;
+            default -> field;
+        };
+    }
+
+    private static String formatValue(JsonElement el) {
+        if (el.isJsonPrimitive()) {
+            JsonPrimitive p = el.getAsJsonPrimitive();
+            if (p.isBoolean()) return Boolean.toString(p.getAsBoolean());
+            if (p.isNumber()) return formatNumber(p.getAsDouble());
+            return formatString(p.getAsString());
+        }
+        return el.toString();
+    }
+
+    private static String formatNumber(double d) {
+        if (d == Math.rint(d) && Math.abs(d) < 1e15) return Long.toString((long) d);
+        return Double.toString(d);
+    }
+
+    private static String formatVec(Vec3d v) {
+        return "[" + formatNumber(v.x()) + "," + formatNumber(v.y()) + "," + formatNumber(v.z()) + "]";
+    }
+
+    private static String formatString(String s) {
+        if (s.isEmpty()) return "\"\"";
+        boolean bare = !s.equals("true") && !s.equals("false");
+        if (bare) {
+            try { Double.parseDouble(s); bare = false; } catch (NumberFormatException ignored) {}
+        }
+        if (bare) {
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if (Character.isWhitespace(c) || c == '"' || c == '\\' || c == ';' || c == '#') {
+                    bare = false; break;
+                }
+            }
+        }
+        return bare ? s : quote(s);
+    }
+
+    private static String quote(String s) {
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\"";
     }
 
     // ------------------------------------------------------------------ text
 
+    private static int findClosingQuote(String s, int openIdx) {
+        boolean esc = false;
+        for (int i = openIdx + 1; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (esc) { esc = false; continue; }
+            if (c == '\\') { esc = true; continue; }
+            if (c == '"') return i;
+        }
+        return -1;
+    }
+
     private static String unquote(String s) {
-        if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) return s.substring(1, s.length() - 1).replace("\\\"", "\"");
+        if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) {
+            StringBuilder sb = new StringBuilder(s.length() - 2);
+            for (int i = 1; i < s.length() - 1; i++) {
+                char c = s.charAt(i);
+                if (c == '\\' && i + 1 < s.length() - 1) {
+                    char next = s.charAt(++i);
+                    sb.append(switch (next) { case 'n' -> '\n'; case 't' -> '\t'; default -> next; });
+                } else sb.append(c);
+            }
+            return sb.toString();
+        }
         return s;
     }
 
     private static String stripComment(String line) {
-        boolean quoted = false;
+        boolean quoted = false, esc = false;
         for (int i = 0; i < line.length(); i++) {
             char c = line.charAt(i);
+            if (esc) { esc = false; continue; }
+            if (c == '\\' && quoted) { esc = true; continue; }
             if (c == '"') quoted = !quoted;
             else if (c == '#' && !quoted && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) return line.substring(0, i);
         }
@@ -266,9 +652,11 @@ public final class GraphScript {
     private static List<String> splitStatements(String line) {
         List<String> out = new ArrayList<>();
         int depth = 0, start = 0;
-        boolean quoted = false;
+        boolean quoted = false, esc = false;
         for (int i = 0; i < line.length(); i++) {
             char c = line.charAt(i);
+            if (esc) { esc = false; continue; }
+            if (c == '\\' && quoted) { esc = true; continue; }
             if (c == '"') quoted = !quoted;
             else if (!quoted && (c == '[' || c == '{')) depth++;
             else if (!quoted && (c == ']' || c == '}')) depth--;
@@ -283,10 +671,12 @@ public final class GraphScript {
         List<String> out = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
         int depth = 0;
-        boolean quoted = false;
+        boolean quoted = false, esc = false;
         for (int i = 0; i < line.length(); i++) {
             char c = line.charAt(i);
-            if (c == '"' && (i == 0 || line.charAt(i - 1) != '\\')) quoted = !quoted;
+            if (esc) { esc = false; cur.append(c); continue; }
+            if (c == '\\' && quoted) { esc = true; cur.append(c); continue; }
+            if (c == '"') quoted = !quoted;
             if (!quoted && (c == '[' || c == '{')) depth++;
             if (!quoted && (c == ']' || c == '}')) depth--;
             if (!quoted && depth == 0 && Character.isWhitespace(c)) {

@@ -61,7 +61,7 @@ public final class WorkbenchTools {
               name = type key=value ...   make a node (types: list_node_types)
               set <node> key=value ...    change; connect <from>[#out] -> <to>[.socket]; disconnect <node>.<socket>
               delete <node> ...; output <node> (into the Assembly Output); display <node>; arrange
-              code <node> <<<             then lines of Python, ended by a line >>>
+              enter <group> [fresh]; leave (edit subnets inline); code <node> <<< ... >>> (Python)
             Values: 3, 2.5, true, [x,y,z], "text", minecraft:stone, enum names (dome, perlin) or JSON. A script variable or
             @Name / @"Name with spaces" / @id as a value wires that node into the socket. ref.count="../Rows/count" is a reference.
             Keys are socket names/labels (own value while unwired) or parameter names. Example:
@@ -92,8 +92,9 @@ public final class WorkbenchTools {
     public void register(McpServer server) {
         server.add(new Tool("get_graph", "Compact text list of the open graph level: header (document, level, displayed node, preview state), "
                 + "then one line per node: Name [id] TYPE, wires 'socket<-Source', own values, changed parameters.",
-                schema(bool("all_params", "Every parameter, not only those changed from the defaults", false)),
-                a -> Result.ok(host().call(() -> graph(bool(a, "all_params"))))));
+                schema(bool("all_params", "Every parameter, not only those changed from the defaults", false),
+                        str("format", "summary (default) or script (runnable GraphScript)", false)),
+                a -> Result.ok(host().call(() -> graph(bool(a, "all_params"), str(a, "format"))))));
         server.add(new Tool("list_node_types", "Node types with output and sockets, one line each. With 'type': its sockets, "
                 + "parameters with defaults and allowed values.",
                 schema(str("type", "A node type, such as ARRAY or 'shape generator'", false)), this::nodeTypes));
@@ -161,16 +162,19 @@ public final class WorkbenchTools {
         return String.join(" / ", names);
     }
 
-    private String graph(boolean all) {
+    private String graph(boolean all, String format) {
         AssemblyGraph g = host().level();
         Node shown = GraphOps.find(g, host().displayed());
-        StringBuilder out = new StringBuilder();
-        out.append(host().documentName()).append(host().file() == null ? " (not saved)" : host().dirty() ? " (unsaved changes)" : "")
+        StringBuilder header = new StringBuilder();
+        header.append(host().documentName()).append(host().file() == null ? " (not saved)" : host().dirty() ? " (unsaved changes)" : "")
                 .append(" | level: ").append(levelName()).append(" | ").append(g.nodes.size()).append(" nodes")
                 .append(" | displayed: ").append(shown == null ? host().displayed() : shown.name);
         JsonObject state = host().previewState();
-        if (state != null && !state.isEmpty()) out.append(" | preview: ").append(flat(state));
-        out.append('\n');
+        if (state != null && !state.isEmpty()) header.append(" | preview: ").append(flat(state));
+        if ("script".equalsIgnoreCase(format)) {
+            return ("# " + header + "\n" + GraphScript.dump(g, host().displayed())).stripTrailing();
+        }
+        StringBuilder out = new StringBuilder(header).append('\n');
         for (Node n : g.nodes) out.append(GraphOps.line(g, n, all)).append('\n');
         for (NetworkBox b : g.boxes) out.append("box: ").append(b.note != null ? "note: " + b.note : b.title)
                 .append(b.members == null ? "" : " (" + b.members.size() + " nodes)").append('\n');

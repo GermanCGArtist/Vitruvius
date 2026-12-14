@@ -164,6 +164,8 @@ For custom alignment, build a translation with **Bounds**, **Separate XYZ**, **M
 
 **Bake** uses the root Assembly Output, including while another node or subnet is flagged. **Bake this node** exports a selected geometry branch. The dialog identifies the source and shows its block and region counts. Choose an export folder and a new name to write the blocks as a `.litematic` or the role volumes as a `.heavymatic`. Bake each format for a mixed result. Sources and existing exports are protected from accidental replacement.
 
+**File → Auto-reload from disk** (enabled by default) watches the open `.lasm` file and automatically reloads it (preserving camera and selection) whenever an external tool or CLI updates it while there are no unsaved edits. **File → Graph script…** opens a compact text view where you can dump the current level to GraphScript, copy it, or paste and run a script in one undoable step.
+
 Baking carries block states and block-entity data. Loose entities, scheduled ticks and simulation state are outside the workbench format. **Refresh sources** rereads the preview after a source file changes. Use **Reload** in the linked assembly’s Properties to refresh its scene placement.
 
 ## Stage 2 · Redstone Test Mode
@@ -207,4 +209,23 @@ The language covers numbers, strings, lists, tuples, dicts, `if/elif/else`, `for
 `def` with defaults, `lambda`, `global`, list and dict comprehensions, slicing, f-strings, `import math` and
 `import random`, and the usual built-ins (`range`, `len`, `min`, `max`, `sum`, `sorted`, `enumerate`, `zip`...). There
 are no classes, `try`, or other modules. Errors show on the node with their line; `print()` output shows under the
-code. Edit the script in the parameters panel; it runs when you click away or press **Ctrl Enter**.
+code.
+
+### Code editor features
+
+The Python node uses a Houdini-style code editor with:
+- **Syntax highlighting & sticky line gutter:** Highlights keywords, built-ins (`geo`, `geo1`, `geo2`, `noise`, `hash`, `math`, `random`), methods, numbers, f-string `{...}` interpolations, `"minecraft:..."` block IDs, matching brackets, 4-space indent guides, current line, and syntax/runtime error lines (click the error in the status bar to jump directly to the failing line).
+- **Context-aware autocomplete & calltips:** Suggests `geo.` / `geo1.` / `geo2.` / `math.` / `random.` members, built-ins, local variables/functions defined in your script, and Minecraft block IDs inside quotes, plus an inline signature calltip showing the active argument.
+- **Snippets, Find & Replace, Pop-out & External Editor:** Load built-in templates from **Snippets**, pop the editor into a full resizable window (**Pop Out** / `Alt+E`) with an optional **API** reference sidebar, or click **External…** to open the script in your OS editor and auto-reload on save.
+
+| Key | Does |
+|---|---|
+| `Ctrl+Enter` | Apply and run script immediately (or click away) |
+| `Ctrl+Space` | Open / refresh autocomplete |
+| `Tab` / `Shift+Tab` | Accept completion, or 4-space indent / dedent selection |
+| `Enter` | Smart auto-indent (adds 4 spaces after `:`) |
+| `Ctrl+/` | Toggle `# ` comments on line or selection |
+| `Ctrl+D` | Duplicate current line or selection |
+| `Alt+Up` / `Alt+Down` | Move line(s) up or down |
+| `Ctrl+F` / `Ctrl+H` | Find / Find & Replace |
+| `Alt+E` | Toggle Pop-Out expanded editor window |

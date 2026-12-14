@@ -28,6 +28,8 @@ public final class WorkbenchWindow {
     private final SolidView view=new SolidView();
     private final NodeEditor nodes=new NodeEditor(this);
     private final BlockBrowser blockBrowser=new BlockBrowser();
+    private final PythonCodeEditor pythonEditor=new PythonCodeEditor();
+    private static List<String> blockIdCatalog;
     private static final List<String> ROTATIONS=List.of("0","90","180","270");
     private AssemblyGraph graph=emptyGraph();
     private AssemblyGraph root=graph;
@@ -71,6 +73,12 @@ public final class WorkbenchWindow {
     private List<Path> choices=List.of();
     private final Deque<Path> parents=new ArrayDeque<>();
     private String lastSaved;
+    private long lastDiskCheckMs;
+    private java.nio.file.attribute.FileTime loadedMtime;
+    private boolean autoReload=true, diskChanged, scriptDialogOpen;
+    private final ImString scriptText=new ImString(32768);
+    private String scriptError="";
+    { scriptText.inputData.isResizable=true; }
     private GraphEvaluator.Geometry bakeResult;
     private List<Path> assets=List.of();
     private List<Path> groups=List.of();
@@ -203,7 +211,7 @@ public final class WorkbenchWindow {
         directory=project==null?session.schematicsDir():session.projectDir(project);
         root=graph=example?AssemblyGraph.shelf():emptyGraph();
         name.set(example?"Shelving":"Assembly");
-        document=new AssemblyIo.Lasm(name.get()); file=null; lastSaved=null;
+        document=new AssemblyIo.Lasm(name.get()); file=null; lastSaved=null; loadedMtime=null; diskChanged=false;
         selected=graph.nodes.getFirst(); flag=graph.output; changed=true; dirty=false;
         history.reset(root); marked=false; scope.clear(); cameras.clear(); parents.clear();
         tool="Inspect"; message="";
@@ -222,7 +230,7 @@ public final class WorkbenchWindow {
         selected=graph.add(Op.EDIT,"Paint").wire("geometry",asset);
         graph.output=graph.add(Op.OUTPUT,"Assembly Output").wire("geometry",selected).id;
         GraphEdits.arrange(graph);
-        flag=graph.output; file=null; scope.clear(); cameras.clear(); parents.clear(); history.reset(root); marked=false;
+        flag=graph.output; file=null; loadedMtime=null; diskChanged=false; scope.clear(); cameras.clear(); parents.clear(); history.reset(root); marked=false;
         name.set(source.getFileName().toString().replaceFirst("\\.litematic$","")+" assembly");
         document=new AssemblyIo.Lasm(name.get()); changed=true; dirty=true; tool="Inspect"; message="";
         reset();
@@ -249,6 +257,8 @@ public final class WorkbenchWindow {
             document=next; root=graph=next.graph; scope.clear(); cameras.clear(); selected=graph.find(graph.output); flag=graph.output;
             name.set(next.name); dirty=false; changed=true; tool="Inspect"; message="";
             lastSaved=saved;
+            loadedMtime=Files.getLastModifiedTime(file);
+            diskChanged=false;
             relayoutLegacy(root);
             history.reset(root); marked=false;
             reset();
@@ -359,6 +369,8 @@ public final class WorkbenchWindow {
         name.set(title);
         file=target;
         lastSaved=Files.readString(file);
+        loadedMtime=Files.getLastModifiedTime(file);
+        diskChanged=false;
         dirty=false;
         session.reloadLinks();
         message="Saved "+file;
@@ -410,7 +422,39 @@ public final class WorkbenchWindow {
         }
         ImGui.endPopup();
     }
+    private void reloadPreservingView() {
+        if (file==null || !Files.isRegularFile(file)) return;
+        String prevSelected=selected==null?null:selected.name;
+        float panX=nodes.panX, panY=nodes.panY, zoom=nodes.zoom;
+        Path target=file;
+        loadFile(target);
+        if (message.isEmpty()) {
+            nodes.panX=panX; nodes.panY=panY; nodes.zoom=zoom;
+            if (prevSelected!=null) {
+                Node match=GraphOps.find(graph,prevSelected);
+                if (match!=null) { selected=match; nodes.select(match); }
+            }
+            fitOnPreviewArrival=false;
+            message="Reloaded "+target.getFileName();
+        }
+    }
+    private void checkDiskReload() {
+        if (file==null) return;
+        long now=System.currentTimeMillis();
+        if (now-lastDiskCheckMs<500) return;
+        lastDiskCheckMs=now;
+        if (!Files.isRegularFile(file)) return;
+        try {
+            var mtime=Files.getLastModifiedTime(file);
+            if (Objects.equals(mtime,loadedMtime)) return;
+            String disk=Files.readString(file);
+            if (Objects.equals(disk,lastSaved)) { loadedMtime=mtime; diskChanged=false; return; }
+            if (autoReload && !dirty) reloadPreservingView();
+            else diskChanged=true;
+        } catch (IOException ignored) {}
+    }
     private void refresh() {
+        checkDiskReload();
         if (pending!=null && pending.isDone()) {
             if (!changed) {
                 try {
@@ -472,6 +516,7 @@ public final class WorkbenchWindow {
         }
         runKeys();
         refresh();
+        pythonEditor.tickExternalWatch(graph,(target,disk)->edit("External Python script",()->target.code=disk));
         var vp=ImGui.getMainViewport();
         ImGui.setNextWindowPos(vp.getPosX(),vp.getPosY());
         ImGui.setNextWindowSize(vp.getSizeX(),vp.getSizeY());
@@ -482,6 +527,9 @@ public final class WorkbenchWindow {
         drawBake();
         drawSaveDialog(session);
         drawDocumentDialog(session);
+        drawScriptDialog();
+        pythonEditor.drawPopOut(graph,selected,selected!=null?nodeError(selected):null,WorkbenchWindow::blockIds,
+                (target,code)->edit("Python script",()->target.code=code));
 
         float w=ImGui.getContentRegionAvailX(), h=ImGui.getContentRegionAvailY();
         float side=Math.min(210,w*.19f);
@@ -589,6 +637,16 @@ public final class WorkbenchWindow {
                 session.setFlag("nodeInfo",nodes.showInfo);
             }
             Ui.tooltip("Block count, size and evaluation time beside each evaluated node.");
+            ImGui.separator();
+            if (ImGui.menuItem("Auto-reload from disk","",autoReload)) autoReload=!autoReload;
+            Ui.tooltip("Automatically reload this .lasm when an external editor or CLI modifies it while there are no unsaved changes.");
+            if (ImGui.menuItem("Reload from disk","",false,file!=null)) reloadPreservingView();
+            if (ImGui.menuItem("Graph script...")) {
+                if (scriptText.isEmpty()) scriptText.set(GraphScript.dump(graph,flag),true);
+                scriptError="";
+                scriptDialogOpen=true;
+            }
+            Ui.tooltip("View, copy, or run a compact GraphScript on the open level as one undoable step.");
             ImGui.endPopup();
         }
         toolbarItem("Parameters",ImGui.getFrameHeight());
@@ -647,6 +705,16 @@ public final class WorkbenchWindow {
                 for (Path path:choices) if (ImGui.menuItem(path.toString())) requestOpen(path);
                 ImGui.endMenu();
             }
+            ImGui.separator();
+            if (ImGui.menuItem("Auto-reload from disk","",autoReload)) autoReload=!autoReload;
+            Ui.tooltip("Automatically reload this .lasm when an external editor or CLI modifies it while there are no unsaved changes.");
+            if (ImGui.menuItem("Reload from disk","",false,file!=null)) reloadPreservingView();
+            if (ImGui.menuItem("Graph script...")) {
+                if (scriptText.isEmpty()) scriptText.set(GraphScript.dump(graph,flag),true);
+                scriptError="";
+                scriptDialogOpen=true;
+            }
+            Ui.tooltip("View, copy, or run a compact GraphScript on the open level as one undoable step.");
             ImGui.endPopup();
         }
         toolbarItem("Shape Generator");
@@ -654,6 +722,16 @@ public final class WorkbenchWindow {
         if (ImGui.beginPopup("Shape tools")) {
             if (ImGui.menuItem("Add procedural shape node")) nodes.select(addShape());
             if (ImGui.menuItem("Open sketch and palette editor")) { open=false; ShapeWindow.open(session,null); }
+            ImGui.separator();
+            if (ImGui.menuItem("Auto-reload from disk","",autoReload)) autoReload=!autoReload;
+            Ui.tooltip("Automatically reload this .lasm when an external editor or CLI modifies it while there are no unsaved changes.");
+            if (ImGui.menuItem("Reload from disk","",false,file!=null)) reloadPreservingView();
+            if (ImGui.menuItem("Graph script...")) {
+                if (scriptText.isEmpty()) scriptText.set(GraphScript.dump(graph,flag),true);
+                scriptError="";
+                scriptDialogOpen=true;
+            }
+            Ui.tooltip("View, copy, or run a compact GraphScript on the open level as one undoable step.");
             ImGui.endPopup();
         }
         toolbarItem("Bake..."); if (ImGui.button("Bake...")) bakeDialog(root.output);
@@ -668,7 +746,22 @@ public final class WorkbenchWindow {
             if (ImGui.menuItem("Undo","Ctrl Z",false,canUndo())) history(false);
             if (ImGui.menuItem("Redo","Ctrl Shift Z",false,history.canRedo())) history(true);
             if (ImGui.menuItem("Refresh sources")) { changed=true; refreshLibrary(); }
+            ImGui.separator();
+            if (ImGui.menuItem("Auto-reload from disk","",autoReload)) autoReload=!autoReload;
+            Ui.tooltip("Automatically reload this .lasm when an external editor or CLI modifies it while there are no unsaved changes.");
+            if (ImGui.menuItem("Reload from disk","",false,file!=null)) reloadPreservingView();
+            if (ImGui.menuItem("Graph script...")) {
+                if (scriptText.isEmpty()) scriptText.set(GraphScript.dump(graph,flag),true);
+                scriptError="";
+                scriptDialogOpen=true;
+            }
+            Ui.tooltip("View, copy, or run a compact GraphScript on the open level as one undoable step.");
             ImGui.endPopup();
+        }
+        if (diskChanged) {
+            toolbarItem("Reload disk");
+            if (ImGui.button("Reload disk")) reloadPreservingView();
+            Ui.tooltip("The file changed on disk while you have unsaved edits. Click to reload.");
         }
         if (!parents.isEmpty()) {
             ImGui.sameLine();
@@ -928,6 +1021,16 @@ public final class WorkbenchWindow {
                 ImGui.closeCurrentPopup();
             }
             if (number) ImGui.textDisabled("Math: + - * / % ^, min, max, round, floor, ceil, clamp, if, ...");
+            ImGui.separator();
+            if (ImGui.menuItem("Auto-reload from disk","",autoReload)) autoReload=!autoReload;
+            Ui.tooltip("Automatically reload this .lasm when an external editor or CLI modifies it while there are no unsaved changes.");
+            if (ImGui.menuItem("Reload from disk","",false,file!=null)) reloadPreservingView();
+            if (ImGui.menuItem("Graph script...")) {
+                if (scriptText.isEmpty()) scriptText.set(GraphScript.dump(graph,flag),true);
+                scriptError="";
+                scriptDialogOpen=true;
+            }
+            Ui.tooltip("View, copy, or run a compact GraphScript on the open level as one undoable step.");
             ImGui.endPopup();
         }
         if (ref!=null && !n.inputs.containsKey(key) && NodeRefs.isExpression(ref)) {
@@ -1037,6 +1140,47 @@ public final class WorkbenchWindow {
         });
         if (ImGui.button("Close")) { bakeId=null; ImGui.closeCurrentPopup(); }
         ImGui.textWrapped(message); ImGui.endPopup();
+    }
+    private void drawScriptDialog() {
+        if (!scriptDialogOpen) return;
+        float sc=Ui.s();
+        ImGui.setNextWindowSize(640*sc,480*sc,ImGuiCond.Appearing);
+        imgui.type.ImBoolean openFlag=new imgui.type.ImBoolean(true);
+        if (ImGui.begin("Graph script###workbench-graph-script",openFlag)) {
+            if (ImGui.button("Run script")) {
+                String text=scriptText.get();
+                String err=apply("Graph script",()->{
+                    var outcome=GraphScript.run(graph,text);
+                    if (outcome.arrange()) GraphEdits.arrangeAll(graph);
+                    root.copy().validate();
+                    if (outcome.display()!=null) preview(graph.find(outcome.display()));
+                });
+                if (err==null) { scriptError=""; message="Applied graph script"; }
+                else scriptError=err;
+            }
+            Ui.tooltip("Applies the script to the current graph level as one undoable step.");
+            ImGui.sameLine();
+            if (ImGui.button("Dump current level")) {
+                String dumped=GraphScript.dump(graph,flag);
+                scriptText.set(dumped,true);
+                ImGui.setClipboardText(dumped);
+                scriptError="";
+                message="Dumped graph script and copied to clipboard";
+            }
+            ImGui.sameLine();
+            if (ImGui.button("Copy")) ImGui.setClipboardText(scriptText.get());
+            ImGui.sameLine();
+            if (ImGui.button("Clear")) { scriptText.set("",true); scriptError=""; }
+            ImGui.sameLine();
+            if (ImGui.button("Close")) openFlag.set(false);
+            if (!scriptError.isEmpty()) ImGui.textColored(1f,0.45f,0.4f,1f,scriptError);
+            MubTheme.push(MubTheme.mono());
+            float availH=Math.max(120*sc,ImGui.getContentRegionAvailY());
+            ImGui.inputTextMultiline("##graph-script-text",scriptText,ImGui.getContentRegionAvailX(),availH,ImGuiInputTextFlags.AllowTabInput);
+            ImGui.popFont();
+        }
+        ImGui.end();
+        if (!openFlag.get()) scriptDialogOpen=false;
     }
     private String fieldStatus(GraphEvaluator.Geometry g) {
         if (view.fieldHover!=null) return view.fieldHover;
@@ -1569,46 +1713,25 @@ public final class WorkbenchWindow {
             }
         }
     }
-    private final ImString pyCode=new ImString(16384);
-    private String pyNode, pyLoaded, pySyntax;
-    private boolean pyEditing;
-    { pyCode.inputData.isResizable=true; }
-    /** The Python node's script editor: the change is applied when the field loses focus, or with Ctrl Enter. */
+    private static List<String> blockIds() {
+        if (blockIdCatalog==null) {
+            blockIdCatalog=net.minecraft.core.registries.BuiltInRegistries.BLOCK.keySet().stream()
+                    .map(Object::toString)
+                    .filter(id->!id.equals("minecraft:air") && !id.equals("minecraft:void_air") && !id.equals("minecraft:cave_air"))
+                    .sorted()
+                    .toList();
+        }
+        return blockIdCatalog;
+    }
+
+    /** The Python node's Houdini-style script editor. */
     private void drawPython(Node n) {
-        String current=n.code==null?"":n.code;
-        if (!n.id.equals(pyNode) || !pyEditing && !current.equals(pyLoaded)) {
-            pyCode.set(current,true); pyNode=n.id; pyLoaded=current; pySyntax=syntax(current);
-        }
-        ImGui.textDisabled("Python   (Ctrl Enter or click away to run)");
-        Ui.tooltip(PythonNode.HELP);
-        float height=Math.max(160*Ui.s(),Math.min(420*Ui.s(),ImGui.getContentRegionAvailY()-80*Ui.s()));
-        boolean typed=ImGui.inputTextMultiline("##python-code",pyCode,ImGui.getContentRegionAvailX(),height,ImGuiInputTextFlags.AllowTabInput);
-        pyEditing=ImGui.isItemActive();
-        if (typed) pySyntax=syntax(pyCode.get());
-        boolean run=ImGui.isItemDeactivatedAfterEdit()
-                || ImGui.isItemActive() && ImGui.getIO().getKeyCtrl() && ImGui.isKeyPressed(ImGuiKey.Enter);
-        if (run && !pyCode.get().equals(current)) {
-            String text=pyCode.get().replace("\r","");
-            pyLoaded=text;
-            edit("Python script",()->n.code=text);
-        }
-        if (pySyntax!=null) ImGui.textColored(1f,0.45f,0.4f,1f,pySyntax);
+        pythonEditor.drawInline(n,nodeError(n),WorkbenchWindow::blockIds,text->edit("Python script",()->n.code=text));
         if (free(n,"seed")) integer("Seed",n.seed,v->n.seed=v);
         Ui.tooltip("Seeds the random module (random.random(), random.randint...).");
         if (free(n,"a")) number("A",n.mathA,v->n.mathA=v);
         if (free(n,"b")) number("B",n.value,v->n.value=v);
         if (free(n,"c")) number("C",n.mathC,v->n.mathC=v);
-        String printed=PythonNode.printed(n.id);
-        if (!printed.isEmpty()) {
-            ImGui.textDisabled("Output");
-            ImGui.beginChild("##python-out",0,Math.min(160*Ui.s(),(printed.lines().count()+1)*ImGui.getTextLineHeightWithSpacing()),true);
-            ImGui.textUnformatted(printed.length()>8000?printed.substring(0,8000)+"\n...":printed);
-            ImGui.endChild();
-        }
-    }
-    private static String syntax(String code) {
-        try { PyScript.check(code); return null; }
-        catch (PyScript.PyError e) { return e.getMessage(); }
     }
     /** Parameters of Mirror, Group, Blast, Replace, Hollow / fill, Object merge, Instance, Repeat and assembly presets. */
     private void drawToolNodes(Node n) {

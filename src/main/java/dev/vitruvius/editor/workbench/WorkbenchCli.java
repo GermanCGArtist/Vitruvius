@@ -1,0 +1,355 @@
+package dev.vitruvius.editor.workbench;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dev.vitruvius.editor.core.Box;
+import dev.vitruvius.editor.core.Vec3i;
+import dev.vitruvius.editor.io.AssemblyIo;
+import dev.vitruvius.editor.workbench.AssemblyGraph.*;
+import dev.vitruvius.editor.workbench.GraphEvaluator.*;
+import dev.vitruvius.schematic.BlockPaletteGrid;
+import dev.vitruvius.schematic.Schematic;
+import dev.vitruvius.schematic.SchematicIo;
+import dev.vitruvius.schematic.SchematicRegion;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+
+/**
+ * Pure-Java headless CLI for the Assembly Workbench: validate {@code .lasm} files, dump graphs to compact
+ * {@link GraphScript}, run scripts (from a file or stdin), evaluate assemblies headlessly, and inspect node types.
+ */
+public final class WorkbenchCli {
+    private WorkbenchCli() {}
+
+    public static void main(String[] args) {
+        int code = run(args, System.in, System.out, System.err);
+        if (code != 0) System.exit(code);
+    }
+
+    public static int run(String[] args, InputStream in, PrintStream out, PrintStream err) {
+        if (args == null || args.length == 0 || args[0].equals("-h") || args[0].equals("--help") || args[0].equals("help")) {
+            printUsage(out);
+            return 0;
+        }
+        String cmd = args[0].toLowerCase(Locale.ROOT);
+        try {
+            return switch (cmd) {
+                case "validate" -> cmdValidate(args, out);
+                case "dump" -> cmdDump(args, out);
+                case "run" -> cmdRun(args, in, out);
+                case "eval" -> cmdEval(args, out);
+                case "types" -> cmdTypes(args, out);
+                default -> {
+                    err.println("Unknown command: " + args[0]);
+                    printUsage(err);
+                    yield 2;
+                }
+            };
+        } catch (IllegalArgumentException | IOException e) {
+            err.println("ERROR: " + e.getMessage());
+            return 1;
+        } catch (RuntimeException e) {
+            err.println("ERROR: " + Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
+            return 1;
+        }
+    }
+
+    private static void printUsage(PrintStream out) {
+        out.println("""
+                Vitruvius Assembly Workbench CLI
+                Usage:
+                  validate <file.lasm>
+                  dump <file.lasm>
+                  run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y]
+                  eval <file.lasm> [--node name] [--stats] [--slice y]
+                  types [type]""");
+    }
+
+    private static int cmdValidate(String[] args, PrintStream out) throws IOException {
+        if (args.length < 2) throw new IllegalArgumentException("Usage: validate <file.lasm>");
+        Path file = Path.of(args[1]);
+        AssemblyIo.Lasm lasm = AssemblyIo.read(file);
+        if (lasm.graph == null) throw new IllegalArgumentException(file + " has no procedural workbench graph");
+        lasm.graph.validate();
+        out.println("OK: " + lasm.name + " (" + lasm.graph.nodes.size() + " nodes)");
+        return 0;
+    }
+
+    private static int cmdDump(String[] args, PrintStream out) throws IOException {
+        if (args.length < 2) throw new IllegalArgumentException("Usage: dump <file.lasm>");
+        Path file = Path.of(args[1]);
+        AssemblyIo.Lasm lasm = AssemblyIo.read(file);
+        if (lasm.graph == null) throw new IllegalArgumentException(file + " has no procedural workbench graph");
+        lasm.graph.validate();
+        out.print(GraphScript.dump(lasm.graph));
+        return 0;
+    }
+
+    private static int cmdRun(String[] args, InputStream in, PrintStream out) throws IOException {
+        if (args.length < 2) throw new IllegalArgumentException("Usage: run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y]");
+        String scriptArg = args[1];
+        Path inFile = null, outFile = null;
+        boolean doEval = false, doStats = false;
+        String nodeKey = null;
+        Integer sliceY = null;
+        for (int i = 2; i < args.length; i++) {
+            switch (args[i]) {
+                case "--in" -> inFile = Path.of(needArg(args, ++i, "--in"));
+                case "--out" -> outFile = Path.of(needArg(args, ++i, "--out"));
+                case "--eval" -> doEval = true;
+                case "--stats" -> { doStats = true; doEval = true; }
+                case "--node" -> { nodeKey = needArg(args, ++i, "--node"); doEval = true; }
+                case "--slice" -> { sliceY = Integer.parseInt(needArg(args, ++i, "--slice")); doEval = true; }
+                default -> throw new IllegalArgumentException("Unknown option: " + args[i]);
+            }
+        }
+        String scriptText = scriptArg.equals("-")
+                ? new String(in.readAllBytes(), StandardCharsets.UTF_8)
+                : Files.readString(Path.of(scriptArg), StandardCharsets.UTF_8);
+
+        AssemblyIo.Lasm lasm;
+        if (inFile != null) {
+            lasm = AssemblyIo.read(inFile);
+            if (lasm.graph == null) throw new IllegalArgumentException(inFile + " has no procedural workbench graph");
+        } else {
+            lasm = new AssemblyIo.Lasm(outFile != null ? stripLasm(outFile.getFileName().toString()) : "Assembly");
+            lasm.graph = new AssemblyGraph();
+            lasm.graph.output = lasm.graph.add(Op.OUTPUT, "Assembly Output").id;
+        }
+        GraphScript.Outcome outcome = GraphScript.run(lasm.graph, scriptText);
+        GraphEdits.arrangeAll(lasm.graph);
+        lasm.graph.validate();
+        out.println("OK: " + String.join("; ", outcome.log()));
+        if (outFile != null) {
+            AssemblyIo.write(lasm, outFile);
+            out.println("Wrote " + outFile);
+        }
+        if (doEval) {
+            Path baseDir = outFile != null ? outFile.toAbsolutePath().normalize().getParent()
+                    : inFile != null ? inFile.toAbsolutePath().normalize().getParent()
+                    : scriptArg.equals("-") ? Path.of(".").toAbsolutePath().normalize()
+                    : Path.of(scriptArg).toAbsolutePath().normalize().getParent();
+            String target = nodeKey != null ? nodeKey : outcome.display();
+            return evaluateAndPrint(lasm.graph, baseDir, target, doStats, sliceY, out);
+        }
+        return 0;
+    }
+
+    private static int cmdEval(String[] args, PrintStream out) throws IOException {
+        if (args.length < 2) throw new IllegalArgumentException("Usage: eval <file.lasm> [--node name] [--stats] [--slice y]");
+        Path file = Path.of(args[1]).toAbsolutePath().normalize();
+        String nodeKey = null;
+        boolean doStats = false;
+        Integer sliceY = null;
+        for (int i = 2; i < args.length; i++) {
+            switch (args[i]) {
+                case "--node" -> nodeKey = needArg(args, ++i, "--node");
+                case "--stats" -> doStats = true;
+                case "--slice" -> sliceY = Integer.parseInt(needArg(args, ++i, "--slice"));
+                default -> throw new IllegalArgumentException("Unknown option: " + args[i]);
+            }
+        }
+        AssemblyIo.Lasm lasm = AssemblyIo.read(file);
+        if (lasm.graph == null) throw new IllegalArgumentException(file + " has no procedural workbench graph");
+        lasm.graph.validate();
+        return evaluateAndPrint(lasm.graph, file.getParent(), nodeKey, doStats, sliceY, out);
+    }
+
+    private static int cmdTypes(String[] args, PrintStream out) {
+        if (args.length < 2) {
+            for (Op op : Op.values()) {
+                if (op == Op.OUTPUT) continue;
+                Node n = new Node(op, GraphEdits.title(op));
+                out.println(op.name() + " -> " + (op == Op.SEPARATE_XYZ ? "number x3" : op.type.name().toLowerCase(Locale.ROOT))
+                        + (n.sockets().isEmpty() ? "" : "; " + GraphOps.socketList(n)));
+            }
+            out.println("OUTPUT: the level's Assembly Output, already there; wire the result into its geometry socket");
+            return 0;
+        }
+        Op op = GraphOps.op(args[1]);
+        AssemblyGraph scratch = new AssemblyGraph();
+        Node n = scratch.add(op, GraphEdits.title(op));
+        out.println(op.name() + " (" + GraphEdits.title(op) + ") -> "
+                + (op == Op.SEPARATE_XYZ ? "number x3 (#0 x, #1 y, #2 z)" : n.type().name().toLowerCase(Locale.ROOT)));
+        out.println("sockets:");
+        for (String s : n.sockets()) {
+            Object local;
+            try { local = GraphEvaluator.localValue(n, s); } catch (RuntimeException e) { local = null; }
+            String label = n.socketLabel(s);
+            out.print("  " + (label.equalsIgnoreCase(s) ? s : s + " (" + label + ")") + ": " + n.inputType(s).name().toLowerCase(Locale.ROOT));
+            if (local instanceof Number || local instanceof String) out.print(" = " + local);
+            else if (local instanceof Vec3d v) out.print(" = [" + v.x() + ", " + v.y() + ", " + v.z() + "]");
+            out.println();
+        }
+        out.println("params (defaults): " + WorkbenchTools.flat(GraphOps.params(n)));
+        if (op == Op.PYTHON) out.println(PythonNode.HELP);
+        return 0;
+    }
+
+    private static int evaluateAndPrint(AssemblyGraph graph, Path baseDir, String nodeKey, boolean doStats, Integer sliceY, PrintStream out) {
+        Node target = nodeKey == null || nodeKey.isBlank() ? graph.find(graph.output) : GraphOps.require(graph, nodeKey);
+        GraphEvaluator evaluator = new GraphEvaluator(graph, new HeadlessSources(baseDir));
+        long start = System.nanoTime();
+        Object value;
+        try {
+            value = evaluator.evaluate(target.id);
+        } catch (NodeError e) {
+            Node failing = e.graph == null ? null : e.graph.nodes.stream().filter(n -> n.id.equals(e.nodeId)).findFirst().orElse(null);
+            String who = failing == null ? e.nodeId : failing.name + " [" + e.nodeId + "]";
+            throw new IllegalArgumentException("Node error at " + who + (e.socket != null ? "." + e.socket : "") + ": " + e.reason, e);
+        }
+        long ms = (System.nanoTime() - start) / 1_000_000;
+        out.print("node=" + target.name + ", ms=" + ms);
+        if (value instanceof Geometry geo) {
+            Box b = geo.bounds();
+            out.print(", blocks=" + geo.blocks.size());
+            if (!geo.blocks.isEmpty() || !geo.regions.isEmpty()) {
+                out.print(", bounds_min=[" + b.min().x() + "," + b.min().y() + "," + b.min().z() + "]"
+                        + ", bounds_max=[" + (b.maxExclusive().x() - 1) + "," + (b.maxExclusive().y() - 1) + "," + (b.maxExclusive().z() - 1) + "]"
+                        + ", size=[" + b.size().x() + "," + b.size().y() + "," + b.size().z() + "]");
+            }
+            if (!geo.regions.isEmpty()) out.print(", regions=" + geo.regions.size());
+            out.println();
+            Map<String,Integer> counts = new HashMap<>();
+            for (var cell : geo.blocks.values()) counts.merge(cell.state(), 1, Integer::sum);
+            if (!counts.isEmpty()) {
+                StringJoiner j = new StringJoiner(", ");
+                counts.entrySet().stream().sorted(Map.Entry.<String,Integer>comparingByValue().reversed()).limit(8)
+                        .forEach(e -> j.add(e.getKey() + "=" + e.getValue()));
+                out.println("most_used: " + j);
+            }
+            if (sliceY != null) printSlice(geo, sliceY, out);
+        } else if (value instanceof Curve curve) {
+            out.println(", curve=" + curve.points().size() + " points, length=" + Math.round(curve.length() * 1000) / 1000.0);
+        } else {
+            out.println(", value=" + value);
+        }
+        if (doStats) {
+            evaluator.stats().forEach((id, st) -> {
+                Node n = graph.nodes.stream().filter(x -> x.id.equals(id)).findFirst().orElse(null);
+                if (n == null) return;
+                out.println("  " + n.name + ": "
+                        + (st.geometry() ? st.blocks() + " blocks, " : st.points() >= 0 ? st.points() + " points, " : "")
+                        + (Math.round(st.nanos() / 1e3) / 1000.0) + " ms");
+            });
+        }
+        for (Node n : graph.nodes) {
+            if (n.op == Op.PYTHON && evaluator.stats().containsKey(n.id)) {
+                String printed = PythonNode.printed(n.id);
+                if (!printed.isEmpty()) {
+                    out.println("python_output (" + n.name + "):");
+                    out.print(printed.endsWith("\n") ? printed : printed + "\n");
+                }
+            }
+        }
+        return 0;
+    }
+
+    private static void printSlice(Geometry geo, int y, PrintStream out) {
+        if (geo.blocks.isEmpty()) { out.println("(empty geometry)"); return; }
+        Box b = geo.bounds();
+        int x0 = b.min().x(), z0 = b.min().z();
+        int w = Math.min(160, b.maxExclusive().x() - x0), d = Math.min(160, b.maxExclusive().z() - z0);
+        Map<String,Character> legend = new LinkedHashMap<>();
+        String symbols = "#ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789%&*+=$";
+        out.println("Layer y=" + y + " (x " + x0 + ".." + (x0 + w - 1) + ", z " + z0 + ".." + (z0 + d - 1) + "):");
+        for (int z = z0; z < z0 + d; z++) {
+            StringBuilder row = new StringBuilder(w);
+            for (int x = x0; x < x0 + w; x++) {
+                Cell c = geo.blocks.get(new Vec3i(x, y, z));
+                if (c == null) { row.append('.'); continue; }
+                Character ch = legend.get(c.state());
+                if (ch == null) {
+                    ch = legend.size() < symbols.length() ? symbols.charAt(legend.size()) : '?';
+                    legend.put(c.state(), ch);
+                }
+                row.append(ch);
+            }
+            out.println(row);
+        }
+        legend.forEach((state, ch) -> out.println("  " + ch + " = " + state));
+    }
+
+    private static String needArg(String[] args, int i, String opt) {
+        if (i >= args.length) throw new IllegalArgumentException(opt + " requires a value");
+        return args[i];
+    }
+
+    private static String stripLasm(String name) {
+        return name.toLowerCase(Locale.ROOT).endsWith(".lasm") ? name.substring(0, name.length() - 5) : name;
+    }
+
+    /** Pure-Java source loader for headless evaluation (.lasm, .heavymatic, .litematic/.schem/.nbt). */
+    public static final class HeadlessSources implements Sources {
+        private final Path directory;
+        private final Set<Path> ancestors;
+
+        public HeadlessSources(Path directory) { this(directory, new HashSet<>()); }
+        private HeadlessSources(Path directory, Set<Path> ancestors) {
+            this.directory = directory == null ? Path.of(".") : directory;
+            this.ancestors = ancestors;
+        }
+
+        @Override public Geometry load(String path) {
+            try {
+                Path file = directory.resolve(path).toRealPath();
+                if (!ancestors.add(file)) throw new IOException("Linked assembly cycle at " + file);
+                try {
+                    String lower = path.toLowerCase(Locale.ROOT);
+                    if (lower.endsWith(".heavymatic")) return readRegions(Files.readString(file));
+                    if (lower.endsWith(".lasm")) {
+                        var lasm = AssemblyIo.read(file);
+                        if (lasm.graph == null) throw new IOException("Assembly has no procedural graph: " + file);
+                        return new GraphEvaluator(lasm.graph, new HeadlessSources(file.getParent(), ancestors)).geometry(lasm.graph.output);
+                    }
+                    if (SchematicIo.isSupportedExtension(lower)) {
+                        Schematic s = SchematicIo.read(file);
+                        Geometry g = new Geometry();
+                        List<SchematicRegion> regions = new ArrayList<>(s.regions().values());
+                        regions.sort(Comparator.comparing(SchematicRegion::name));
+                        long scanned = 0;
+                        for (SchematicRegion r : regions) {
+                            BlockPaletteGrid grid = r.blocks();
+                            scanned += grid.volume();
+                            if (scanned > GraphEvaluator.LIMIT) throw new IOException("Schematic exceeds evaluation budget");
+                            for (int y = 0; y < grid.sizeY(); y++)
+                                for (int z = 0; z < grid.sizeZ(); z++)
+                                    for (int x = 0; x < grid.sizeX(); x++) {
+                                        String st = grid.get(x, y, z);
+                                        if (!BlockPaletteGrid.isAir(st))
+                                            g.put(new Vec3i(r.posX() + x, r.posY() + y, r.posZ() + z), new Cell(st, null));
+                                    }
+                        }
+                        return g;
+                    }
+                    throw new IOException("Unsupported source type: " + path);
+                } finally { ancestors.remove(file); }
+            } catch (IOException e) { throw new IllegalArgumentException(e.getMessage(), e); }
+        }
+
+        private static Geometry readRegions(String json) {
+            JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+            if (root.get("version").getAsInt() != 1) throw new IllegalArgumentException("Unsupported heavymatic version");
+            Geometry g = new Geometry();
+            for (JsonElement item : root.getAsJsonArray("regions")) {
+                JsonObject meta = item.getAsJsonObject().deepCopy();
+                var boxes = meta.remove("boxes").getAsJsonArray();
+                for (JsonElement element : boxes) {
+                    var a = element.getAsJsonArray();
+                    int[] lo = new int[3], hi = new int[3];
+                    for (int i = 0; i < 3; i++) {
+                        int p = a.get(i).getAsInt(), q = a.get(i + 3).getAsInt();
+                        lo[i] = Math.min(p, q);
+                        hi[i] = Math.addExact(Math.max(p, q), 1);
+                    }
+                    g.regions.add(new Region(meta, new Box(new Vec3i(lo[0], lo[1], lo[2]), new Vec3i(hi[0], hi[1], hi[2]))));
+                }
+            }
+            return g;
+        }
+    }
+}

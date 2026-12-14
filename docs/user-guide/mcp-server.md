@@ -53,7 +53,7 @@ every answer on each request. The cheapest way to build is one `run_script` call
 
 | Tool | What it does |
 |---|---|
-| `get_graph` | Header (document, level, displayed node, preview state) and one text line per node: wires, own values, changed parameters |
+| `get_graph` | Header (document, level, displayed node, preview state) and one text line per node, or `format="script"` to dump a runnable GraphScript (including subnets and Python code blocks) |
 | `list_node_types` | Every node type with its sockets, one line each; with `type`, its parameters, defaults and allowed values |
 | `run_script` | A graph script (below): make, set, wire and delete many nodes at once, one undo step. Answers with a short text summary (blocks, size, errors); `image=true` adds a rendered PNG, `evaluate=false` skips the summary |
 | `preview` | Text summary of a node: blocks, bounds, most used blocks, errors pinned to the failing node. Pass `views` (isometric from any corner, top, front, side) to get PNG images, `detail` for time per node |
@@ -89,6 +89,7 @@ display row
 | `output <node>` | Wire into the level's Assembly Output |
 | `display <node>` | Show the node in the viewport |
 | `arrange` | Lay the level out |
+| `enter <group> [fresh]` / `leave` | Enter a subnet (`assembly` or `repeat`) inline and return to the parent level (`fresh` clears default subnet nodes for clean rebuilds) |
 | `code <node> <<<` ... `>>>` | Set a Python node's script from the lines in between |
 
 - Types are the node type names (`shape`, `array`, `transform`, `repeat`, `noise`...) or menu labels (`"shape generator"`).
@@ -108,3 +109,15 @@ For logic that nodes make awkward, the AI can add a **Python** node and write it
 a `code <node> <<<` block in a script. `list_node_types` with `type: python` gives the script API;
 `preview` returns what the script printed under `python_output`. See the
 [Assembly Workbench guide](assembly-workbench.md#python-node).
+
+## Headless CLI (`WorkbenchCli`)
+
+For zero-MCP offline workflows (for example, an LLM writing scripts to disk or stdin while Minecraft is closed or auto-reloading `.lasm` files), run the pure-Java CLI via Gradle:
+
+```bash
+./gradlew workbenchCli --args="run my_build.vgs --out build.lasm --eval --slice 0"
+./gradlew workbenchCli --args="dump build.lasm"
+./gradlew workbenchCli --args="validate build.lasm"
+./gradlew workbenchCli --args="eval build.lasm --stats"
+./gradlew workbenchCli --args="types array"
+```
