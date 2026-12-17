@@ -170,17 +170,24 @@ public final class EditorSelfTest {
                     var fixture=new dev.vitruvius.editor.workbench.GraphEvaluator.Geometry();
                     String[] blocks={"minecraft:oak_stairs[facing=west]","minecraft:hopper[facing=east]","minecraft:glass","minecraft:chest[facing=south]"};
                     for (int i=0;i<blocks.length;i++) fixture.put(new Vec3i(i-2,1,-1),new dev.vitruvius.editor.workbench.GraphEvaluator.Cell(blocks[i],null));
-                    var chest=new fi.dy.masa.malilib.util.data.tag.CompoundData();
-                    chest.putString("id","minecraft:chest").putString("CustomName","Workbench fixture");
+                    var chest=new net.minecraft.nbt.CompoundTag();
+                    chest.putString("id","minecraft:chest"); chest.putString("CustomName","Workbench fixture");
                     fixture.put(new Vec3i(1,1,-1),new dev.vitruvius.editor.workbench.GraphEvaluator.Cell(blocks[3],chest));
                     var source=dir.resolve("Fixture.litematic");
                     dev.vitruvius.editor.workbench.WorkbenchFiles.bake(fixture,source);
                     var files=new dev.vitruvius.editor.workbench.WorkbenchFiles(dir);
+                    var wall=new dev.vitruvius.editor.workbench.GraphEvaluator.Geometry();
+                    for (int x=-1;x<=1;x++) wall.put(new Vec3i(x,0,0),
+                            new dev.vitruvius.editor.workbench.GraphEvaluator.Cell("minecraft:cobblestone_wall",null));
+                    files.connectNeighbors(wall);
+                    String center=wall.blocks.get(Vec3i.ZERO).state();
+                    check(center.contains("east=low") && center.contains("west=low") && center.contains("up=false"),
+                            "straight wall connections incorrect: "+center);
                     var imported=files.load("Fixture.litematic");
                     check(fixture.blocks.keySet().equals(imported.blocks.keySet()),"bake changed source coordinates");
                     check(imported.blocks.get(new Vec3i(-1,1,-1)).state().contains("facing=east"),"hopper lost orientation");
-                    var tile=(fi.dy.masa.malilib.util.data.tag.CompoundData)imported.blocks.get(new Vec3i(1,1,-1)).blockEntity();
-                    check(tile!=null && tile.getString("CustomName").equals("Workbench fixture"),"chest lost block entity data");
+                    var tile=(net.minecraft.nbt.CompoundTag)imported.blocks.get(new Vec3i(1,1,-1)).blockEntity();
+                    check(tile!=null && tile.getStringOr("CustomName","").equals("Workbench fixture"),"chest lost block entity data");
                     var graph=dev.vitruvius.editor.workbench.AssemblyGraph.shelf();
                     var asset=graph.add(dev.vitruvius.editor.workbench.AssemblyGraph.Op.SOURCE,"Fixture");
                     asset.path="Fixture.litematic";
@@ -207,6 +214,17 @@ public final class EditorSelfTest {
                     s().workbench.openFile(path);
                 } catch (java.io.IOException e) { throw new IllegalStateException(e); }
             }, ()->s().workbench.previewReady()));
+            if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("neurath")) {
+                steps.add(new Step("Neurath HUD hidden in Workbench", () -> {
+                    try {
+                        var layer=Class.forName("dev.neurath.client.ui.SpectateHudPillLayer");
+                        check(java.util.Arrays.stream(layer.getDeclaredMethods())
+                                .anyMatch(m -> m.getName().contains("hideDuringWorkbench")), "HUD mixin missing");
+                        Object pill=layer.getMethod("get").invoke(null);
+                        check(Boolean.FALSE.equals(layer.getMethod("visible").invoke(pill)), "spectate pill visible");
+                    } catch (ReflectiveOperationException ex) { throw new IllegalStateException(ex); }
+                }, () -> true));
+            }
             shot("graph");
             steps.add(new Step("workbench flows top to bottom", () -> check(s().workbench.selfTestFlowsDown(), "a wire runs upwards"), () -> true));
             steps.add(new Step("workbench camera stays when the model moves", () -> {
@@ -233,6 +251,11 @@ public final class EditorSelfTest {
             }, () -> s().workbench.selfTestNodes() == wbNodes * 2 - 1));     // every node but the output
             steps.add(new Step("workbench Ctrl Z removes the copies", () -> s().workbench.key(s(), org.lwjgl.glfw.GLFW.GLFW_KEY_Z, org.lwjgl.glfw.GLFW.GLFW_MOD_CONTROL),
                     () -> s().workbench.selfTestNodes() == wbNodes));
+            steps.add(new Step("1000 nodes and 294912 blocks", () -> s().workbench.selfTestLargeGraph(),
+                    () -> s().workbench.selfTestLargeReady()));
+            for (String mode : List.of("GRAPH", "MODEL", "SPLIT"))
+                steps.add(new Step("large workbench " + mode, () -> s().workbench.selfTestLayout(mode),
+                        () -> stepTicks >= 40 && s().workbench.selfTestLargeReady()));
             return;
         }
 

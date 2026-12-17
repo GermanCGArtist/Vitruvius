@@ -4,6 +4,8 @@ Press **F6** and open **Windows → Assembly workbench** to start with a procedu
 
 [Open the clickable shelf mockup](../prototypes/assembly-workbench.html). The mockup stores its settings in the browser. Schematic export is available inside Minecraft. For socket and parameter details, see the [Assembly Workbench node reference](../reference/nodes.md).
 
+Use **Layout → Graph only** when wiring a large network. This skips drawing the 3D preview while evaluation continues in the background. **Model only** gives the model the full workspace. **Split view** restores both panes. Open **Layout → Assembly tree** to browse nested assemblies, or **Assets** to open the library alongside the tree.
+
 ## Build a shelf
 
 1. Select **Rows** and set **Count** to five. The parent graph measures the complete shelf row, adds the clear gap and wires the resulting vector into the vertical array.
@@ -212,6 +214,41 @@ are no classes, `try`, or other modules. Errors show on the node with their line
 code.
 
 ### Code editor features
+
+For large generators, use `geo.fill` for uniform runs. Both endpoints are included. A single call can replace the inner loop of a terrain generator. Guard against empty runs because reversed endpoints also fill a box.
+
+```python
+for x in range(96):
+    for z in range(96):
+        height = int(12 + 8 * noise(x, 0, z, scale=20, seed=seed))
+        if height > 1:
+            geo.fill(x, 0, z, x, height - 2, z, "stone")
+        if height > 0:
+            geo.set(x, height - 1, z, "grass_block")
+```
+
+Scripts normally execute sequentially on the background preview worker. Use separate nodes for independently editable stages so the preview cache can reuse unchanged results. The console retains the latest output for up to 256 nodes with nonempty output.
+
+### Parallel generation
+
+Put `# @parallel 16 workers=4` on the **first line** to run the same script 16 times with up to four workers. Each task generates one independent part. This example grows a 4 × 4 grove.
+
+```python
+# @parallel 16 workers=4
+import random
+x = (task_index % 4) * 12
+z = (task_index // 4) * 12
+h = random.randint(7, 12)
+geo.fill(x-2, h-3, z-2, x+2, h, z+2, "oak_leaves[persistent=true]")
+geo.fill(x, 0, z, x, h-1, z, "oak_log")
+geo.add_to_group("roots", x, 0, z)
+```
+
+- `task_index` runs from zero to `task_count - 1`. Each task has fresh variables and an independent random stream seeded by `task_seed`. The original node `seed` stays constant. Use it for continuous noise across tile boundaries.
+- Keep the task count and inputs fixed. Change only `workers` to tune performance. Use `workers=1` for a sequential reference. Omitting `workers` uses up to four workers, reserving two logical processors when possible.
+- Tasks start with **empty** `geo`. They can read `geo1` and `geo2`. Outputs overlay a copy of Input 1 in increasing task order. Later blocks replace earlier blocks and their group memberships. Removing a block only affects the current task. Use a downstream node to carve the combined result.
+- Prints follow task order. If a task fails, the whole evaluation fails. The 50 million step budget is divided evenly across 1–256 tasks. The combined result is limited to one million blocks.
+- Keep scripts that depend on earlier writes in normal mode. Small jobs and simple fills may be faster without task scheduling and merging.
 
 The Python node uses a Houdini-style code editor with:
 - **Syntax highlighting & sticky line gutter:** Highlights keywords, built-ins (`geo`, `geo1`, `geo2`, `noise`, `hash`, `math`, `random`), methods, numbers, f-string `{...}` interpolations, `"minecraft:..."` block IDs, matching brackets, 4-space indent guides, current line, and syntax/runtime error lines (click the error in the status bar to jump directly to the failing line).

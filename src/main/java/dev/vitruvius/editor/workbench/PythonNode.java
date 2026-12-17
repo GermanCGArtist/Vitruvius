@@ -40,7 +40,10 @@ public final class PythonNode {
             geo.blocks() -> [(x, y, z, block), ...]   geo.bounds() -> (minx, miny, minz, maxx, maxy, maxz) or None
             geo.merge(other, dx=0, dy=0, dz=0)   geo.copy()   new_geo()   geo.group(name) -> [(x, y, z)]
             geo.add_to_group(name, x, y, z)   noise(x, y, z, scale=16, seed=0) -> 0..1   hash(x, y, z, seed) -> 0..1
-            print(...) shows under the code.""";
+            print(...) shows under the code.
+            Optional first line: # @parallel 16 workers=4
+            Each task starts with empty geo. Use task_index (0..15), task_count and task_seed.
+            Outputs overlay input 1 in index order. See the Workbench guide for limits.""";
 
     /** Runs {@code code}; returns the output geometry and what it printed. */
     public record Result(Geometry geometry, String printed) {}
@@ -49,7 +52,12 @@ public final class PythonNode {
         return run(code, input1, input2, a, b, c, seed, cancelled, null);
     }
 
-    private static final Map<String,String> PRINTED = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String,String> PRINTED = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<>(128, .75f, true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<String,String> eldest) {
+                    return size() > 256;
+                }
+            });
 
     /** What the node with this ID printed the last time it ran (also when it failed); empty if never. */
     public static String printed(String nodeId) { return PRINTED.getOrDefault(nodeId, ""); }
@@ -67,8 +75,22 @@ public final class PythonNode {
     }
 
     public static Result run(String code, Geometry input1, Geometry input2, double a, double b, double c, int seed, BooleanSupplier cancelled, String nodeId) {
-        PyScript py = new PyScript(BUDGET, seed, cancelled);
-        Geometry out = copy(input1);
+        var plan = PythonTasks.parse(code);
+        if (plan == null)
+            return execute(code,input1,input2,a,b,c,seed,cancelled,nodeId,0,1,false);
+        if (nodeId != null) PRINTED.remove(nodeId);
+        Result result = plan.run(input1, cancelled, (index, stop) ->
+                execute(code,input1,input2,a,b,c,seed,stop,null,index,plan.count(),true));
+        if (nodeId != null && !result.printed().isEmpty()) PRINTED.put(nodeId,result.printed());
+        return result;
+    }
+
+    private static Result execute(String code, Geometry input1, Geometry input2, double a, double b, double c,
+                                  int seed, BooleanSupplier cancelled, String nodeId, int index, int count, boolean partitioned) {
+        int taskSeed = seed + index * 0x9e3779b9;
+        PyScript py = new PyScript(BUDGET / count, taskSeed, cancelled);
+        py.set("task_index",(long)index).set("task_count",(long)count).set("task_seed",(long)taskSeed);
+        Geometry out = partitioned ? new Geometry() : copy(input1);
         GeoObject geo = new GeoObject(out, false, py);
         py.set("geo", geo);
         py.set("geo1", new GeoObject(input1, true, py));
@@ -92,7 +114,11 @@ public final class PythonNode {
         try {
             py.run(code == null ? "" : code);
         } finally {
-            if (nodeId != null) PRINTED.put(nodeId, py.printed());
+            if (nodeId != null) {
+                String output = py.printed();
+                if (output.isEmpty()) PRINTED.remove(nodeId);
+                else PRINTED.put(nodeId, output);
+            }
         }
         return new Result(out, py.printed());
     }
@@ -141,15 +167,22 @@ public final class PythonNode {
             return (int) Math.floor(d);
         }
 
+        // Script-created cells have no block entities and can share their immutable value.
+        private Cell lastCell;
         private void put(Vec3i p, String state) {
-            if (!g.blocks.containsKey(p) && g.blocks.size() >= GraphEvaluator.LIMIT)
+            if (g.blocks.size() >= GraphEvaluator.LIMIT && !g.blocks.containsKey(p))
                 throw new IllegalArgumentException("more than " + GraphEvaluator.LIMIT + " blocks");
-            g.put(p, new Cell(state, null));
+            if (lastCell == null || !state.equals(lastCell.state())) lastCell = new Cell(state, null);
+            g.put(p, lastCell);
         }
 
-        private static String block(Object o) {
+        private String previousBlock, normalizedBlock;
+        private String block(Object o) {
+            if (o == previousBlock && previousBlock != null) return normalizedBlock;
             if (!(o instanceof String s) || s.isBlank()) throw new IllegalArgumentException("a block is text such as \"minecraft:stone\", not " + PyScript.repr(o));
-            return s.contains(":") ? s : "minecraft:" + s;
+            previousBlock = s;
+            normalizedBlock = s.contains(":") ? s : "minecraft:" + s;
+            return normalizedBlock;
         }
 
         @Override public Object attribute(String name) {
@@ -177,9 +210,11 @@ public final class PythonNode {
                     String state = a.get(6) == null ? null : block(a.get(6));
                     long cells = (long) (Math.abs(q.x() - p.x()) + 1) * (Math.abs(q.y() - p.y()) + 1) * (Math.abs(q.z() - p.z()) + 1);
                     if (cells > GraphEvaluator.LIMIT) throw new IllegalArgumentException("fill() covers more than " + GraphEvaluator.LIMIT + " blocks");
+                    int visited = 0;
                     for (int x = Math.min(p.x(), q.x()); x <= Math.max(p.x(), q.x()); x++)
                         for (int y = Math.min(p.y(), q.y()); y <= Math.max(p.y(), q.y()); y++)
                             for (int z = Math.min(p.z(), q.z()); z <= Math.max(p.z(), q.z()); z++) {
+                                if ((visited++ & 4095) == 0) py.checkCancellation();
                                 Vec3i at = new Vec3i(x, y, z);
                                 if (state == null) g.blocks.remove(at); else put(at, state);
                             }

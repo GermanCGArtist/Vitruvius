@@ -52,6 +52,8 @@ public final class PyScript {
 
     private static List<Token> lex(String src) {
         List<Token> out = new ArrayList<>();
+        // Share identifier strings for fast identity matches in hot scope lookups.
+        Map<String,String> names = new HashMap<>();
         Deque<Integer> indents = new ArrayDeque<>(List.of(0));
         String[] lines = src.replace("\t", "    ").split("\r?\n", -1);
         int depth = 0;
@@ -86,7 +88,7 @@ public final class PyScript {
                         i = string(line, j, lineNo, out, word.equalsIgnoreCase("f"), word.equalsIgnoreCase("r"));
                         continue;
                     }
-                    out.add(new Token(T.NAME, word, null, lineNo));
+                    out.add(new Token(T.NAME, names.computeIfAbsent(word, key -> key), null, lineNo));
                     i = j;
                     continue;
                 }
@@ -682,7 +684,11 @@ public final class PyScript {
 
     private void tick() {
         if (++steps > budget) throw new IllegalArgumentException("the script ran too long (over " + budget + " steps): an endless loop?");
-        if ((steps & 4095) == 0 && cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Evaluation cancelled");
+        if ((steps & 4095) == 0) checkCancellation();
+    }
+
+    void checkCancellation() {
+        if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Evaluation cancelled");
     }
 
     private void exec(List<Stmt> body, Map<String,Object> scope, Set<String> globalNames) {
@@ -805,9 +811,15 @@ public final class PyScript {
     }
 
     private Object lookup(String name, Map<String,Object> scope) {
-        if (scope.containsKey(name)) return scope.get(name);
-        if (globals.containsKey(name)) return globals.get(name);
-        if (builtins.containsKey(name)) return builtins.get(name);
+        // Python None is Java null and must still shadow outer scopes.
+        Object value = scope.get(name);
+        if (value != null || scope.containsKey(name)) return value;
+        if (scope != globals) {
+            value = globals.get(name);
+            if (value != null || globals.containsKey(name)) return value;
+        }
+        value = builtins.get(name);
+        if (value != null || builtins.containsKey(name)) return value;
         throw new IllegalArgumentException("name '" + name + "' is not defined");
     }
 
@@ -1571,9 +1583,11 @@ public final class PyScript {
     public void member(String module, String name, Object value) { module(module).members.put(name, value); }
 
     private Object extreme(List<Object> a, Map<String,Object> k, int sign) {
-        List<Object> items = new ArrayList<>();
-        if (a.size() == 1) for (Object o : iterate(a.getFirst())) items.add(o);
-        else items.addAll(a);
+        List<Object> items = a;
+        if (a.size() == 1) {
+            items = new ArrayList<>();
+            for (Object o : iterate(a.getFirst())) items.add(o);
+        }
         if (items.isEmpty()) {
             if (k.containsKey("default")) return k.get("default");
             throw new IllegalArgumentException((sign > 0 ? "max" : "min") + "() arg is an empty sequence");

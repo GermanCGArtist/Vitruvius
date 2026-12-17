@@ -207,7 +207,7 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
                     for (int x = 0; x < grid.sizeX(); x++) {
                         String st = grid.get(x, y, z);
                         if (BlockPaletteGrid.isAir(st)) continue;
-                        g.put(new Vec3i(r.posX() + x, r.posY() + y, r.posZ() + z),
+                        g.put(new Vec3i(s.originX() + r.posX() + x, s.originY() + r.posY() + y, s.originZ() + r.posZ() + z),
                                 new Cell(st, tiles.get(new Vec3i(x, y, z))));
                     }
                 }
@@ -288,6 +288,11 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
         return root.toString();
     }
     public static Schematic toSchematic(Geometry g, String name, String author) throws IOException {
+        return toSchematic(g, name, author, false);
+    }
+
+    // Scene instances supply their own translation. File exports must retain the graph origin.
+    private static Schematic toSchematic(Geometry g, String name, String author, boolean preserveOrigin) throws IOException {
         if (g.blocks.isEmpty()) throw new IOException("Output contains no blocks");
         Box box = Box.ofSize(Vec3i.ZERO);
         for (Vec3i p : g.blocks.keySet()) box = box.union(new Box(p, p.add(ONE)));
@@ -308,13 +313,14 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
             }
         }
         long now = System.currentTimeMillis();
+        Vec3i origin = preserveOrigin ? box.min() : Vec3i.ZERO;
         SchematicRegion region = new SchematicRegion("Output", 0, 0, 0, builder.build(), bes, List.of());
-        return new Schematic(name, author, "", now, now, sz.x(), sz.y(), sz.z(), Map.of("Output", region));
+        return new Schematic(name, author, "", now, now, sz.x(), sz.y(), sz.z(), Map.of("Output", region), origin.x(), origin.y(), origin.z());
     }
 
     public static void bake(Geometry g, Path file) throws IOException {
         String name = file.getFileName().toString().replaceFirst("\\.litematic$", "");
-        Schematic schematic = toSchematic(g, name, Compat.playerName());
+        Schematic schematic = toSchematic(g, name, Compat.playerName(), true);
         SchematicIo.writeLitematic(schematic, file);
         SchematicCache.shared().invalidate(file);
     }

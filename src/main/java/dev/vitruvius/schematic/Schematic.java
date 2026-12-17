@@ -19,6 +19,11 @@ public final class Schematic {
     private final int sizeZ;
     private final Map<String, SchematicRegion> regions;
     private final int totalBlocks;
+    // Offset removed when normalizing file regions for the scene renderer.
+    private final int originX, originY, originZ;
+    public int originX() { return originX; }
+    public int originY() { return originY; }
+    public int originZ() { return originZ; }
     private final long totalVolume;
 
     public Schematic(
@@ -31,6 +36,15 @@ public final class Schematic {
             int sizeY,
             int sizeZ,
             Map<String, SchematicRegion> regions) {
+        this(name, author, description, timeCreated, timeModified, sizeX, sizeY, sizeZ, regions, 0, 0, 0);
+    }
+
+    public Schematic(String name, String author, String description, long timeCreated, long timeModified,
+                     int sizeX, int sizeY, int sizeZ, Map<String, SchematicRegion> regions,
+                     int originX, int originY, int originZ) {
+        this.originX = originX;
+        this.originY = originY;
+        this.originZ = originZ;
         this.name = (name == null || name.isEmpty()) ? "Unnamed" : name;
         this.author = author == null ? "" : author;
         this.description = description == null ? "" : description;

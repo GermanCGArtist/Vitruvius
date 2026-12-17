@@ -90,7 +90,10 @@ public final class WorkbenchWindow {
     private boolean numericEdited;
     private long lastNumericChange;
     private static final long NUMERIC_PREVIEW_DELAY = TimeUnit.MILLISECONDS.toNanos(75);
-    private float viewerFraction=.50f, parameterFraction=.26f;
+    private enum Layout { SPLIT, GRAPH, MODEL }
+    private Layout layout=Layout.SPLIT;
+    private boolean showTree;
+    private float viewerFraction=.44f, parameterFraction=.32f;
     private int thumbnailRevision;
     private EditorSession session;
     /** Keys arrive between frames: they run at the start of the next frame, in the panel the pointer was over. */
@@ -195,6 +198,34 @@ public final class WorkbenchWindow {
     }
     public long selfTestCollapsed() { return graph.nodes.stream().filter(n->n.collapsed).count(); }
     public int selfTestNodes() { return graph.nodes.size(); }
+
+    public void selfTestLargeGraph() {
+        newAssembly(session,false);
+        Node source=graph.add(Op.PYTHON,"Large solid");
+        source.code="# @parallel 12\nx=task_index*8\ngeo.fill(x,0,0,x+7,31,95,'stone')";
+        graph.find(graph.output).wire("geometry",source);
+        source.canvasX=0; source.canvasY=0;
+        for (int i=0;i<997;i++) {
+            Node branch=graph.add(Op.TRANSFORM,"Branch "+i).wire("geometry",source);
+            branch.canvasX=(1+i%32)*GraphEdits.COLUMN;
+            branch.canvasY=(1+i/32)*GraphEdits.ROW;
+        }
+        graph.find(graph.output).canvasX=0;
+        graph.find(graph.output).canvasY=GraphEdits.ROW;
+        selected=source;
+        history.reset(root);
+        reset();
+    }
+
+    public boolean selfTestLargeReady() {
+        return previewReady() && previewError.isEmpty() && preview.blocks.size()==294912 && graph.nodes.size()==1000;
+    }
+
+    public void selfTestLayout(String mode) {
+        layout=Layout.valueOf(mode);
+        view.perspective=layout==Layout.MODEL;
+        view.fit();
+    }
 
     // ------------------------------------------------------------------ documents
 
@@ -532,7 +563,25 @@ public final class WorkbenchWindow {
                 (target,code)->edit("Python script",()->target.code=code));
 
         float w=ImGui.getContentRegionAvailX(), h=ImGui.getContentRegionAvailY();
-        float side=Math.min(210,w*.19f);
+        if (showTree || library) drawBrowser(w,h);
+        float mainWidth=ImGui.getContentRegionAvailX();
+        if (layout!=Layout.GRAPH) drawViewport(session,layout==Layout.MODEL?mainWidth:Math.max(1,mainWidth*viewerFraction),h);
+        else { view.hovered=false; strokeActive=false; painted.clear(); }
+        if (layout==Layout.SPLIT) {
+            ImGui.sameLine(0,0);
+            if (splitter("Resize viewport",5,h,ImGuiMouseCursor.ResizeEW))
+                viewerFraction=Math.clamp(viewerFraction+ImGui.getIO().getMouseDelta().x/mainWidth,.28f,.72f);
+            ImGui.sameLine();
+        }
+        if (layout!=Layout.MODEL) drawWorkspace(session,h);
+        else nodes.hovered=false;
+        area=nodes.hovered?Area.GRAPH:view.hovered?Area.VIEW:Area.NONE;
+        ImGui.popStyleVar();
+        ImGui.end();
+    }
+
+    private void drawBrowser(float w,float h) {
+        float side=Math.min(210*Ui.s(),w*.22f);
         ImGui.beginChild("##side",side,h,true);
         panelTitle("Assemblies");
         if (ImGui.selectable(Ui.fitEnd(name.get(),ImGui.getContentRegionAvailX())+"###root",scope.isEmpty()))
@@ -542,9 +591,9 @@ public final class WorkbenchWindow {
         if (library) drawLibrary();
         ImGui.endChild();
         ImGui.sameLine();
+    }
 
-        float mainWidth=ImGui.getContentRegionAvailX();
-        float viewerWidth=Math.max(1,mainWidth*viewerFraction);
+    private void drawViewport(EditorSession session,float viewerWidth,float h) {
         ImGui.beginChild("##viewer",viewerWidth,h,false);
         if (!gridLoaded) {
             view.grid=session.flag("workbenchGrid",true);
@@ -578,10 +627,9 @@ public final class WorkbenchWindow {
         ImGui.textDisabled(status);
         ImGui.endChild();
         ImGui.endChild();
-        ImGui.sameLine(0,0);
-        if (splitter("Resize viewport",5,h,ImGuiMouseCursor.ResizeEW))
-            viewerFraction=Math.clamp(viewerFraction+ImGui.getIO().getMouseDelta().x/mainWidth,.28f,.72f);
-        ImGui.sameLine();
+    }
+
+    private void drawWorkspace(EditorSession session,float h) {
         ImGui.beginChild("##workspace",0,h,false);
         graphToolbar(session);
         float dividerHeight=5*Ui.s();
@@ -600,9 +648,6 @@ public final class WorkbenchWindow {
             ImGui.endChild();
         }
         ImGui.endChild();
-        area=nodes.hovered?Area.GRAPH:view.hovered?Area.VIEW:Area.NONE;
-        ImGui.popStyleVar();
-        ImGui.end();
     }
 
     private static void panelTitle(String title) {
@@ -740,6 +785,19 @@ public final class WorkbenchWindow {
             evaluate(root.output);
             saveOrPrompt(session,true);
         });
+        toolbarItem("Layout");
+        if (ImGui.button("Layout")) ImGui.openPopup("Workspace layout");
+        if (ImGui.beginPopup("Workspace layout")) {
+            if (ImGui.menuItem("Split view", "", layout==Layout.SPLIT, true)) layout=Layout.SPLIT;
+            if (ImGui.menuItem("Graph only", "", layout==Layout.GRAPH, true)) layout=Layout.GRAPH;
+            if (ImGui.menuItem("Model only", "", layout==Layout.MODEL, true)) layout=Layout.MODEL;
+            ImGui.separator();
+            if (ImGui.menuItem("Assembly tree", "", showTree || library, true)) {
+                showTree=!(showTree || library);
+                library=false;
+            }
+            ImGui.endPopup();
+        }
         toolbarItem("Assets"); if (ImGui.button("Assets")) toggleLibrary();
         toolbarItem("Edit"); if (ImGui.button("Edit")) ImGui.openPopup("Assembly edit");
         if (ImGui.beginPopup("Assembly edit")) {

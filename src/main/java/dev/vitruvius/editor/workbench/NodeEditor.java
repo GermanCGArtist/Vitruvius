@@ -737,17 +737,24 @@ final class NodeEditor {
 
         for (Node n : g().nodes) {
             if (n.inputs.isEmpty()) continue;
-            var sockets = n.sockets();
+            List<String> sockets = null;
+            float targetY = sy(n.canvasY);
             for (var link : n.inputs.entrySet()) {
                 String source = link.getValue();
                 Node src = byId.get(sourceId(source));
+                if (src == null) continue;
+                // Reject the entire Bezier hull before computing dynamic ports and labels.
+                float sourceY = sy(GraphEdits.outputY(src));
+                if (!wireRowsVisible(sourceY, targetY, zoom, winY, winY + winH)) continue;
+                if (sx(Math.min(src.canvasX, n.canvasX)) > winX + winW + 4 * zoom + 4) continue;
+                if (sockets == null) sockets = n.sockets();
                 int index = sockets.indexOf(link.getKey());
-                if (src == null || index < 0) continue;
+                if (index < 0) continue;
                 boolean splitTarget = liveInsert != null && liveInsert.to == n && liveInsert.input.equals(link.getKey());
                 boolean lit = picked.contains(n.id) || picked.contains(src.id);
                 float alpha = splitTarget ? 0.22f : lit ? 1f : 0.65f;
-                wire(dl, sx(GraphEdits.outputX(src, source)), sy(GraphEdits.outputY(src)), sx(GraphEdits.inputX(n, index)),
-                        sy(n.canvasY), Ui.c(typeColor(src.type()), alpha), lit ? 2.5f : 1.7f);
+                wire(dl, sx(GraphEdits.outputX(src, source)), sourceY, sx(GraphEdits.inputX(n, index)),
+                        targetY, Ui.c(typeColor(src.type()), alpha), lit ? 2.5f : 1.7f);
             }
         }
 
@@ -979,6 +986,12 @@ final class NodeEditor {
     }
 
     /** A wire leaves an output downwards and enters an input from above. */
+    static boolean wireRowsVisible(float ay, float by, float zoom, float top, float bottom) {
+        float d = Math.max(24 * zoom, Math.abs(by - ay) * .5f);
+        float pad = 4 * zoom + 4;
+        return Math.max(ay + d, by) + pad >= top && Math.min(ay, by - d) - pad <= bottom;
+    }
+
     private void wire(ImDrawList dl, float ax, float ay, float bx, float by, int color, float thickness) {
         float d = Math.max(24 * zoom, Math.abs(by - ay) * .5f);
         if (!visible(Math.min(ax, bx), Math.min(ay, by - d), Math.max(ax, bx), Math.max(ay + d, by), 4 * zoom + 4)) return;

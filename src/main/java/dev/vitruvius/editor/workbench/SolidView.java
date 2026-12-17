@@ -376,6 +376,7 @@ final class SolidView {
         if (hitFace>=0) hit=new Hit(new Vec3i(exposed.x[hitFace],exposed.y[hitFace],exposed.z[hitFace]),normal(hitFace));
         if (usingAtlas) dl.popTextureID();
         if (ghost!=null) drawGhost(dl,ghost);
+        else { ghostProjection=null; ghostQuads=List.of(); }
         fieldHover = null;
         if (g.field != null) drawField(dl, g.field, g.fieldRelief, hovered, mx, my);
         for (var r : g.regions) {
@@ -450,8 +451,14 @@ final class SolidView {
     }
 
     /** Houdini's template display: the outer faces of the ghost's blocks, see-through and outlined, back to front. */
-    private void drawGhost(ImDrawList dl,GraphEvaluator.Geometry ghost) {
-        record Quad(float[] x,float[] y,double depth) {}
+    private record Quad(float[] x,float[] y,double depth) {}
+    private record GhostProjection(GraphEvaluator.Geometry geometry, boolean perspective, double yaw, double pitch,
+                                   double scale, double ox, double oy, double eyeX, double eyeY, double eyeZ,
+                                   double focal, float midX, float midY) {}
+    private GhostProjection ghostProjection;
+    private List<Quad> ghostQuads=List.of();
+
+    private List<Quad> projectGhost(GraphEvaluator.Geometry ghost) {
         List<Quad> quads=new ArrayList<>();
         for (Vec3i p:ghost.blocks.keySet()) {
             for (Vec3i n:NORMALS) {
@@ -472,8 +479,18 @@ final class SolidView {
             if (quads.size()>60_000) break;
         }
         quads.sort(Comparator.comparingDouble(Quad::depth));
+        return quads;
+    }
+
+    private void drawGhost(ImDrawList dl,GraphEvaluator.Geometry ghost) {
+        // Published preview geometries are replaced on evaluation, never mutated by the viewer.
+        var key=new GhostProjection(ghost,perspective,yaw,pitch,scale,ox,oy,eyeX,eyeY,eyeZ,focal,midX,midY);
+        if (!key.equals(ghostProjection)) {
+            ghostQuads=projectGhost(ghost);
+            ghostProjection=key;
+        }
         int fill=Ui.c(0x8FB3FF,0.14f), edge=Ui.c(0x8FB3FF,0.45f);
-        for (Quad q:quads) {
+        for (Quad q:ghostQuads) {
             dl.addQuadFilled(q.x[0],q.y[0],q.x[1],q.y[1],q.x[2],q.y[2],q.x[3],q.y[3],fill);
             dl.addQuad(q.x[0],q.y[0],q.x[1],q.y[1],q.x[2],q.y[2],q.x[3],q.y[3],edge,1f);
         }

@@ -13,6 +13,37 @@ class PyScriptTest {
         return py;
     }
 
+    @Test void bulkFillCancelsAndSharedCellsPreserveState() {
+        assertThrows(java.util.concurrent.CancellationException.class, () ->
+                PythonNode.run("geo.fill(0,0,0,99,99,99,'stone')",null,null,0,0,0,0,()->true));
+        var result=PythonNode.run("""
+                geo.fill(0,0,0,3,3,3,'stone')
+                geo.set(0,0,0,'dirt')
+                geo.set(1,0,0,'minecraft:glass')
+                """,null,null,0,0,0,0,null);
+        var blocks=result.geometry().blocks;
+        assertEquals(64,blocks.size());
+        assertEquals("minecraft:dirt",blocks.get(Vec3i.ZERO).state());
+        assertEquals("minecraft:glass",blocks.get(new Vec3i(1,0,0)).state());
+        assertEquals("minecraft:stone",blocks.get(new Vec3i(2,0,0)).state());
+    }
+
+    @Test void wireCullingKeepsCurvesThatBendIntoView() {
+        assertFalse(NodeEditor.wireRowsVisible(-100,-80,1,0,100));
+        assertTrue(NodeEditor.wireRowsVisible(-10,-20,1,0,100));
+        assertTrue(NodeEditor.wireRowsVisible(-500,500,1,0,100));
+    }
+
+    @Test void noneShadowsGlobalAndBuiltinNames() {
+        assertEquals("None None", run("""
+                value = 7
+                def f(value):
+                    max = None
+                    print(value, max)
+                f(None)
+                """).printed().strip());
+    }
+
     @Test void pythonBasics() {
         PyScript py = run("""
                 import math

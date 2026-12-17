@@ -127,7 +127,7 @@ public final class LitematicCodec {
             maxZ = Math.max(maxZ, oz + rr.grid.sizeZ());
         }
 
-        return new Schematic(name, author, description, timeCreated, timeModified, maxX, maxY, maxZ, regions);
+        return new Schematic(name, author, description, timeCreated, timeModified, maxX, maxY, maxZ, regions, globalMinX, globalMinY, globalMinZ);
     }
 
     public static void write(Schematic schematic, Path path) throws IOException {
@@ -169,9 +169,9 @@ public final class LitematicCodec {
         for (SchematicRegion region : schematic.regions().values()) {
             CompoundTag r = new CompoundTag();
             CompoundTag pos = new CompoundTag();
-            pos.putInt("x", region.posX());
-            pos.putInt("y", region.posY());
-            pos.putInt("z", region.posZ());
+            pos.putInt("x", region.posX() + schematic.originX());
+            pos.putInt("y", region.posY() + schematic.originY());
+            pos.putInt("z", region.posZ() + schematic.originZ());
             r.put("Position", pos);
 
             CompoundTag size = new CompoundTag();
