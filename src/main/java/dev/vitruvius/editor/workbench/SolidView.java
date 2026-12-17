@@ -88,7 +88,7 @@ final class SolidView {
             }
         }
         if (perspective) {
-            eyeView = FaceSet.perspective(exposed,new FaceSet.Eye(eyeX,eyeY,eyeZ,yaw,pitch,tanX,tanY));
+            eyeView = FaceSet.perspective(exposed,new FaceSet.Eye(eyeX,eyeY,eyeZ,yaw,pitch,tanX,tanY),eyeView);
             builtEye = eyeKey();
         } else {
             faces = FaceSet.view(exposed,new FaceSet.Camera(yaw,pitch),cullCell);
@@ -346,8 +346,7 @@ final class SolidView {
                         uvs[2*k] = uv[2*a]+(uv[2*c]-uv[2*a])*s;
                         uvs[2*k+1] = uv[2*a+1]+(uv[2*c+1]-uv[2*a+1])*s;
                     }
-                    dl.addImageQuad(atlas,sx[0],syScreen[0],sx[1],syScreen[1],sx[2],syScreen[2],sx[3],syScreen[3],
-                            uvs[0],uvs[1],uvs[2],uvs[3],uvs[4],uvs[5],uvs[6],uvs[7],quadColor[q]);
+                    perspectiveQuad(dl,atlas,pv,i,fl,Math.max(r-l,b-t),uvs,quadColor[q]);
                 }
                 else dl.addQuadFilled(sx[0],syScreen[0],sx[1],syScreen[1],sx[2],syScreen[2],sx[3],syScreen[3],quadColor[q]);
                 if (hovered && !flying && mx>=l && mx<=r && my>=t && my<=b && inside(sx,syScreen,mx,my)) hitFace=f;
@@ -396,6 +395,58 @@ final class SolidView {
         if (axes) drawAxes(dl,x+30,y+h-30);
         dl.popClipRect();
         return hit;
+    }
+
+    private final float[] gridX = new float[(MAX_SPLIT+1)*(MAX_SPLIT+1)], gridY = new float[gridX.length],
+            gridU = new float[gridX.length], gridV = new float[gridX.length];
+    private static final int MAX_SPLIT = 12;
+
+    /**
+     * A textured face in perspective. ImGui maps a texture linearly across each screen triangle, which bends it on a
+     * face seen at an angle (planks and bricks zigzag along the diagonal). A face whose corners lie at clearly
+     * different depths is cut into a grid: each grid point is placed in 3D by its share of the corners and then
+     * projected, and its texture coordinate is the same share of the corners' ones (exact, since the texture is
+     * linear on the face's plane). The cells are small enough that the linear error stays under half a pixel.
+     */
+    private void perspectiveQuad(ImDrawList dl,long atlas,FaceSet.Perspective pv,int i,float fl,float extent,float[] uvs,int color) {
+        float[] z = pv.z, px = pv.x, py = pv.y;
+        int o = 4*i;
+        float zMin = Math.min(Math.min(z[o],z[o+1]),Math.min(z[o+2],z[o+3]));
+        float zMax = Math.max(Math.max(z[o],z[o+1]),Math.max(z[o+2],z[o+3]));
+        // the linear error across a face is about a quarter of its size times its relative depth range,
+        // and n cells per side cut it by n squared
+        double error = extent*(1-zMin/zMax)/4;
+        int n = (int)Math.min(MAX_SPLIT,Math.ceil(Math.sqrt(error/.5)));
+        if (n <= 1) {
+            dl.addImageQuad(atlas,midX+fl*px[o],midY-fl*py[o],midX+fl*px[o+1],midY-fl*py[o+1],
+                    midX+fl*px[o+2],midY-fl*py[o+2],midX+fl*px[o+3],midY-fl*py[o+3],
+                    uvs[0],uvs[1],uvs[2],uvs[3],uvs[4],uvs[5],uvs[6],uvs[7],color);
+            return;
+        }
+        // corners in camera space: right, up and forward from the eye
+        float x0=px[o]*z[o],   y0=py[o]*z[o],   z0=z[o];
+        float x1=px[o+1]*z[o+1], y1=py[o+1]*z[o+1], z1=z[o+1];
+        float x2=px[o+2]*z[o+2], y2=py[o+2]*z[o+2], z2=z[o+2];
+        float x3=px[o+3]*z[o+3], y3=py[o+3]*z[o+3], z3=z[o+3];
+        int at = 0;
+        for (int b=0;b<=n;b++) {
+            float t = (float)b/n;
+            for (int a=0;a<=n;a++,at++) {
+                float s = (float)a/n;
+                float w0=(1-s)*(1-t), w1=s*(1-t), w2=s*t, w3=(1-s)*t;
+                float cx=w0*x0+w1*x1+w2*x2+w3*x3, cy=w0*y0+w1*y1+w2*y2+w3*y3, cz=w0*z0+w1*z1+w2*z2+w3*z3;
+                gridX[at] = midX+fl*cx/cz;
+                gridY[at] = midY-fl*cy/cz;
+                gridU[at] = w0*uvs[0]+w1*uvs[2]+w2*uvs[4]+w3*uvs[6];
+                gridV[at] = w0*uvs[1]+w1*uvs[3]+w2*uvs[5]+w3*uvs[7];
+            }
+        }
+        int row = n+1;
+        for (int b=0;b<n;b++) for (int a=0;a<n;a++) {
+            int p0=b*row+a, p1=p0+1, p2=p1+row, p3=p0+row;
+            dl.addImageQuad(atlas,gridX[p0],gridY[p0],gridX[p1],gridY[p1],gridX[p2],gridY[p2],gridX[p3],gridY[p3],
+                    gridU[p0],gridV[p0],gridU[p1],gridV[p1],gridU[p2],gridV[p2],gridU[p3],gridV[p3],color);
+        }
     }
 
     /** Houdini's template display: the outer faces of the ghost's blocks, see-through and outlined, back to front. */

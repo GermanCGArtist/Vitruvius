@@ -164,4 +164,29 @@ class FaceSetTest {
         }
         assertTrue(clipped, "the floor under the eye crosses the near plane");
     }
+
+    @Test void perspectiveKeepsEachCornersDepthAndReusesItsArrays() {
+        Map<Vec3i,String> blocks = new HashMap<>();
+        box(blocks, -8, -1, -8, 9, 0, 9, "stone");
+        var e = exposed(blocks);
+        var eye = new FaceSet.Eye(.5, 1.5, 6, 0, 0.4, 1.2, 1);
+        var view = FaceSet.perspective(e, eye);
+        double cp = Math.cos(eye.pitch()), sp = Math.sin(eye.pitch());
+        for (int i = 0; i < view.count; i++) for (int k = 0; k < 4; k++) {
+            float z = view.z[4*i+k];
+            assertTrue(z >= FaceSet.NEAR - 1e-6, "in front of the near plane");
+            // the corner rebuilt from its tangents and depth lies on the floor's top, y = 0
+            double yc = view.y[4*i+k] * z;
+            double worldY = eye.y() + yc * cp - z * sp;
+            assertEquals(0, worldY, 1e-3, "corner " + k + " of entry " + i);
+        }
+        var again = FaceSet.perspective(e, eye, view);
+        assertSame(view, again, "the arrays are reused");
+        var fresh = FaceSet.perspective(e, eye);
+        assertEquals(fresh.count, again.count);
+        for (int i = 0; i < 4 * fresh.count; i++) {
+            assertEquals(fresh.x[i], again.x[i]);
+            assertEquals(fresh.z[i], again.z[i]);
+        }
+    }
 }

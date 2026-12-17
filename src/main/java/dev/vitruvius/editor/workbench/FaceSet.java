@@ -173,12 +173,16 @@ final class FaceSet {
      * Faces seen from an eye, back to front, as screen tangents: screen = centre + focal * (x, -y). Faces behind the
      * eye or outside the view are dropped, faces crossing the near plane are clipped (a clipped face may become two
      * entries). Each corner records where it lies on the source face's outline, as corner {@code from} moved {@code t}
-     * of the way to corner {@code to}, so texture coordinates follow the clip.
+     * of the way to corner {@code to}, so texture coordinates follow the clip, and its distance in front of the eye
+     * ({@code z}), so a caller can map textures with perspective. The arrays are reused from frame to frame.
      */
     static final class Perspective {
         int count;
         int[] face = new int[64];
-        float[] x = new float[256], y = new float[256], t = new float[256];
+        float[] x = new float[256], y = new float[256], z = new float[256], t = new float[256];
+        /** Scratch: the sort keys and quad centres of the last build. */
+        private long[] keys = new long[0];
+        private double[] centres = new double[0];
         byte[] from = new byte[256], to = new byte[256];
         float[] minX = new float[64], maxX = new float[64], minY = new float[64], maxY = new float[64];
 
@@ -186,23 +190,31 @@ final class FaceSet {
             int n = face.length * 2;
             face = Arrays.copyOf(face, n);
             minX = Arrays.copyOf(minX, n); maxX = Arrays.copyOf(maxX, n); minY = Arrays.copyOf(minY, n); maxY = Arrays.copyOf(maxY, n);
-            x = Arrays.copyOf(x, 4*n); y = Arrays.copyOf(y, 4*n); t = Arrays.copyOf(t, 4*n);
+            x = Arrays.copyOf(x, 4*n); y = Arrays.copyOf(y, 4*n); z = Arrays.copyOf(z, 4*n); t = Arrays.copyOf(t, 4*n);
             from = Arrays.copyOf(from, 4*n); to = Arrays.copyOf(to, 4*n);
         }
     }
 
-    static Perspective perspective(Exposed e, Eye eye) {
+    static Perspective perspective(Exposed e, Eye eye) { return perspective(e, eye, null); }
+
+    /** As {@link #perspective(Exposed, Eye)}, filling {@code reuse} (when not null) instead of new arrays. */
+    static Perspective perspective(Exposed e, Eye eye, Perspective reuse) {
+        Perspective out = reuse != null ? reuse : new Perspective();
+        out.count = 0;
         double cy = Math.cos(eye.yaw()), sy = Math.sin(eye.yaw()), cp = Math.cos(eye.pitch()), sp = Math.sin(eye.pitch());
         double tanX = eye.tanX(), tanY = eye.tanY();
         int quads = e.quads.size();
-        double[] qc = new double[3*quads];
+        if (out.centres.length < 3*quads) out.centres = new double[3*quads];
+        double[] qc = out.centres;
+        Arrays.fill(qc, 0, 3*quads, 0);
         for (int i = 0; i < quads; i++) {
             float[] p = e.quads.get(i).pos();
             for (int k = 0; k < 4; k++) for (int a = 0; a < 3; a++) qc[3*i+a] += p[3*k+a] / 4.0;
         }
         // candidates: facing the eye and inside the view (with a block of slack), keyed by distance, farthest first
         int n = 0;
-        long[] keys = new long[e.count];
+        if (out.keys.length < e.count) out.keys = new long[e.count];
+        long[] keys = out.keys;
         double slack = 1.5;
         for (int f = 0; f < e.count; f++) {
             int q = e.quad[f];
@@ -223,7 +235,6 @@ final class FaceSet {
         if (n > 200_000) Arrays.parallelSort(keys, 0, n);
         else Arrays.sort(keys, 0, n);
 
-        Perspective out = new Perspective();
         double[] cx = new double[4], cyc = new double[4], cz = new double[4];
         double[] px = new double[6], py = new double[6], pz = new double[6], pt = new double[6];
         int[] pf = new int[6], pto = new int[6];
@@ -265,7 +276,7 @@ final class FaceSet {
                 for (int k = 0; k < 4; k++) {
                     int v = k == 0 ? 0 : Math.min(start + k - 1, m - 1);
                     float sx = (float) (px[v] / pz[v]), sv = (float) (py[v] / pz[v]);
-                    out.x[4*at+k] = sx; out.y[4*at+k] = sv;
+                    out.x[4*at+k] = sx; out.y[4*at+k] = sv; out.z[4*at+k] = (float) pz[v];
                     out.from[4*at+k] = (byte) pf[v]; out.to[4*at+k] = (byte) pto[v]; out.t[4*at+k] = (float) pt[v];
                     a = Math.min(a, sx); b = Math.max(b, sx); c = Math.min(c, sv); d = Math.max(d, sv);
                 }
