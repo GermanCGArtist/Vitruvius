@@ -1567,8 +1567,8 @@ public final class WorkbenchWindow {
                 edit("Single door half",()->n.singleDoorHalf=!n.singleDoorHalf);
         }
         if (GraphEvaluator.supportsNeighborConnections(n.op)) {
-            if (ImGui.checkbox("Connect panes, bars, and fences",n.connectPanes))
-                edit("Connect panes, bars, and fences",()->n.connectPanes=!n.connectPanes);
+            if (ImGui.checkbox("Connect panes, bars, fences, and walls",n.connectPanes))
+                edit("Connect neighboring blocks",()->n.connectPanes=!n.connectPanes);
             if (ImGui.isItemHovered()) ImGui.setTooltip("Recalculate connections from neighboring blocks in this node's output.");
         }
         if (n.op==Op.SOURCE) {

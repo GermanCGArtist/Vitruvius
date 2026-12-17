@@ -10,11 +10,13 @@ import net.minecraft.world.level.block.CrossCollisionBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.WallSide;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -174,5 +176,49 @@ class WorkbenchBlockStatesTest {
 
         array.vector = new Vec3d(2,0,0);
         assertFalse(at(evaluate(graph,array),Vec3i.ZERO).getValue(CrossCollisionBlock.EAST));
+    }
+
+    @Test void arrayConnectsWallsAndKeepsPostsOnlyAtTheEnds() {
+        var graph = new AssemblyGraph();
+        var wall = graph.add(Op.BLOCK,"Wall");
+        wall.block = "minecraft:stone_brick_wall[waterlogged=true]";
+        var array = graph.add(Op.ARRAY,"Row").wire("geometry",wall);
+        array.count = 8;
+        array.vector = new Vec3d(0,0,1);
+        array.connectPanes = true;
+
+        var result = evaluate(graph,array);
+        for (int z=0;z<8;z++) {
+            var state = at(result,new Vec3i(0,0,z));
+            assertEquals(z==0?WallSide.NONE:WallSide.LOW,state.getValue(WallBlock.NORTH));
+            assertEquals(z==7?WallSide.NONE:WallSide.LOW,state.getValue(WallBlock.SOUTH));
+            assertEquals(z==0 || z==7,state.getValue(WallBlock.UP));
+            assertTrue(state.getValue(WallBlock.WATERLOGGED));
+        }
+
+        array.connectPanes = false;
+        assertEquals(WallSide.NONE,at(evaluate(graph,array),new Vec3i(0,0,1)).getValue(WallBlock.SOUTH));
+    }
+
+    @Test void mergedWallsConnectToOtherMaterialsAndBecomeTallUnderACap() {
+        var graph = new AssemblyGraph();
+        var wall = graph.add(Op.BLOCK,"Wall");
+        wall.block = "minecraft:stone_brick_wall";
+        var differentWall = graph.add(Op.BLOCK,"Other wall");
+        differentWall.block = "minecraft:cobblestone_wall";
+        var end = graph.add(Op.TRANSFORM,"End").wire("geometry",differentWall);
+        end.vector = new Vec3d(0,0,1);
+        var row = graph.add(Op.MERGE,"Row").wire("lower",wall).wire("upper",end);
+        var cap = graph.add(Op.BLOCK,"Cap");
+        cap.block = "minecraft:stone";
+        var above = graph.add(Op.TRANSFORM,"Above").wire("geometry",cap);
+        above.vector = new Vec3d(0,1,0);
+        var merge = graph.add(Op.MERGE,"Capped row").wire("lower",row).wire("upper",above);
+        merge.connectPanes = true;
+
+        var result = evaluate(graph,merge);
+        assertEquals(WallSide.TALL,at(result,Vec3i.ZERO).getValue(WallBlock.SOUTH));
+        assertEquals(WallSide.LOW,at(result,new Vec3i(0,0,1)).getValue(WallBlock.NORTH));
+        assertEquals(WallSide.NONE,at(evaluate(graph,wall),Vec3i.ZERO).getValue(WallBlock.SOUTH));
     }
 }

@@ -24,6 +24,7 @@ import net.minecraft.world.level.block.CrossCollisionBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.IronBarsBlock;
+import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import java.io.*;
 import java.nio.file.*;
@@ -136,10 +137,16 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
     @Override public void connectNeighbors(Geometry geometry) {
         Map<String,Optional<BlockState>> palette = new HashMap<>();
         Map<BlockState,String> serialized = new HashMap<>();
+        List<Map.Entry<Vec3i,Cell>> walls = new ArrayList<>();
         for (var entry : geometry.blocks.entrySet()) {
             Cell cell = entry.getValue();
             BlockState original = parsed(cell,palette);
-            if (original == null || !(original.getBlock() instanceof IronBarsBlock || original.getBlock() instanceof FenceBlock)) continue;
+            if (original == null) continue;
+            if (original.getBlock() instanceof WallBlock) {
+                walls.add(entry);
+                continue;
+            }
+            if (!(original.getBlock() instanceof IronBarsBlock || original.getBlock() instanceof FenceBlock)) continue;
             BlockState connected = original;
             for (var side : CrossCollisionBlock.PROPERTY_BY_DIRECTION.entrySet()) {
                 Direction direction = side.getKey();
@@ -155,6 +162,16 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
                 }
                 connected = connected.setValue(side.getValue(),attaches);
             }
+            if (connected != original)
+                entry.setValue(new Cell(serialized.computeIfAbsent(connected,BlockStateParser::serialize),cell.blockEntity()));
+        }
+        // A lower wall can inherit its post from the wall above it.
+        walls.sort(Comparator.comparingInt((Map.Entry<Vec3i,Cell> entry) -> entry.getKey().y()).reversed());
+        for (var entry : walls) {
+            Cell cell = entry.getValue();
+            BlockState original = parsed(cell,palette);
+            BlockState connected = WallConnections.connect(original,pos(entry.getKey()),neighbor ->
+                    parsed(geometry.blocks.get(new Vec3i(neighbor.getX(),neighbor.getY(),neighbor.getZ())),palette));
             if (connected != original)
                 entry.setValue(new Cell(serialized.computeIfAbsent(connected,BlockStateParser::serialize),cell.blockEntity()));
         }

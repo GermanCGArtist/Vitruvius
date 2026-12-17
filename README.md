@@ -65,7 +65,7 @@ Download a pre-release jar from the [releases](https://github.com/GermanCGArtist
 All documentation is in [`docs/`](docs/README.md):
 
 - [Editor guide](docs/user-guide/editor.md): the 2.0 editor, projects, assemblies, modifiers, exports, sharing
-- [Assembly Workbench](docs/user-guide/assembly-workbench.md)
+- [Assembly Workbench](docs/user-guide/assembly-workbench.md) ([Node reference](docs/reference/nodes.md))
 - [MCP server and graph scripts](docs/user-guide/mcp-server.md)
 - [Shape generator](docs/user-guide/shape-generator.md)
 - [Keyboard and mouse reference](docs/reference/controls.md)

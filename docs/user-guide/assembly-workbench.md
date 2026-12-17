@@ -2,7 +2,7 @@
 
 Press **F6** and open **Windows → Assembly workbench** to start with a procedural shape. Choose **File → New shelf example** to follow the walkthrough below. The viewport is on the left and the graph is on the right. Toggle the inspector below the graph with **Parameters**, and drag the pane dividers to resize the workspace. To start from an existing schematic, select its object and choose **Edit in assembly workbench** in Properties.
 
-[Open the clickable shelf mockup](../prototypes/assembly-workbench.html). The mockup stores its settings in the browser. Schematic export is available inside Minecraft.
+[Open the clickable shelf mockup](../prototypes/assembly-workbench.html). The mockup stores its settings in the browser. Schematic export is available inside Minecraft. For a full list of every node's sockets and parameters, see the [Assembly Workbench node reference](../reference/nodes.md).
 
 ## Build a shelf
 
@@ -80,7 +80,7 @@ To move through a large build, hold the right mouse button and fly, as in the sc
 - **Merge** gives its upper input priority at occupied cells. Chain merges for more layers. **Swap priority** reverses the order. Hover over a contested block to inspect its winning input. Air passes through. Painted erasures and **Cut** explicitly remove blocks.
 - To use a schematic as a mask, add it as a Source and connect it to Merge's **mask** socket. Occupied cells in the mask let upper-layer blocks and erasures through at matching positions. Enable **Invert mask** to apply the upper layer only where the mask is empty. Mask materials and role volumes do not contribute to the output, and upper and lower role volumes pass through independently.
 - **Clip** (`Shift A -> Geometry -> Clip`) removes blocks on one side of specified axes (`Off`, `Keep +`, `Keep -`) or an arbitrary plane (`Direction` + `Distance`) relative to bounds center or an absolute origin.
-- **Connect panes, bars, and fences** is available on Array, Merge, Instance, Cut, Clip and Block Edit. Enable it where neighbors are added or removed to rebuild horizontal connections for glass panes, stained panes, iron bars, and fences. Preview and bake use the resulting states. With the option off, each cell keeps its authored state.
+- **Connect panes, bars, fences, and walls** rebuilds connections where a node adds or removes neighbors. Wall arms and posts also respond to blocks above them. Preview and bake use the resulting states. With the option off, each cell keeps its authored state.
 - A heavymatic carries its regions, roles and colors through transforms, arrays and merges. Volumes draw as outlines in the workbench. Wire a region into **Cut** to use it as a block cutter.
 
 ## Switch, Null, bypass, integers and relative references

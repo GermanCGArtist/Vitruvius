@@ -19,6 +19,7 @@ public final class VitruviusMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (mixinClassName.endsWith(".SodiumCutawayMixin")) return sodium;
         if (mixinClassName.endsWith(".CutawayRegionMixin")) return !sodium;
+        if (mixinClassName.endsWith(".NeurathSpectateHudMixin")) return FabricLoader.getInstance().isModLoaded("neurath");
         return true;
     }
 
