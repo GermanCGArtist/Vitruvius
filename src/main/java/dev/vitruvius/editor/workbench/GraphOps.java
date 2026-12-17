@@ -231,6 +231,7 @@ public final class GraphOps {
                 if (v == null && f.getType().isEnum()) throw new IllegalArgumentException(key + " must be one of " + Arrays.toString(f.getType().getEnumConstants()));
                 f.set(n, v);
             }
+            if (n.ui != null) n.ui.validate();                            // an assembly input's interface settings
         } catch (IllegalAccessException impossible) {
             throw new IllegalStateException(impossible);
         }

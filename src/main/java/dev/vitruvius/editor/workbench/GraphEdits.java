@@ -619,7 +619,9 @@ public final class GraphEdits {
 
     /** Exposes a socket with the same fallback the operator had before it was wired. */
     static Node expose(AssemblyGraph graph, Node target, String socket) {
-        return addInputNode(graph,target,socket,parameterOp(target.inputType(socket)));
+        Node port = addInputNode(graph,target,socket,parameterOp(target.inputType(socket)));
+        AssemblyInterface.hints(target,socket,port);
+        return port;
     }
 
     private static Node addInputNode(AssemblyGraph graph, Node target, String socket, Op op) {

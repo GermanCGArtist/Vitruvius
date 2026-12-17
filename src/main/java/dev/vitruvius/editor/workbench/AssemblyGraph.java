@@ -150,6 +150,61 @@ public final class AssemblyGraph {
         }
     }
 
+    /**
+     * How an assembly input shows on the assembly's parameter interface (Houdini's Type Properties): the folder it sits in,
+     * its widget, range, menu, help and when it hides or greys out. Lives on the input port inside the body; null keeps
+     * the plain field of the port's type.
+     */
+    public static final class ParmUi implements Cloneable {
+        public enum Widget {
+            AUTO("Field"), SLIDER("Slider"), TOGGLE("Toggle"), MENU("Menu");
+            public final String label;
+            Widget(String label) { this.label = label; }
+        }
+        /** One entry of a menu: what it shows and the value it sets (a number, or a block state). */
+        public record MenuItem(String label, String value) {}
+        /** Folder path: "Shape" is a tab, "Shape/Roof" a collapsible section in that tab; blank is above the tabs. */
+        public String folder = "";
+        public Widget widget = Widget.AUTO;
+        /** Range of a number (each vector component): slider ends, and limits when {@link #strict}. Null is open. */
+        public Double min, max;
+        /** Houdini's locked range: values are kept inside min..max. */
+        public boolean strict;
+        public List<MenuItem> menu = new ArrayList<>();
+        /** Tooltip on the parameter. */
+        public String help = "";
+        /** Houdini's Hide When / Disable When: an expression over sibling inputs by name, such as {@code ch("Roof") == 0}. */
+        public String hideWhen = "", disableWhen = "";
+        /** Houdini's Invisible: kept on the node but never shown. */
+        public boolean hidden;
+        /** Draw a separator line above the parameter. */
+        public boolean separator;
+
+        public ParmUi copy() {
+            try {
+                ParmUi c = (ParmUi) super.clone();
+                c.menu = new ArrayList<>(menu == null ? List.of() : menu);
+                return c;
+            } catch (CloneNotSupportedException impossible) {
+                throw new AssertionError(impossible);
+            }
+        }
+        void validate() {
+            if (folder == null) folder = "";
+            folder = AssemblyInterface.cleanFolder(folder);
+            if (widget == null) widget = Widget.AUTO;
+            if (min != null && !Double.isFinite(min)) min = null;
+            if (max != null && !Double.isFinite(max)) max = null;
+            if (min != null && max != null && min > max) { Double t = min; min = max; max = t; }
+            if (menu == null) menu = new ArrayList<>();
+            menu.removeIf(Objects::isNull);
+            menu.replaceAll(i -> new MenuItem(i.label() == null ? "" : i.label(), i.value() == null ? "" : i.value()));
+            if (help == null) help = "";
+            if (hideWhen == null) hideWhen = "";
+            if (disableWhen == null) disableWhen = "";
+        }
+    }
+
     public static final class Node implements Cloneable {
         public String id = UUID.randomUUID().toString();
         public Op op;
@@ -225,6 +280,8 @@ public final class AssemblyGraph {
         public boolean eachPiece;
         /** Assembly: named sets of values for its inputs (Houdini's parameter presets): preset name to port ID to value. */
         public Map<String,Map<String,String>> presets = new LinkedHashMap<>();
+        /** Assembly and Repeat input ports: how the port shows on the parent's parameter interface; null is a plain field. */
+        public ParmUi ui;
         /** Shell: fill the inside of a closed shell instead of hollowing; fill layer by layer (Y) for open tops. */
         public boolean fillInside, perLayer;
         /** Python: the script. */
@@ -385,6 +442,7 @@ public final class AssemblyGraph {
                 copy.edits = new ArrayList<>(edits);
                 copy.paint = paint == null ? new ArrayList<>() : new ArrayList<>(paint);
                 copy.assembly = assembly == null ? null : assembly.copy();
+                copy.ui = ui == null ? null : ui.copy();
                 copy.presets = new LinkedHashMap<>();
                 if (presets != null) presets.forEach((k, v) -> copy.presets.put(k, new LinkedHashMap<>(v)));
                 return copy;
@@ -513,6 +571,7 @@ public final class AssemblyGraph {
             if (n.match == null) n.match = "";
             if (n.presets == null) n.presets = new LinkedHashMap<>();
             n.presets.values().removeIf(Objects::isNull);
+            if (n.ui != null) n.ui.validate();
             if (n.op==Op.SHAPE && (n.shape==null || n.shape==ShapeType.CUSTOM || n.fill==null))
                 throw new IllegalArgumentException("Invalid procedural shape at "+n.name);
             if ((n.op==Op.MATH && n.math==null) || (n.op==Op.VECTOR_MATH && (n.vectorMath==null || n.otherVector==null))

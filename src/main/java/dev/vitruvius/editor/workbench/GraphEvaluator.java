@@ -809,7 +809,8 @@ public final class GraphEvaluator {
                 return Math.min(hi, lo + Math.floor(u * (hi - lo + 1)));
             }
             case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT, CURVE_INPUT, FIELD_INPUT -> {
-                return parameter == null ? portDefault(n) : parameter.apply(n);
+                // the interface's strict range and toggle hold for wired and referenced values too, like Houdini's locked range
+                return AssemblyInterface.limit(n,parameter == null ? portDefault(n) : parameter.apply(n));
             }
             case SOURCE -> { return sources.load(n.path); }
             case BLOCK_STATE -> { return n.refs.containsKey(NodeRefs.VALUE) ? reference(n,NodeRefs.VALUE,n.refs.get(NodeRefs.VALUE)) : n.block; }
