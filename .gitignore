@@ -1,5 +1,7 @@
 .gradle/
-/build/
+build/
+javac.*.args
+/build*.log
 run/
 tmp/
 logs/

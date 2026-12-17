@@ -1,6 +1,6 @@
 # Assembly Workbench Node Reference
 
-Complete reference for every node in Vitruvius's **Assembly Workbench** (`Shift A` menu, graph evaluator, and `.lasm` assemblies). For an interactive walkthrough and graph shortcuts, see the [Assembly Workbench user guide](../user-guide/assembly-workbench.md).
+This guide covers nodes available in alpha.84 of Vitruvius's **Assembly Workbench** (`Shift A` menu, graph evaluator, and `.lasm` assemblies). For newer features, see the [Python node](../user-guide/assembly-workbench.md#python-node). For an interactive walkthrough and graph shortcuts, see the [Assembly Workbench user guide](../user-guide/assembly-workbench.md).
 
 ## Overview
 

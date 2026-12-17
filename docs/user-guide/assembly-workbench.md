@@ -2,7 +2,7 @@
 
 Press **F6** and open **Windows → Assembly workbench** to start with a procedural shape. Choose **File → New shelf example** to follow the walkthrough below. The viewport is on the left and the graph is on the right. Toggle the inspector below the graph with **Parameters**, and drag the pane dividers to resize the workspace. To start from an existing schematic, select its object and choose **Edit in assembly workbench** in Properties.
 
-[Open the clickable shelf mockup](../prototypes/assembly-workbench.html). The mockup stores its settings in the browser. Schematic export is available inside Minecraft. For a full list of every node's sockets and parameters, see the [Assembly Workbench node reference](../reference/nodes.md).
+[Open the clickable shelf mockup](../prototypes/assembly-workbench.html). The mockup stores its settings in the browser. Schematic export is available inside Minecraft. For socket and parameter details, see the [Assembly Workbench node reference](../reference/nodes.md).
 
 ## Build a shelf
 

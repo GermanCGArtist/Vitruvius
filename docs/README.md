@@ -14,7 +14,7 @@
 
 | Document | Contents |
 |---|---|
-| [Assembly Workbench nodes](reference/nodes.md) | Every node in the Assembly Workbench: sockets, parameters, and behavior. |
+| [Assembly Workbench nodes](reference/nodes.md) | Sockets, parameters, and behavior of Assembly Workbench nodes. |
 | [File formats and config files](reference/file-formats.md) | Where things are stored: `project.json`, `.lasm`, derived files, config. |
 | [API for other mods](reference/api.md) | List entries, folder actions and shape outputs. |
 | [API v2: scene objects](editor-2.0/API-v2.md) | Registering your own object types in the editor (API 2). |
