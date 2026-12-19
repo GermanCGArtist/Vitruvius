@@ -15,7 +15,7 @@ public final class AssemblyGraph {
         BLOCK_STATE(Type.BLOCK_STATE), BLOCK(Type.GEOMETRY, "block"),
         SHAPE(Type.GEOMETRY, "size", "thickness", "param1", "param2", "block", "fill", "axis"),
         SOURCE(Type.GEOMETRY), EDIT(Type.GEOMETRY, "geometry"),
-        TRANSFORM(Type.GEOMETRY, "geometry", "offset", "turns", "turnsX", "turnsZ"), ARRAY(Type.GEOMETRY, "geometry", "step", "count"),
+        TRANSFORM(Type.GEOMETRY, "geometry", "offset", "turns", "turnsX", "turnsZ", "scale", "pivot"), ARRAY(Type.GEOMETRY, "geometry", "step", "count"),
         ALIGN_TOP(Type.GEOMETRY, "asset", "support"), MERGE(Type.GEOMETRY, "upper", "lower", "mask"),
         CUT(Type.GEOMETRY, "geometry", "cutter"), CLIP(Type.GEOMETRY, "geometry", "center", "direction", "distance"),
         BOUNDS(Type.VECTOR, "geometry"),
@@ -73,12 +73,13 @@ public final class AssemblyGraph {
         public final List<String> sockets;
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
         public Type input(String socket) {
+            if (this == TRANSFORM && socket.equals("scale")) return Type.VECTOR;   // whole-block factors per axis
             return switch (socket) {
                 case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ", "min", "max",
                         "thickness", "param1", "param2", "axis", "direction", "distance", "index", "spacing",
                         "radius", "along", "percent", "clearance", "scale", "octaves", "roughness", "low", "high", "threshold" -> Type.NUMBER;
                 case "field", "field2", "density" -> Type.FIELD;
-                case "offset", "step", "vector", "other", "third", "size", "center", "start", "end" -> Type.VECTOR;
+                case "offset", "step", "vector", "other", "third", "size", "center", "start", "end", "pivot" -> Type.VECTOR;
                 case "curve" -> Type.CURVE;
                 case "surface" -> Type.SURFACE;
                 case "points" -> Type.POINTS;
@@ -172,6 +173,11 @@ public final class AssemblyGraph {
         public Vec3d vector = Vec3d.ZERO;
         public Vec3d otherVector = Vec3d.ZERO;
         public Vec3d thirdVector = Vec3d.ZERO;
+        /**
+         * Transform: whole-block scale factors per axis (1 keeps the size) and the pivot block that scaling and turning
+         * happen about. Houdini's xform order: scale, then rotate, both about the pivot, then move by the offset.
+         */
+        public Vec3d scale = Vec3d.ONE, pivot = Vec3d.ZERO;
         public double mathA, mathC = 1;
         public boolean mathClamp;
         public NodeMath.Scalar math = NodeMath.Scalar.ADD;
