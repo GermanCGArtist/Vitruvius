@@ -475,8 +475,8 @@ final class PythonCodeEditor {
         ImGui.pushStyleColor(ImGuiCol.FrameBgActive, 0x00000000);
         ImGui.pushStyleColor(ImGuiCol.Border, 0x00000000);
 
-        int flags = ImGuiInputTextFlags.AllowTabInput
-                | ImGuiInputTextFlags.CallbackAlways
+        // CallbackCompletion handles Tab (autocomplete accept + indent/dedent) and cannot be combined with AllowTabInput
+        int flags = ImGuiInputTextFlags.CallbackAlways
                 | ImGuiInputTextFlags.CallbackCompletion
                 | ImGuiInputTextFlags.CallbackCharFilter;
         String inputId = isPopOut ? "##py-raw-pop" : "##py-raw-in";
