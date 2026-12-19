@@ -158,6 +158,7 @@ public final class EditorSession {
         dev.vitruvius.editor.view.Ui.syncTheme();
         snap = flag("snap", false);
         dev.vitruvius.editor.mc.ManagedPlacements.setHideBoxes(flag("hideLitematicaBoxes", true));
+        dev.vitruvius.render.VitruviusWorldRenderer.setGhostAlpha(flag("solidPreview", false) ? 1f : GHOST_ALPHA);
         try {
             pivotMode = Pivots.Mode.valueOf(config.getProperty("pivot", Pivots.Mode.MEDIAN.name()));
         } catch (IllegalArgumentException e) {
@@ -170,6 +171,19 @@ public final class EditorSession {
     public void setHideLitematicaBoxes(boolean hide) {
         dev.vitruvius.editor.mc.ManagedPlacements.setHideBoxes(hide);
         setFlag("hideLitematicaBoxes", hide);
+    }
+
+    private static final float GHOST_ALPHA = 0.70f;
+
+    /** Whether projects render solid in the world, or see-through with a blue tint (the default). */
+    public boolean solidPreview() {
+        return !dev.vitruvius.render.VitruviusWorldRenderer.usesGhostTint(dev.vitruvius.render.VitruviusWorldRenderer.ghostAlpha());
+    }
+
+    /** Switches between solid and see-through rendering of projects and saves the choice. */
+    public void setSolidPreview(boolean solid) {
+        dev.vitruvius.render.VitruviusWorldRenderer.setGhostAlpha(solid ? 1f : GHOST_ALPHA);
+        setFlag("solidPreview", solid);
     }
 
     /** Saves the snap toggle and the pivot mode (call after the toolbar changed one). */

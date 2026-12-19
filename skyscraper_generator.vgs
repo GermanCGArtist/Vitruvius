@@ -1,4 +1,4 @@
-# Skyscraper Generator: one Python node with 46 parameters.
+# Skyscraper Generator: one Python node with 49 parameters.
 # In Minecraft: F6 > Windows > Assembly workbench > File > Graph script... > paste this > Run.
 # (Pasting into a Python node's editor instead? Use skyscraper_generator.py: it is the code between <<< and >>>.)
 # Or through MCP: run_script with this file. Headless:
@@ -29,8 +29,10 @@ code sky <<<
 # @param garden_every int "Sky Garden Every" 9 0 30
 # @param mech_every int "Mechanical Floor Every" 15 0 40
 # @param lobby bool "Double-Height Lobby" true
+# @param girder_out int "Lattice Depth" 1 0 2
+# @param frame_out int "Floor Edge Depth" 0 0 2
 # @param slab_thick int "Slab Thickness" 2 1 2
-# @param light_ring bool "Light Ring" true
+# @param light_ring choice "Light Ring" Both Floor Ceiling None
 # @param core_mode choice "Core" "Space for Core" "Simple Shaft" None
 # @param core_w int "Core Width" 9 3 31
 # @param core_d int "Core Depth" 9 3 31
@@ -38,7 +40,8 @@ code sky <<<
 # @param pod_style choice "Workstation Style" "Glass Pod" "Base Only" "Block Only"
 # @param pod_gap int "Workstation Spacing" 3 1 16
 # @param pod_h int "Pod Glass Height" 3 1 6
-# @param shaft bool "Extra Shaft" true
+# @param asset_sink int "Asset Sink Into Floor" 1 0 3
+# @param shaft bool "Extra Shaft" false
 # @param shaft_w int "Extra Shaft Width" 3 1 15
 # @param shaft_d int "Extra Shaft Depth" 3 1 15
 # @param shaft_x int "Extra Shaft X" 7 -30 30
@@ -62,11 +65,14 @@ code sky <<<
 # Floors: a floor layer on top and, with Slab Thickness 2, a ceiling layer below it
 # whose outermost ring (1 block, along the glass) is the light ring. The core area
 # (Core Width x Core Depth, centred on 0,0, not twisted) is left empty for your own
-# core, or gets a plain shaft. Extra Shaft keeps a second opening (default 3x3,
-# east of the core) free on every floor, e.g. for a lift.
+# core, or gets a plain shaft. Extra Shaft (off by default) keeps a second opening
+# free on every floor, e.g. for a lift. Light Ring puts sea lanterns along the glass
+# in the floor, the ceiling or both.
 # Workstations: up to "Workstations per Floor" on the largest floor, fewer on smaller
-# floors (a floor with 60 % of the area gets 60 %). Each sits on the floor: a 3x3 Pod
-# Base, the Workstation block on its middle and a ring of Pod Glass around it.
+# floors (a floor with 60 % of the area gets 60 %). Each sits in the floor: a 3x3 Pod
+# Base set into the floor's top layer, the Workstation block on its middle and a ring
+# of Pod Glass around it. Plug a workstation asset into input 2 to use it instead: its
+# lowest layer(s) (Asset Sink Into Floor) go into the floor, centred on each point.
 # Groups for downstream nodes: shell, girder, glass, frame, slab, ceiling,
 # floor_light, roof, core, plants, spire, pod, workstation, floor_<n> (everything of floor n).
 # Every window is a cell between the lattice members; its pattern comes from hash(cell, floor), so each floor and
@@ -179,8 +185,25 @@ def in_core(x, z):
         return True              # extra shaft: always left open
     return CORE < 2 and CX0 <= x <= CX1 and CZ0 <= z <= CZ1
 
+LR = int(light_ring)          # 0 both, 1 floor, 2 ceiling, 3 none
 FLOOR_CELLS = {}
 NFLOORS = int(floors)
+
+def inside_at(x, z, lo_z, hi_z):
+    return x in hi_z and lo_z[x] <= z <= hi_z[x]
+
+def extrude(x, y, z, k, block, tag, tag2, lo_z, hi_z):
+    # thickens a facade block outwards: k more blocks along every side that faces out
+    if k <= 0:
+        return
+    for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        if inside_at(x + dx, z + dz, lo_z, hi_z):
+            continue
+        for i in range(1, k + 1):
+            nx = x + dx * i
+            nz = z + dz * i
+            if not geo.has(nx, y, nz):
+                put(nx, y, nz, block, tag, tag2)
 
 def fill_slab(y, lo_z, hi_z, a_ends, b_starts, block, tag, level, ring, full):
     # inside the facade; ring: the cells touching the facade become the light ring
@@ -287,12 +310,14 @@ for y in range(H):
                 girder = girder or dc < col_half
             if girder:
                 put(x, y, z, b_girder, "shell", "girder")
+                extrude(x, y, z, girder_out, b_girder, "shell", "girder", lo_z, hi_z)
                 counts["girder"] += 1
                 continue
             if crown and not slab_here:
                 continue                                 # open crown: lattice only
             if is_slab:
                 put(x, y, z, b_frame, "shell", "frame")
+                extrude(x, y, z, frame_out, b_frame, "shell", "frame", lo_z, hi_z)
                 counts["frame"] += 1
                 continue
 
@@ -316,12 +341,12 @@ for y in range(H):
     if slab_here:
         is_roof = y == roof_y and roof_y > 0
         level = "roof" if is_roof else "floor_" + str(f)
-        ring = light_ring and slab_thick < 2 and f > 0 and not is_roof
+        ring = not is_roof and (LR <= 1 or (LR == 2 and slab_thick < 2))
         counts["slab"] += fill_slab(y, lo_z, hi_z, a_ends, b_starts, b_slab,
                                     "roof" if is_roof else "slab", level, ring, is_roof)
     if ceiling_here:
         level = "floor_" + str(starts[up]) if up in starts else "roof"
-        counts["slab"] += fill_slab(y, lo_z, hi_z, a_ends, b_starts, b_ceiling, "ceiling", level, light_ring, False)
+        counts["slab"] += fill_slab(y, lo_z, hi_z, a_ends, b_starts, b_ceiling, "ceiling", level, LR == 0 or LR == 2, False)
 
     # core: the space stays empty; a simple shaft gets walls up to the roof
     if CORE < 2 and y < roof_y:
@@ -359,8 +384,19 @@ for i in range(int(spire)):
 
 # ---- workstations: scattered on every floor, fewer on smaller floors -------------
 POD = int(pod_style)             # 0 glass pod, 1 base only, 2 block only
-PR = 0 if POD == 2 else 1        # half-size of a pod's footprint
+ASSET = geo2.bounds()            # a workstation asset plugged into input 2 replaces the built-in pod
+if ASSET is not None:
+    AX0, AY0, AZ0, AX1, AY1, AZ1 = ASSET
+    ACX = AX0 + (AX1 - AX0 + 1) // 2
+    ACZ = AZ0 + (AZ1 - AZ0 + 1) // 2
+    FX0, FX1, FZ0, FZ1 = AX0 - ACX, AX1 - ACX, AZ0 - ACZ, AZ1 - ACZ
+    ASSET_BLOCKS = geo2.blocks()
+    ASSET_H = AY1 - AY0 + 1 - int(asset_sink)
+else:
+    PR = 0 if POD == 2 else 1    # half-size of a pod's footprint
+    FX0, FX1, FZ0, FZ1 = -PR, PR, -PR, PR
 pods_placed = 0
+too_tall = 0
 if pods > 0 and len(FLOOR_CELLS) > 0:
     biggest = max([len(c) for c in FLOOR_CELLS.values()])
     for f in range(NFLOORS):
@@ -370,9 +406,12 @@ if pods > 0 and len(FLOOR_CELLS) > 0:
             continue
         nxt = bases[f + 1] if f + 1 < NFLOORS else H
         free = nxt - bases[f] - 1 - (1 if slab_thick >= 2 else 0)
-        if free < (1 if POD == 2 else 2):
+        if ASSET is not None and ASSET_H > free:
+            too_tall += 1
             continue
-        hp = max(0, min(int(pod_h), free - 1))
+        if free < 1:
+            continue
+        hp = max(0, min(int(pod_h), free))
         want = int(round(pods * len(cells) / biggest))
         if want <= 0:
             continue
@@ -381,7 +420,7 @@ if pods > 0 and len(FLOOR_CELLS) > 0:
             keys[(x + 2048) * 4096 + z + 2048] = 1
         cands = [[hash(x, f, z, SEED + 17), x, z] for x, z in cells]
         cands.sort()
-        gap = 2 * PR + 1 + int(pod_gap)
+        gap = max(FX1 - FX0, FZ1 - FZ0) + 1 + int(pod_gap)
         chosen = []
         for c in cands:
             if len(chosen) >= want:
@@ -396,8 +435,8 @@ if pods > 0 and len(FLOOR_CELLS) > 0:
                 continue
             # the footprint and one cell around it must be floor (not glass, core or shaft)
             ok = True
-            for dx in range(-PR - 1, PR + 2):
-                for dz in range(-PR - 1, PR + 2):
+            for dx in range(FX0 - 1, FX1 + 2):
+                for dz in range(FZ0 - 1, FZ1 + 2):
                     if (x + dx + 2048) * 4096 + z + dz + 2048 not in keys:
                         ok = False
                         break
@@ -406,12 +445,19 @@ if pods > 0 and len(FLOOR_CELLS) > 0:
             if not ok:
                 continue
             chosen.append([x, z])
-            y0 = bases[f] + 1
-            if POD == 2:
-                put(x, y0, z, b_station, "workstation", level)
+            y0 = bases[f]                # the floor's top layer: pods sit in the floor
+            if ASSET is not None:
+                for ax, ay, az, ab in ASSET_BLOCKS:
+                    px, py, pz = x + ax - ACX, y0 + 1 + ay - AY0 - int(asset_sink), z + az - ACZ
+                    if geo.has(px, py, pz):
+                        geo.remove(px, py, pz)
+                    put(px, py, pz, ab, "pod", level)
+            elif POD == 2:
+                put(x, y0 + 1, z, b_station, "workstation", level)
             else:
                 for dx in (-1, 0, 1):
                     for dz in (-1, 0, 1):
+                        geo.remove(x + dx, y0, z + dz)
                         put(x + dx, y0, z + dz, b_pod_base, "pod", level)
                         for k in range(hp if POD == 0 else 0):
                             if dx != 0 or dz != 0:
@@ -419,6 +465,8 @@ if pods > 0 and len(FLOOR_CELLS) > 0:
                 put(x, y0 + 1, z, b_station, "workstation", level)
             pods_placed += 1
 print("workstations", pods_placed)
+if too_tall > 0:
+    print("note: the workstation asset is too tall for", too_tall, "floors (raise Floor Height)")
 
 print("height", H + int(spire), "| floors", int(floors), "| blocks", geo.count())
 print("girder", counts["girder"], "glass", counts["glass"], "frame", counts["frame"], "slab", counts["slab"])

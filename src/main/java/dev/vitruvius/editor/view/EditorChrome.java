@@ -91,9 +91,15 @@ public final class EditorChrome {
         ImGuiViewport vp = ImGui.getMainViewport();
         float toolbarBottom = drawToolbar(s, vp, sc);
         if (s != null) toolbarBottom = drawLayerBar(s, vp, sc, toolbarBottom);
+        bottom = toolbarBottom;
         drawStatusBar(s, vp, sc);
         drawFlyHud(vp, sc, toolbarBottom);
     }
+
+    private static float bottom = -1;
+
+    /** The lower edge of the top bars (toolbar and layer bar) as last drawn; -1 before the first frame. */
+    public static float topBarsBottom() { return bottom; }
 
     // ------------------------------------------------------------------ toolbar
 
@@ -391,6 +397,9 @@ public final class EditorChrome {
         if (ImGui.menuItem("Heavymatic outlines", "", dev.vitruvius.heavymatica.render.HeavymaticRender.showOutlines())) {
             dev.vitruvius.heavymatica.render.HeavymaticRender.toggleOutlines();
         }
+        boolean solid = s.solidPreview();
+        if (ImGui.menuItem("Solid project rendering", "", solid)) s.setSolidPreview(!solid);
+        Ui.tooltip("On: projects render solid, like real blocks.\nOff: see-through with a blue tint, so you can see the world behind them.");
         ImGui.separator();
         boolean boxes = !dev.vitruvius.editor.mc.ManagedPlacements.hideBoxes();
         if (ImGui.menuItem("Litematica boxes for project objects", "", boxes)) s.setHideLitematicaBoxes(boxes);

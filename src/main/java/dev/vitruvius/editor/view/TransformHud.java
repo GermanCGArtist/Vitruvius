@@ -50,7 +50,8 @@ public final class TransformHud {
         float snapW = snap.isEmpty() ? 0 : gap * 1.5f + ImGui.calcTextSizeX(snap);
         float w = pad + verbW + gap + chipsW + amountW + caretW + tailW + hintW + snapW + pad;
 
-        float toolbarBottom = vp.getPosY() + 10 * sc + 36 * sc;           // toolbar: top 10, 28 high plus 2 x 4 padding
+        float toolbarBottom = EditorChrome.topBarsBottom();               // below the toolbar and the layer bar
+        if (toolbarBottom < 0) toolbarBottom = vp.getPosY() + 10 * sc + 36 * sc;
         float x = vp.getPosX() + (vp.getSizeX() - w) * 0.5f, y = toolbarBottom + 10 * sc;
         ImGui.setNextWindowPos(x, y);
         ImGui.setNextWindowSize(w, hgt);
