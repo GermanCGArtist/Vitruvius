@@ -68,7 +68,7 @@ public final class AssemblyGraph {
         PAINT_BY_FIELD(Type.GEOMETRY, "geometry", "field"),
         FIELD_INPUT(Type.FIELD),
         /** Houdini's Python SOP: a script (Python subset, see {@link PythonNode}) that edits a copy of its first input. */
-        PYTHON(Type.GEOMETRY, "geometry", "geometry2", "a", "b", "c");
+        PYTHON(Type.GEOMETRY, "geometry", "geometry2", "seed", "a", "b", "c");
         public final Type type;
         public final List<String> sockets;
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
@@ -229,6 +229,8 @@ public final class AssemblyGraph {
         public boolean fillInside, perLayer;
         /** Python: the script. */
         public String code;
+        /** Python: saved values for script-declared {@code # @param} controls, keyed by param name. */
+        public Map<String, String> pyParams = new LinkedHashMap<>();
         /** Whether this node can be bypassed: everything but the output and the assembly's input ports. */
         public boolean bypassable() { return op != Op.OUTPUT && !parameter(); }
         /** Switch, Null and Dot pass a value of a type chosen per node. */
@@ -279,6 +281,13 @@ public final class AssemblyGraph {
                 case FIELD_MATH -> fieldCombine == Field.Combine.MIX ? op.sockets : List.of("field", "field2");
                 case CLIP -> (clipMode == null ? ClipMode.AXES : clipMode) == ClipMode.PLANE
                         ? op.sockets : List.of("geometry", "center");
+                case PYTHON -> {
+                    List<PythonNode.Param> params = PythonNode.parseParams(code);
+                    if (params.isEmpty()) yield op.sockets;
+                    List<String> keys = new ArrayList<>(List.of("geometry", "geometry2", "seed"));
+                    for (PythonNode.Param p : params) keys.add(p.name());
+                    yield keys;
+                }
                 default -> op.sockets;
             };
         }
@@ -287,6 +296,11 @@ public final class AssemblyGraph {
             if (op == Op.CLIP && key.equals("direction")) return Type.VECTOR;
             if (op == Op.SWITCH && !key.equals("index")) return type();
             if (op == Op.NULL || op == Op.DOT) return type();
+            if (op == Op.PYTHON) {
+                if (key.equals("geometry") || key.equals("geometry2")) return Type.GEOMETRY;
+                if (key.equals("seed") || key.equals("a") || key.equals("b") || key.equals("c")) return Type.NUMBER;
+                for (PythonNode.Param p : PythonNode.parseParams(code)) if (p.name().equals(key)) return p.socketType();
+            }
             return op.input(key);
         }
         public String socketLabel(String key) {
@@ -309,7 +323,13 @@ public final class AssemblyGraph {
             if (op == Op.CURVE_CIRCLE) return key.equals("center") ? "Center" : "Radius";
             if (op == Op.CURVE_BLOCKS && key.equals("block")) return "Block state";
             if (op == Op.MATH) return math.socketLabel(key);
-            if (op == Op.PYTHON) return switch (key) { case "geometry" -> "Input 1"; case "geometry2" -> "Input 2"; default -> key.toUpperCase(Locale.ROOT); };
+            if (op == Op.PYTHON) {
+                if (key.equals("geometry")) return "Input 1";
+                if (key.equals("geometry2")) return "Input 2";
+                if (key.equals("seed")) return "Seed";
+                for (PythonNode.Param p : PythonNode.parseParams(code)) if (p.name().equals(key)) return p.label();
+                return key.toUpperCase(Locale.ROOT);
+            }
             switch (op) {
                 case NOISE -> { return switch (key) { case "scale" -> "Scale"; case "offset" -> "Offset"; case "seed" -> "Seed";
                     case "octaves" -> "Octaves"; default -> "Roughness"; }; }
@@ -510,6 +530,8 @@ public final class AssemblyGraph {
             if (n.bypassed && !n.bypassable()) n.bypassed = false;
             if (n.group == null) n.group = "";
             if (n.op == Op.PYTHON && n.code == null) n.code = "";
+            if (n.pyParams == null) n.pyParams = new LinkedHashMap<>();
+            n.pyParams.values().removeIf(Objects::isNull);
             if (n.match == null) n.match = "";
             if (n.presets == null) n.presets = new LinkedHashMap<>();
             n.presets.values().removeIf(Objects::isNull);

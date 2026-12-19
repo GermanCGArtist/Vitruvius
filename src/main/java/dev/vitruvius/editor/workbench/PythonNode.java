@@ -35,6 +35,10 @@ public final class PythonNode {
     public static final String HELP = """
             Python (a built-in subset: no imports but math and random).
             geo: the output, a copy of input 1. geo1, geo2: the inputs (read only). a, b, c: number inputs. seed.
+            Custom UI params (replaces A/B/C & exposes sockets):
+              # @param style choice "Tree Type" Oak Pine Willow
+              # @param height int "Height" 20 4 48   |   # @param spread float "Spread" 1.0 0.5 2.2
+              # @param details bool "Details" true   |   # @param bark block "Bark" "minecraft:oak_wood"
             geo.set(x, y, z, "minecraft:stone")   geo.get(x, y, z) -> block or None   geo.remove(x, y, z)
             geo.has(x, y, z)   geo.fill(x1, y1, z1, x2, y2, z2, block)   geo.clear()   geo.count()
             geo.blocks() -> [(x, y, z, block), ...]   geo.bounds() -> (minx, miny, minz, maxx, maxy, maxz) or None
@@ -44,6 +48,201 @@ public final class PythonNode {
             Optional first line: # @parallel 16 workers=4
             Each task starts with empty geo. Use task_index (0..15), task_count and task_seed.
             Outputs overlay input 1 in index order. See the Workbench guide for limits.""";
+
+    /** Kinds of script-declared Houdini-style spare parameters (# @param ...). */
+    public enum ParamType { INT, FLOAT, BOOL, CHOICE, BLOCK }
+
+    /** A parameter declared via {@code # @param <name> <type> "<Label>" ...} in a Python script. */
+    public record Param(
+            String name,
+            ParamType type,
+            String label,
+            String defaultValue,
+            Double min,
+            Double max,
+            List<String> choices
+    ) {
+        public AssemblyGraph.Type socketType() {
+            return type == ParamType.BLOCK ? AssemblyGraph.Type.BLOCK_STATE : AssemblyGraph.Type.NUMBER;
+        }
+    }
+
+    private static final Set<String> RESERVED_PARAM_NAMES = Set.of(
+            "geo", "geo1", "geo2", "geometry", "geometry2", "seed", "new_geo", "noise", "hash");
+
+    /**
+     * Parses {@code # @param ...} comment directives from {@code code}.
+     * Supported forms:
+     * <ul>
+     *   <li>{@code # @param name int "Label" default [min] [max]}</li>
+     *   <li>{@code # @param name float "Label" default [min] [max]}</li>
+     *   <li>{@code # @param name bool "Label" true|false}</li>
+     *   <li>{@code # @param name choice "Label" Opt1 "Opt 2" ... [default=0|Opt1]}</li>
+     *   <li>{@code # @param name block "Label" ["minecraft:oak_wood"]}</li>
+     * </ul>
+     */
+    public static List<Param> parseParams(String code) {
+        if (code == null || !code.contains("@param")) return List.of();
+        List<Param> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String rawLine : code.split("\r?\n")) {
+            String line = rawLine.strip();
+            if (!line.startsWith("#")) continue;
+            String rest = line.substring(1).strip();
+            if (!rest.startsWith("@param")) continue;
+            if (rest.length() > 6 && !Character.isWhitespace(rest.charAt(6))) continue;
+            List<String> toks = tokenizeDirective(rest.substring(6));
+            if (toks.size() < 2) continue;
+            String name = toks.get(0);
+            if (!isIdentifier(name) || RESERVED_PARAM_NAMES.contains(name) || !seen.add(name)) continue;
+            ParamType type = switch (toks.get(1).toLowerCase(Locale.ROOT)) {
+                case "int", "integer" -> ParamType.INT;
+                case "float", "number" -> ParamType.FLOAT;
+                case "bool", "boolean", "toggle" -> ParamType.BOOL;
+                case "choice", "enum", "dropdown", "menu" -> ParamType.CHOICE;
+                case "block", "block_state", "blockstate" -> ParamType.BLOCK;
+                default -> null;
+            };
+            if (type == null) continue;
+            String label = toks.size() >= 3 && !toks.get(2).isEmpty() ? toks.get(2) : prettify(name);
+            List<String> args = toks.size() > 3 ? toks.subList(3, toks.size()) : List.of();
+            switch (type) {
+                case INT, FLOAT -> {
+                    String def = !args.isEmpty() ? args.get(0) : "0";
+                    Double min = args.size() >= 2 ? tryDouble(args.get(1)) : null;
+                    Double max = args.size() >= 3 ? tryDouble(args.get(2)) : null;
+                    if (min != null && max != null && max < min) { Double tmp = min; min = max; max = tmp; }
+                    out.add(new Param(name, type, label, def, min, max, List.of()));
+                }
+                case BOOL -> {
+                    String def = !args.isEmpty() && parseBool(args.get(0), false) ? "true" : "false";
+                    out.add(new Param(name, type, label, def, 0.0, 1.0, List.of()));
+                }
+                case CHOICE -> {
+                    List<String> choices = new ArrayList<>();
+                    String defSpec = null;
+                    for (String a : args) {
+                        if (a.startsWith("default=")) defSpec = a.substring("default=".length());
+                        else choices.add(a);
+                    }
+                    if (choices.isEmpty()) continue;
+                    int defIdx = 0;
+                    if (defSpec != null) {
+                        Double d = tryDouble(defSpec);
+                        if (d != null) defIdx = Math.clamp((int) Math.round(d), 0, choices.size() - 1);
+                        else {
+                            for (int i = 0; i < choices.size(); i++) {
+                                if (choices.get(i).equalsIgnoreCase(defSpec)) { defIdx = i; break; }
+                            }
+                        }
+                    }
+                    out.add(new Param(name, type, label, Integer.toString(defIdx), 0.0, (double) (choices.size() - 1), List.copyOf(choices)));
+                }
+                case BLOCK -> {
+                    String def = !args.isEmpty() ? args.get(0) : "";
+                    out.add(new Param(name, type, label, def, null, null, List.of()));
+                }
+            }
+        }
+        return out;
+    }
+
+    public static double paramDouble(Param p, String raw) {
+        String s = raw != null ? raw : p.defaultValue();
+        double v;
+        if (p.type() == ParamType.BOOL) {
+            v = parseBool(s, parseBool(p.defaultValue(), false)) ? 1.0 : 0.0;
+        } else if (p.type() == ParamType.CHOICE) {
+            Double d = tryDouble(s);
+            if (d != null) v = d;
+            else {
+                int idx = 0;
+                for (int i = 0; i < p.choices().size(); i++) {
+                    if (p.choices().get(i).equalsIgnoreCase(s)) { idx = i; break; }
+                }
+                v = idx;
+            }
+        } else {
+            Double d = tryDouble(s);
+            if (d == null) d = tryDouble(p.defaultValue());
+            v = d != null ? d : 0.0;
+        }
+        return clampParam(p, v);
+    }
+
+    public static double clampParam(Param p, double v) {
+        if (!Double.isFinite(v)) v = 0.0;
+        if (p.min() != null) v = Math.max(p.min(), v);
+        if (p.max() != null) v = Math.min(p.max(), v);
+        if (p.type() == ParamType.INT || p.type() == ParamType.CHOICE) v = Math.rint(v);
+        return v;
+    }
+
+    public static boolean parseBool(String s, boolean fallback) {
+        if (s == null || s.isBlank()) return fallback;
+        String t = s.strip().toLowerCase(Locale.ROOT);
+        if (t.equals("true") || t.equals("1") || t.equals("yes") || t.equals("on")) return true;
+        if (t.equals("false") || t.equals("0") || t.equals("no") || t.equals("off")) return false;
+        Double d = tryDouble(t);
+        return d != null ? d != 0.0 : fallback;
+    }
+
+    private static Double tryDouble(String s) {
+        if (s == null || s.isBlank()) return null;
+        try {
+            double v = Double.parseDouble(s.strip());
+            return Double.isFinite(v) ? v : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static boolean isIdentifier(String s) {
+        if (s == null || s.isEmpty()) return false;
+        if (!Character.isLetter(s.charAt(0)) && s.charAt(0) != '_') return false;
+        for (int i = 1; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!Character.isLetterOrDigit(c) && c != '_') return false;
+        }
+        return true;
+    }
+
+    private static String prettify(String name) {
+        String[] parts = name.split("_+");
+        StringBuilder sb = new StringBuilder();
+        for (String part : parts) {
+            if (part.isEmpty()) continue;
+            if (!sb.isEmpty()) sb.append(' ');
+            sb.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1));
+        }
+        return sb.isEmpty() ? name : sb.toString();
+    }
+
+    private static List<String> tokenizeDirective(String s) {
+        List<String> out = new ArrayList<>();
+        int i = 0, n = s.length();
+        while (i < n) {
+            while (i < n && Character.isWhitespace(s.charAt(i))) i++;
+            if (i >= n) break;
+            char c = s.charAt(i);
+            if (c == '"' || c == '\'') {
+                char q = c;
+                i++;
+                StringBuilder sb = new StringBuilder();
+                while (i < n && s.charAt(i) != q) {
+                    if (s.charAt(i) == '\\' && i + 1 < n) i++;
+                    sb.append(s.charAt(i++));
+                }
+                if (i < n) i++;
+                out.add(sb.toString());
+            } else {
+                int start = i;
+                while (i < n && !Character.isWhitespace(s.charAt(i))) i++;
+                out.add(s.substring(start, i));
+            }
+        }
+        return out;
+    }
 
     /** Runs {@code code}; returns the output geometry and what it printed. */
     public record Result(Geometry geometry, String printed) {}
@@ -75,27 +274,63 @@ public final class PythonNode {
     }
 
     public static Result run(String code, Geometry input1, Geometry input2, double a, double b, double c, int seed, BooleanSupplier cancelled, String nodeId) {
+        return run(code, input1, input2, a, b, c, seed, Map.of(), cancelled, nodeId);
+    }
+
+    public static Result run(String code, Geometry input1, Geometry input2, double a, double b, double c, int seed,
+                             Map<String, Object> extraParams, BooleanSupplier cancelled, String nodeId) {
         var plan = PythonTasks.parse(code);
         if (plan == null)
-            return execute(code,input1,input2,a,b,c,seed,cancelled,nodeId,0,1,false);
+            return execute(code, input1, input2, a, b, c, seed, extraParams, cancelled, nodeId, 0, 1, false);
         if (nodeId != null) PRINTED.remove(nodeId);
         Result result = plan.run(input1, cancelled, (index, stop) ->
-                execute(code,input1,input2,a,b,c,seed,stop,null,index,plan.count(),true));
-        if (nodeId != null && !result.printed().isEmpty()) PRINTED.put(nodeId,result.printed());
+                execute(code, input1, input2, a, b, c, seed, extraParams, stop, null, index, plan.count(), true));
+        if (nodeId != null && !result.printed().isEmpty()) PRINTED.put(nodeId, result.printed());
         return result;
     }
 
     private static Result execute(String code, Geometry input1, Geometry input2, double a, double b, double c,
-                                  int seed, BooleanSupplier cancelled, String nodeId, int index, int count, boolean partitioned) {
+                                  int seed, Map<String, Object> extraParams, BooleanSupplier cancelled, String nodeId, int index, int count, boolean partitioned) {
         int taskSeed = seed + index * 0x9e3779b9;
         PyScript py = new PyScript(BUDGET / count, taskSeed, cancelled);
-        py.set("task_index",(long)index).set("task_count",(long)count).set("task_seed",(long)taskSeed);
+        py.set("task_index", (long) index).set("task_count", (long) count).set("task_seed", (long) taskSeed);
         Geometry out = partitioned ? new Geometry() : copy(input1);
         GeoObject geo = new GeoObject(out, false, py);
         py.set("geo", geo);
         py.set("geo1", new GeoObject(input1, true, py));
         py.set("geo2", new GeoObject(input2, true, py));
         py.set("a", whole(a)).set("b", whole(b)).set("c", whole(c)).set("seed", (long) seed);
+        for (Param p : parseParams(code)) {
+            Object val = extraParams != null ? extraParams.get(p.name()) : null;
+            switch (p.type()) {
+                case INT -> {
+                    double d = val instanceof Number num ? clampParam(p, num.doubleValue())
+                            : paramDouble(p, val != null ? val.toString() : null);
+                    py.set(p.name(), (long) Math.rint(d));
+                }
+                case FLOAT -> {
+                    double d = val instanceof Number num ? clampParam(p, num.doubleValue())
+                            : paramDouble(p, val != null ? val.toString() : null);
+                    py.set(p.name(), d);
+                }
+                case BOOL -> {
+                    boolean bv = val instanceof Boolean bval ? bval
+                            : val instanceof Number num ? num.doubleValue() != 0.0
+                            : parseBool(val != null ? val.toString() : p.defaultValue(), false);
+                    py.set(p.name(), bv);
+                }
+                case CHOICE -> {
+                    double d = val instanceof Number num ? clampParam(p, num.doubleValue())
+                            : paramDouble(p, val != null ? val.toString() : null);
+                    int idx = Math.clamp((int) Math.rint(d), 0, Math.max(0, p.choices().size() - 1));
+                    py.set(p.name(), (long) idx);
+                }
+                case BLOCK -> {
+                    String s = val != null ? val.toString().strip() : p.defaultValue().strip();
+                    py.set(p.name(), s.isEmpty() ? "" : (s.contains(":") ? s : "minecraft:" + s));
+                }
+            }
+        }
         py.define("new_geo", (args, kw) -> new GeoObject(new Geometry(), false, py));
         py.define("noise", (args, kw) -> {
             double x = PyScript.num(args.get(0)), y = PyScript.num(args.get(1)), z = PyScript.num(args.get(2));

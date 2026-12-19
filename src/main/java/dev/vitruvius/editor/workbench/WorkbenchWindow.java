@@ -1782,14 +1782,92 @@ public final class WorkbenchWindow {
         return blockIdCatalog;
     }
 
-    /** The Python node's Houdini-style script editor. */
+    /** The Python node's Houdini-style script editor and script-declared parameters. */
     private void drawPython(Node n) {
-        pythonEditor.drawInline(n,nodeError(n),WorkbenchWindow::blockIds,text->edit("Python script",()->n.code=text));
-        if (free(n,"seed")) integer("Seed",n.seed,v->n.seed=v);
-        Ui.tooltip("Seeds the random module (random.random(), random.randint...).");
-        if (free(n,"a")) number("A",n.mathA,v->n.mathA=v);
-        if (free(n,"b")) number("B",n.value,v->n.value=v);
-        if (free(n,"c")) number("C",n.mathC,v->n.mathC=v);
+        if (n.pyParams == null) n.pyParams = new LinkedHashMap<>();
+        List<PythonNode.Param> params = PythonNode.parseParams(n.code);
+        if (!params.isEmpty()) {
+            drawPythonSeed(n);
+            for (PythonNode.Param p : params) drawPythonParam(n, p);
+            ImGui.separator();
+        }
+        pythonEditor.drawInline(n,nodeError(n),WorkbenchWindow::blockIds,text->edit("Python script",()->{
+            n.code=text;
+            Set<String> valid = new HashSet<>(n.sockets());
+            n.inputs.keySet().removeIf(k -> !valid.contains(k));
+        }));
+        if (params.isEmpty()) {
+            drawPythonSeed(n);
+            if (free(n,"a")) number("A",n.mathA,v->n.mathA=v);
+            if (free(n,"b")) number("B",n.value,v->n.value=v);
+            if (free(n,"c")) number("C",n.mathC,v->n.mathC=v);
+        }
+    }
+
+    private void drawPythonSeed(Node n) {
+        if (!free(n,"seed")) return;
+        String rollLabel = "Roll";
+        float rollW = ImGui.calcTextSizeX(rollLabel) + 2 * ImGui.getStyle().getFramePaddingX() + ImGui.getStyle().getItemSpacingX();
+        int[] field = {n.seed};
+        boolean edited = ImGui.dragInt(parameterField("Seed", rollW), field, 0.2f);
+        if (ImGui.isItemActivated()) numericEdited = false;
+        if (edited) numericChange(() -> n.seed = field[0]);
+        if (ImGui.isItemDeactivated()) numericEdited = false;
+        Ui.tooltip("Seeds the random module (random.random(), random.randint...). Drag or Ctrl-click to type.");
+        ImGui.sameLine();
+        if (ImGui.button(rollLabel + "##py-seed-roll")) {
+            int next = ThreadLocalRandom.current().nextInt(1, 100_000);
+            edit("Roll seed", () -> n.seed = next);
+        }
+        Ui.tooltip("Pick a new random seed.");
+    }
+
+    private void drawPythonParam(Node n, PythonNode.Param p) {
+        if (!free(n, p.name())) return;
+        String stored = n.pyParams.get(p.name());
+        ImGui.pushID("pyparam-" + p.name());
+        switch (p.type()) {
+            case CHOICE -> {
+                int idx = Math.clamp((int) Math.rint(PythonNode.paramDouble(p, stored)), 0, Math.max(0, p.choices().size() - 1));
+                String current = p.choices().isEmpty() ? "" : p.choices().get(idx);
+                if (parameterCombo(p.label(), current)) {
+                    for (int i = 0; i < p.choices().size(); i++) {
+                        int chosen = i;
+                        if (ImGui.selectable(p.choices().get(i), i == idx))
+                            edit(p.label(), () -> n.pyParams.put(p.name(), Integer.toString(chosen)));
+                    }
+                    ImGui.endCombo();
+                }
+            }
+            case INT -> {
+                int cur = (int) Math.rint(PythonNode.paramDouble(p, stored));
+                integer(p.label(), cur, v -> {
+                    int clamped = (int) Math.rint(PythonNode.clampParam(p, v));
+                    n.pyParams.put(p.name(), Integer.toString(clamped));
+                });
+            }
+            case FLOAT -> {
+                double cur = PythonNode.paramDouble(p, stored);
+                number(p.label(), cur, v -> {
+                    double clamped = PythonNode.clampParam(p, v);
+                    n.pyParams.put(p.name(), Double.toString(clamped));
+                });
+            }
+            case BOOL -> {
+                boolean cur = PythonNode.parseBool(stored != null ? stored : p.defaultValue(), false);
+                if (ImGui.checkbox(p.label(), cur))
+                    edit(p.label(), () -> n.pyParams.put(p.name(), Boolean.toString(!cur)));
+            }
+            case BLOCK -> {
+                String cur = stored != null ? stored : p.defaultValue();
+                String browse = BlockBrowser.BUTTON_LABEL;
+                float browseW = ImGui.calcTextSizeX(browse) + 2 * ImGui.getStyle().getFramePaddingX() + ImGui.getStyle().getItemSpacingX();
+                string(p.label(), cur, v -> n.pyParams.put(p.name(), v), browseW);
+                toolbarItem(browse);
+                blockBrowser.draw(cur, id -> edit(p.label(), () -> n.pyParams.put(p.name(), id)));
+            }
+        }
+        ImGui.popID();
     }
     /** Parameters of Mirror, Group, Blast, Replace, Hollow / fill, Object merge, Instance, Repeat and assembly presets. */
     private void drawToolNodes(Node n) {
