@@ -609,8 +609,41 @@ final class PythonCodeEditor {
             Consumer<String> onApply) {
         var io = ImGui.getIO();
         boolean ctrl = io.getKeyCtrl();
+        boolean cmd = io.getKeySuper();
         boolean shift = io.getKeyShift();
         boolean alt = io.getKeyAlt();
+
+        // macOS Cmd+A / Cmd+C / Cmd+X / Cmd+V (Liskov's ImGui host doesn't enable ConfigMacOSXBehaviors)
+        if (cmd && !ctrl) {
+            int s0 = Math.max(0, Math.min(text.length(), Math.min(selStart, selEnd)));
+            int s1 = Math.max(0, Math.min(text.length(), Math.max(selStart, selEnd)));
+            if (ImGui.isKeyPressed(ImGuiKey.A)) {
+                pendingEdit = new PythonEditorOps.EditResult(text, text.length(), 0, text.length());
+                return;
+            }
+            if (ImGui.isKeyPressed(ImGuiKey.C)) {
+                if (s1 > s0) ImGui.setClipboardText(text.substring(s0, s1));
+                return;
+            }
+            if (ImGui.isKeyPressed(ImGuiKey.X)) {
+                if (s1 > s0) {
+                    ImGui.setClipboardText(text.substring(s0, s1));
+                    String next = text.substring(0, s0) + text.substring(s1);
+                    pendingEdit = new PythonEditorOps.EditResult(next, s0, s0, s0);
+                }
+                return;
+            }
+            if (ImGui.isKeyPressed(ImGuiKey.V)) {
+                String clip = ImGui.getClipboardText();
+                if (clip != null && !clip.isEmpty()) {
+                    clip = clip.replace("\r\n", "\n").replace("\r", "\n");
+                    String next = text.substring(0, s0) + clip + text.substring(s1);
+                    int cur = s0 + clip.length();
+                    pendingEdit = new PythonEditorOps.EditResult(next, cur, cur, cur);
+                }
+                return;
+            }
+        }
 
         if (acOpen) {
             if (ImGui.isKeyPressed(ImGuiKey.Escape)) {
