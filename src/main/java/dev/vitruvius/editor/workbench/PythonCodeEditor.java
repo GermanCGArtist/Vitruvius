@@ -493,6 +493,10 @@ final class PythonCodeEditor {
             text = newText;
             ensureTokenCache(text);
             syntaxError = checkSyntax(text);
+            // Recompute visible line bounds after the buffer/cache size changes (e.g. paste or select-all delete)
+            int maxIdx = Math.max(0, Math.min(cachedLines.size(), cachedTokens.size()) - 1);
+            firstVis = Math.max(0, Math.min(maxIdx, firstVis));
+            lastVis = Math.max(-1, Math.min(maxIdx, (int) Math.ceil((scrollY + viewH - padY) / lineH) + 1));
         }
 
         // Post-edit handling: smart Enter indent, autocomplete trigger, Run on Ctrl+Enter or blur
