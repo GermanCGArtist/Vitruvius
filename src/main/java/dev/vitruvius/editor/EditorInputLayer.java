@@ -38,8 +38,6 @@ public final class EditorInputLayer implements UiLayer {
     private static final Logger LOG = LoggerFactory.getLogger("vitruvius-editor");
     /** {@code -Dvitruvius.debugInput=true}: logs every left press and release, who took it and the selection change. */
     private static final boolean DEBUG_INPUT = Boolean.getBoolean("vitruvius.debugInput");
-    private static final boolean IS_MAC = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac");
-    private static boolean configuredOsShortcuts;
 
     private int frame;
     private boolean uiFailed;
@@ -50,10 +48,6 @@ public final class EditorInputLayer implements UiLayer {
 
     @Override
     public void draw() {
-        if (!configuredOsShortcuts) {
-            configuredOsShortcuts = true;
-            if (IS_MAC) ImGui.getIO().setConfigMacOSXBehaviors(true);
-        }
         EditorSession s = null;
         if (!uiFailed) {
             try {

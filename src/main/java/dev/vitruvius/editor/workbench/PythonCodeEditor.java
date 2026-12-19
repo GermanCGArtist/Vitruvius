@@ -46,11 +46,13 @@ final class PythonCodeEditor {
     private static final int SYNTAX_COLOR_DECORATOR    = rgba(0xFF, 0xA6, 0x57, 0xFF);
 
     private static final boolean IS_MAC = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
-    private static boolean primaryMod(imgui.ImGuiIO io) {
-        if (!IS_MAC) return io.getKeyCtrl();
+    private static boolean isSuperDown(imgui.ImGuiIO io) {
         return io.getKeySuper()
                 || dev.liskov.ui.host.LiskovUiHost.isKeyDown(org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_SUPER)
                 || dev.liskov.ui.host.LiskovUiHost.isKeyDown(org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_SUPER);
+    }
+    private static boolean primaryMod(imgui.ImGuiIO io) {
+        return io.getKeyCtrl() || (IS_MAC && isSuperDown(io));
     }
 
     private static int rgba(int r, int g, int b, int a) {
@@ -621,11 +623,8 @@ final class PythonCodeEditor {
         boolean shift = io.getKeyShift();
         boolean alt = io.getKeyAlt();
 
-        // On macOS, ImGui ConfigMacOSXBehaviors=true swaps ModSuper into io.getKeyCtrl() (leaving io.getKeySuper() false),
-        // so match keyDownSuper directly without rejecting io.getKeyCtrl().
-        boolean superDown = IS_MAC && (dev.liskov.ui.host.LiskovUiHost.isKeyDown(org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_SUPER)
-                || dev.liskov.ui.host.LiskovUiHost.isKeyDown(org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_SUPER));
-        if (superDown) {
+        // Handle Cmd+A / Cmd+C / Cmd+X / Cmd+V on macOS without disabling ImGui's native Ctrl+A/C/X/V
+        if (IS_MAC && isSuperDown(io) && !ctrl) {
             int s0 = Math.max(0, Math.min(text.length(), Math.min(selStart, selEnd)));
             int s1 = Math.max(0, Math.min(text.length(), Math.max(selStart, selEnd)));
             if (ImGui.isKeyPressed(ImGuiKey.A)) {
