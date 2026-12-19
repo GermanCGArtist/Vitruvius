@@ -131,6 +131,43 @@ final class SolidView {
     /** The camera as text, for the in-game self-test. */
     String state() { return String.format(java.util.Locale.ROOT,"%.3f %.3f %.3f %.3f %.3f %.3f",centerX,centerY,centerZ,pixels,yaw,pitch)+(perspective?" persp":""); }
 
+    /** Rasterize the current camera projection for a library thumbnail. */
+    byte[] capture(GraphEvaluator.Geometry geometry) throws java.io.IOException {
+        if (previous != geometry || exposed == null || lastW <= 0 || lastH <= 0)
+            throw new java.io.IOException("Show the asset output in the viewport before capturing");
+        double ratio = 384.0 / Math.max(lastW, lastH);
+        int width = Math.max(1, (int) Math.round(lastW * ratio));
+        int height = Math.max(1, (int) Math.round(lastH * ratio));
+        var image = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        try {
+            graphics.setColor(new java.awt.Color(0x24272c));
+            graphics.fillRect(0, 0, width, height);
+            int[] x = new int[4], y = new int[4];
+            int count = perspective ? eyeView.count : faces.count;
+            for (int i = 0; i < count; i++) {
+                int face = perspective ? eyeView.face[i] : faces.face[i];
+                var position = new Vec3i(exposed.x[face], exposed.y[face], exposed.z[face]);
+                var cell = geometry.blocks.get(position);
+                if (cell == null) continue;
+                for (int k = 0; k < 4; k++) {
+                    int vertex = 4 * i + k;
+                    double sx = perspective ? focal * eyeView.x[vertex] : ox - midX + scale * faces.u[vertex];
+                    double sy = perspective ? -focal * eyeView.y[vertex] : oy - midY - scale * faces.v[vertex];
+                    x[k] = (int) Math.round((lastW / 2 + sx) * ratio);
+                    y[k] = (int) Math.round((lastH / 2 + sy) * ratio);
+                }
+                graphics.setColor(new java.awt.Color(PreviewImage.color(cell.state())));
+                graphics.fillPolygon(x, y, 4);
+            }
+        } finally {
+            graphics.dispose();
+        }
+        var png = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "PNG", png);
+        return png.toByteArray();
+    }
+
     /** True while the right mouse button flies the view: its keys are not shortcuts then. */
     boolean flying() { return flying || flyPending; }
 

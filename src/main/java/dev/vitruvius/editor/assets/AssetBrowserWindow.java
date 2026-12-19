@@ -90,9 +90,17 @@ public final class AssetBrowserWindow {
         }
         if (visible) {
             // ---- source: the schematics folder, or online (minemev.com and the sites it lists)
-            if (ImGui.radioButton("Local", !online)) online = false;
+            if (ImGui.radioButton("Local", !online && !procedural)) { online = false; procedural = false; }
             ImGui.sameLine();
-            if (ImGui.radioButton("Online (minemev.com)", online)) online = true;
+            if (ImGui.radioButton("Online (minemev.com)", online)) { online = true; procedural = false; }
+            ImGui.sameLine();
+            if (ImGui.radioButton("Assembly assets", procedural)) { procedural = true; online = false; }
+            if (procedural) {
+                PROCEDURAL.draw(s, false);
+                Ui.endWindow();
+                endDrag(s);
+                return;
+            }
             if (online) {
                 ImGui.sameLine();
                 OnlineTab.draw(s, sc, TILE[0] * sc);
@@ -140,6 +148,10 @@ public final class AssetBrowserWindow {
         endDrag(s);
         drawPreview(s, sc);
     }
+
+    private static final dev.vitruvius.editor.workbench.AssetLibraryPanel PROCEDURAL =
+            new dev.vitruvius.editor.workbench.AssetLibraryPanel();
+    private static boolean procedural;
 
     private static void setFolder(String f) {
         folder = f;

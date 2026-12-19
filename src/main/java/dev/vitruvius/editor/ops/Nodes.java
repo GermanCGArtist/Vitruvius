@@ -312,6 +312,7 @@ final class Nodes {
                 n.setFront(a.front());
                 n.setMods(copyMods(a.mods()));
                 n.setSource(a.source());
+                n.setParamOverrides(a.paramOverrides());
                 if (linkedMode && !a.isLinked()) {
                     var existing = a.extra().get("linkedGroup");
                     UUID gid;

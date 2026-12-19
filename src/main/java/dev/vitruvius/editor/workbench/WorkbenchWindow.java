@@ -85,6 +85,13 @@ public final class WorkbenchWindow {
     private List<Path> groups=List.of();
     private final ImString assetFilter=new ImString(128), openPath=new ImString(2048), saveName=new ImString(128);
     private final WorkbenchFolder saveFolder=new WorkbenchFolder(), bakeFolder=new WorkbenchFolder();
+    private final AssetLibraryPanel assetLibrary = new AssetLibraryPanel();
+    private final Set<String> hiddenAssetControls = new HashSet<>();
+    private boolean showAssetTab, showAssetLibrary, saveToLiskov;
+    private UUID assetLibraryId;
+    private byte[] assetPreview;
+    private AssemblyIo.Lasm assetDocument;
+
     private boolean library, groupsTab, saveRequest, saveDialogOpen, linkAfterSave, documentDialogOpen;
     private Boolean newRequest;
     private Path openRequest;
@@ -283,6 +290,7 @@ public final class WorkbenchWindow {
             if (!target.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".lasm"))
                 throw new IOException("Choose a .lasm assembly");
             var next=AssemblyIo.read(target);
+            ProceduralAssets.validateSources(next, target.toAbsolutePath().getParent());
             if (next.graph==null) throw new IOException("This assembly uses the scene hierarchy. Open it in the Scene window.");
             String saved=Files.readString(target);
             file=target.toAbsolutePath().normalize(); directory=file.getParent();
@@ -379,7 +387,16 @@ public final class WorkbenchWindow {
     }
 
     private void saveOrPrompt(EditorSession session,boolean link) {
-        if (file==null) promptSave(link);
+        if (ProceduralAssets.version(document) != null) {
+            if (link && !dirty && file != null) {
+                session.placeAsset(file, session.placeBlock());
+                return;
+            }
+            showAssetTab = true;
+            showInspector = true;
+            if (layout == Layout.MODEL) layout = Layout.SPLIT;
+            message = "Use Save to library to create a new asset version";
+        } else if (file==null) promptSave(link);
         else safely(()->{
             String filename=file.getFileName().toString();
             save(session,file.getParent(),filename.substring(0,filename.length()-".lasm".length()),link);
@@ -388,6 +405,8 @@ public final class WorkbenchWindow {
 
     private void save(EditorSession session,Path folder,String stem,boolean link) throws IOException {
         Path target=target(folder,stem,".lasm");
+        if (target.equals(file) && ProceduralAssets.version(document) != null)
+            throw new IOException("Use Save to library to create a new asset version");
         if (Files.exists(target) && (!target.equals(file) || !Objects.equals(lastSaved,Files.readString(target))))
             throw new IOException("Name exists or changed on disk. Save under a new name.");
         AssemblyGraph savedGraph=root.copy();
@@ -395,6 +414,12 @@ public final class WorkbenchWindow {
         GraphEdits.markVertical(savedGraph);
         savedGraph.validate();
         String title=target.equals(file)?name.get():stem;
+        if (ProceduralAssets.version(document) != null) {
+            var ordinary = new AssemblyIo.Lasm(title);
+            ordinary.extra = document.extra.deepCopy();
+            ordinary.extra.remove("asset");
+            document = ordinary;
+        }
         document.name=title;
         document.graph=savedGraph;
         AssemblyIo.write(document,target);
@@ -589,7 +614,14 @@ public final class WorkbenchWindow {
             while (!scope.isEmpty()) leave();
         Ui.tooltip(name.get());
         hierarchy(root,new ArrayList<>(),0);
-        if (library) drawLibrary();
+        if (library) {
+            ImGui.separator();
+            if (ImGui.smallButton("Graph sources")) showAssetLibrary=false;
+            ImGui.sameLine();
+            if (ImGui.smallButton("Asset library")) showAssetLibrary=true;
+            if (showAssetLibrary) assetLibrary.draw(session, true);
+            else drawLibrary();
+        }
         ImGui.endChild();
         ImGui.sameLine();
     }
@@ -633,6 +665,9 @@ public final class WorkbenchWindow {
     private void drawWorkspace(EditorSession session,float h) {
         ImGui.beginChild("##workspace",0,h,false);
         graphToolbar(session);
+        if (ImGui.smallButton("Node Properties")) showAssetTab=false;
+        ImGui.sameLine();
+        if (ImGui.smallButton("Asset")) { showAssetTab=true; showInspector=true; }
         float dividerHeight=5*Ui.s();
         float available=ImGui.getContentRegionAvailY()-dividerHeight-2*ImGui.getStyle().getItemSpacingY();
         float minParameterFraction=Math.clamp(110*Ui.s()/Math.max(1,available),.15f,.33f);
@@ -643,12 +678,79 @@ public final class WorkbenchWindow {
                 parameterFraction=Math.clamp(inspectorH/Math.max(1,available)-ImGui.getIO().getMouseDelta().y/Math.max(1,available),
                         minParameterFraction,.7f);
             ImGui.beginChild("##inspector",0,inspectorH,true);
-            ImGui.pushID(selected.id);
-            inspector(selected);
-            ImGui.popID();
+            if (showAssetTab) drawAssetTab(session);
+            else if (selected!=null) {
+                ImGui.pushID(selected.id);
+                inspector(selected);
+                ImGui.popID();
+            }
             ImGui.endChild();
         }
         ImGui.endChild();
+    }
+
+    private void drawAssetTab(EditorSession session) {
+        if (assetDocument != document) {
+            assetDocument = document;
+            var version = ProceduralAssets.version(document);
+            assetLibraryId = version == null ? UUID.randomUUID() : version.id();
+            saveToLiskov = version != null && version.server();
+            assetPreview = null;
+            if (version != null && file != null) {
+                try {
+                    Path previewFile = file.resolveSibling(ProceduralAssets.PREVIEW);
+                    if (document.extra.getAsJsonObject("asset").has("captured") && Files.size(previewFile) <= 2_000_000)
+                        assetPreview = Files.readAllBytes(previewFile);
+                } catch (IOException ignored) {
+                    // Automatic preview is available when the stored capture is missing.
+                }
+            }
+            hiddenAssetControls.clear();
+            for (Node input : root.nodes) {
+                if (ProceduralAssets.supported(input) && !ProceduralAssets.exposed(document, input.id))
+                    hiddenAssetControls.add(input.id);
+            }
+        }
+        if (ImGui.inputText("Asset name", name)) dirty = true;
+        panelTitle("Exposed controls");
+        for (Node input : root.nodes) {
+            if (!ProceduralAssets.supported(input)) continue;
+            boolean exposed = !hiddenAssetControls.contains(input.id);
+            if (ImGui.checkbox(input.name + "##expose" + input.id, exposed)) {
+                if (exposed) hiddenAssetControls.add(input.id);
+                else hiddenAssetControls.remove(input.id);
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip("Expose this input on placed instances. Edit its default on the input node.");
+        }
+        ImGui.separator();
+        if (ImGui.radioButton("Local##save-asset", !saveToLiskov)) saveToLiskov=false;
+        ImGui.sameLine();
+        if (ImGui.radioButton("Liskov##save-asset", saveToLiskov)) saveToLiskov=true;
+        boolean outputVisible = scope.isEmpty() && Objects.equals(flag, root.output) && previewReady() && layout!=Layout.GRAPH;
+        ImGui.beginDisabled(!outputVisible);
+        if (ImGui.button("Capture viewport preview")) safely(()->{
+            assetPreview = view.capture(preview);
+            message = "Viewport preview captured";
+        });
+        ImGui.endDisabled();
+        if (assetPreview != null) {
+            ImGui.sameLine();
+            if (ImGui.smallButton("Use automatic preview")) assetPreview = null;
+        }
+        if (ImGui.button("Save to library")) safely(()->{
+            if (name.get().isBlank()) throw new IOException("Enter an asset name");
+            var output = root.copy();
+            var evaluation = new GraphEvaluator(output, new WorkbenchFiles(directory)).geometry(output.output);
+            byte[] png = assetPreview == null ? PreviewImage.render(evaluation, PreviewImage.View.ISO_SE, 384) : assetPreview;
+            var controls = output.nodes.stream().filter(ProceduralAssets::supported)
+                    .map(input -> input.id).filter(id -> !hiddenAssetControls.contains(id)).toList();
+            ProceduralAssets.save(session, output, directory, name.get(), assetLibraryId, controls, png, assetPreview != null, saveToLiskov);
+            assetLibrary.refresh();
+            library = true;
+            showAssetLibrary = true;
+            dirty = false;
+            message = saveToLiskov ? "Asset queued for Liskov upload" : "Asset saved to the local library";
+        });
     }
 
     private static void panelTitle(String title) {

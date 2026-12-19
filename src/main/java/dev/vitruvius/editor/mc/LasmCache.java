@@ -1,6 +1,9 @@
 package dev.vitruvius.editor.mc;
 
 import dev.vitruvius.editor.core.Node;
+import dev.vitruvius.editor.core.AssemblyNode;
+import com.google.gson.JsonElement;
+import java.util.UUID;
 import dev.vitruvius.editor.io.AssemblyIo;
 
 import java.io.IOException;
@@ -13,15 +16,18 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Reads {@code .lasm} files for linked assemblies and keeps the parts until the file changes (by modification time).
- * The parts are shared by every instance that links the file, so they are read only; instances tell their
- * placements apart by an instance-scoped id (see the reconciler). A file that cannot be read gives null, and is
- * reported once until it changes.
+ * Caches read-only linked parts until the source or its instance overrides change.
+ * Unmodified instances share the default evaluation.
  */
 public final class LasmCache {
-    private record Entry(Path base,long mtime, long size, List<Node> parts) {}
+    private static final LasmCache SHARED = new LasmCache();
 
-    private final Map<Path, Entry> cache = new HashMap<>();
+    public static LasmCache shared() { return SHARED; }
+
+    private record Key(Path file, UUID instance) {}
+    private record Entry(Path base, long mtime, long size, Map<String, JsonElement> overrides, List<Node> parts) {}
+
+    private final Map<Key, Entry> cache = new HashMap<>();
     private final Set<Path> reported = new HashSet<>();
 
     /** The parts of this .lasm, or null if it is missing or unreadable. */
@@ -30,26 +36,32 @@ public final class LasmCache {
     }
 
     public List<Node> parts(Path file, Path base) {
+        return parts(file, base, null);
+    }
+
+    public List<Node> parts(Path file, Path base, AssemblyNode instance) {
+        Map<String, JsonElement> overrides = instance == null ? Map.of() : Map.copyOf(instance.paramOverrides());
+        Key key = new Key(file, overrides.isEmpty() ? null : instance.id());
         long mtime, size;
         try {
             mtime = Files.getLastModifiedTime(file).toMillis();
             size = Files.size(file);
         } catch (IOException e) {
-            cache.remove(file);
+            cache.remove(key);
             report(file, "cannot read " + file + ": " + e.getMessage());
             return null;
         }
-        Entry e = cache.get(file);
-        if (e != null && e.base.equals(base) && e.mtime == mtime && e.size == size) return e.parts;
+        Entry e = cache.get(key);
+        if (e != null && e.base.equals(base) && e.mtime == mtime && e.size == size && e.overrides.equals(overrides)) return e.parts;
         try {
             var assembly = AssemblyIo.read(file);
             List<Node> parts = assembly.graph == null ? List.copyOf(assembly.nodes)
-                    : dev.vitruvius.editor.workbench.SceneOutput.parts(file, base, assembly);
-            cache.put(file, new Entry(base,mtime, size, parts));
+                    : dev.vitruvius.editor.workbench.SceneOutput.parts(file, base, assembly, overrides);
+            cache.put(key, new Entry(base, mtime, size, overrides, parts));
             reported.remove(file);
             return parts;
         } catch (IOException | RuntimeException ex) {
-            cache.remove(file);
+            cache.remove(key);
             report(file, "cannot read " + file + ": " + ex.getMessage());
             return null;
         }

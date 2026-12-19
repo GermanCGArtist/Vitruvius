@@ -145,12 +145,14 @@ final class Snapshot {
             int front = a.front();
             List<Modifier> mods = copyMods(a.mods());
             AssemblyNode.Source src = a.source();
+            var controls = new java.util.LinkedHashMap<>(a.paramOverrides());
             return () -> {
                 common.run();
                 a.setTransform(t);
                 a.setFront(front);
                 a.setMods(copyMods(mods));
                 a.setSource(src);
+                a.setParamOverrides(controls);
             };
         }
         if (n instanceof ExternalNode x) {

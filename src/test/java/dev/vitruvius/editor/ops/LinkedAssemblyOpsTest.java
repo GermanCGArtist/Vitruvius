@@ -38,6 +38,39 @@ class LinkedAssemblyOpsTest {
         return asm;
     }
 
+    @Test
+    void assetControlsAreIndependentAndSurviveUndoAndProjectRoundTrip() throws IOException {
+        var definition = new AssemblyNode.Link("files/assets/arch/1/asset.lasm");
+        AssemblyNode first = fx.asm(fx.p, "First arch", 100, 0, 0);
+        AssemblyNode second = fx.asm(fx.p, "Second arch", 110, 0, 0);
+        first.setSource(definition);
+        second.setSource(definition);
+        var height = new com.google.gson.JsonPrimitive(5);
+        var point = new com.google.gson.JsonArray();
+        point.add(8);
+        point.add(1);
+        point.add(0);
+        var controls = java.util.Map.<String, com.google.gson.JsonElement>of("height", height, "end", point);
+        assertTrue(fx.stack.execute(new EditAssemblyAsset(first, definition, controls)).isEmpty());
+        assertEquals(controls, first.paramOverrides());
+        assertTrue(second.paramOverrides().isEmpty());
+
+        var update = new AssemblyNode.Link("files/assets/arch/2/asset.lasm");
+        assertTrue(fx.stack.execute(new EditAssemblyAsset(first, update, java.util.Map.of("height", height))).isEmpty());
+        assertEquals(update, first.source());
+        assertTrue(fx.stack.undo());
+        assertEquals(definition, first.source());
+        assertEquals(controls, first.paramOverrides());
+        assertTrue(fx.stack.undo());
+        assertTrue(first.paramOverrides().isEmpty());
+        assertTrue(fx.stack.redo());
+
+        var saved = dev.vitruvius.editor.io.ProjectIo.fromJson(dev.vitruvius.editor.io.ProjectIo.toJson(fx.p));
+        var reloaded = (AssemblyNode) saved.children().getFirst();
+        assertEquals(controls, reloaded.paramOverrides());
+        assertEquals(definition, reloaded.source());
+    }
+
     // ---- Save as linked ----
 
     @Test

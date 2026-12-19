@@ -218,6 +218,26 @@ public final class EditorInputLayer implements UiLayer {
             }
             return;
         }
+        if (s != null && !overUi && action == GLFW.GLFW_PRESS && !EditorCamera.get().isNavigating()) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && s.assetPointOwner != null) {
+                Picking.cancelPress();
+                s.pickAssetPoint();
+                return;
+            }
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && s.assetToPlace != null) {
+                Picking.cancelPress();
+                var definition = s.assetToPlace;
+                s.assetToPlace = null;
+                s.placeAsset(definition, s.surfaceBlockAtCursor());
+                return;
+            }
+            if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && (s.assetPointOwner != null || s.assetToPlace != null)) {
+                s.assetPointOwner = null;
+                s.assetPointControl = null;
+                s.assetToPlace = null;
+                return;
+            }
+        }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             Object before = DEBUG_INPUT && s != null ? s.selection.ids() : null;
             String route;

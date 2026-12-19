@@ -478,7 +478,7 @@ public final class PropertiesWindow {
             ImGui.sameLine();
             if (ImGui.button("Reload")) s.actions.run("asm.reload");
             Ui.tooltip("Read the linked file again");
-            assemblyParametersSection(s, a);
+            if (!locked) assemblyParametersSection(s, a);
         }
         if (!a.isLinked()) {
             ImGui.sameLine();
@@ -516,17 +516,33 @@ public final class PropertiesWindow {
         java.nio.file.Path file = s.linkTarget(a, null);
         var lasm = cachedLasm(file);
         if (lasm == null || lasm.graph == null) return;
+        var version = dev.vitruvius.editor.workbench.ProceduralAssets.version(lasm);
+        if (version != null) {
+            var next = dev.vitruvius.editor.workbench.ProceduralAssets.latest(s, version);
+            if (next != null && ImGui.button("Update asset")) s.updateAsset(a, next);
+            if (net.minecraft.client.Minecraft.getInstance().getSingleplayerServer() != null) {
+                if (ImGui.button("Copy blocks into world")) ImGui.openPopup("Copy asset blocks?");
+                if (ImGui.beginPopupModal("Copy asset blocks?", imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
+                    ImGui.text("This replaces world blocks occupied by the asset output.");
+                    if (ImGui.button("Copy blocks")) {
+                        ImGui.closeCurrentPopup();
+                        dev.vitruvius.editor.mc.AssetWorldCopy.commit(s, a);
+                    }
+                    ImGui.sameLine();
+                    if (ImGui.button("Cancel")) ImGui.closeCurrentPopup();
+                    ImGui.endPopup();
+                }
+            }
+        }
         List<dev.vitruvius.editor.workbench.AssemblyGraph.Node> inputs = new java.util.ArrayList<>();
         for (var gn : lasm.graph.nodes) {
-            if (gn.op == dev.vitruvius.editor.workbench.AssemblyGraph.Op.NUMBER_INPUT
-                    || gn.op == dev.vitruvius.editor.workbench.AssemblyGraph.Op.VECTOR_INPUT
-                    || gn.op == dev.vitruvius.editor.workbench.AssemblyGraph.Op.BLOCK_STATE_INPUT) {
+            if (dev.vitruvius.editor.workbench.ProceduralAssets.supported(gn)
+                    && dev.vitruvius.editor.workbench.ProceduralAssets.exposed(lasm, gn.id)) {
                 inputs.add(gn);
             }
         }
         if (inputs.isEmpty()) return;
         Ui.section("Assembly Parameters");
-        boolean changed = false;
         for (var gn : inputs) {
             String key = gn.id;
             com.google.gson.JsonElement ov = a.paramOverrides().get(key);
@@ -539,8 +555,7 @@ public final class PropertiesWindow {
                     float[] buf = {val};
                     ImGui.setNextItemWidth(-42 * Ui.s());
                     if (ImGui.dragFloat("##v", buf, 0.05f, -Float.MAX_VALUE, Float.MAX_VALUE, "%.4g") && Float.isFinite(buf[0]) && buf[0] != val) {
-                        a.setParamOverride(key, new com.google.gson.JsonPrimitive((double) buf[0]));
-                        changed = true;
+                        s.setAssetControl(a, key, new com.google.gson.JsonPrimitive((double) buf[0]));
                     }
                 }
                 case VECTOR_INPUT -> {
@@ -559,8 +574,7 @@ public final class PropertiesWindow {
                         arr.add((double) buf[0]);
                         arr.add((double) buf[1]);
                         arr.add((double) buf[2]);
-                        a.setParamOverride(key, arr);
-                        changed = true;
+                        s.setAssetControl(a, key, arr);
                     }
                 }
                 case BLOCK_STATE_INPUT -> {
@@ -568,38 +582,24 @@ public final class PropertiesWindow {
                     imgui.type.ImString buf = new imgui.type.ImString(val, 256);
                     ImGui.setNextItemWidth(-42 * Ui.s());
                     if (ImGui.inputText("##v", buf, imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue) && !buf.get().equals(val)) {
-                        a.setParamOverride(key, new com.google.gson.JsonPrimitive(buf.get().trim()));
-                        changed = true;
+                        s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(buf.get().trim()));
                     }
                 }
                 default -> {}
             }
+            if (gn.op == dev.vitruvius.editor.workbench.AssemblyGraph.Op.VECTOR_INPUT) {
+                boolean picking = a.id().equals(s.assetPointOwner) && key.equals(s.assetPointControl);
+                if (ImGui.smallButton(picking ? "Cancel picking" : "Pick point in viewport")) {
+                    s.assetPointOwner = picking ? null : a.id();
+                    s.assetPointControl = picking ? null : key;
+                }
+                if (picking) Ui.smallDim("Click a surface in the viewport.");
+            }
             if (hasOverride) {
                 ImGui.sameLine();
-                if (ImGui.smallButton("Reset")) {
-                    a.clearParamOverride(key);
-                    changed = true;
-                }
+                if (ImGui.smallButton("Reset")) s.setAssetControl(a, key, null);
             }
             ImGui.popID();
-        }
-        if (changed) {
-            var worldT = s.scene().worldTransform(a);
-            var overridesCopy = new java.util.LinkedHashMap<>(a.paramOverrides());
-            String placementId = a.id().toString();
-            String asmName = a.name();
-            boolean visible = !a.hidden();
-            java.util.concurrent.CompletableFuture.runAsync(() -> {
-                try {
-                    var sch = dev.vitruvius.editor.workbench.SceneOutput.evaluateToSchematic(file, lasm, overridesCopy);
-                    if (sch != null) {
-                        dev.vitruvius.editor.mc.VitruviusPlacementPort.shared().putInMemory(
-                                placementId, sch, worldT.pos(), worldT.rot(), worldT.mirror(), asmName, visible, true);
-                    }
-                } catch (Exception e) {
-                    System.out.println("[Vitruvius] HDA parameter evaluation failed: " + e.getMessage());
-                }
-            });
         }
     }
 

@@ -383,7 +383,7 @@ public final class EditorSession {
 
     // ------------------------------------------------------------------------------------------ assemblies, links, files
 
-    private final LasmCache lasms = new LasmCache();
+    private final LasmCache lasms = LasmCache.shared();
     /** The exports (zip, bake, .litematic). */
     public final EditorExports exports = new EditorExports(this);
 
@@ -421,7 +421,7 @@ public final class EditorSession {
         Path target = linkTarget(a, base);
         if (target == null) return null;
         Path from = base != null ? base : projectDir(scene().projectOf(a));
-        List<Node> parts = lasms.parts(target, LinkPaths.baseOf(from, target));
+        List<Node> parts = lasms.parts(target, LinkPaths.baseOf(from, target), a);
         return parts == null ? null : new AssemblyBounds.Linked(parts, LinkPaths.baseOf(from, target));
     }
 
@@ -469,6 +469,71 @@ public final class EditorSession {
         String link = LinkPaths.relativeLink(projectDir(proj), target);
         var cmd = new dev.vitruvius.editor.ops.LinkAssembly(parentId, -1, name, link, LinkPaths.identity(target), placeBlock());
         return runLink(cmd, cmd.assemblyId(), name);
+    }
+
+    public Path assetToPlace;
+    public UUID assetPointOwner;
+    public String assetPointControl;
+
+    public boolean placeAsset(Path definition, Vec3i position) {
+        ProjectNode project = scene().activeProject();
+        if (project == null) {
+            toast(ToastQueue.Level.WARN, "Create or open a project to place an asset");
+            return false;
+        }
+        try {
+            var asset = dev.vitruvius.editor.io.AssemblyIo.read(definition);
+            Path base = projectDir(project);
+            Path pinned = dev.vitruvius.editor.workbench.ProceduralAssets.pin(definition, base);
+            var cmd = new dev.vitruvius.editor.ops.LinkAssembly(project.id(), -1, asset.name,
+                    LinkPaths.relativeLink(base, pinned), LinkPaths.identity(pinned), position);
+            boolean placed = runLink(cmd, cmd.assemblyId(), asset.name);
+            if (placed) showProperties = true;
+            return placed;
+        } catch (java.io.IOException | RuntimeException e) {
+            toast(ToastQueue.Level.ERROR, "Cannot place asset: " + e.getMessage());
+            return false;
+        }
+    }
+
+    public void updateAsset(AssemblyNode assembly, Path next) {
+        try {
+            var definition = dev.vitruvius.editor.io.AssemblyIo.read(next);
+            var previous = dev.vitruvius.editor.io.AssemblyIo.read(linkTarget(assembly, null));
+            Path base = projectDir(scene().projectOf(assembly));
+            Path pinned = dev.vitruvius.editor.workbench.ProceduralAssets.pin(next, base);
+            var controls = new java.util.LinkedHashMap<String, com.google.gson.JsonElement>();
+            for (var input : definition.graph.nodes) {
+                if (!dev.vitruvius.editor.workbench.ProceduralAssets.exposed(definition, input.id)) continue;
+                var value = assembly.paramOverrides().get(input.id);
+                if (value != null && previous.graph.nodes.stream().anyMatch(old -> old.id.equals(input.id) && old.op == input.op))
+                    controls.put(input.id, value);
+            }
+            actions.execute(new dev.vitruvius.editor.ops.EditAssemblyAsset(assembly,
+                    new AssemblyNode.Link(LinkPaths.relativeLink(base, pinned)), controls));
+        } catch (java.io.IOException | RuntimeException e) {
+            toast(ToastQueue.Level.ERROR, "Cannot update asset: " + e.getMessage());
+        }
+    }
+
+    public void setAssetControl(AssemblyNode assembly, String key, com.google.gson.JsonElement value) {
+        var controls = new java.util.LinkedHashMap<>(assembly.paramOverrides());
+        if (value == null) controls.remove(key);
+        else controls.put(key, value);
+        actions.execute(new dev.vitruvius.editor.ops.EditAssemblyAsset(assembly, (AssemblyNode.Link) assembly.source(), controls));
+    }
+
+    public void pickAssetPoint() {
+        if (scene().byId(assetPointOwner) instanceof AssemblyNode assembly && assembly.isLinked()) {
+            Vec3i local = dev.vitruvius.editor.mc.TransformMath.inverse(scene().worldTransform(assembly)).apply(surfaceBlockAtCursor());
+            var value = new com.google.gson.JsonArray();
+            value.add(local.x());
+            value.add(local.y());
+            value.add(local.z());
+            setAssetControl(assembly, assetPointControl, value);
+        }
+        assetPointOwner = null;
+        assetPointControl = null;
     }
 
     /** Links another project (its folder) into a parent as a linked assembly. */

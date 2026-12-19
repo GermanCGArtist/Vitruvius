@@ -103,7 +103,7 @@ public final class Reconciler {
             }
         });
         VitruviusPlacementPort port = VitruviusPlacementPort.shared();
-        core = new ReconcileCore(port, SchematicInfo.shared(), new LasmCache(), dev.vitruvius.VitruviusPaths.schematicsDir());
+        core = new ReconcileCore(port, SchematicInfo.shared(), LasmCache.shared(), dev.vitruvius.VitruviusPaths.schematicsDir());
         pm.setCloseHook(core::release);
         core.setLooseCache(dev.vitruvius.VitruviusPaths.configDir().resolve("editor-loose"));
         dev.vitruvius.api.ObjectTypes.setSceneSource(() -> pm == null ? null : pm.scene());

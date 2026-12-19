@@ -40,6 +40,40 @@ class WorkbenchBlockStatesTest {
         return BlockParsing.parse(geometry.blocks.get(position).state());
     }
 
+    @Test void linkedInstancesEvaluateTheirOwnPickedPoints(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        var definition = new dev.vitruvius.editor.io.AssemblyIo.Lasm("Point marker");
+        var graph = definition.graph = new AssemblyGraph();
+        var point = graph.add(Op.VECTOR_INPUT, "Position");
+        var block = graph.add(Op.BLOCK, "Marker");
+        var move = graph.add(Op.TRANSFORM, "Move").wire("geometry", block).wire("offset", point);
+        graph.output = graph.add(Op.OUTPUT, "Output").wire("geometry", move).id;
+        Path file = dir.resolve("marker.lasm");
+        dev.vitruvius.editor.io.AssemblyIo.write(definition, file);
+
+        var cache = new dev.vitruvius.editor.mc.LasmCache();
+        var first = new dev.vitruvius.editor.core.AssemblyNode("First");
+        var second = new dev.vitruvius.editor.core.AssemblyNode("Second");
+        first.setParamOverride(point.id, vector(-4));
+        second.setParamOverride(point.id, vector(-9));
+        var a = (dev.vitruvius.editor.core.ObjectNode) cache.parts(file, dir, first).getFirst();
+        var b = (dev.vitruvius.editor.core.ObjectNode) cache.parts(file, dir, second).getFirst();
+        assertNotEquals(a.file(), b.file());
+        assertEquals(new Vec3i(-4, 0, 0), a.transform().pos());
+        assertEquals(new Vec3i(-9, 0, 0), b.transform().pos());
+
+        first.setParamOverride(point.id, vector(-6));
+        assertEquals(new Vec3i(-6, 0, 0), cache.parts(file, dir, first).getFirst().localTransform().pos());
+        assertSame(b, cache.parts(file, dir, second).getFirst());
+    }
+
+    private static com.google.gson.JsonArray vector(int x) {
+        var vector = new com.google.gson.JsonArray();
+        vector.add(x);
+        vector.add(0);
+        vector.add(0);
+        return vector;
+    }
+
     @Test void rotationChangesStairFacingFromAnImplicitDefault() {
         var graph = new AssemblyGraph();
         var stair = graph.add(Op.BLOCK,"Stairs");
