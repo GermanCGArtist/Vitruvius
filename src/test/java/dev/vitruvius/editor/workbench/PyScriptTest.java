@@ -136,6 +136,33 @@ class PyScriptTest {
         g.validate();
     }
 
+    @Test void pythonSetAndFillKeepGroupsButMergeAndRemoveDoNot() {
+        var g = new AssemblyGraph();
+        var tag = g.add(Op.PYTHON, "Tag");
+        tag.code = """
+                for x in range(4):
+                    geo.set(x, 0, 0, "stone")
+                    geo.add_to_group("wall", x, 0, 0)
+                """;
+        var paint = g.add(Op.PYTHON, "Paint").wire("geometry", tag);
+        paint.code = """
+                for x, y, z in geo.group("wall"):
+                    geo.set(x, y, z, "glass")
+                geo.fill(1, 0, 0, 1, 0, 0, "dirt")
+                geo.fill(2, 0, 0, 2, 0, 0, None)
+                other = new_geo()
+                other.set(3, 0, 0, "gold_block")
+                geo.merge(other)
+                print(len(geo.group("wall")))
+                """;
+        g.output = g.add(Op.OUTPUT, "Out").wire("geometry", paint).id;
+        var geo = new GraphEvaluator(g, p -> { throw new IllegalArgumentException(); }).geometry(g.output);
+        assertEquals("minecraft:glass", geo.blocks.get(new Vec3i(0, 0, 0)).state());
+        assertEquals("minecraft:dirt", geo.blocks.get(new Vec3i(1, 0, 0)).state());
+        assertEquals(java.util.Set.of(new Vec3i(0, 0, 0), new Vec3i(1, 0, 0)), geo.groups.get("wall"));
+        assertEquals("2\n", PythonNode.printed(paint.id));
+    }
+
     @Test void pythonNodeErrorsPinToTheNode() {
         var g = new AssemblyGraph();
         var py = g.add(Op.PYTHON, "Python");

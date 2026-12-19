@@ -203,7 +203,7 @@ print(geo.count(), "blocks")
 | `geo.blocks()`, `geo.positions()` | `[(x, y, z, block), ...]`, `[(x, y, z), ...]` |
 | `geo.bounds()`, `geo.count()` | `(minx, miny, minz, maxx, maxy, maxz)` or `None`; number of blocks |
 | `geo.merge(other, dx, dy, dz)`, `geo.copy()`, `new_geo()` | Combine geometries |
-| `geo.group(name)`, `geo.groups()`, `geo.add_to_group(name, x, y, z)` | Named groups (as the Group node makes) |
+| `geo.group(name)`, `geo.groups()`, `geo.add_to_group(name, x, y, z)` | Named groups (as the Group node makes). `set()` and `fill()` keep a block in its groups, like Replace blocks, so you can repaint tagged blocks and later nodes still find them. `remove()` and `merge()` take the block out of its groups |
 | `noise(x, y, z, scale=16, seed=0, octaves=1)` | Perlin noise, 0 to 1 |
 | `hash(x, y, z, seed)` | A repeatable random number 0 to 1 per position |
 

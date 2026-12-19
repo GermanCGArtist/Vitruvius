@@ -43,7 +43,7 @@ public final class PythonNode {
             geo.has(x, y, z)   geo.fill(x1, y1, z1, x2, y2, z2, block)   geo.clear()   geo.count()
             geo.blocks() -> [(x, y, z, block), ...]   geo.bounds() -> (minx, miny, minz, maxx, maxy, maxz) or None
             geo.merge(other, dx=0, dy=0, dz=0)   geo.copy()   new_geo()   geo.group(name) -> [(x, y, z)]
-            geo.add_to_group(name, x, y, z)   noise(x, y, z, scale=16, seed=0) -> 0..1   hash(x, y, z, seed) -> 0..1
+            geo.add_to_group(name, x, y, z) (set and fill keep a block's groups)   noise(x, y, z, scale=16, seed=0) -> 0..1   hash(x, y, z, seed) -> 0..1
             print(...) shows under the code.
             Optional first line: # @parallel 16 workers=4
             Each task starts with empty geo. Use task_index (0..15), task_count and task_seed.
@@ -428,11 +428,25 @@ public final class PythonNode {
 
         // Script-created cells have no block entities and can share their immutable value.
         private Cell lastCell;
-        private void put(Vec3i p, String state) {
+        /**
+         * Places a block. set() and fill() keep the position in its groups, as Replace does, so a script
+         * can repaint tagged blocks without untagging them for the nodes downstream; merge() replaces the
+         * block and its groups, as the Merge node does.
+         */
+        private void put(Vec3i p, String state, boolean keepGroups) {
             if (g.blocks.size() >= GraphEvaluator.LIMIT && !g.blocks.containsKey(p))
                 throw new IllegalArgumentException("more than " + GraphEvaluator.LIMIT + " blocks");
             if (lastCell == null || !state.equals(lastCell.state())) lastCell = new Cell(state, null);
-            g.put(p, lastCell);
+            if (!keepGroups) { g.put(p, lastCell); return; }
+            g.cuts.remove(p);
+            g.winners.remove(p);
+            g.blocks.put(p, lastCell);
+        }
+
+        private void delete(Vec3i p) {
+            g.blocks.remove(p);
+            g.winners.remove(p);
+            for (Set<Vec3i> grp : g.groups.values()) grp.remove(p);
         }
 
         private String previousBlock, normalizedBlock;
@@ -449,17 +463,14 @@ public final class PythonNode {
                 case "set" -> (Builtin) (a, k) -> {
                     writable("set");
                     if (a.size() < 4) throw new IllegalArgumentException("set(x, y, z, block)");
-                    put(pos(a, 0, "set"), block(a.get(3)));
+                    put(pos(a, 0, "set"), block(a.get(3)), true);
                     return null;
                 };
                 case "get" -> (Builtin) (a, k) -> { Cell c = g.blocks.get(pos(a, 0, "get")); return c == null ? null : c.state(); };
                 case "has" -> (Builtin) (a, k) -> g.blocks.containsKey(pos(a, 0, "has"));
                 case "remove" -> (Builtin) (a, k) -> {
                     writable("remove");
-                    Vec3i p = pos(a, 0, "remove");
-                    g.blocks.remove(p);
-                    g.winners.remove(p);
-                    for (Set<Vec3i> grp : g.groups.values()) grp.remove(p);
+                    delete(pos(a, 0, "remove"));
                     return null;
                 };
                 case "fill" -> (Builtin) (a, k) -> {
@@ -475,7 +486,7 @@ public final class PythonNode {
                             for (int z = Math.min(p.z(), q.z()); z <= Math.max(p.z(), q.z()); z++) {
                                 if ((visited++ & 4095) == 0) py.checkCancellation();
                                 Vec3i at = new Vec3i(x, y, z);
-                                if (state == null) g.blocks.remove(at); else put(at, state);
+                                if (state == null) delete(at); else put(at, state, true);
                             }
                     return null;
                 };
@@ -508,7 +519,7 @@ public final class PythonNode {
                     int dx = offset(a, k, 1, "dx"), dy = offset(a, k, 2, "dy"), dz = offset(a, k, 3, "dz");
                     for (var e : other.g.blocks.entrySet()) {
                         Vec3i p = e.getKey();
-                        put(new Vec3i(p.x() + dx, p.y() + dy, p.z() + dz), e.getValue().state());
+                        put(new Vec3i(p.x() + dx, p.y() + dy, p.z() + dz), e.getValue().state(), false);
                     }
                     return null;
                 };

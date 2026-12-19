@@ -1,0 +1,92 @@
+# Twisted lattice skyscraper for the Vitruvius Assembly Workbench (GraphScript).
+# Paste into run_script (MCP), or headless:
+#   gradlew workbenchCli --args="run skyscraper_lattice.vgs --out skyscraper.lasm --eval --stats"
+#
+# Graph:  Height, Radius, Twist ──> Base ──> Facade ──> Lattice <── Beams
+# Nodes pass tags (groups) downstream:
+#   Base    adds  wall, edge, floor, floor_<n>
+#   Facade  reads wall, edge           (keeps the tags)
+#   Lattice reads wall, edge     adds  girder
+# geo.set() keeps a block's tags, so Facade can repaint the wall and Lattice still finds it.
+
+height = number value=200 name="Height"
+radius = number value=20 name="Radius"
+twist = number value=60 name="Twist"
+beams = number value=6 name="Beams"
+
+base = python name="Base" a=height b=radius c=twist
+facade = python name="Facade" geometry=base
+lattice = python name="Lattice" geometry=facade a=height b=beams c=twist
+
+code base <<<
+# Base: shape and floor plates. a = height, b = radius, c = twist (degrees)
+import math
+FLOOR = 5
+
+def radius(t, angle):
+    taper = 1 - 0.75 * t * t                  # parabolic taper
+    bulge = 1 + 0.15 * math.sin(t * math.pi)  # belly in the middle
+    n = 2 * math.pi / 4                       # 4 corners
+    m = angle % n - n / 2
+    square = math.cos(n / 2) / math.cos(m)
+    return b * taper * bulge * (0.3 + 0.75 * square)
+
+for y in range(int(a)):
+    t = y / a
+    tw = math.radians(c * t)
+    edge = y % FLOOR == 0
+
+    steps = int(b * 16)
+    for i in range(steps):
+        ang = i / steps * 2 * math.pi
+        r = radius(t, ang)
+        x = round(r * math.cos(ang + tw))
+        z = round(r * math.sin(ang + tw))
+        geo.set(x, y, z, "stone")
+        geo.add_to_group("edge" if edge else "wall", x, y, z)
+
+    if edge:
+        level = "floor_" + str(y // FLOOR)
+        s = int(b * 1.5)
+        for x in range(-s, s + 1):
+            for z in range(-s, s + 1):
+                r = radius(t, math.atan2(z, x) - tw)
+                if math.hypot(x, z) < r - 1 and not geo.has(x, y, z):
+                    geo.set(x, y, z, "smooth_stone")
+                    geo.add_to_group("floor", x, y, z)
+                    geo.add_to_group(level, x, y, z)
+>>>
+
+code facade <<<
+# Facade: wall -> glass, edge -> concrete (the blocks keep their tags)
+for x, y, z in geo.group("wall"):
+    geo.set(x, y, z, "white_stained_glass")
+
+for x, y, z in geo.group("edge"):
+    geo.set(x, y, z, "light_gray_concrete")
+>>>
+
+code lattice <<<
+# Lattice: diagonal girders over the facade. a = height, b = beams, c = twist
+import math
+STEEPNESS = 1.3
+THICK = 0.09
+
+def near(v):
+    return abs(v - round(v)) < THICK
+
+count = 0
+for x, y, z in geo.group("wall") + geo.group("edge"):
+    t = y / a
+    u = (math.atan2(z, x) - math.radians(c * t)) / (2 * math.pi)
+    rise = t * STEEPNESS * b
+    if near(u * b + rise) or near(u * b - rise):
+        geo.set(x, y, z, "white_concrete")
+        geo.add_to_group("girder", x, y, z)
+        count += 1
+print("girder blocks:", count)
+>>>
+
+output lattice
+display lattice
+arrange
