@@ -30,6 +30,15 @@ class FaceSetTest {
         assertEquals(54 + 5, e.count, "glass keeps the stone under it; the stone hides the glass bottom");
     }
 
+    @Test void theSameGlassHidesTheFaceBetweenButOtherBlocksDoNot() {
+        Map<Vec3i,String> blocks = new HashMap<>();
+        box(blocks, 0, 0, 0, 3, 1, 1, "glass");
+        assertEquals(14, exposed(blocks).count, "a row of three glass blocks shows only its outside");
+        var mixed = FaceSet.exposed(Map.of(new Vec3i(0, 0, 0), "glass", new Vec3i(1, 0, 0), "tinted"), s -> s,
+                s -> s.equals("glass") ? GLASS : ThumbnailMesh.cubeBlock(0x80404040, false));
+        assertEquals(12, mixed.count, "different see-through blocks keep the faces between them");
+    }
+
     @Test void aCubeShowsItsThreeFrontSidesAndCullsNothing() {
         Map<Vec3i,String> blocks = new HashMap<>();
         box(blocks, 0, 0, 0, 3, 3, 3, "stone");

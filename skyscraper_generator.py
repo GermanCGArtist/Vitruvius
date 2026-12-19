@@ -12,7 +12,7 @@
 # @param module int "Floors per Diamond" 3 1 8
 # @param girder_w float "Girder Width" 1.2 0.6 3.0
 # @param windows choice "Window Variation" "Per Window" "Per Floor" Uniform
-# @param variety float "Variety" 0.4 0.0 1.0
+# @param variety float "Variety" 0.25 0.0 1.0
 # @param garden_every int "Sky Garden Every" 9 0 30
 # @param mech_every int "Mechanical Floor Every" 15 0 40
 # @param lobby bool "Double-Height Lobby" true
@@ -20,12 +20,12 @@
 # @param crown_floors int "Open Crown Floors" 2 0 8
 # @param spire int "Spire Height" 24 0 80
 # @param variant int "Variant" 0 0 999
-# @param b_girder block "Girder" "minecraft:white_concrete"
+# @param b_girder block "Girder" "minecraft:gray_concrete"
 # @param b_glass block "Glass" "minecraft:white_stained_glass"
 # @param b_glass2 block "Glass (Tinted)" "minecraft:light_gray_stained_glass"
-# @param b_frame block "Frame / Edge" "minecraft:light_gray_concrete"
+# @param b_frame block "Frame / Edge" "minecraft:white_concrete"
 # @param b_slab block "Floor Slab" "minecraft:smooth_stone"
-# @param b_core block "Core Block" "minecraft:gray_concrete"
+# @param b_core block "Core Block" "minecraft:stone"
 # @param b_plant block "Sky Garden Plants" "minecraft:azalea_leaves"
 #
 # Groups for downstream nodes: shell, girder, glass, frame, slab, roof, core,

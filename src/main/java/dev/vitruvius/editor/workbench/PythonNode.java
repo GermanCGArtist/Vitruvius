@@ -107,6 +107,23 @@ public final class PythonNode {
      */
     public static List<Param> parseParams(String code) {
         if (code == null || !code.contains("@param")) return List.of();
+        // The graph asks for every socket's type and label each frame: parse each script once.
+        List<Param> cached = PARAMS.get(code);
+        if (cached != null) return cached;
+        List<Param> parsed = List.copyOf(parse(code));
+        PARAMS.put(code, parsed);
+        return parsed;
+    }
+
+    /** Parsed {@code @param} lines by script text, for the scripts in use (an edit adds a new entry). */
+    private static final Map<String, List<Param>> PARAMS = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<>(16, .75f, true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<String, List<Param>> eldest) {
+                    return size() > 64;
+                }
+            });
+
+    private static List<Param> parse(String code) {
         List<Param> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (String rawLine : code.split("\r?\n")) {

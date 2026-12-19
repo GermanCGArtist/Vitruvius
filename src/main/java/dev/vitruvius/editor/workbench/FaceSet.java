@@ -49,25 +49,37 @@ final class FaceSet {
         }
     }
 
-    /** The faces of {@code blocks} that an opaque neighbour does not hide; {@code model} resolves a block state. */
+    /**
+     * The faces of {@code blocks} that neither an opaque neighbour nor the same see-through block next to them hides;
+     * {@code model} resolves a block state.
+     */
     static <C> Exposed exposed(Map<Vec3i,C> blocks, Function<C,String> state, Function<String,ThumbnailMesh.Block> model) {
         Exposed out = new Exposed();
         Map<ThumbnailMesh.Quad,Integer> ids = new IdentityHashMap<>();
         Map<String,ThumbnailMesh.Block> models = new HashMap<>();
         for (var entry : blocks.entrySet()) {
-            ThumbnailMesh.Block m = models.computeIfAbsent(state.apply(entry.getValue()), model);
+            String own = state.apply(entry.getValue());
+            ThumbnailMesh.Block m = models.computeIfAbsent(own, model);
             Vec3i p = entry.getKey();
             for (int d = 0; d < 6; d++) {
                 ThumbnailMesh.Quad[] quads = m.culled()[d];
                 if (quads.length == 0) continue;
                 int[] n = NORMALS[d];
                 C neighbor = blocks.get(new Vec3i(p.x() + n[0], p.y() + n[1], p.z() + n[2]));
-                if (neighbor != null && models.computeIfAbsent(state.apply(neighbor), model).opaque()) continue;
-                for (var q : quads) out.add(p.x(), p.y(), p.z(), id(out, ids, q), d, m.opaque());
+                if (neighbor == null) { addFaces(out, ids, p, quads, d, m.opaque()); continue; }
+                String next = state.apply(neighbor);
+                if (models.computeIfAbsent(next, model).opaque()) continue;
+                // like Minecraft: two of the same see-through block (glass, water) hide the face between them
+                if (!m.opaque() && own.equals(next)) continue;
+                addFaces(out, ids, p, quads, d, m.opaque());
             }
             for (var q : m.unculled()) out.add(p.x(), p.y(), p.z(), id(out, ids, q), 6, false);
         }
         return out;
+    }
+
+    private static void addFaces(Exposed out, Map<ThumbnailMesh.Quad,Integer> ids, Vec3i p, ThumbnailMesh.Quad[] quads, int d, boolean opaque) {
+        for (var q : quads) out.add(p.x(), p.y(), p.z(), id(out, ids, q), d, opaque);
     }
 
     private static int id(Exposed out, Map<ThumbnailMesh.Quad,Integer> ids, ThumbnailMesh.Quad q) {
