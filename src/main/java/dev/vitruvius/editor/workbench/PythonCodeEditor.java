@@ -621,8 +621,11 @@ final class PythonCodeEditor {
         boolean shift = io.getKeyShift();
         boolean alt = io.getKeyAlt();
 
-        // Fallback if SDL3/Liskov reported LeftSuper/RightSuper key-down without ImGuiKey.ModSuper
-        if (IS_MAC && primary && !io.getKeySuper() && !ctrl) {
+        // On macOS, ImGui ConfigMacOSXBehaviors=true swaps ModSuper into io.getKeyCtrl() (leaving io.getKeySuper() false),
+        // so match keyDownSuper directly without rejecting io.getKeyCtrl().
+        boolean superDown = IS_MAC && (dev.liskov.ui.host.LiskovUiHost.isKeyDown(org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_SUPER)
+                || dev.liskov.ui.host.LiskovUiHost.isKeyDown(org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_SUPER));
+        if (superDown) {
             int s0 = Math.max(0, Math.min(text.length(), Math.min(selStart, selEnd)));
             int s1 = Math.max(0, Math.min(text.length(), Math.max(selStart, selEnd)));
             if (ImGui.isKeyPressed(ImGuiKey.A)) {

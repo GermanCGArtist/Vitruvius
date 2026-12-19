@@ -154,16 +154,7 @@ public final class EditorInputLayer implements UiLayer {
                 || key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN
                 || key == GLFW.GLFW_KEY_LEFT_BRACKET || key == GLFW.GLFW_KEY_RIGHT_BRACKET);
         if (action != GLFW.GLFW_PRESS && !repeatKey) return;   // Backspace repeats in typed transform; layer keys repeat while held
-        if (LiskovUiHost.imguiWantsTextInput()) {                               // typing in a field: no shortcut fires
-            if (IS_MAC && (key == GLFW.GLFW_KEY_V || key == GLFW.GLFW_KEY_C || key == GLFW.GLFW_KEY_X || key == GLFW.GLFW_KEY_A
-                    || key == GLFW.GLFW_KEY_LEFT_SUPER || key == GLFW.GLFW_KEY_RIGHT_SUPER)) {
-                var io = ImGui.getIO();
-                LOG.info("[vitruvius] macOS key={} scancode={} mods={} osx={} ioCtrl={} ioSuper={} keyDownSuper={}",
-                        key, scancode, mods, io.getConfigMacOSXBehaviors(), io.getKeyCtrl(), io.getKeySuper(),
-                        LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_LEFT_SUPER) || LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_RIGHT_SUPER));
-            }
-            return;
-        }
+        if (LiskovUiHost.imguiWantsTextInput()) return;                         // typing in a field: no shortcut fires
         if (EditorCamera.get().isFlying()) return;                        // fly keys only
         EditorSession s = null;
         try {
