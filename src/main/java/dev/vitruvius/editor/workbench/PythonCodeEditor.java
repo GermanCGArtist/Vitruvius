@@ -254,7 +254,7 @@ final class PythonCodeEditor {
             FileTime mtime = Files.getLastModifiedTime(externalFile);
             if (Objects.equals(mtime, externalMtime)) return;
             externalMtime = mtime;
-            String disk = Files.readString(externalFile).replace("\r", "");
+            String disk = PythonNode.unwrapGraphScript(Files.readString(externalFile).replace("\r", ""));
             AssemblyGraph.Node target = graph.nodes.stream()
                     .filter(n -> n.id.equals(externalNodeId) && n.op == AssemblyGraph.Op.PYTHON)
                     .findFirst().orElse(null);
@@ -959,6 +959,12 @@ final class PythonCodeEditor {
 
     private void commit(AssemblyGraph.Node n, String text, Consumer<String> onApply) {
         String normalized = text.replace("\r", "");
+        String python = PythonNode.unwrapGraphScript(normalized);
+        if (!python.equals(normalized)) {
+            normalized = python;
+            buffer.set(python, true);
+            setStatus("Pasted graph script: kept only its Python code");
+        }
         loadedCode = normalized;
         syntaxError = checkSyntax(normalized);
         onApply.accept(normalized);

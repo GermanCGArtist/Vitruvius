@@ -2,8 +2,8 @@
 # A rounded-square tower whose floors turn a little each level. Two opposite sides
 # are smooth glass; the other two are "ribbons" with white floor stripes and a white
 # border that spirals up the corners and closes in an open arched crown.
-# @param floors int "Floors" 45 8 120
-# @param floor_h int "Floor Height" 4 3 8
+# @param floors int "Floors" 45 8 100
+# @param floor_h int "Floor Height" 5 3 8
 # @param width int "Width" 32 8 64
 # @param depth int "Depth" 26 8 64
 # @param sharpness float "Corner Sharpness" 3.5 2.0 8.0
@@ -13,21 +13,42 @@
 # @param border_w float "Ribbon Border" 2.0 0.0 5.0
 # @param stripe_every int "Stripe Every N Floors" 1 1 4
 # @param stripe_h int "Stripe Thickness" 1 1 3
+# @param glass_pattern choice "Glass Pattern" Plain Diagrid
+# @param d_beams int "Diagrid Beams" 8 2 24
+# @param d_module int "Floors per Diamond" 3 1 8
+# @param d_width float "Diagrid Width" 1.2 0.6 3.0
 # @param glass_lines bool "Floor Lines on Glass" false
 # @param variety float "Glass Variety" 0.08 0.0 1.0
 # @param lobby bool "Double-Height Lobby" true
-# @param core bool "Core" true
+# @param slab_thick int "Slab Thickness" 2 1 2
+# @param light_ring bool "Light Ring" true
+# @param core_mode choice "Core" "Space for Core" "Simple Shaft" None
+# @param core_w int "Core Width" 9 3 31
+# @param core_d int "Core Depth" 9 3 31
+# @param shaft bool "Extra Shaft" true
+# @param shaft_w int "Extra Shaft Width" 3 1 15
+# @param shaft_d int "Extra Shaft Depth" 3 1 15
+# @param shaft_x int "Extra Shaft X" 7 -30 30
+# @param shaft_z int "Extra Shaft Z" 0 -30 30
 # @param crown_h int "Crown Height" 14 0 40
 # @param variant int "Variant" 0 0 999
 # @param b_glass block "Glass" "minecraft:gray_stained_glass"
 # @param b_glass2 block "Glass (Variation)" "minecraft:light_gray_stained_glass"
 # @param b_ribbon_glass block "Ribbon Glass" "minecraft:gray_stained_glass"
 # @param b_band block "Ribbon / Stripes" "minecraft:white_concrete"
-# @param b_slab block "Floor Slab" "minecraft:smooth_stone"
+# @param b_girder block "Diagrid" "minecraft:white_concrete"
+# @param b_slab block "Floor Top Block" "minecraft:smooth_stone"
+# @param b_ceiling block "Floor Bottom Block" "minecraft:smooth_stone"
+# @param b_light block "Light Ring Block" "minecraft:sea_lantern"
 # @param b_core block "Core Block" "minecraft:gray_concrete"
 #
-# Groups for downstream nodes: shell, glass, band, slab, roof, core, crown,
-# floor_<n> (slab of floor n).
+# Floors: a floor layer on top and, with Slab Thickness 2, a ceiling layer below it
+# whose outermost ring (1 block, along the glass) is the light ring. The core area
+# (Core Width x Core Depth, centred on 0,0, not twisted) is left empty for your own
+# core, or gets a plain shaft. Extra Shaft keeps a second opening (default 3x3,
+# east of the core) free on every floor, e.g. for a lift. Glass Pattern Diagrid puts a lattice on the glass sides.
+# Groups for downstream nodes: shell, glass, band, girder, slab, ceiling, floor_light,
+# roof, core, crown, floor_<n> (floor, ceiling and lights of floor n).
 import math
 
 FH = int(floor_h)
@@ -68,7 +89,48 @@ def put(x, y, z, block, tag, tag2=None):
     if tag2:
         geo.add_to_group(tag2, x, y, z)
 
-counts = {"glass": 0, "band": 0, "slab": 0}
+# ---- core space and floor construction -----------------------------------------
+TAU = 2 * math.pi
+CORE = int(core_mode)       # 0 space for your core, 1 simple shaft, 2 none
+CX0 = -(int(core_w) // 2)
+CX1 = CX0 + int(core_w) - 1
+CZ0 = -(int(core_d) // 2)
+CZ1 = CZ0 + int(core_d) - 1
+BIG = 1 << 20
+starts = {}
+for f in range(NF):
+    starts[bases[f]] = f
+
+SX0 = int(shaft_x) - int(shaft_w) // 2
+SX1 = SX0 + int(shaft_w) - 1
+SZ0 = int(shaft_z) - int(shaft_d) // 2
+SZ1 = SZ0 + int(shaft_d) - 1
+
+def in_core(x, z):
+    if shaft and SX0 <= x <= SX1 and SZ0 <= z <= SZ1:
+        return True              # extra shaft: always left open
+    return CORE < 2 and CX0 <= x <= CX1 and CZ0 <= z <= CZ1
+
+def fill_slab(y, lo_z, hi_z, a_ends, b_starts, block, tag, level, ring, full):
+    # inside the facade; ring: the cells touching the facade become the light ring
+    n = 0
+    for x in hi_z:
+        r_lo = max([a_ends.get(x + k, -BIG) for k in (-1, 0, 1)])
+        r_hi = min([b_starts.get(x + k, BIG) for k in (-1, 0, 1)]) - 1
+        z0 = lo_z[x] if full else a_ends[x]
+        z1 = hi_z[x] + 1 if full else b_starts[x]
+        for z in range(z0, z1):
+            if in_core(x, z) or geo.has(x, y, z):
+                continue
+            if ring and (z <= r_lo or z >= r_hi):
+                put(x, y, z, b_light, "floor_light", level)
+            else:
+                put(x, y, z, block, tag, level)
+            n += 1
+    return n
+
+counts = {"glass": 0, "band": 0, "girder": 0, "slab": 0}
+core_warned = False
 
 for y in range(TOP):
     t = min(y / H, 1.0)
@@ -87,6 +149,7 @@ for y in range(TOP):
         yy = y - bases[f]
     is_slab = (not crown) and yy == 0
     roof = y == H
+    ceiling_here = slab_thick >= 2 and y > 0 and (y + 1 in starts or y + 1 == H)
 
     # outline: for each x column, the z interval inside the turned superellipse
     R = max(a, b)
@@ -108,13 +171,16 @@ for y in range(TOP):
             z += 1
         lo_z[x] = z
 
-    BIG = 1 << 20
+    a_ends = {}
+    b_starts = {}
     for x in hi_z:
         lo, hi = lo_z[x], hi_z[x]
         in_lo = max(lo_z.get(x - 1, BIG), lo_z.get(x + 1, BIG))
         in_hi = min(hi_z.get(x - 1, -BIG), hi_z.get(x + 1, -BIG))
         a_end = min(max(lo + 1, in_lo), hi + 1)
         b_start = max(min(hi - 1, in_hi) + 1, a_end)
+        a_ends[x] = a_end
+        b_starts[x] = b_start
         for z in list(range(lo, a_end)) + list(range(b_start, hi + 1)):
             # local coordinates, untwisted: which side of the plan is this, and where along it
             lx = x * ct + z * st
@@ -156,7 +222,22 @@ for y in range(TOP):
                     counts["glass"] += 1
                 continue
 
-            # smooth glass side: one panel per floor and column strip, a few in the other glass
+            # glass side, optionally with a diagrid that turns with the tower
+            if glass_pattern == 1:
+                d = math.sqrt(x * x + z * z)
+                su = ((math.atan2(lz, lx) / TAU) % 1.0) * d_beams
+                arc = TAU * d / d_beams                 # blocks between two beams
+                span = d_module * FH
+                v = y / span
+                kk = arc / span
+                half = max(d_width / 2 * math.sqrt(1 + kk * kk), (kk + 1) / 2)
+                dp = abs((su + v) - math.floor(su + v + 0.5)) * arc
+                dm = abs((su - v) - math.floor(su - v + 0.5)) * arc
+                if dp < half or dm < half:
+                    put(x, y, z, b_girder, "shell", "girder")
+                    counts["girder"] += 1
+                    continue
+            # one panel per floor and column strip, a few in the other glass
             panel = math.floor((along * half_len + 0.5) / 3)
             block = b_glass
             if hash(panel, f, 1 if lx + lz > 0 else 0, SEED) < variety:
@@ -166,28 +247,26 @@ for y in range(TOP):
             put(x, y, z, block, "shell", "glass")
             counts["glass"] += 1
 
-    # floor slabs and the roof
+    # floor, ceiling (with the light ring) and roof inside the outline
     if is_slab or roof:
-        tag = "roof" if roof else "slab"
         level = "roof" if roof else "floor_" + str(f)
-        for x in hi_z:
-            for z in range(lo_z[x], hi_z[x] + 1):
-                if roof or not geo.has(x, y, z):
-                    if roof and geo.has(x, y, z) and geo.get(x, y, z) == b_band:
-                        continue
-                    put(x, y, z, b_slab, tag, level)
-                    counts["slab"] += 1
+        ring = light_ring and slab_thick < 2 and f > 0 and not roof
+        counts["slab"] += fill_slab(y, lo_z, hi_z, a_ends, b_starts, b_slab,
+                                    "roof" if roof else "slab", level, ring, roof)
+    if ceiling_here:
+        level = "floor_" + str(starts[y + 1]) if y + 1 in starts else "roof"
+        counts["slab"] += fill_slab(y, lo_z, hi_z, a_ends, b_starts, b_ceiling, "ceiling", level, light_ring, False)
 
-    # core: a hollow square shaft up to the roof
-    if core and y < H:
-        c = int(max(2, min(a, b) * 0.3))
-        for i in range(-c, c + 1):
-            for x, z in ((i, -c), (i, c), (-c, i), (c, i)):
-                put(x, y, z, b_core, "core")
-        if is_slab:
-            for x in range(-c + 1, c):
-                for z in range(-c + 1, c):
-                    geo.remove(x, y, z)
+    # core: the space stays empty; a simple shaft gets walls up to the roof
+    if CORE < 2 and y < H:
+        if not core_warned and max(-CX0, CX1 + 1, -CZ0, CZ1 + 1) * 1.42 > min(a, b) * CORNER * 1.41:
+            print("note: the core is wider than the floors from y =", y)
+            core_warned = True
+        if CORE == 1:
+            for x in range(CX0, CX1 + 1):
+                for z in range(CZ0, CZ1 + 1):
+                    if x == CX0 or x == CX1 or z == CZ0 or z == CZ1:
+                        put(x, y, z, b_core, "core")
 
 print("height", TOP, "| floors", NF, "| blocks", geo.count())
-print("glass", counts["glass"], "band", counts["band"], "slab", counts["slab"])
+print("glass", counts["glass"], "band", counts["band"], "girder", counts["girder"], "slab", counts["slab"])

@@ -1,4 +1,4 @@
-# Skyscraper Generator: one Python node with 28 parameters.
+# Skyscraper Generator: one Python node with 39 parameters.
 # In Minecraft: F6 > Windows > Assembly workbench > File > Graph script... > paste this > Run.
 # (Pasting into a Python node's editor instead? Use skyscraper_generator.py: it is the code between <<< and >>>.)
 # Or through MCP: run_script with this file. Headless:
@@ -7,13 +7,13 @@
 # After it runs, select the Skyscraper node: every parameter is a slider, dropdown,
 # checkbox or block picker in Parameters. To start with other values, edit the defaults
 # in the "# @param" lines (name type "Label" default min max) before running.
-# Groups for later nodes: shell girder glass frame slab roof core plants spire floor_<n>
+# Groups for later nodes: shell girder glass frame slab ceiling floor_light roof core plants spire floor_<n>
 
 sky = python name="Skyscraper"
 code sky <<<
 # Skyscraper Generator for the Vitruvius Python node
-# @param floors int "Floors" 40 5 120
-# @param floor_h int "Floor Height" 4 3 8
+# @param floors int "Floors" 40 5 100
+# @param floor_h int "Floor Height" 5 3 8
 # @param radius int "Radius" 18 6 40
 # @param plan choice "Plan" Round Triangle Square Pentagon Hexagon Octagon default=Square
 # @param roundness float "Corner Roundness" 0.35 0.0 1.0
@@ -29,7 +29,16 @@ code sky <<<
 # @param garden_every int "Sky Garden Every" 9 0 30
 # @param mech_every int "Mechanical Floor Every" 15 0 40
 # @param lobby bool "Double-Height Lobby" true
-# @param core bool "Core" true
+# @param slab_thick int "Slab Thickness" 2 1 2
+# @param light_ring bool "Light Ring" true
+# @param core_mode choice "Core" "Space for Core" "Simple Shaft" None
+# @param core_w int "Core Width" 9 3 31
+# @param core_d int "Core Depth" 9 3 31
+# @param shaft bool "Extra Shaft" true
+# @param shaft_w int "Extra Shaft Width" 3 1 15
+# @param shaft_d int "Extra Shaft Depth" 3 1 15
+# @param shaft_x int "Extra Shaft X" 7 -30 30
+# @param shaft_z int "Extra Shaft Z" 0 -30 30
 # @param crown_floors int "Open Crown Floors" 2 0 8
 # @param spire int "Spire Height" 24 0 80
 # @param variant int "Variant" 0 0 999
@@ -37,13 +46,20 @@ code sky <<<
 # @param b_glass block "Glass" "minecraft:white_stained_glass"
 # @param b_glass2 block "Glass (Tinted)" "minecraft:light_gray_stained_glass"
 # @param b_frame block "Frame / Edge" "minecraft:white_concrete"
-# @param b_slab block "Floor Slab" "minecraft:smooth_stone"
+# @param b_slab block "Floor Top Block" "minecraft:smooth_stone"
+# @param b_ceiling block "Floor Bottom Block" "minecraft:smooth_stone"
+# @param b_light block "Light Ring Block" "minecraft:sea_lantern"
 # @param b_core block "Core Block" "minecraft:stone"
 # @param b_plant block "Sky Garden Plants" "minecraft:azalea_leaves"
 #
-# Groups for downstream nodes: shell, girder, glass, frame, slab, roof, core,
-# plants, spire, floor_<n> (slab of floor n). Every window is a cell between the
-# lattice members; its pattern comes from hash(cell, floor), so each floor and
+# Floors: a floor layer on top and, with Slab Thickness 2, a ceiling layer below it
+# whose outermost ring (1 block, along the glass) is the light ring. The core area
+# (Core Width x Core Depth, centred on 0,0, not twisted) is left empty for your own
+# core, or gets a plain shaft. Extra Shaft keeps a second opening (default 3x3,
+# east of the core) free on every floor, e.g. for a lift.
+# Groups for downstream nodes: shell, girder, glass, frame, slab, ceiling,
+# floor_light, roof, core, plants, spire, floor_<n> (floor, ceiling and lights of floor n).
+# Every window is a cell between the lattice members; its pattern comes from hash(cell, floor), so each floor and
 # each window can differ. Change any block above without touching the code.
 import math
 
@@ -132,8 +148,48 @@ def put(x, y, z, block, tag, tag2=None):
     if tag2:
         geo.add_to_group(tag2, x, y, z)
 
+# ---- core space and floor construction -----------------------------------------
+CORE = int(core_mode)       # 0 space for your core, 1 simple shaft, 2 none
+CX0 = -(int(core_w) // 2)
+CX1 = CX0 + int(core_w) - 1
+CZ0 = -(int(core_d) // 2)
+CZ1 = CZ0 + int(core_d) - 1
+BIG = 1 << 20
+starts = {}
+for f in range(int(floors)):
+    starts[bases[f]] = f
+
+SX0 = int(shaft_x) - int(shaft_w) // 2
+SX1 = SX0 + int(shaft_w) - 1
+SZ0 = int(shaft_z) - int(shaft_d) // 2
+SZ1 = SZ0 + int(shaft_d) - 1
+
+def in_core(x, z):
+    if shaft and SX0 <= x <= SX1 and SZ0 <= z <= SZ1:
+        return True              # extra shaft: always left open
+    return CORE < 2 and CX0 <= x <= CX1 and CZ0 <= z <= CZ1
+
+def fill_slab(y, lo_z, hi_z, a_ends, b_starts, block, tag, level, ring, full):
+    # inside the facade; ring: the cells touching the facade become the light ring
+    n = 0
+    for x in hi_z:
+        r_lo = max([a_ends.get(x + k, -BIG) for k in (-1, 0, 1)])
+        r_hi = min([b_starts.get(x + k, BIG) for k in (-1, 0, 1)]) - 1
+        z0 = lo_z[x] if full else a_ends[x]
+        z1 = hi_z[x] + 1 if full else b_starts[x]
+        for z in range(z0, z1):
+            if in_core(x, z) or geo.has(x, y, z):
+                continue
+            if ring and (z <= r_lo or z >= r_hi):
+                put(x, y, z, b_light, "floor_light", level)
+            else:
+                put(x, y, z, block, tag, level)
+            n += 1
+    return n
+
 # ---- the tower, layer by layer ------------------------------------------------
 counts = {"girder": 0, "glass": 0, "frame": 0, "slab": 0}
+core_warned = False
 for y in range(H):
     t = y / H
     tw = math.radians(twist * t)
@@ -148,6 +204,10 @@ for y in range(H):
     garden = garden_every > 0 and f > 0 and f % garden_every == 0 and not crown
     mech = mech_every > 0 and f > 0 and f % mech_every == 0 and not crown and not garden
     slab_here = is_slab and (not crown or y == roof_y)
+    up = y + 1
+    ceiling_here = slab_thick >= 2 and y > 0 and up in starts and (starts[up] < crown_from or up == roof_y)
+    if roof_y >= H and up == H:
+        ceiling_here = slab_thick >= 2          # under the flat roof
 
     # the outline: for each x column, the z interval inside the plan (the plan is convex)
     S = int(r_out) + 1
@@ -168,7 +228,8 @@ for y in range(H):
             z += 1
         lo_z[x] = z
 
-    BIG = 1 << 20
+    a_ends = {}
+    b_starts = {}
     for x in hi_z:
         lo, hi = lo_z[x], hi_z[x]
         # a block is on the facade when a side neighbour is outside
@@ -176,6 +237,8 @@ for y in range(H):
         in_hi = min(hi_z.get(x - 1, -BIG), hi_z.get(x + 1, -BIG))
         a_end = min(max(lo + 1, in_lo), hi + 1)
         b_start = max(min(hi - 1, in_hi) + 1, a_end)
+        a_ends[x] = a_end
+        b_starts[x] = b_start
         edge_zs = list(range(lo, a_end)) + list(range(b_start, hi + 1))
 
         if garden and yy == 1:
@@ -232,27 +295,27 @@ for y in range(H):
             put(x, y, z, block, "shell", tag)
             counts[tag] += 1
 
-    # floor slab (and the roof) inside the outline
+    # floor, ceiling (with the light ring) and roof inside the outline
     if slab_here:
-        tag = "roof" if y == roof_y and roof_y > 0 else "slab"
-        level = "floor_" + str(f)
-        for x in hi_z:
-            for z in range(lo_z[x], hi_z[x] + 1):
-                if not geo.has(x, y, z):
-                    put(x, y, z, b_slab, tag, level)
-                    counts["slab"] += 1
+        is_roof = y == roof_y and roof_y > 0
+        level = "roof" if is_roof else "floor_" + str(f)
+        ring = light_ring and slab_thick < 2 and f > 0 and not is_roof
+        counts["slab"] += fill_slab(y, lo_z, hi_z, a_ends, b_starts, b_slab,
+                                    "roof" if is_roof else "slab", level, ring, is_roof)
+    if ceiling_here:
+        level = "floor_" + str(starts[up]) if up in starts else "roof"
+        counts["slab"] += fill_slab(y, lo_z, hi_z, a_ends, b_starts, b_ceiling, "ceiling", level, light_ring, False)
 
-    # core: a hollow square shaft up to the roof
-    if core and y < roof_y:
-        c = int(min(max(2, R0 * SHAPE_MIN * 0.22), r_in * 0.5))
-        if c >= 2:
-            for i in range(-c, c + 1):
-                for x, z in ((i, -c), (i, c), (-c, i), (c, i)):
-                    put(x, y, z, b_core, "core")
-            if slab_here:
-                for x in range(-c + 1, c):
-                    for z in range(-c + 1, c):
-                        geo.remove(x, y, z)          # open shaft through the slab
+    # core: the space stays empty; a simple shaft gets walls up to the roof
+    if CORE < 2 and y < roof_y:
+        if not core_warned and max(-CX0, CX1 + 1, -CZ0, CZ1 + 1) * 1.42 > r_in:
+            print("note: the core is wider than the floors from y =", y)
+            core_warned = True
+        if CORE == 1:
+            for x in range(CX0, CX1 + 1):
+                for z in range(CZ0, CZ1 + 1):
+                    if x == CX0 or x == CX1 or z == CZ0 or z == CZ1:
+                        put(x, y, z, b_core, "core")
 
 # ---- flat roof when there is no open crown ----------------------------------
 if roof_y >= H:

@@ -530,6 +530,7 @@ public final class AssemblyGraph {
             if (n.bypassed && !n.bypassable()) n.bypassed = false;
             if (n.group == null) n.group = "";
             if (n.op == Op.PYTHON && n.code == null) n.code = "";
+            if (n.op == Op.PYTHON) n.code = PythonNode.unwrapGraphScript(n.code);
             if (n.pyParams == null) n.pyParams = new LinkedHashMap<>();
             n.pyParams.values().removeIf(Objects::isNull);
             if (n.match == null) n.match = "";

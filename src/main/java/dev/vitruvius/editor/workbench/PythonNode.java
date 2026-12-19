@@ -302,6 +302,29 @@ public final class PythonNode {
     /** What the node with this ID printed the last time it ran (also when it failed); empty if never. */
     public static String printed(String nodeId) { return PRINTED.getOrDefault(nodeId, ""); }
 
+    private static final java.util.regex.Pattern CODE_BLOCK =
+            java.util.regex.Pattern.compile("(?m)^[ \\t]*code[ \\t]+\\S+[ \\t]*<<<[ \\t]*$");
+
+    /**
+     * A whole graph script pasted into a Python node: keeps only the Python of its first
+     * {@code code <node> <<<} ... {@code >>>} block. Other text is returned unchanged
+     * ({@code code x <<<} is never valid Python, so real scripts are not touched).
+     */
+    public static String unwrapGraphScript(String code) {
+        if (code == null || !code.contains("<<<")) return code;
+        var m = CODE_BLOCK.matcher(code);
+        if (!m.find()) return code;
+        String rest = code.substring(m.end());
+        if (rest.startsWith("\r\n")) rest = rest.substring(2);
+        else if (rest.startsWith("\n")) rest = rest.substring(1);
+        StringBuilder out = new StringBuilder();
+        for (String line : rest.split("\n", -1)) {
+            if (line.strip().equals(">>>")) break;
+            out.append(line).append('\n');
+        }
+        return out.toString().stripTrailing() + "\n";
+    }
+
     /** The first comment or line of a script, for the node's pill. */
     static String summary(String code) {
         if (code == null) return "";
