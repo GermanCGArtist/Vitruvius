@@ -115,6 +115,13 @@ final class PythonCodeEditor {
         @Override
         public void accept(ImGuiInputTextCallbackData data) {
             int flag = data.getEventFlag();
+            if ((flag & ImGuiInputTextFlags.CallbackCharFilter) != 0) {
+                // ImGui also filters clipboard characters. Leave them and queued shortcut edits intact.
+                var io = ImGui.getIO();
+                if (pendingEdit != null || primaryMod(io) || io.getKeySuper()
+                        || (io.getKeyShift() && ImGui.isKeyPressed(ImGuiKey.Insert))) return;
+            }
+
             String bufText = data.getBuf();
             if (bufText == null) bufText = "";
 
@@ -614,9 +621,11 @@ final class PythonCodeEditor {
 
     boolean onSuperKey(int key) {
         if (!editing) return false;
-        String text = buffer.get().replace("\r", "");
-        int s0 = Math.max(0, Math.min(text.length(), Math.min(selStart, selEnd)));
-        int s1 = Math.max(0, Math.min(text.length(), Math.max(selStart, selEnd)));
+        String text = pendingEdit == null ? buffer.get().replace("\r", "") : pendingEdit.text();
+        int start = pendingEdit == null ? selStart : pendingEdit.selStart();
+        int end = pendingEdit == null ? selEnd : pendingEdit.selEnd();
+        int s0 = Math.max(0, Math.min(text.length(), Math.min(start, end)));
+        int s1 = Math.max(0, Math.min(text.length(), Math.max(start, end)));
         var mc = net.minecraft.client.Minecraft.getInstance();
         return switch (key) {
             case org.lwjgl.glfw.GLFW.GLFW_KEY_A -> {
