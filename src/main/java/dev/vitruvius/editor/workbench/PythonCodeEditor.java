@@ -45,6 +45,9 @@ final class PythonCodeEditor {
     private static final int SYNTAX_COLOR_OPERATOR     = rgba(0x9E, 0xC1, 0xE6, 0xFF);
     private static final int SYNTAX_COLOR_DECORATOR    = rgba(0xFF, 0xA6, 0x57, 0xFF);
 
+    private static final boolean IS_MAC = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
+    private static boolean primaryMod(imgui.ImGuiIO io) { return IS_MAC ? io.getKeySuper() : io.getKeyCtrl(); }
+
     private static int rgba(int r, int g, int b, int a) {
         return ((a & 0xFF) << 24) | ((b & 0xFF) << 16) | ((g & 0xFF) << 8) | (r & 0xFF);
     }
@@ -502,7 +505,7 @@ final class PythonCodeEditor {
         // Post-edit handling: smart Enter indent, autocomplete trigger, Run on Ctrl+Enter or blur
         if (typed) {
             var io = ImGui.getIO();
-            if (ImGui.isKeyPressed(ImGuiKey.Enter) && !io.getKeyCtrl()) {
+            if (ImGui.isKeyPressed(ImGuiKey.Enter) && !primaryMod(io)) {
                 if (wasOpenBeforeKeys && acContext != null && !acContext.items().isEmpty()) {
                     // Undo newline ImGui just inserted and accept completion instead
                     int nlAt = cursorPos - 1;
@@ -527,7 +530,7 @@ final class PythonCodeEditor {
             }
         }
 
-        boolean ctrlEnter = active && ImGui.getIO().getKeyCtrl()
+        boolean ctrlEnter = active && primaryMod(ImGui.getIO())
                 && (ImGui.isKeyPressed(ImGuiKey.Enter) || ImGui.isKeyPressed(ImGuiKey.KeypadEnter));
         if ((deactivated || ctrlEnter) && !text.equals(currentNodeCode)) {
             commit(n, text, onApply);
@@ -609,41 +612,9 @@ final class PythonCodeEditor {
             Consumer<String> onApply) {
         var io = ImGui.getIO();
         boolean ctrl = io.getKeyCtrl();
-        boolean cmd = io.getKeySuper();
+        boolean primary = primaryMod(io);
         boolean shift = io.getKeyShift();
         boolean alt = io.getKeyAlt();
-
-        // macOS Cmd+A / Cmd+C / Cmd+X / Cmd+V (Liskov's ImGui host doesn't enable ConfigMacOSXBehaviors)
-        if (cmd && !ctrl) {
-            int s0 = Math.max(0, Math.min(text.length(), Math.min(selStart, selEnd)));
-            int s1 = Math.max(0, Math.min(text.length(), Math.max(selStart, selEnd)));
-            if (ImGui.isKeyPressed(ImGuiKey.A)) {
-                pendingEdit = new PythonEditorOps.EditResult(text, text.length(), 0, text.length());
-                return;
-            }
-            if (ImGui.isKeyPressed(ImGuiKey.C)) {
-                if (s1 > s0) ImGui.setClipboardText(text.substring(s0, s1));
-                return;
-            }
-            if (ImGui.isKeyPressed(ImGuiKey.X)) {
-                if (s1 > s0) {
-                    ImGui.setClipboardText(text.substring(s0, s1));
-                    String next = text.substring(0, s0) + text.substring(s1);
-                    pendingEdit = new PythonEditorOps.EditResult(next, s0, s0, s0);
-                }
-                return;
-            }
-            if (ImGui.isKeyPressed(ImGuiKey.V)) {
-                String clip = ImGui.getClipboardText();
-                if (clip != null && !clip.isEmpty()) {
-                    clip = clip.replace("\r\n", "\n").replace("\r", "\n");
-                    String next = text.substring(0, s0) + clip + text.substring(s1);
-                    int cur = s0 + clip.length();
-                    pendingEdit = new PythonEditorOps.EditResult(next, cur, cur, cur);
-                }
-                return;
-            }
-        }
 
         if (acOpen) {
             if (ImGui.isKeyPressed(ImGuiKey.Escape)) {
@@ -667,11 +638,11 @@ final class PythonCodeEditor {
             refreshAutoComplete(text, cursorPos, true, blockIds.get());
             return;
         }
-        if (ctrl && ImGui.isKeyPressed(ImGuiKey.Slash)) {
+        if (primary && ImGui.isKeyPressed(ImGuiKey.Slash)) {
             pendingEdit = PythonEditorOps.toggleComments(text, selStart, selEnd);
             return;
         }
-        if (ctrl && ImGui.isKeyPressed(ImGuiKey.D)) {
+        if (primary && ImGui.isKeyPressed(ImGuiKey.D)) {
             pendingEdit = PythonEditorOps.duplicateSelectionOrLine(text, selStart, selEnd);
             return;
         }
@@ -683,12 +654,12 @@ final class PythonCodeEditor {
             pendingEdit = PythonEditorOps.moveLines(text, selStart, selEnd, 1);
             return;
         }
-        if (ctrl && ImGui.isKeyPressed(ImGuiKey.F)) {
+        if (primary && ImGui.isKeyPressed(ImGuiKey.F)) {
             findOpen = true;
             findFocusPending = true;
             return;
         }
-        if (ctrl && ImGui.isKeyPressed(ImGuiKey.H)) {
+        if (primary && ImGui.isKeyPressed(ImGuiKey.H)) {
             findOpen = true;
             replaceOpen = true;
             findFocusPending = true;
