@@ -12,7 +12,7 @@
 # @param ribbons choice "Ribbon Sides" "Short Sides" "Long Sides" "All Four" None
 # @param border_w float "Ribbon Border" 2.0 0.0 5.0
 # @param stripe_every int "Stripe Every N Floors" 1 1 4
-# @param stripe_h int "Stripe Thickness" 1 1 3
+# @param stripe_h int "Stripe Thickness" 2 1 3
 # @param glass_pattern choice "Glass Pattern" Plain Diagrid
 # @param d_beams int "Diagrid Beams" 8 2 24
 # @param d_module int "Floors per Diamond" 3 1 8
@@ -25,6 +25,10 @@
 # @param core_mode choice "Core" "Space for Core" "Simple Shaft" None
 # @param core_w int "Core Width" 9 3 31
 # @param core_d int "Core Depth" 9 3 31
+# @param pods int "Workstations per Floor" 4 0 40
+# @param pod_style choice "Workstation Style" "Glass Pod" "Base Only" "Block Only"
+# @param pod_gap int "Workstation Spacing" 3 1 16
+# @param pod_h int "Pod Glass Height" 3 1 6
 # @param shaft bool "Extra Shaft" true
 # @param shaft_w int "Extra Shaft Width" 3 1 15
 # @param shaft_d int "Extra Shaft Depth" 3 1 15
@@ -40,15 +44,21 @@
 # @param b_slab block "Floor Top Block" "minecraft:smooth_stone"
 # @param b_ceiling block "Floor Bottom Block" "minecraft:smooth_stone"
 # @param b_light block "Light Ring Block" "minecraft:sea_lantern"
+# @param b_station block "Workstation (Villager Job Block)" "minecraft:brewing_stand"
+# @param b_pod_base block "Pod Base" "minecraft:sea_lantern"
+# @param b_pod_glass block "Pod Glass" "minecraft:glass"
 # @param b_core block "Core Block" "minecraft:gray_concrete"
 #
 # Floors: a floor layer on top and, with Slab Thickness 2, a ceiling layer below it
 # whose outermost ring (1 block, along the glass) is the light ring. The core area
 # (Core Width x Core Depth, centred on 0,0, not twisted) is left empty for your own
 # core, or gets a plain shaft. Extra Shaft keeps a second opening (default 3x3,
-# east of the core) free on every floor, e.g. for a lift. Glass Pattern Diagrid puts a lattice on the glass sides.
+# east of the core) free on every floor, e.g. for a lift. Glass Pattern Diagrid puts a lattice on all glass (ribbon glass too).
+# Workstations: up to "Workstations per Floor" on the largest floor, fewer on smaller
+# floors (a floor with 60 % of the area gets 60 %). Each sits on the floor: a 3x3 Pod
+# Base, the Workstation block on its middle and a ring of Pod Glass around it.
 # Groups for downstream nodes: shell, glass, band, girder, slab, ceiling, floor_light,
-# roof, core, crown, floor_<n> (floor, ceiling and lights of floor n).
+# roof, core, crown, pod, workstation, floor_<n> (everything of floor n).
 import math
 
 FH = int(floor_h)
@@ -111,6 +121,9 @@ def in_core(x, z):
         return True              # extra shaft: always left open
     return CORE < 2 and CX0 <= x <= CX1 and CZ0 <= z <= CZ1
 
+FLOOR_CELLS = {}
+NFLOORS = NF
+
 def fill_slab(y, lo_z, hi_z, a_ends, b_starts, block, tag, level, ring, full):
     # inside the facade; ring: the cells touching the facade become the light ring
     n = 0
@@ -126,8 +139,25 @@ def fill_slab(y, lo_z, hi_z, a_ends, b_starts, block, tag, level, ring, full):
                 put(x, y, z, b_light, "floor_light", level)
             else:
                 put(x, y, z, block, tag, level)
+                if tag == "slab":
+                    if level not in FLOOR_CELLS:
+                        FLOOR_CELLS[level] = []
+                    FLOOR_CELLS[level].append((x, z))
             n += 1
     return n
+
+def on_diagrid(x, y, z, lx, lz):
+    # a lattice that turns with the tower: beams spiral both ways round the plan
+    d = math.sqrt(x * x + z * z)
+    su = ((math.atan2(lz, lx) / TAU) % 1.0) * d_beams
+    arc = TAU * d / d_beams                 # blocks between two beams
+    span = d_module * FH
+    v = y / span
+    kk = arc / span
+    half = max(d_width / 2 * math.sqrt(1 + kk * kk), (kk + 1) / 2)
+    dp = abs((su + v) - math.floor(su + v + 0.5)) * arc
+    dm = abs((su - v) - math.floor(su - v + 0.5)) * arc
+    return dp < half or dm < half
 
 counts = {"glass": 0, "band": 0, "girder": 0, "slab": 0}
 core_warned = False
@@ -150,6 +180,12 @@ for y in range(TOP):
     is_slab = (not crown) and yy == 0
     roof = y == H
     ceiling_here = slab_thick >= 2 and y > 0 and (y + 1 in starts or y + 1 == H)
+    # the stripes cover the floor construction: ceiling layer below, then the floor
+    ys = y + (1 if slab_thick >= 2 else 0)
+    stripe_row = False
+    if ys < H:
+        g = floor_of[ys]
+        stripe_row = g % stripe_every == 0 and ys - bases[g] < stripe_h
 
     # outline: for each x column, the z interval inside the turned superellipse
     R = max(a, b)
@@ -213,30 +249,22 @@ for y in range(TOP):
                 continue
 
             if ribbon:
-                stripe = f % stripe_every == 0 and yy < stripe_h
-                if border or stripe:
+                if border or stripe_row:
                     put(x, y, z, b_band, "shell", "band")
                     counts["band"] += 1
+                elif glass_pattern == 1 and on_diagrid(x, y, z, lx, lz):
+                    put(x, y, z, b_girder, "shell", "girder")
+                    counts["girder"] += 1
                 else:
                     put(x, y, z, b_ribbon_glass, "shell", "glass")
                     counts["glass"] += 1
                 continue
 
             # glass side, optionally with a diagrid that turns with the tower
-            if glass_pattern == 1:
-                d = math.sqrt(x * x + z * z)
-                su = ((math.atan2(lz, lx) / TAU) % 1.0) * d_beams
-                arc = TAU * d / d_beams                 # blocks between two beams
-                span = d_module * FH
-                v = y / span
-                kk = arc / span
-                half = max(d_width / 2 * math.sqrt(1 + kk * kk), (kk + 1) / 2)
-                dp = abs((su + v) - math.floor(su + v + 0.5)) * arc
-                dm = abs((su - v) - math.floor(su - v + 0.5)) * arc
-                if dp < half or dm < half:
-                    put(x, y, z, b_girder, "shell", "girder")
-                    counts["girder"] += 1
-                    continue
+            if glass_pattern == 1 and on_diagrid(x, y, z, lx, lz):
+                put(x, y, z, b_girder, "shell", "girder")
+                counts["girder"] += 1
+                continue
             # one panel per floor and column strip, a few in the other glass
             panel = math.floor((along * half_len + 0.5) / 3)
             block = b_glass
@@ -267,6 +295,70 @@ for y in range(TOP):
                 for z in range(CZ0, CZ1 + 1):
                     if x == CX0 or x == CX1 or z == CZ0 or z == CZ1:
                         put(x, y, z, b_core, "core")
+
+
+# ---- workstations: scattered on every floor, fewer on smaller floors -------------
+POD = int(pod_style)             # 0 glass pod, 1 base only, 2 block only
+PR = 0 if POD == 2 else 1        # half-size of a pod's footprint
+pods_placed = 0
+if pods > 0 and len(FLOOR_CELLS) > 0:
+    biggest = max([len(c) for c in FLOOR_CELLS.values()])
+    for f in range(NFLOORS):
+        level = "floor_" + str(f)
+        cells = FLOOR_CELLS.get(level)
+        if cells is None:
+            continue
+        nxt = bases[f + 1] if f + 1 < NFLOORS else H
+        free = nxt - bases[f] - 1 - (1 if slab_thick >= 2 else 0)
+        if free < (1 if POD == 2 else 2):
+            continue
+        hp = max(0, min(int(pod_h), free - 1))
+        want = int(round(pods * len(cells) / biggest))
+        if want <= 0:
+            continue
+        keys = {}
+        for x, z in cells:
+            keys[(x + 2048) * 4096 + z + 2048] = 1
+        cands = [[hash(x, f, z, SEED + 17), x, z] for x, z in cells]
+        cands.sort()
+        gap = 2 * PR + 1 + int(pod_gap)
+        chosen = []
+        for c in cands:
+            if len(chosen) >= want:
+                break
+            x, z = c[1], c[2]
+            near = False
+            for p in chosen:
+                if abs(p[0] - x) < gap and abs(p[1] - z) < gap:
+                    near = True
+                    break
+            if near:
+                continue
+            # the footprint and one cell around it must be floor (not glass, core or shaft)
+            ok = True
+            for dx in range(-PR - 1, PR + 2):
+                for dz in range(-PR - 1, PR + 2):
+                    if (x + dx + 2048) * 4096 + z + dz + 2048 not in keys:
+                        ok = False
+                        break
+                if not ok:
+                    break
+            if not ok:
+                continue
+            chosen.append([x, z])
+            y0 = bases[f] + 1
+            if POD == 2:
+                put(x, y0, z, b_station, "workstation", level)
+            else:
+                for dx in (-1, 0, 1):
+                    for dz in (-1, 0, 1):
+                        put(x + dx, y0, z + dz, b_pod_base, "pod", level)
+                        for k in range(hp if POD == 0 else 0):
+                            if dx != 0 or dz != 0:
+                                put(x + dx, y0 + 1 + k, z + dz, b_pod_glass, "pod", level)
+                put(x, y0 + 1, z, b_station, "workstation", level)
+            pods_placed += 1
+print("workstations", pods_placed)
 
 print("height", TOP, "| floors", NF, "| blocks", geo.count())
 print("glass", counts["glass"], "band", counts["band"], "girder", counts["girder"], "slab", counts["slab"])
