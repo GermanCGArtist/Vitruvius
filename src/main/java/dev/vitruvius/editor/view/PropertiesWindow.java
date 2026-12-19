@@ -551,11 +551,33 @@ public final class PropertiesWindow {
             ImGui.text(gn.name != null && !gn.name.isBlank() ? gn.name : key);
             switch (gn.op) {
                 case NUMBER_INPUT -> {
-                    float val = (float) (hasOverride && ov.isJsonPrimitive() ? ov.getAsDouble() : gn.value);
-                    float[] buf = {val};
+                    var control = dev.vitruvius.editor.workbench.PythonNode.exposedControl(lasm.graph, gn);
+                    double value = hasOverride && ov.isJsonPrimitive() && ov.getAsJsonPrimitive().isNumber()
+                            ? ov.getAsDouble() : gn.value;
                     ImGui.setNextItemWidth(-42 * Ui.s());
-                    if (ImGui.dragFloat("##v", buf, 0.05f, -Float.MAX_VALUE, Float.MAX_VALUE, "%.4g") && Float.isFinite(buf[0]) && buf[0] != val) {
-                        s.setAssetControl(a, key, new com.google.gson.JsonPrimitive((double) buf[0]));
+                    if (control != null && control.type() == dev.vitruvius.editor.workbench.PythonNode.ParamType.CHOICE
+                            && !control.choices().isEmpty()) {
+                        int current = Math.clamp((int) Math.round(value), 0, control.choices().size() - 1);
+                        if (ImGui.beginCombo("##v", control.choices().get(current))) {
+                            for (int i = 0; i < control.choices().size(); i++) {
+                                if (ImGui.selectable(control.choices().get(i) + "##" + i, current == i))
+                                    s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(i));
+                            }
+                            ImGui.endCombo();
+                        }
+                    } else if (control != null && control.type() == dev.vitruvius.editor.workbench.PythonNode.ParamType.BOOL) {
+                        if (ImGui.checkbox("##v", value != 0))
+                            s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(value == 0 ? 1 : 0));
+                    } else if (gn.integer || control != null
+                            && control.type() == dev.vitruvius.editor.workbench.PythonNode.ParamType.INT) {
+                        int[] buffer = {(int) Math.round(value)};
+                        if (ImGui.dragInt("##v", buffer, 0.2f))
+                            s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(buffer[0]));
+                    } else {
+                        float[] buffer = {(float) value};
+                        if (ImGui.dragFloat("##v", buffer, 0.05f, -Float.MAX_VALUE, Float.MAX_VALUE, "%.4g")
+                                && Float.isFinite(buffer[0]))
+                            s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(buffer[0]));
                     }
                 }
                 case VECTOR_INPUT -> {

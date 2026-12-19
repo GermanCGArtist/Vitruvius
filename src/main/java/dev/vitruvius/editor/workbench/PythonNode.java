@@ -67,6 +67,30 @@ public final class PythonNode {
         }
     }
 
+    static Param socketControl(AssemblyGraph.Node node, String socket) {
+        if (node.op != AssemblyGraph.Op.PYTHON) return null;
+        return parseParams(node.code).stream().filter(param -> param.name().equals(socket)).findFirst().orElse(null);
+    }
+
+    /** Follow an exposed input to a Python control, including through nested group interfaces. */
+    public static Param exposedControl(AssemblyGraph graph, AssemblyGraph.Node input) {
+        Param found = null;
+        for (var node : graph.nodes) {
+            for (var wire : node.inputs.entrySet()) {
+                if (!AssemblyGraph.sourceId(wire.getValue()).equals(input.id)) continue;
+                String socket = wire.getKey();
+                Param next = node.bodySocket(socket)
+                        ? exposedControl(node.assembly, node.assembly.find(socket))
+                        : socketControl(node, socket);
+                if (next == null) continue;
+                if (found != null && (!found.type().equals(next.type()) || !found.choices().equals(next.choices())
+                        || !Objects.equals(found.min(), next.min()) || !Objects.equals(found.max(), next.max()))) return null;
+                found = next;
+            }
+        }
+        return found;
+    }
+
     private static final Set<String> RESERVED_PARAM_NAMES = Set.of(
             "geo", "geo1", "geo2", "geometry", "geometry2", "seed", "new_geo", "noise", "hash");
 

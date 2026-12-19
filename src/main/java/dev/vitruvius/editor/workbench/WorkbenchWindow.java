@@ -1520,7 +1520,7 @@ public final class WorkbenchWindow {
             if (ImGui.button(n.op==Op.REPEAT?"Edit loop body (Tab)":"Enter assembly (Tab)")) { enter(n); return; }
             if (n.op==Op.ASSEMBLY && ImGui.button("Save to group library")) safely(()->publishGroup(n));
         }
-        if (inSubnet() && GraphEdits.canPromote(n) && ImGui.button("Expose on parent assembly"))
+        if (GraphEdits.canPromote(n) && ImGui.button(inSubnet() ? "Expose on parent assembly" : "Expose on asset"))
             edit("Expose parameter",()->GraphEdits.promote(n));
         if (n.op==Op.SHAPE) drawShape(n);
         if (n.op==Op.MATH) {
@@ -1589,22 +1589,22 @@ public final class WorkbenchWindow {
                     edit("Create parameter driver",()->nodes.select(GraphEdits.drive(graph,n,socket)));
                     return;
                 }
-                if (inSubnet()) toolbarItem("Expose");
+                if (inSubnet() || GraphEdits.canDrive(type)) toolbarItem("Expose");
             }
-            if (inSubnet() && id==null) {
+            if (id==null && (inSubnet() || GraphEdits.canDrive(type))) {
                 boolean expose=ImGui.smallButton("Expose##"+socket);
-                Ui.tooltip("Add this input to the parent assembly's interface.");
+                Ui.tooltip(inSubnet() ? "Add this input to the parent assembly's interface."
+                        : "Add this input to the asset's exposed controls.");
                 if (expose) {
                     edit("Expose parameter",()->GraphEdits.expose(graph,n,socket));
                     id=n.inputs.get(socket);
                 }
             }
-            if (inSubnet() && id!=null && graph.find(id).parameter())
-                ImGui.textDisabled("Exposed on parent");
+            if (id!=null && graph.find(id).parameter())
+                ImGui.textDisabled(inSubnet() ? "Exposed on parent" : "Asset input");
             if (id==null && n.bodySocket(socket) && !n.refs.containsKey(socket)) {
                 Node port=n.assembly.find(socket);
-                if (type==Type.NUMBER && port.integer) integer(port.name+"##default"+port.id,(int)Math.round(port.value),v->port.value=v);
-                else if (type==Type.NUMBER) number(port.name+"##default"+port.id,port.value,v->port.value=v);
+                if (type==Type.NUMBER) drawNumericInput(n.assembly, port, port.name+"##default"+port.id);
                 if (type==Type.VECTOR) vector3d(port.name+"##default"+port.id,port.vector,v->port.vector=v);
                 if (type==Type.BLOCK_STATE) blockState(port.name+"##default"+port.id,port);
             }
@@ -1617,8 +1617,7 @@ public final class WorkbenchWindow {
             edit("Swap priority",()->{String upper=n.inputs.get("upper"); n.inputs.put("upper",n.inputs.get("lower")); n.inputs.put("lower",upper);});
         if (n.op==Op.NUMBER_INPUT || n.op==Op.NUMBER) {
             if (!n.refs.containsKey(NodeRefs.VALUE)) {
-                if (n.integer) integer("Value",(int)Math.round(n.value),v->n.value=v);
-                else number("Value",n.value,v->n.value=v);
+                drawNumericInput(graph, n, "Value");
             } else ImGui.textDisabled("Value");
             refMenu(n,NodeRefs.VALUE);
         }
@@ -1923,6 +1922,28 @@ public final class WorkbenchWindow {
             edit("Roll seed", () -> n.seed = next);
         }
         Ui.tooltip("Pick a new random seed.");
+    }
+
+    private void drawNumericInput(AssemblyGraph owner, Node input, String label) {
+        var control = PythonNode.exposedControl(owner, input);
+        if (control != null && control.type() == PythonNode.ParamType.CHOICE && !control.choices().isEmpty()) {
+            int current = Math.clamp((int) Math.round(input.value), 0, control.choices().size() - 1);
+            if (parameterCombo(label, control.choices().get(current))) {
+                for (int i = 0; i < control.choices().size(); i++) {
+                    int choice = i;
+                    if (ImGui.selectable(control.choices().get(i) + "##" + i, current == i))
+                        edit("Set " + input.name, () -> input.value = choice);
+                }
+                ImGui.endCombo();
+            }
+        } else if (control != null && control.type() == PythonNode.ParamType.BOOL) {
+            if (ImGui.checkbox(label, input.value != 0))
+                edit("Set " + input.name, () -> input.value = input.value == 0 ? 1 : 0);
+        } else if (input.integer) {
+            integer(label, (int) Math.round(input.value), value -> input.value = value);
+        } else {
+            number(label, input.value, value -> input.value = value);
+        }
     }
 
     private void drawPythonParam(Node n, PythonNode.Param p) {

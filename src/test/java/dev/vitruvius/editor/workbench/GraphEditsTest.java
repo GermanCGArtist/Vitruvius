@@ -23,6 +23,27 @@ class GraphEditsTest {
         return g;
     }
 
+    @Test void exposedPythonChoicesAndTogglesKeepTheirDefaultsThroughGroupPorts() {
+        var root = new AssemblyGraph();
+        var group = root.add(AssemblyGraph.Op.ASSEMBLY, "Tree group");
+        var python = group.assembly.add(AssemblyGraph.Op.PYTHON, "Tree");
+        python.code = """
+                # @param species choice "Species" Oak "Pale Oak" Birch
+                # @param details bool "Details" true
+                """;
+        python.pyParams.put("species", "Pale Oak");
+
+        var species = GraphEdits.expose(group.assembly, python, "species");
+        var details = GraphEdits.expose(group.assembly, python, "details");
+        var rootSpecies = GraphEdits.expose(root, group, species.id);
+        var rootDetails = GraphEdits.expose(root, group, details.id);
+
+        assertEquals(1.0, rootSpecies.value);
+        assertEquals(1.0, rootDetails.value);
+        assertEquals(java.util.List.of("Oak", "Pale Oak", "Birch"), PythonNode.exposedControl(root, rootSpecies).choices());
+        assertEquals(PythonNode.ParamType.BOOL, PythonNode.exposedControl(root, rootDetails).type());
+    }
+
     @Test void driverNodesKeepDefaultsAndCanDriveSeveralInputs() throws Exception {
         var graph = chain();
         var array = named(graph,"Array");

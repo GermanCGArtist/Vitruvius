@@ -1765,7 +1765,8 @@ final class NodeEditor {
             Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.REPEAT, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT, Op.BLOCK_STATE_INPUT, Op.CURVE_INPUT, Op.FIELD_INPUT)));
 
     private boolean offered(Op op) {
-        if (op.name().endsWith("_INPUT") && !w.inSubnet()) return false;
+        if (op.name().endsWith("_INPUT") && !w.inSubnet()
+                && op != Op.NUMBER_INPUT && op != Op.VECTOR_INPUT && op != Op.BLOCK_STATE_INPUT) return false;
         if (addFrom != null) { Node from = node(addFrom); return from != null && GraphEdits.accepts(op, from.type()); }
         if (addInto != null) { Node to = node(addInto); return to != null && (op == Op.SWITCH || op == Op.NULL || op == Op.DOT || op.type == to.inputType(addSocket)) && op != Op.OUTPUT; }
         return true;

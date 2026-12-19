@@ -644,12 +644,22 @@ public final class GraphEdits {
             port.block = original.block;
             port.integer = original.integer;
         } else if (type == Type.NUMBER) {
-            port.value = ((Number) GraphEvaluator.localValue(target, socket)).doubleValue();
-            port.integer = wholeNumber(target, socket);
+            var control = PythonNode.socketControl(target, socket);
+            if (control != null) {
+                String stored = target.pyParams == null ? null : target.pyParams.get(socket);
+                port.value = PythonNode.paramDouble(control, stored);
+                port.integer = control.type() != PythonNode.ParamType.FLOAT;
+            } else {
+                port.value = ((Number) GraphEvaluator.localValue(target, socket)).doubleValue();
+                port.integer = wholeNumber(target, socket);
+            }
         } else if (type == Type.VECTOR) {
             port.vector = (Vec3d) GraphEvaluator.localValue(target, socket);
         } else if (type == Type.BLOCK_STATE) {
-            port.block = (String) GraphEvaluator.localValue(target, socket);
+            var control = PythonNode.socketControl(target, socket);
+            port.block = control != null
+                    ? (target.pyParams == null ? control.defaultValue() : target.pyParams.getOrDefault(socket, control.defaultValue()))
+                    : (String) GraphEvaluator.localValue(target, socket);
         }
         // A reference on the socket moves onto the new node's value, so the driver still follows it.
         String ref = target.refs.remove(socket);
