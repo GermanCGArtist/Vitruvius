@@ -46,7 +46,12 @@ final class PythonCodeEditor {
     private static final int SYNTAX_COLOR_DECORATOR    = rgba(0xFF, 0xA6, 0x57, 0xFF);
 
     private static final boolean IS_MAC = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
-    private static boolean primaryMod(imgui.ImGuiIO io) { return IS_MAC ? io.getKeySuper() : io.getKeyCtrl(); }
+    private static boolean primaryMod(imgui.ImGuiIO io) {
+        if (!IS_MAC) return io.getKeyCtrl();
+        return io.getKeySuper()
+                || dev.liskov.ui.host.LiskovUiHost.isKeyDown(org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_SUPER)
+                || dev.liskov.ui.host.LiskovUiHost.isKeyDown(org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_SUPER);
+    }
 
     private static int rgba(int r, int g, int b, int a) {
         return ((a & 0xFF) << 24) | ((b & 0xFF) << 16) | ((g & 0xFF) << 8) | (r & 0xFF);
@@ -615,6 +620,35 @@ final class PythonCodeEditor {
         boolean primary = primaryMod(io);
         boolean shift = io.getKeyShift();
         boolean alt = io.getKeyAlt();
+
+        // Fallback if SDL3/Liskov reported LeftSuper/RightSuper key-down without ImGuiKey.ModSuper
+        if (IS_MAC && primary && !io.getKeySuper() && !ctrl) {
+            int s0 = Math.max(0, Math.min(text.length(), Math.min(selStart, selEnd)));
+            int s1 = Math.max(0, Math.min(text.length(), Math.max(selStart, selEnd)));
+            if (ImGui.isKeyPressed(ImGuiKey.A)) {
+                pendingEdit = new PythonEditorOps.EditResult(text, text.length(), 0, text.length());
+                return;
+            }
+            if (ImGui.isKeyPressed(ImGuiKey.C)) {
+                if (s1 > s0) ImGui.setClipboardText(text.substring(s0, s1));
+                return;
+            }
+            if (ImGui.isKeyPressed(ImGuiKey.X)) {
+                if (s1 > s0) {
+                    ImGui.setClipboardText(text.substring(s0, s1));
+                    pendingEdit = new PythonEditorOps.EditResult(text.substring(0, s0) + text.substring(s1), s0, s0, s0);
+                }
+                return;
+            }
+            if (ImGui.isKeyPressed(ImGuiKey.V)) {
+                String clip = ImGui.getClipboardText();
+                if (clip != null && !clip.isEmpty()) {
+                    clip = clip.replace("\r\n", "\n").replace("\r", "\n");
+                    pendingEdit = new PythonEditorOps.EditResult(text.substring(0, s0) + clip + text.substring(s1), s0 + clip.length(), s0 + clip.length(), s0 + clip.length());
+                }
+                return;
+            }
+        }
 
         if (acOpen) {
             if (ImGui.isKeyPressed(ImGuiKey.Escape)) {
