@@ -878,8 +878,21 @@ public final class GraphEvaluator {
             case PYTHON -> {
                 Geometry first = (Geometry) input(n,"geometry",null,Geometry::new);
                 Geometry second = (Geometry) input(n,"geometry2",null,Geometry::new);
+                int resolvedSeed = intNumber(n,"seed",n.seed);
+                List<PythonNode.Param> params = PythonNode.parseParams(n.code);
+                Map<String, Object> extra = params.isEmpty() ? Map.of() : new LinkedHashMap<>();
+                for (PythonNode.Param p : params) {
+                    String stored = n.pyParams != null ? n.pyParams.get(p.name()) : null;
+                    if (p.type() == PythonNode.ParamType.BLOCK) {
+                        String def = stored != null ? stored : p.defaultValue();
+                        extra.put(p.name(), (String) input(n, p.name(), def));
+                    } else {
+                        double def = PythonNode.paramDouble(p, stored);
+                        extra.put(p.name(), scalar(n, p.name(), def));
+                    }
+                }
                 var run = PythonNode.run(n.code, first, second, scalar(n,"a",n.mathA), scalar(n,"b",n.value), scalar(n,"c",n.mathC),
-                        n.seed, cancelled, n.id);
+                        resolvedSeed, extra, cancelled, n.id);
                 return run.geometry();
             }
             case SHELL -> {

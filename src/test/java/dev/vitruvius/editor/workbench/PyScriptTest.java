@@ -119,4 +119,71 @@ class PyScriptTest {
         var r = PythonNode.run(PythonNode.DEFAULT_CODE, null, null, 0, 0, 0, 0, null);
         assertTrue(r.geometry().blocks.size() > 256);
     }
+
+    @Test void parsesAndEvaluatesScriptParamsAndDynamicSockets() {
+        var g = new AssemblyGraph();
+        var py = g.add(Op.PYTHON, "ParamPy");
+        py.code = """
+                # @param form choice "Form" Tree Shrub default=Shrub
+                # @param height int "Height" 10 2 30
+                # @param scale float "Scale" 1.5 0.5 3.0
+                # @param cap bool "Add Cap" true
+                # @param mat block "Material" "minecraft:tuff"
+                for y in range(height):
+                    geo.set(0, y, 0, mat)
+                if cap:
+                    geo.set(0, height, 0, "minecraft:moss_carpet")
+                print(form, height, scale, cap, mat, seed)
+                """;
+        assertEquals(java.util.List.of("geometry", "geometry2", "seed", "form", "height", "scale", "cap", "mat"), py.sockets());
+        assertEquals(Type.NUMBER, py.inputType("form"));
+        assertEquals(Type.NUMBER, py.inputType("seed"));
+        assertEquals(Type.BLOCK_STATE, py.inputType("mat"));
+        assertEquals("Form", py.socketLabel("form"));
+        assertEquals("Material", py.socketLabel("mat"));
+
+        var hNode = g.add(Op.NUMBER, "H");
+        hNode.value = 5;
+        var matNode = g.add(Op.BLOCK_STATE, "Mat");
+        matNode.block = "minecraft:andesite";
+        var seedNode = g.add(Op.NUMBER, "Seed");
+        seedNode.value = 77;
+        py.wire("height", hNode).wire("mat", matNode).wire("seed", seedNode);
+        g.output = g.add(Op.OUTPUT, "Out").wire("geometry", py).id;
+        g.validate();
+
+        var geo = new GraphEvaluator(g, p -> { throw new IllegalArgumentException(); }).geometry(g.output);
+        assertEquals(6, geo.blocks.size());
+        assertEquals("minecraft:andesite", geo.blocks.get(new Vec3i(0, 0, 0)).state());
+        assertEquals("minecraft:moss_carpet", geo.blocks.get(new Vec3i(0, 5, 0)).state());
+        assertEquals("1 5 1.5 True minecraft:andesite 77\n", PythonNode.printed(py.id));
+    }
+
+    @Test void treeAndShrubSnippetRunsAllFormsAndSpecies() {
+        var snippet = PythonCompletion.SNIPPETS.stream()
+                .filter(s -> s.name().equals("Tree & Shrub Generator"))
+                .findFirst().orElseThrow();
+        var params = PythonNode.parseParams(snippet.code());
+        assertEquals(7, params.size());
+        assertEquals(java.util.List.of("Tree", "Shrub"), params.get(0).choices());
+        assertEquals(java.util.List.of("Oak", "Pine", "Willow", "Ancient", "Pale Oak", "Birch"), params.get(1).choices());
+
+        // Pale Oak tree uses non-wood stone blocks (tuff/andesite/cobblestone/basalt) and pale_hanging_moss
+        var paleTree = PythonNode.run(snippet.code(), null, null, 0, 0, 0, 42,
+                java.util.Map.of("form", 0, "species", 4, "height", 16, "spread", 1.0, "details", true, "bark_override", "", "leaf_override", ""),
+                null, null);
+        assertTrue(paleTree.geometry().blocks.size() > 300);
+        boolean hasStoneBark = paleTree.geometry().blocks.values().stream()
+                .map(GraphEvaluator.Cell::state)
+                .anyMatch(s -> s.contains("tuff") || s.contains("andesite") || s.contains("cobblestone") || s.contains("basalt"));
+        assertTrue(hasStoneBark, "Pale Oak should blend non-wood stone blocks");
+
+        // Shrub mode for Pale Oak with bark override
+        var shrub = PythonNode.run(snippet.code(), null, null, 0, 0, 0, 12,
+                java.util.Map.of("form", 1, "species", 4, "height", 5, "spread", 1.0, "details", true, "bark_override", "minecraft:calcite", "leaf_override", ""),
+                null, null);
+        assertTrue(shrub.geometry().blocks.size() > 30);
+        assertTrue(shrub.geometry().bounds().size().y() <= 9, "Shrub should stay low: " + shrub.geometry().bounds());
+        assertTrue(shrub.geometry().blocks.values().stream().anyMatch(c -> c.state().equals("minecraft:calcite")));
+    }
 }
