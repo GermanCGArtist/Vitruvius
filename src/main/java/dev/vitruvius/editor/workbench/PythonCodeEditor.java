@@ -612,6 +612,41 @@ final class PythonCodeEditor {
         drawOutputConsole(n, runtimeError, sc, isPopOut);
     }
 
+    boolean onSuperKey(int key) {
+        if (!editing) return false;
+        String text = buffer.get().replace("\r", "");
+        int s0 = Math.max(0, Math.min(text.length(), Math.min(selStart, selEnd)));
+        int s1 = Math.max(0, Math.min(text.length(), Math.max(selStart, selEnd)));
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        return switch (key) {
+            case org.lwjgl.glfw.GLFW.GLFW_KEY_A -> {
+                pendingEdit = new PythonEditorOps.EditResult(text, text.length(), 0, text.length());
+                yield true;
+            }
+            case org.lwjgl.glfw.GLFW.GLFW_KEY_C -> {
+                if (s1 > s0 && mc != null && mc.keyboardHandler != null) mc.keyboardHandler.setClipboard(text.substring(s0, s1));
+                yield true;
+            }
+            case org.lwjgl.glfw.GLFW.GLFW_KEY_X -> {
+                if (s1 > s0) {
+                    if (mc != null && mc.keyboardHandler != null) mc.keyboardHandler.setClipboard(text.substring(s0, s1));
+                    pendingEdit = new PythonEditorOps.EditResult(text.substring(0, s0) + text.substring(s1), s0, s0, s0);
+                }
+                yield true;
+            }
+            case org.lwjgl.glfw.GLFW.GLFW_KEY_V -> {
+                String clip = mc != null && mc.keyboardHandler != null ? mc.keyboardHandler.getClipboard() : null;
+                if (clip != null && !clip.isEmpty()) {
+                    clip = clip.replace("\r\n", "\n").replace("\r", "\n");
+                    int cur = s0 + clip.length();
+                    pendingEdit = new PythonEditorOps.EditResult(text.substring(0, s0) + clip + text.substring(s1), cur, cur, cur);
+                }
+                yield true;
+            }
+            default -> false;
+        };
+    }
+
     private void handleEditorKeys(
             AssemblyGraph.Node n,
             String text,
@@ -622,35 +657,6 @@ final class PythonCodeEditor {
         boolean primary = primaryMod(io);
         boolean shift = io.getKeyShift();
         boolean alt = io.getKeyAlt();
-
-        // Handle Cmd+A / Cmd+C / Cmd+X / Cmd+V on macOS without disabling ImGui's native Ctrl+A/C/X/V
-        if (IS_MAC && isSuperDown(io) && !ctrl) {
-            int s0 = Math.max(0, Math.min(text.length(), Math.min(selStart, selEnd)));
-            int s1 = Math.max(0, Math.min(text.length(), Math.max(selStart, selEnd)));
-            if (ImGui.isKeyPressed(ImGuiKey.A)) {
-                pendingEdit = new PythonEditorOps.EditResult(text, text.length(), 0, text.length());
-                return;
-            }
-            if (ImGui.isKeyPressed(ImGuiKey.C)) {
-                if (s1 > s0) ImGui.setClipboardText(text.substring(s0, s1));
-                return;
-            }
-            if (ImGui.isKeyPressed(ImGuiKey.X)) {
-                if (s1 > s0) {
-                    ImGui.setClipboardText(text.substring(s0, s1));
-                    pendingEdit = new PythonEditorOps.EditResult(text.substring(0, s0) + text.substring(s1), s0, s0, s0);
-                }
-                return;
-            }
-            if (ImGui.isKeyPressed(ImGuiKey.V)) {
-                String clip = ImGui.getClipboardText();
-                if (clip != null && !clip.isEmpty()) {
-                    clip = clip.replace("\r\n", "\n").replace("\r", "\n");
-                    pendingEdit = new PythonEditorOps.EditResult(text.substring(0, s0) + clip + text.substring(s1), s0 + clip.length(), s0 + clip.length(), s0 + clip.length());
-                }
-                return;
-            }
-        }
 
         if (acOpen) {
             if (ImGui.isKeyPressed(ImGuiKey.Escape)) {

@@ -29,6 +29,7 @@ public final class WorkbenchWindow {
     private final NodeEditor nodes=new NodeEditor(this);
     private final BlockBrowser blockBrowser=new BlockBrowser();
     private final PythonCodeEditor pythonEditor=new PythonCodeEditor();
+    public boolean onPythonSuperKey(int key){return pythonEditor.onSuperKey(key);}
     private static List<String> blockIdCatalog;
     private static final List<String> ROTATIONS=List.of("0","90","180","270");
     private AssemblyGraph graph=emptyGraph();

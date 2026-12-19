@@ -148,7 +148,15 @@ public final class EditorInputLayer implements UiLayer {
                 || key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN
                 || key == GLFW.GLFW_KEY_LEFT_BRACKET || key == GLFW.GLFW_KEY_RIGHT_BRACKET);
         if (action != GLFW.GLFW_PRESS && !repeatKey) return;   // Backspace repeats in typed transform; layer keys repeat while held
-        if (LiskovUiHost.imguiWantsTextInput()) return;                         // typing in a field: no shortcut fires
+        if (LiskovUiHost.imguiWantsTextInput()) {                               // typing in a field: no shortcut fires
+            if (action == GLFW.GLFW_PRESS && (mods & GLFW.GLFW_MOD_SUPER) != 0 && (mods & GLFW.GLFW_MOD_CONTROL) == 0) {
+                try {
+                    EditorSession s = EditorSession.get();
+                    if (s != null && s.workbench.open) s.workbench.onPythonSuperKey(key);
+                } catch (Throwable ignored) {}
+            }
+            return;
+        }
         if (EditorCamera.get().isFlying()) return;                        // fly keys only
         EditorSession s = null;
         try {
