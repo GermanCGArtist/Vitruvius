@@ -23,10 +23,11 @@
 
 | Document | Contents |
 |---|---|
+| [Graphical UI tests](ui-tests.md) | Standalone, optional integration, and workspace screenshot runs. |
 | [Development guide](development.md) | Building, project layout, tests, versions and porting. |
-| [Design decisions](editor-2.0/DECISIONS.md) | What was decided for 2.0, and why. |
+| [Historical design decisions](editor-2.0/DECISIONS.md) | What was decided for 2.0, and why. |
 | [Editor architecture](editor-2.0/EDITOR-2.0.md) | Packages, data model, reconciler, derived files, work packages and implementation notes. |
-| [Visual design](editor-2.0/design/DESIGN.md) | The visual spec of the editor UI. |
+| [Historical visual design](editor-2.0/design/DESIGN.md) | The visual spec of the editor UI. |
 
 Where the design notes and the code disagree, the code is right. The design notes record intent; the "Notes from
 implementation" at the end of the architecture document record what changed along the way.

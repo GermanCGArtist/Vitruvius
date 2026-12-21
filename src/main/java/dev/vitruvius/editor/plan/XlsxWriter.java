@@ -19,9 +19,14 @@ public final class XlsxWriter {
     private XlsxWriter() {}
 
     /** One line of the sheet. */
-    public record Row(String item, long total, long missing, int stackSize, long available, boolean done) {}
+    public record Row(String item, long total, long missing, int stackSize, long available, boolean done,
+                      long unknown, long corrections, long gathering) {
+        public Row(String item, long total, long missing, int stackSize, long available, boolean done) {
+            this(item, total, missing, stackSize, available, done, 0, 0, missing);
+        }
+    }
 
-    public static final String[] HEADER = {"Item", "Total", "Still needed", "Stacks needed", "Shulker boxes", "Split (SB + st + items)", "Have", "Done"};
+    public static final String[] HEADER = {"Item", "Total", "Still needed", "Stacks needed", "Shulker boxes", "Split (SB + st + items)", "Have", "Done", "Unknown", "Corrections", "Gathering total"};
 
     public static void write(Path file, String title, String note, List<Row> rows) throws IOException {
         Files.createDirectories(file.toAbsolutePath().getParent());
@@ -98,16 +103,19 @@ public final class XlsxWriter {
             text(sb, "A" + n, row.item());
             num(sb, "B" + n, row.total());
             num(sb, "C" + n, row.missing());
-            num(sb, "D" + n, Amounts.stacks(row.missing(), row.stackSize()));
-            sb.append("<c r=\"E").append(n).append("\" s=\"2\"><v>").append(String.format(java.util.Locale.ROOT, "%.2f", Amounts.shulkersExact(row.missing(), row.stackSize()))).append("</v></c>");
-            text(sb, "F" + n, Amounts.split(row.missing(), row.stackSize()).text());
+            num(sb, "D" + n, Amounts.stacks(row.gathering(), row.stackSize()));
+            sb.append("<c r=\"E").append(n).append("\" s=\"2\"><v>").append(String.format(java.util.Locale.ROOT, "%.2f", Amounts.shulkersExact(row.gathering(), row.stackSize()))).append("</v></c>");
+            text(sb, "F" + n, Amounts.split(row.gathering(), row.stackSize()).text());
             num(sb, "G" + n, row.available());
             text(sb, "H" + n, row.done() ? "✓" : "");
+            num(sb, "I" + n, row.unknown());
+            num(sb, "J" + n, row.corrections());
+            num(sb, "K" + n, row.gathering());
             sb.append("</row>");
             r++;
         }
         sb.append("</sheetData>");
-        sb.append("<autoFilter ref=\"A3:H").append(last).append("\"/>");
+        sb.append("<autoFilter ref=\"A3:K").append(last).append("\"/>");
         // a row whose Done cell holds ✓ turns green
         sb.append("<conditionalFormatting sqref=\"A").append(first).append(":H").append(last).append("\"><cfRule type=\"expression\" dxfId=\"0\" priority=\"1\"><formula>$H")
                 .append(first).append("=\"✓\"</formula></cfRule></conditionalFormatting>");

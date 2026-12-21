@@ -55,6 +55,12 @@ public final class PropertiesWindow {
     private static final ImBoolean OPEN = new ImBoolean(true);
     private static final ImString NAME = new ImString(128);
     private static UUID nameFor;
+    private static boolean activeOnly;
+    private static int positionField;
+    private static int alignReference;
+    private static final imgui.type.ImInt ALIGN_COORDINATE = new imgui.type.ImInt();
+    private static final String[] ALIGN_OPTIONS = {"Active object", "Selection bounds", "3D cursor", "Coordinate"};
+    private static final ImString[] POSITION = {new ImString(32), new ImString(32), new ImString(32)};
     private static final Set<String> COLLAPSED = new HashSet<>();
     private static final String[] ROT = {"0°", "90°", "180°", "270°"};
     private static final String[] AXES = {"X", "Y", "Z"};
@@ -64,11 +70,17 @@ public final class PropertiesWindow {
         float sc = Ui.s();
         var vp = ImGui.getMainViewport();
         OPEN.set(s.showProperties);
-        float h = vp.getSizeY() - 92 * sc;
-        ImGui.setNextWindowPos(vp.getPosX() + vp.getSizeX() - 332 * sc, vp.getPosY() + 56 * sc, (s.resetLayout ? imgui.flag.ImGuiCond.Always : imgui.flag.ImGuiCond.FirstUseEver));
-        ImGui.setNextWindowSize(320 * sc, Math.max(220 * sc, 0.58f * h), (s.resetLayout ? imgui.flag.ImGuiCond.Always : imgui.flag.ImGuiCond.FirstUseEver));
+        boolean classic = s.workspaces.classic(s);
+        float width = Math.min(320 * sc, vp.getSizeX() * .42f);
+        float top = (classic ? 56 : 112) * sc;
+        float usable = vp.getSizeY() - top - 42 * sc;
+        float outline = Math.max(185 * sc, usable * .45f);
+        ImGui.setNextWindowPos(vp.getPosX() + vp.getSizeX() - width - 12 * sc,
+                vp.getPosY() + top + (classic ? 0 : outline + 4 * sc), imgui.flag.ImGuiCond.FirstUseEver);
+        ImGui.setNextWindowSize(width, Math.max(160 * sc, classic ? usable * .58f : usable - outline - 4 * sc),
+                imgui.flag.ImGuiCond.FirstUseEver);
         ImGui.setNextWindowSizeConstraints(260 * sc, 160 * sc, 4000, 4000);
-        if (Ui.beginWindow("02 PROPERTIES###Properties", OPEN, 0, 0.96f)) {
+        if (Ui.beginWindow(s.workspaces.window(s, "Properties", "Properties"), OPEN, 0, 0.96f)) {
             drawContent(s);
         }
         Ui.endWindow();
@@ -87,10 +99,20 @@ public final class PropertiesWindow {
             return;
         }
         if (s.selection.size() > 1) {
-            drawBatch(s);
-            return;
+            if (ImGui.radioButton("All selected", !activeOnly)) activeOnly = false;
+            if (ImGui.getContentRegionAvailX() > 220 * Ui.s()) ImGui.sameLine();
+            if (ImGui.radioButton("Active only", activeOnly)) activeOnly = true;
+            if (!activeOnly) {
+                drawBatch(s);
+                return;
+            }
         }
-        boolean locked = TreeModel.lockedPart(n);
+        if (s.selection.size() > 1) s.actions.withPropertyTarget(n.id(), () -> drawNodeProperties(s, n));
+        else drawNodeProperties(s, n);
+    }
+
+    private static void drawNodeProperties(EditorSession s, Node n) {
+        boolean locked = n.editLocked() || TreeModel.lockedPart(n);
         drawHeader(s, n, locked);
         ImGui.beginChild("##props_body", 0, 0, false, ImGuiWindowFlags.NoNavInputs);
         if (locked) lockedBanner(s, n);
@@ -98,11 +120,23 @@ public final class PropertiesWindow {
         if (n instanceof ProjectNode p) projectBody(s, p);
         else if (n instanceof LooseNode l) looseBody(s, l);
         else if (n instanceof FolderNode f) folderBody(s, f);
-        else if (n instanceof ObjectNode o) objectBody(s, o, locked);
-        else if (n instanceof AssemblyNode a) assemblyBody(s, a, locked);
-        else if (n instanceof ExternalNode e) areaBody(s, e, locked);
         else if (n instanceof dev.vitruvius.editor.core.EmptyNode e) transformSection(s, e, List.of(e.id()), true);
-        else if (n instanceof dev.vitruvius.editor.core.InstanceNode in) instanceBody(s, in);
+        else if (ImGui.beginTabBar("##objectProperties")) {
+            if (ImGui.beginTabItem("Transform")) {
+                transformSection(s, n, List.of(n.id()), true);
+                ImGui.endTabItem();
+            }
+            String label = n instanceof ObjectNode ? "Schematic" : n instanceof AssemblyNode ? "Assembly"
+                    : n instanceof ExternalNode ? "Area" : "Instance";
+            if (ImGui.beginTabItem(label)) {
+                if (n instanceof ObjectNode o) objectBody(s, o, locked);
+                else if (n instanceof AssemblyNode a) assemblyBody(s, a, locked);
+                else if (n instanceof ExternalNode e) areaBody(s, e, locked);
+                else if (n instanceof dev.vitruvius.editor.core.InstanceNode in) instanceBody(s, in);
+                ImGui.endTabItem();
+            }
+            ImGui.endTabBar();
+        }
         if (locked) ImGui.endDisabled();
         ImGui.endChild();
     }
@@ -269,6 +303,10 @@ public final class PropertiesWindow {
     }
 
     private static void lockedBanner(EditorSession s, Node part) {
+        if (part.editLocked()) {
+            Ui.smallDim("Editing locked. Use the padlock in the Outliner.");
+            return;
+        }
         float sc = Ui.s();
         Node owner = s.scene().ownerOf(part);
         String path = owner instanceof AssemblyNode a && a.isLinked() ? ((AssemblyNode.Link) a.source()).path() : "";
@@ -302,7 +340,7 @@ public final class PropertiesWindow {
     private static void transformSection(EditorSession s, Node n, List<UUID> ids, boolean single) {
         float sc = Ui.s();
         Ui.section("Transform");
-        Box box = boxOf(s, ids);
+        Box box = boxOf(s, single ? ids : dev.vitruvius.editor.ops.Locks.editableTransforms(s.scene(), ids));
         Vec3i loc = box != null ? box.min() : s.scene().worldTransform(n).pos();
         int[] cur = {loc.x(), loc.y(), loc.z()};
         boolean narrow = ImGui.getContentRegionAvailX() < 300 * sc;
@@ -322,7 +360,7 @@ public final class PropertiesWindow {
                 ImGui.dummy(labelW, 0);
                 ImGui.sameLine();
             }
-            axisRow(s, a, cur, lockable(n) ? ids : null, n);
+            axisRow(s, a, cur, ids, single && lockable(n), n);
             ImGui.popID();
         }
         if (single && !(n instanceof LooseNode)) {
@@ -335,7 +373,7 @@ public final class PropertiesWindow {
             boolean rl = lockable(n);
             float lockW = rl ? 25 * sc + ImGui.getStyle().getItemSpacingX() : 0;
             int hit = Ui.segmented("##rot", ROT, t.rot().steps(), ImGui.getContentRegionAvailX() - lockW, !n.locked(Node.LOCK_ROT));
-            if (hit >= 0 && hit != t.rot().steps()) s.actions.rotate(hit - t.rot().steps());
+            if (hit >= 0 && hit != t.rot().steps()) rotate(s, ids, hit - t.rot().steps());
             if (rl) {
                 ImGui.sameLine();
                 lockButton(s, ids, n, Node.LOCK_ROT, "Lock turning and mirroring");
@@ -358,13 +396,13 @@ public final class PropertiesWindow {
             if (!narrow) ImGui.sameLine(labelW);
             int m = Ui.segmented("##mir", new String[] {"Mirror X"}, t.mirror() != Mirror.NONE ? 0 : -1, ImGui.getContentRegionAvailX(), true);
             Ui.tooltip("Mirror Z is Mirror X + 180°; it is in the Transform menu");
-            if (m >= 0) s.actions.run("t.mirror");
+            if (m >= 0) mirror(s, ids);
         } else if (!single) {
-            if (ImGui.button("↺ 90°")) s.actions.rotate(-1);
+            if (ImGui.button("↺ 90°")) rotate(s, ids, -1);
             ImGui.sameLine();
-            if (ImGui.button("↻ 90°")) s.actions.rotate(1);
+            if (ImGui.button("↻ 90°")) rotate(s, ids, 1);
             ImGui.sameLine();
-            if (ImGui.button("Mirror X")) s.actions.run("t.mirror");
+            if (ImGui.button("Mirror X")) mirror(s, ids);
         }
     }
 
@@ -387,12 +425,20 @@ public final class PropertiesWindow {
      * One axis row: [tag][drag field][-][+][lock]. Changes are Move commands that merge into one undo step. With
      * {@code lockIds} the row ends in the padlock of that axis, and a locked axis is greyed out.
      */
-    private static void axisRow(EditorSession s, int axis, int[] cur, List<UUID> lockIds, Node n) {
+    private static void rotate(EditorSession s, List<UUID> ids, int turns) {
+        s.actions.execute(new dev.vitruvius.editor.ops.Rotate(ids, s.pivotOf(ids), turns));
+    }
+
+    private static void mirror(EditorSession s, List<UUID> ids) {
+        s.actions.execute(new dev.vitruvius.editor.ops.MirrorX(ids, s.pivotOf(ids)));
+    }
+
+    private static void axisRow(EditorSession s, int axis, int[] cur, List<UUID> ids, boolean showLock, Node n) {
         float sc = Ui.s();
         float btn = 25 * sc, tag = 18 * sc, gap = ImGui.getStyle().getItemSpacingX();
         int bit = axis == 0 ? Node.LOCK_X : axis == 1 ? Node.LOCK_Y : Node.LOCK_Z;
-        boolean axisLocked = lockIds != null && n.locked(bit);
-        float fieldW = Math.max(60 * sc, ImGui.getContentRegionAvailX() - tag - 2 * btn - 3 * gap - (lockIds != null ? btn + gap : 0));
+        boolean axisLocked = showLock && n.locked(bit);
+        float fieldW = Math.max(60 * sc, ImGui.getContentRegionAvailX() - tag - 2 * btn - 3 * gap - (showLock ? btn + gap : 0));
         if (axisLocked) ImGui.beginDisabled();
         ImDrawList dl = ImGui.getWindowDrawList();
         float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY(), h = 25 * sc;
@@ -405,13 +451,26 @@ public final class PropertiesWindow {
         ImGui.dummy(tag, h);
         ImGui.sameLine();
         ImGui.setNextItemWidth(fieldW);
-        int[] v = {cur[axis]};
+        ImString input = POSITION[axis];
+        int fieldId = ImGui.getID("##v");
+        if (positionField != fieldId) input.set(Integer.toString(cur[axis]));
         MubTheme.push(MubTheme.mono());
-        boolean changed = ImGui.dragInt("##v", v, 0.25f);
+        boolean entered = ImGui.inputText("##v", input, ImGuiInputTextFlags.EnterReturnsTrue);
         ImGui.popFont();
-        boolean done = ImGui.isItemDeactivated();
-        if (changed && v[0] != cur[axis]) s.actions.move(delta(axis, v[0] - cur[axis]));
-        if (done) s.undoStack().breakMerge();
+        if (ImGui.isItemActive()) positionField = fieldId;
+        if (ImGui.isItemDeactivated()) positionField = 0;
+        if (entered) {
+            try {
+                String value = input.get().strip();
+                int amount = value.startsWith("+=") ? Integer.parseInt(value.substring(2))
+                        : value.startsWith("-=") ? Math.negateExact(Integer.parseInt(value.substring(2)))
+                        : Math.subtractExact(Integer.parseInt(value), cur[axis]);
+                move(s, ids, delta(axis, amount));
+                s.undoStack().breakMerge();
+            } catch (IllegalArgumentException | ArithmeticException e) {
+                s.toast(ToastQueue.Level.WARN, "Enter a block coordinate or an offset such as +=50");
+            }
+        }
         ImGui.sameLine();
         ImGui.pushButtonRepeat(true);
         boolean minus = ImGui.button("−", btn, 0);
@@ -421,14 +480,18 @@ public final class PropertiesWindow {
         boolean plusDone = ImGui.isItemDeactivated();
         ImGui.popButtonRepeat();
         int step = ImGui.getIO().getKeyShift() ? 16 : 1;
-        if (minus) s.actions.move(delta(axis, -step));
-        if (plus) s.actions.move(delta(axis, step));
+        if (minus) move(s, ids, delta(axis, -step));
+        if (plus) move(s, ids, delta(axis, step));
         if (minusDone || plusDone) s.undoStack().breakMerge();
         if (axisLocked) ImGui.endDisabled();
-        if (lockIds != null) {
+        if (showLock) {
             ImGui.sameLine();
-            lockButton(s, lockIds, n, bit, "Lock " + AXES[axis] + ": it cannot be moved along this axis by itself");
+            lockButton(s, ids, n, bit, "Lock " + AXES[axis] + ": it cannot be moved along this axis by itself");
         }
+    }
+
+    private static void move(EditorSession s, List<UUID> ids, Vec3i delta) {
+        s.actions.execute(new dev.vitruvius.editor.ops.Move(ids, delta));
     }
 
     private static Vec3i delta(int axis, int d) {
@@ -439,8 +502,6 @@ public final class PropertiesWindow {
 
     private static void objectBody(EditorSession s, ObjectNode o, boolean locked) {
         if (ImGui.button("Edit in assembly workbench")) s.workbench.editSchematic(s,s.fileOf(o));
-        List<UUID> ids = List.of(o.id());
-        transformSection(s, o, ids, true);
         blocksSection(s, o);
         if (!o.wire()) frontSection(s, o);
         else cutterSection(s, o);
@@ -454,7 +515,6 @@ public final class PropertiesWindow {
 
     private static void assemblyBody(EditorSession s, AssemblyNode a, boolean locked) {
         float sc = Ui.s();
-        transformSection(s, a, List.of(a.id()), true);
         Ui.section("Assembly");
         if (a.isLinked() && ImGui.button("Open procedural workbench")) s.workbench.openFile(s.linkTarget(a,null));
         var linkedParts = a.isLinked() ? s.linkedParts(a, null) : null;
@@ -626,7 +686,6 @@ public final class PropertiesWindow {
     }
 
     private static void areaBody(EditorSession s, ExternalNode e, boolean locked) {
-        transformSection(s, e, List.of(e.id()), true);
         var type = dev.vitruvius.api.ObjectTypes.get(e.typeId());
         Ui.section(type != null ? type.displayName() : "Missing mod");
         if (type == null) {
@@ -1075,7 +1134,6 @@ public final class PropertiesWindow {
     }
 
     private static void instanceBody(EditorSession s, dev.vitruvius.editor.core.InstanceNode in) {
-        transformSection(s, in, List.of(in.id()), true);
         Ui.section("Instance");
         FolderNode f = in.target();
         ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(f == null ? MubTheme.ERR : MubTheme.DIM));
@@ -1449,13 +1507,51 @@ public final class PropertiesWindow {
 
     // ------------------------------------------------------------------------------------------ batch
 
+    private static void drawAlignment(EditorSession s, List<UUID> ids) {
+        if (!ImGui.collapsingHeader("Align position")) return;
+        List<UUID> editable = dev.vitruvius.editor.ops.Locks.editableTransforms(s.scene(), ids);
+        Box union = boxOf(s, editable);
+        Box active = s.selection.active() == null ? null : boxOf(s, List.of(s.selection.active()));
+        ImGui.setNextItemWidth(-1);
+        if (ImGui.beginCombo("##alignReference", ALIGN_OPTIONS[alignReference])) {
+            for (int i = 0; i < ALIGN_OPTIONS.length; i++) {
+                if (ImGui.selectable(ALIGN_OPTIONS[i], i == alignReference)) alignReference = i;
+            }
+            ImGui.endCombo();
+        }
+        if (alignReference == 3) ImGui.inputInt("Coordinate", ALIGN_COORDINATE);
+        Vec3i reference = switch (alignReference) {
+            case 0 -> active == null ? null : active.min();
+            case 1 -> union == null ? null : union.min();
+            case 2 -> s.cursor3d;
+            default -> new Vec3i(ALIGN_COORDINATE.get(), ALIGN_COORDINATE.get(), ALIGN_COORDINATE.get());
+        };
+        ImGui.beginDisabled(reference == null);
+        for (int axis = 0; axis < 3; axis++) {
+            if (axis > 0) ImGui.sameLine();
+            if (!ImGui.button("Align " + AXES[axis]) || reference == null) continue;
+            List<dev.vitruvius.editor.ops.Command> commands = new java.util.ArrayList<>();
+            for (UUID id : editable) {
+                Box box = boxOf(s, List.of(id));
+                if (box == null) continue;
+                int distance = reference.get(axis) - box.min().get(axis);
+                if (distance == 0) continue;
+                var command = new dev.vitruvius.editor.ops.Move(List.of(id), delta(axis, distance));
+                if (command.check(s.context()).isEmpty()) commands.add(command);
+            }
+            if (!commands.isEmpty()) s.actions.transaction("Align " + AXES[axis], commands);
+        }
+        ImGui.endDisabled();
+    }
+
     private static void drawBatch(EditorSession s) {
         float sc = Ui.s();
         List<UUID> ids = s.selection.ids();
         Box box = boxOf(s, ids);
         ImDrawList dl = ImGui.getWindowDrawList();
         MubTheme.push(MubTheme.uiBold());
-        ImGui.text(ids.size() + " objects");
+        long locked = ids.stream().map(s.scene()::byId).filter(java.util.Objects::nonNull).filter(Node::editLocked).count();
+        ImGui.text(ids.size() + " selected · " + (ids.size() - locked) + " editable · " + locked + " locked");
         ImGui.popFont();
         if (box != null) {
             Ui.smallDim(String.format(Locale.ROOT, "bounds %d × %d × %d", box.size().x(), box.size().y(), box.size().z()));
@@ -1464,6 +1560,11 @@ public final class PropertiesWindow {
         ImGui.beginChild("##props_batch", 0, 0, false, ImGuiWindowFlags.NoNavInputs);
         Node first = s.scene().byId(ids.get(0));
         transformSection(s, first == null ? s.scene().loose() : first, ids, false);
+        if (ids.stream().map(s.scene()::byId).filter(java.util.Objects::nonNull)
+                .map(Node::localTransform).distinct().limit(2).count() > 1) {
+            Ui.smallDim("Individual transforms · Mixed");
+        }
+        drawAlignment(s, ids);
         Ui.section("Front order");
         float sq = 25 * sc;
         if (ImGui.button("Front")) s.actions.run("front.front");

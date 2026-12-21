@@ -86,7 +86,7 @@ public final class HeavymaticaUi {
         while (openKey.consumeClick()) {
             // In F6 Editor Mode, H is Blender's Hide shortcut; do not steal it here.
             if (mc.player != null && mc.gui.screen() == null && !EditorMode.isActive()) {
-                HeavymaticWindow.toggle();
+                HeavymaticWindow.toggleQuick();
             }
         }
         while (cutawayKey.consumeClick()) {

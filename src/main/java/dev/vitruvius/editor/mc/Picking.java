@@ -10,6 +10,9 @@ import dev.vitruvius.editor.pick.WorldBoxes;
 import dev.vitruvius.scene.LiveScene;
 import dev.vitruvius.schematic.BlockPaletteGrid;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -65,25 +68,19 @@ public final class Picking {
         return new double[] {o[0], o[1], o[2], d[0], d[1], d[2]};
     }
 
-    /** The first non-air block in {@link LiveScene} along a ray, or null. */
-    static Vec3i raycastSchematic(double[] ray) {
+    /**
+     * First composed schematic voxel along the ray. Placement can query all visible surfaces while selection can
+     * disregard voxels belonging to inactive projects.
+     */
+    public static BlockHitResult schematicSurface(Vec3 from, Vec3 to, boolean foregroundOnly) {
         LiveScene live = LiveScene.shared();
         if (!live.isRenderingEnabled() || live.populatedSections().isEmpty()) return null;
-        double ox = ray[0], oy = ray[1], oz = ray[2];
-        double dx = ray[3], dy = ray[4], dz = ray[5];
-        double step = 0.25;
-        int prevX = Integer.MIN_VALUE, prevY = Integer.MIN_VALUE, prevZ = Integer.MIN_VALUE;
-        for (double t = 0; t <= MAX_DIST; t += step) {
-            int bx = (int) Math.floor(ox + dx * t);
-            int by = (int) Math.floor(oy + dy * t);
-            int bz = (int) Math.floor(oz + dz * t);
-            if (bx == prevX && by == prevY && bz == prevZ) continue;
-            prevX = bx; prevY = by; prevZ = bz;
-            if (!BlockPaletteGrid.isAir(live.blockStateAt(bx, by, bz))) {
-                return new Vec3i(bx, by, bz);
-            }
-        }
-        return null;
+        return BlockGetter.traverseBlocks(from, to, live, (scene, pos) -> {
+            int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+            if (foregroundOnly && scene.dimmedAt(x, y, z)) return null;
+            if (BlockPaletteGrid.isAir(scene.blockStateAt(x, y, z))) return null;
+            return Shapes.block().clip(from, to, pos);
+        }, scene -> null);
     }
 
     /** The owner under a window position, plus the cycle order for Alt. {@code null} when nothing is there. */
@@ -91,11 +88,16 @@ public final class Picking {
 
     public static Result pickAt(EditorSession s, Minecraft mc, double sx, double sy) {
         WorldBoxes wb = s.boxes();
-        List<PickMath.Candidate> all = wb.candidates();
+        List<PickMath.Candidate> all = wb.candidates().stream().filter(c -> s.inViewportScope(c.id())).toList();
         if (all.isEmpty()) return new Result(null, List.of());
         double[] ray = rayAt(mc, sx, sy);
         double[] o = {ray[0], ray[1], ray[2]}, d = {ray[3], ray[4], ray[5]};
-        UUID primary = PickMath.choose(all, raycastSchematic(ray), o, d, MAX_DIST);
+        Vec3 from = new Vec3(o[0], o[1], o[2]);
+        Vec3 to = from.add(d[0] * MAX_DIST, d[1] * MAX_DIST, d[2] * MAX_DIST);
+        BlockHitResult surface = schematicSurface(from, to, true);
+        var hit = surface == null ? null : surface.getBlockPos();
+        Vec3i block = hit == null ? null : new Vec3i(hit.getX(), hit.getY(), hit.getZ());
+        UUID primary = PickMath.choose(all, block, o, d, MAX_DIST);
         if (primary == null) return new Result(null, List.of());
         return new Result(primary, PickMath.cycleOrder(primary, PickMath.along(all, o, d, MAX_DIST)));
     }

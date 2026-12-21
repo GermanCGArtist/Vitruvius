@@ -54,6 +54,31 @@ public final class AssetBrowserWindow {
 
     private static ThumbnailCache cache;
     private static boolean online;
+    private static final java.util.EnumMap<dev.vitruvius.editor.view.Workspaces.Kind, BrowserState> views =
+            new java.util.EnumMap<>(dev.vitruvius.editor.view.Workspaces.Kind.class);
+    private record BrowserState(String folder, String query, String preview, boolean open, boolean online,
+                                boolean procedural, float scroll) {}
+    private static dev.vitruvius.editor.view.Workspaces.Kind workspace;
+    private static float gridScroll;
+    private static boolean restoreScroll;
+
+    private static void restoreWorkspace(EditorSession session) {
+        var next = session.workspaces.active();
+        if (next == workspace) return;
+        if (workspace != null) views.put(workspace, new BrowserState(folder, SEARCH.get(), previewPath,
+                PREVIEW_OPEN.get(), online, procedural, gridScroll));
+        workspace = next;
+        BrowserState state = views.getOrDefault(next, new BrowserState("", "", null, false, false, false, 0));
+        setFolder(state.folder());
+        SEARCH.set(state.query());
+        online = state.online();
+        procedural = state.procedural();
+        previewPath = null;
+        PREVIEW_OPEN.set(false);
+        if (state.open() && state.preview() != null) openPreview(session, state.preview());
+        gridScroll = state.scroll();
+        restoreScroll = true;
+    }
 
     public static ThumbnailCache cache(EditorSession s) {
         if (cache == null) cache = new ThumbnailCache(s.schematicsDir().resolve(".vitruvius-thumbs"));
@@ -81,9 +106,14 @@ public final class AssetBrowserWindow {
     public static void draw(EditorSession s) {
         float sc = Ui.s();
         var vp = ImGui.getMainViewport();
-        ImGui.setNextWindowPos(vp.getPosX() + vp.getSizeX() * 0.2f, vp.getPosY() + vp.getSizeY() - 300 * sc - 40 * sc, ImGuiCond.FirstUseEver);
-        ImGui.setNextWindowSize(vp.getSizeX() * 0.6f, 300 * sc, ImGuiCond.FirstUseEver);
-        boolean visible = Ui.beginWindow("06 ASSETS###Assets", OPEN, 0, 0.96f);
+        restoreWorkspace(s);
+        boolean library = workspace == dev.vitruvius.editor.view.Workspaces.Kind.ASSETS;
+        float width = library ? vp.getSizeX() * .74f : vp.getSizeX() * .6f;
+        float height = library ? Math.max(220 * sc, vp.getSizeY() - 150 * sc) : 300 * sc;
+        ImGui.setNextWindowPos(vp.getPosX() + (library ? 54 * sc : vp.getSizeX() * .2f),
+                vp.getPosY() + vp.getSizeY() - height - 40 * sc, ImGuiCond.FirstUseEver);
+        ImGui.setNextWindowSize(width, height, ImGuiCond.FirstUseEver);
+        boolean visible = Ui.beginWindow(s.workspaces.window(s, "Assets", "Assets"), OPEN, 0, 0.96f);
         if (!OPEN.get()) {
             OPEN.set(true);
             s.showAssets = false;
@@ -109,7 +139,6 @@ public final class AssetBrowserWindow {
                 drawPreview(s, sc);
                 return;
             }
-            ImGui.sameLine();
             refresh(s);
             // ---- top: path, search, size
             ImGui.alignTextToFramePadding();
@@ -131,7 +160,7 @@ public final class AssetBrowserWindow {
             ImGui.setNextItemWidth(120 * sc);
             ImGui.sliderFloat("##atile", TILE, 56, 192, "Size %.0f");
             // ---- left: folders
-            float leftW = 170 * sc;
+            float leftW = Math.min(170 * sc, ImGui.getContentRegionAvailX() * .26f);
             ImGui.beginChild("##afolders", leftW, 0, true);
             if (!folder.isEmpty() && ImGui.selectable(".. (up)")) setFolder(folder.contains("/") ? folder.substring(0, folder.lastIndexOf('/')) : "");
             for (String sub : subfolders) {
@@ -141,6 +170,12 @@ public final class AssetBrowserWindow {
             ImGui.sameLine();
             // ---- right: grid
             ImGui.beginChild("##agrid", 0, 0, false);
+            if (restoreScroll) {
+                ImGui.setScrollY(gridScroll);
+                restoreScroll = false;
+            } else {
+                gridScroll = ImGui.getScrollY();
+            }
             grid(s, sc);
             ImGui.endChild();
         }
@@ -208,9 +243,12 @@ public final class AssetBrowserWindow {
             if (i % cols != 0) ImGui.sameLine(0, pad);
             ImGui.pushID(i);
             float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
-            ImGui.invisibleButton("##tile", tile, tile + fh + 4 * sc);
+            boolean clicked = ImGui.invisibleButton("##tile", tile, tile + fh + 4 * sc);
             boolean hot = ImGui.isItemHovered();
             String rel = s.schematicsDir().relativize(p).toString().replace('\\', '/');
+            if (rel.equals("Workspace fixture.litematic")) {
+                dev.vitruvius.editor.EditorUiTest.item(dev.vitruvius.editor.EditorUiTest.Target.ASSET_FIXTURE);
+            }
             boolean visibleNow = ImGui.isItemVisible();
             ThumbnailCache.Entry e = visibleNow ? c.get(p) : null;       // only what is on screen is made
             dl.addRectFilled(x, y, x + tile, y + tile, Ui.c(hot ? MubTheme.SURFACE : MubTheme.BG, 0.9f), 0f);
@@ -222,7 +260,7 @@ public final class AssetBrowserWindow {
             } else if (visibleNow) {
                 EditorIcons.spinner(dl, x + tile * 0.5f, y + tile * 0.5f, tile * 0.12f, Ui.c(MubTheme.DIM), time);
             }
-            dl.addRect(x, y, x + tile, y + tile, Ui.c(hot ? MubTheme.ACCENT : MubTheme.LINE), 0f, 0, 1f);
+            dl.addRect(x, y, x + tile, y + tile, Ui.c(hot || rel.equals(previewPath) ? MubTheme.ACCENT : MubTheme.LINE), 0f, 0, 1f);
             String name = p.getFileName().toString();
             int dot = name.lastIndexOf('.');
             String label = dot > 0 ? name.substring(0, dot) : name;
@@ -235,7 +273,10 @@ public final class AssetBrowserWindow {
                         + (info.author().isBlank() || info.author().equals("Unknown") ? "" : "\nby " + info.author())
                         + "\n" + rel + "\n\nDrag into the view to place it, double-click for a 3D preview");
             }
-            if (hot && ImGui.isMouseDoubleClicked(0)) openPreview(s, rel);
+            boolean inspect = workspace == dev.vitruvius.editor.view.Workspaces.Kind.ASSETS
+                    ? clicked && dragging == null : hot && ImGui.isMouseDoubleClicked(0);
+            if (inspect && rel.toLowerCase(Locale.ROOT).endsWith(".litematic") && !rel.equals(previewPath)) openPreview(s, rel);
+            else if (inspect && rel.equals(previewPath)) PREVIEW_OPEN.set(true);
             if (ImGui.beginDragDropSource(ImGuiDragDropFlags.SourceNoHoldToOpenOthers)) {
                 ImGui.setDragDropPayload("VIT_ASSET", rel);
                 ImGui.text("Place " + label);
@@ -281,9 +322,20 @@ public final class AssetBrowserWindow {
     private static void drawPreview(EditorSession s, float sc) {
         if (!previewOpen()) return;
         ImGui.setNextWindowSize(680 * sc, 600 * sc, ImGuiCond.FirstUseEver);
-        if (Ui.beginWindow("PREVIEW: " + previewPath + "###Asset preview", PREVIEW_OPEN, 0, 0.98f)) {
+        if (Ui.beginWindow(s.workspaces.window(s, "Asset preview · " + previewPath, "Asset preview"), PREVIEW_OPEN, 0, 0.98f)) {
+            var entry = cache(s).get(s.schematicsDir().resolve(previewPath));
+            if (entry.info() != null) {
+                var info = entry.info();
+                ImGui.textWrapped(info.sizeText() + " · " + info.blocks() + " blocks");
+                if (!info.author().isBlank() && !info.author().equals("Unknown")) ImGui.textWrapped("By " + info.author());
+            }
             PREVIEW.drawInspectorPreview(ImGui.getContentRegionAvailX());
-            if (Ui.button("Place at the 3D cursor or view", true, true, 0, null)) {
+            boolean schematic = previewPath.toLowerCase(Locale.ROOT).endsWith(".litematic");
+            if (schematic) {
+                if (Ui.button("Place in viewport", true, true, 0, null)) s.beginLibraryPlacement(previewPath);
+                dev.vitruvius.editor.EditorUiTest.item(dev.vitruvius.editor.EditorUiTest.Target.PLACE_FIXTURE);
+            }
+            if (Ui.button("Place at the 3D cursor or view", false, true, 0, null)) {
                 AssetPlacer.place(s, previewPath, s.placeBlock());
             }
         }

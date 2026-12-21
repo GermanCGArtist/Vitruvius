@@ -31,8 +31,13 @@ public final class Delete extends BaseCommand {
             if (n instanceof LooseNode) return new Refusal("Loose placements cannot be deleted as a group; delete the items");
             Refusal r = Nodes.readOnly(n);
             if (r != null) return r;
+            if (hasLockedDescendant(n)) return new Refusal(Nodes.q(n) + " contains a locked descendant");
         }
         return null;
+    }
+
+    private static boolean hasLockedDescendant(Node root) {
+        return root.children().stream().anyMatch(n -> n.locked(Node.LOCK_EDIT) || hasLockedDescendant(n));
     }
 
     @Override

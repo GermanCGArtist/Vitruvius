@@ -100,7 +100,9 @@ public final class WorkbenchWindow {
     private static final long NUMERIC_PREVIEW_DELAY = TimeUnit.MILLISECONDS.toNanos(75);
     private enum Layout { SPLIT, GRAPH, MODEL }
     private Layout layout=Layout.SPLIT;
-    private boolean showTree;
+    private boolean showTree = true;
+    private String layoutKey;
+    private float treeFraction = .37f;
     private float viewerFraction=.44f, parameterFraction=.32f;
     private int thumbnailRevision;
     private EditorSession session;
@@ -561,6 +563,11 @@ public final class WorkbenchWindow {
 
     public void draw(EditorSession session) {
         this.session=session;
+        String nextLayout = session.workspaces.layoutKey(session) + ".workbench";
+        if (!nextLayout.equals(layoutKey)) {
+            layoutKey = nextLayout;
+            loadLayout(session);
+        }
         if (!navLoaded) {
             nodes.trackpadNav=session.flag("nodeTrackpadNav",nodes.trackpadNav);
             nodes.invertTrackpadPan=session.flag("nodeTrackpadInvert",nodes.invertTrackpadPan);
@@ -575,8 +582,9 @@ public final class WorkbenchWindow {
         refresh();
         pythonEditor.tickExternalWatch(graph,(target,disk)->edit("External Python script",()->target.code=disk));
         var vp=ImGui.getMainViewport();
-        ImGui.setNextWindowPos(vp.getPosX(),vp.getPosY());
-        ImGui.setNextWindowSize(vp.getSizeX(),vp.getSizeY());
+        float workspaceBar = dev.vitruvius.editor.view.Workspaces.height();
+        ImGui.setNextWindowPos(vp.getPosX(),vp.getPosY() + workspaceBar);
+        ImGui.setNextWindowSize(vp.getSizeX(),vp.getSizeY() - workspaceBar);
         ImGui.setNextWindowBgAlpha(1);
         ImGui.begin("Assembly workbench",ImGuiWindowFlags.NoTitleBar|ImGuiWindowFlags.NoMove|ImGuiWindowFlags.NoResize|ImGuiWindowFlags.NoDocking);
         ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing,8*Ui.s(),6*Ui.s());
@@ -589,8 +597,10 @@ public final class WorkbenchWindow {
                 (target,code)->edit("Python script",()->target.code=code));
 
         float w=ImGui.getContentRegionAvailX(), h=ImGui.getContentRegionAvailY();
-        if (showTree || library) drawBrowser(w,h);
-        float mainWidth=ImGui.getContentRegionAvailX();
+        boolean rightTree = layout == Layout.SPLIT && (showTree || library);
+        if (!rightTree && (showTree || library)) drawBrowser(Math.min(210 * Ui.s(), w * .22f), h);
+        float side = rightTree ? Math.min(290 * Ui.s(), w * .28f) : 0;
+        float mainWidth = ImGui.getContentRegionAvailX() - (rightTree ? side + 8 * Ui.s() : 0);
         if (layout!=Layout.GRAPH) drawViewport(session,layout==Layout.MODEL?mainWidth:Math.max(1,mainWidth*viewerFraction),h);
         else { view.hovered=false; strokeActive=false; painted.clear(); }
         if (layout==Layout.SPLIT) {
@@ -599,15 +609,47 @@ public final class WorkbenchWindow {
                 viewerFraction=Math.clamp(viewerFraction+ImGui.getIO().getMouseDelta().x/mainWidth,.28f,.72f);
             ImGui.sameLine();
         }
-        if (layout!=Layout.MODEL) drawWorkspace(session,h);
+        if (rightTree) {
+            float graphWidth = Math.max(1, ImGui.getContentRegionAvailX() - side - 8 * Ui.s());
+            drawWorkspace(session, graphWidth, h, false);
+            ImGui.sameLine();
+            ImGui.beginChild("##workbench_right", side, h, false);
+            drawBrowser(0, showInspector ? Math.max(80 * Ui.s(), h * treeFraction) : h);
+            if (showInspector) {
+                if (splitter("Resize assembly tree", ImGui.getContentRegionAvailX(), 5 * Ui.s(), ImGuiMouseCursor.ResizeNS)) {
+                    treeFraction = Math.clamp(treeFraction + ImGui.getIO().getMouseDelta().y / Math.max(1, h), .15f, .8f);
+                }
+                panelTitle(showAssetTab ? "Asset" : "Properties");
+                drawWorkbenchInspector(session, 0);
+            }
+            ImGui.endChild();
+        } else if (layout!=Layout.MODEL) drawWorkspace(session, 0, h, true);
         else nodes.hovered=false;
         area=nodes.hovered?Area.GRAPH:view.hovered?Area.VIEW:Area.NONE;
         ImGui.popStyleVar();
         ImGui.end();
+        if (!ImGui.isMouseDown(0)) {
+            session.setUiSetting(layoutKey, layout.name() + "," + viewerFraction + "," + parameterFraction + ","
+                    + treeFraction + "," + showTree + "," + showInspector);
+        }
     }
 
-    private void drawBrowser(float w,float h) {
-        float side=Math.min(210*Ui.s(),w*.22f);
+    private void loadLayout(EditorSession session) {
+        String[] parts = session.uiSetting(layoutKey, "SPLIT,.44,.32,.37,true,true").split(",");
+        if (parts.length != 6) return;
+        try {
+            layout = Layout.valueOf(parts[0]);
+            viewerFraction = Math.clamp(Float.parseFloat(parts[1]), .28f, .72f);
+            parameterFraction = Math.clamp(Float.parseFloat(parts[2]), .15f, .7f);
+            treeFraction = Math.clamp(Float.parseFloat(parts[3]), .15f, .8f);
+            showTree = Boolean.parseBoolean(parts[4]);
+            showInspector = Boolean.parseBoolean(parts[5]);
+        } catch (IllegalArgumentException ignored) {
+            // Keep the initialized values when a layout setting is damaged.
+        }
+    }
+
+    private void drawBrowser(float side,float h) {
         ImGui.beginChild("##side",side,h,true);
         panelTitle("Assemblies");
         if (ImGui.selectable(Ui.fitEnd(name.get(),ImGui.getContentRegionAvailX())+"###root",scope.isEmpty()))
@@ -662,8 +704,8 @@ public final class WorkbenchWindow {
         ImGui.endChild();
     }
 
-    private void drawWorkspace(EditorSession session,float h) {
-        ImGui.beginChild("##workspace",0,h,false);
+    private void drawWorkspace(EditorSession session, float width, float h, boolean bottomInspector) {
+        ImGui.beginChild("##workspace",width,h,false);
         graphToolbar(session);
         if (ImGui.smallButton("Node Properties")) showAssetTab=false;
         ImGui.sameLine();
@@ -672,19 +714,23 @@ public final class WorkbenchWindow {
         float available=ImGui.getContentRegionAvailY()-dividerHeight-2*ImGui.getStyle().getItemSpacingY();
         float minParameterFraction=Math.clamp(110*Ui.s()/Math.max(1,available),.15f,.33f);
         float inspectorH=Math.max(1,available*Math.max(minParameterFraction,parameterFraction));
-        nodes.draw(0,showInspector?Math.max(1,available-inspectorH):0);
-        if (showInspector) {
+        nodes.draw(0,showInspector && bottomInspector ? Math.max(1,available-inspectorH):0);
+        if (showInspector && bottomInspector) {
             if (splitter("Resize parameters",ImGui.getContentRegionAvailX(),dividerHeight,ImGuiMouseCursor.ResizeNS))
                 parameterFraction=Math.clamp(inspectorH/Math.max(1,available)-ImGui.getIO().getMouseDelta().y/Math.max(1,available),
                         minParameterFraction,.7f);
-            ImGui.beginChild("##inspector",0,inspectorH,true);
-            if (showAssetTab) drawAssetTab(session);
-            else if (selected!=null) {
-                ImGui.pushID(selected.id);
-                inspector(selected);
-                ImGui.popID();
-            }
-            ImGui.endChild();
+            drawWorkbenchInspector(session, inspectorH);
+        }
+        ImGui.endChild();
+    }
+
+    private void drawWorkbenchInspector(EditorSession session, float height) {
+        ImGui.beginChild("##inspector", 0, height, true);
+        if (showAssetTab) drawAssetTab(session);
+        else if (selected != null) {
+            ImGui.pushID(selected.id);
+            inspector(selected);
+            ImGui.popID();
         }
         ImGui.endChild();
     }

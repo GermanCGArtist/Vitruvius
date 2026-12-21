@@ -182,13 +182,25 @@ public final class EditorActions {
         return stack.get().context().scene();
     }
 
+    private UUID propertyTarget;
+
+    public void withPropertyTarget(UUID id, Runnable draw) {
+        UUID previous = propertyTarget;
+        propertyTarget = id;
+        try {
+            draw.run();
+        } finally {
+            propertyTarget = previous;
+        }
+    }
+
     private List<UUID> ids() {
-        return sel.ids();
+        return propertyTarget == null ? sel.ids() : List.of(propertyTarget);
     }
 
     private List<Node> nodes() {
         List<Node> out = new ArrayList<>();
-        for (UUID id : sel.ids()) {
+        for (UUID id : ids()) {
             Node n = scene().byId(id);
             if (n != null) out.add(n);
         }
@@ -244,6 +256,7 @@ public final class EditorActions {
         List<UUID> out = new ArrayList<>();
         for (Node n : scene().allNodes()) {
             if (TreeModel.effectivelyHidden(n) || TreeModel.lockedPart(n) || n instanceof ProjectNode || n instanceof LooseNode) continue;
+            if (host.session() != null && !host.session().inViewportScope(n.id())) continue;
             boolean match = switch (how) {
                 case "file" -> n instanceof ObjectNode o && a instanceof ObjectNode ao && fileName(o.file()).equals(fileName(ao.file()));
                 case "parent" -> n.parent() == a.parent();
@@ -535,7 +548,8 @@ public final class EditorActions {
             case "select.all": {
                 List<UUID> all = new ArrayList<>();
                 for (Node n : scene.allNodes()) {
-                    if ((n instanceof ObjectNode || n instanceof AssemblyNode || n instanceof EmptyNode) && scene.ownerOf(n) == n && !TreeModel.effectivelyHidden(n)) all.add(n.id());
+                    if ((n instanceof ObjectNode || n instanceof AssemblyNode || n instanceof EmptyNode) && scene.ownerOf(n) == n && !TreeModel.effectivelyHidden(n)
+                            && (host.session() == null || host.session().inViewportScope(n.id()))) all.add(n.id());
                 }
                 sel.setAll(all);
                 return true;

@@ -92,6 +92,7 @@ public final class EditorChrome {
         float toolbarBottom = drawToolbar(s, vp, sc);
         if (s != null) toolbarBottom = drawLayerBar(s, vp, sc, toolbarBottom);
         bottom = toolbarBottom;
+        if (s != null && !s.workspaces.classic(s) && !s.windowsHidden) drawTools(s, vp, sc, toolbarBottom);
         drawStatusBar(s, vp, sc);
         drawFlyHud(vp, sc, toolbarBottom);
     }
@@ -188,9 +189,25 @@ public final class EditorChrome {
         }
     }
 
+    private static void drawTools(EditorSession s, ImGuiViewport vp, float sc, float top) {
+        float pad = 4 * sc, h = 27 * sc;
+        ImGui.setNextWindowPos(vp.getPosX() + 10 * sc, top + 8 * sc);
+        ImGui.setNextWindowSize(31 * sc + pad * 2, h * 4 + pad * 5);
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, pad, pad);
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, pad, pad);
+        if (ImGui.begin("##vitruvius-viewport-tools", FIXED | ImGuiWindowFlags.NoFocusOnAppearing)) {
+            if (btn(new Btn("sel", "cursor", null, null, s.tool() == Tool.SELECT, true, "Select (W)"), false, false, sc, h)) s.setTool(Tool.SELECT);
+            if (btn(new Btn("mov", "move", null, null, s.tool() == Tool.MOVE, true, "Move (G)"), false, false, sc, h)) s.setTool(Tool.MOVE);
+            if (btn(new Btn("rot", "rotate", null, null, s.tool() == Tool.ROTATE, true, "Rotate (R)"), false, false, sc, h)) s.setTool(Tool.ROTATE);
+            if (btn(new Btn("box", "box", null, null, s.gizmo.hint() == Gizmo.Hint.BOX, true, "Box select (B)"), false, false, sc, h)) s.gizmo.armBox();
+        }
+        ImGui.end();
+        ImGui.popStyleVar(2);
+    }
+
     private static float drawToolbar(EditorSession s, ImGuiViewport vp, float sc) {
         float pad = 4 * sc, h = 28 * sc, barH = h + 2 * pad;
-        float topOffset = 10 * sc;
+        float topOffset = Workspaces.height() + 8 * sc;
         if (neurathSpectating()) {
             MubTheme.push(MubTheme.small());
             float pillBottom = 12f + ImGui.getFontSize() + 12f;
@@ -209,6 +226,7 @@ public final class EditorChrome {
         Btn mov = new Btn("mov", "move", "Move", "G", s != null && s.tool() == Tool.MOVE, s != null, "Move tool: drag the gizmo, or press G and type an amount");
         Btn rot = new Btn("rot", "rotate", "Rotate", "R", s != null && s.tool() == Tool.ROTATE, s != null, "Rotate tool: click or drag the ring, or press R and type degrees");
         Btn box = new Btn("box", "box", "Box", "B", s != null && s.gizmo.modal() && s.gizmo.hint() == Gizmo.Hint.BOX, s != null, "Box select: drag a rectangle (Shift adds, Ctrl subtracts)");
+        boolean classicTools = s != null && s.workspaces.classic(s);
         boolean hasSel = s != null && !s.selection.isEmpty();
         boolean canMirror = hasSel && !s.selectionLocked();
         Btn mir = new Btn("mir", "mirror", null, "Ctrl M", false, canMirror, canMirror ? "Mirror X (Ctrl M)" : hasSel ? "Mirror X: the selection is locked" : "Mirror X: nothing selected");
@@ -250,7 +268,7 @@ public final class EditorChrome {
             need = 2 * pad + chipW;
             if (s != null) {
                 need += sep + btnWidth(add, labels, caps, sc) + sep;
-                for (Btn b : new Btn[] {sel, mov, rot, box}) need += btnWidth(b, labels, caps, sc) + 4 * sc;
+                if (classicTools) for (Btn b : new Btn[] {sel, mov, rot, box}) need += btnWidth(b, labels, caps, sc) + 4 * sc;
                 need += sep + btnWidth(mir, labels, caps, sc);
                 if (stage < 3) {
                     need += sep + btnWidth(snap, labels, caps, sc) + 4 * sc + comboW + 4 * sc + btnWidth(local, labels, caps, sc);
@@ -273,7 +291,7 @@ public final class EditorChrome {
         ImGui.pushStyleVar(ImGuiStyleVar.WindowBorderSize, 1f);
         ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 4 * sc, 0);
         ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 8 * sc, 4.5f * sc);
-        ImGui.pushStyleColor(ImGuiCol.WindowBg, MubTheme.u32(MubTheme.PANEL, 0.95f));
+        ImGui.pushStyleColor(ImGuiCol.WindowBg, Ui.c(MubTheme.PANEL, 0.95f));
         ImGui.pushStyleColor(ImGuiCol.Border, MubTheme.u32(MubTheme.BORDER_HI));
         if (ImGui.begin("##la_toolbar", FIXED | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav)) {
             ImDrawList dl = ImGui.getWindowDrawList();
@@ -297,15 +315,16 @@ public final class EditorChrome {
                     ContextMenus.anchor(ImGui.getItemRectMinX(), ImGui.getItemRectMaxY() + 4 * sc);
                     ContextMenus.openAdd(s);
                 }
-                ImGui.sameLine(0, sep);
-                // 3. tools
-                if (btn(sel, labels, caps, sc, h)) s.setTool(Tool.SELECT);
-                ImGui.sameLine();
-                if (btn(mov, labels, caps, sc, h)) s.setTool(Tool.MOVE);
-                ImGui.sameLine();
-                if (btn(rot, labels, caps, sc, h)) s.setTool(Tool.ROTATE);
-                ImGui.sameLine();
-                if (btn(box, labels, caps, sc, h)) s.gizmo.armBox();
+                if (classicTools) {
+                    ImGui.sameLine(0, sep);
+                    if (btn(sel, labels, caps, sc, h)) s.setTool(Tool.SELECT);
+                    ImGui.sameLine();
+                    if (btn(mov, labels, caps, sc, h)) s.setTool(Tool.MOVE);
+                    ImGui.sameLine();
+                    if (btn(rot, labels, caps, sc, h)) s.setTool(Tool.ROTATE);
+                    ImGui.sameLine();
+                    if (btn(box, labels, caps, sc, h)) s.gizmo.armBox();
+                }
                 // 4. mirror
                 ImGui.sameLine(0, sep);
                 if (btn(mir, labels, caps, sc, h)) s.actions.run("t.mirror");
@@ -338,6 +357,7 @@ public final class EditorChrome {
                     // 7. windows
                     ImGui.sameLine(0, sep);
                     if (btn(win, false, false, sc, h)) ImGui.openPopup("##winmenu");
+                    dev.vitruvius.editor.EditorUiTest.item(dev.vitruvius.editor.EditorUiTest.Target.WINDOWS);
                     drawWindowsMenu(s);
                     ImGui.sameLine();
                     if (btn(topv, false, false, sc, h)) s.showTopView = !s.showTopView;
@@ -375,22 +395,29 @@ public final class EditorChrome {
         }
     }
 
-    private static void windowItems(EditorSession s) {
+    static void windowItems(EditorSession s) {
         if (ImGui.menuItem("New project...")) {
             s.showScene = true;
             s.windowsHidden = false;
             s.newProjectRequest = true;
         }
-        if (ImGui.menuItem("Scene", "", s.showScene)) s.showScene = !s.showScene;
+        if (ImGui.menuItem("Outliner", "", s.showScene)) s.showScene = !s.showScene;
         if (ImGui.menuItem("Properties", "", s.showProperties)) s.showProperties = !s.showProperties;
         if (ImGui.menuItem("Top view", "", s.showTopView)) s.showTopView = !s.showTopView;
-        if (ImGui.menuItem("Assembly workbench")) s.workbench.open = true;
+        if (ImGui.menuItem("Assembly workbench")) s.workspaces.request(Workspaces.Kind.ASSEMBLY);
         boolean mcp = dev.vitruvius.mcp.McpBridge.running();
         if (ImGui.menuItem("MCP server (AI clients)", "", mcp)) dev.vitruvius.mcp.McpBridge.setEnabled(!mcp);
         Ui.tooltip("Lets an AI client such as Claude Code build node setups in the Assembly Workbench.\n"
                 + "Server: " + dev.vitruvius.mcp.McpBridge.status() + "\n"
                 + "Claude Code: claude mcp add --transport http vitruvius " + (dev.vitruvius.mcp.McpBridge.url() != null ? dev.vitruvius.mcp.McpBridge.url() : "http://127.0.0.1:" + dev.vitruvius.mcp.McpBridge.DEFAULT_PORT + "/mcp"));
         if (ImGui.menuItem("Asset browser", "Ctrl Shift A", s.showAssets)) s.showAssets = !s.showAssets;
+        if (ImGui.menuItem("Planning", "", dev.vitruvius.editor.plan.PlanningWindow.isOpen())) {
+            if (dev.vitruvius.editor.plan.PlanningWindow.isOpen()) dev.vitruvius.editor.plan.PlanningWindow.setVisible(false);
+            else {
+                var project = s.scene().activeProject();
+                if (project != null) dev.vitruvius.editor.plan.PlanningWindow.open(s, List.of(project));
+            }
+        }
         if (ImGui.menuItem("Heavymatica", "", dev.vitruvius.heavymatica.ui.HeavymaticWindow.isWindowOpen())) {
             dev.vitruvius.heavymatica.ui.HeavymaticWindow.toggle();
         }
@@ -421,13 +448,7 @@ public final class EditorChrome {
         ImGui.separator();
         if (ImGui.menuItem("Hide all windows", "Tab")) s.windowsHidden = !s.windowsHidden;
         ImGui.separator();
-        if (ImGui.menuItem("Reset layout")) {
-            s.resetLayout = true;
-            s.showScene = true;
-            s.showProperties = true;
-            s.showTopView = true;
-            s.windowsHidden = false;
-        }
+        s.workspaces.layoutMenu(s);
     }
 
     private static void drawOverflow(EditorSession s) {
@@ -502,7 +523,7 @@ public final class EditorChrome {
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 10 * sc, 0f);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
-        ImGui.pushStyleColor(ImGuiCol.WindowBg, MubTheme.u32(MubTheme.BG));
+        ImGui.pushStyleColor(ImGuiCol.WindowBg, Ui.c(MubTheme.BG));
         if (ImGui.begin("##la_status", FIXED | ImGuiWindowFlags.NoBringToFrontOnFocus | ImGuiWindowFlags.NoFocusOnAppearing
                 | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoInputs)) {
             ImDrawList dl = ImGui.getWindowDrawList();
@@ -574,6 +595,8 @@ public final class EditorChrome {
     private static final List<Hint> HINTS_BOX = List.of(Hint.of("select", "drag"), Hint.of("add", "Shift"), Hint.of("subtract", "Ctrl"), Hint.of("cancel", "Esc"));
 
     private static List<Hint> hintsFor(EditorSession s) {
+        if (s != null && s.libraryAssetToPlace != null) return List.of(Hint.of("place", "click"),
+                Hint.of("rotate", "R"), Hint.of("mirror", "M"), Hint.of("cancel", "Esc"));
         if (s != null && s.eyedropping()) return List.of(Hint.of("pick the cutter", "click"), Hint.of("cancel", "Esc"));
         if (EditorCamera.get().isFlying()) return HINTS_FLY;
         if (SceneWindow.isRenaming()) return HINTS_RENAME;
@@ -601,11 +624,20 @@ public final class EditorChrome {
 
     /** "Nothing selected" / "tunnel_segment · 8×6×7 at 12, 64, -3 · array ×6" / "3 objects · 40×16×22". */
     private static String summary(EditorSession s) {
-        if (s == null || s.selection.isEmpty()) return "Nothing selected";
+        if (s == null || s.selection.isEmpty()) {
+            var target = EditorCamera.get().target();
+            return "View · " + (int) Math.floor(target.x) + ", " + (int) Math.floor(target.y) + ", " + (int) Math.floor(target.z);
+        }
         List<UUID> ids = s.selection.ids();
         Box b = s.boxes().unionOf(s.scene(), ids);
         String size = b == null ? "" : " · " + b.size().x() + "×" + b.size().y() + "×" + b.size().z();
-        if (ids.size() > 1) return ids.size() + " objects" + size;
+        if (ids.size() > 1) {
+            long projects = ids.stream().map(s.scene()::byId).filter(java.util.Objects::nonNull)
+                    .map(s.scene()::projectOf).distinct().count();
+            long editLocked = ids.stream().map(s.scene()::byId).filter(java.util.Objects::nonNull).filter(Node::editLocked).count();
+            String selected = editLocked == 0 ? ids.size() + " objects" : (ids.size() - editLocked) + " editable · " + editLocked + " locked";
+            return selected + size + (projects > 1 ? " · " + projects + " projects" : "");
+        }
         Node n = s.scene().byId(ids.get(0));
         if (n == null) return "Nothing selected";
         if (n instanceof ProjectNode) return n.name() + " · project";

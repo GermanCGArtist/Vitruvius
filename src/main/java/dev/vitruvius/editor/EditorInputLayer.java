@@ -15,7 +15,6 @@ import dev.vitruvius.editor.view.Toasts;
 import dev.vitruvius.editor.view.TransformHud;
 import dev.vitruvius.editor.world.WorldOverlay;
 import imgui.ImGui;
-import imgui.flag.ImGuiDockNodeFlags;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
@@ -71,13 +70,20 @@ public final class EditorInputLayer implements UiLayer {
     }
 
     private void drawUi(EditorSession s) {
+        s.workspaces.beforeDraw(s);
+        s.updateProjectEmphasis();
         if (s.workbench.open) {
+            s.workspaces.drawDockspace(s);
             s.workbench.draw(s);
+            if (s.showAssets) dev.vitruvius.editor.assets.AssetBrowserWindow.draw(s);
+            dev.vitruvius.editor.plan.PlanningWindow.draw(s);
+            s.workspaces.draw(s);
+            EditorUiTest.frame(s);
             return;
         }
         if (EditorStressTest.ON) EditorStressTest.frame();
         Minecraft mc = Minecraft.getInstance();
-        ImGui.dockSpaceOverViewport(0, ImGui.getMainViewport(), ImGuiDockNodeFlags.PassthruCentralNode | ImGuiDockNodeFlags.NoDockingOverCentralNode);
+        s.workspaces.drawDockspace(s);
 
         dev.vitruvius.editor.view.Ui.hoveredWindow = null;
         if (!s.windowsHidden) {
@@ -91,8 +97,8 @@ public final class EditorInputLayer implements UiLayer {
         }
         if (s.searchOpen) dev.vitruvius.editor.view.SearchWindow.draw(s);
         dev.vitruvius.editor.plan.PlanningWindow.draw(s);
-        s.resetLayout = false;
         EditorChrome.draw(s);
+        s.workspaces.draw(s);
         s.gizmo.frame(mc);
         s.boxEdit.frame(mc);
         TransformHud.draw(s);
@@ -179,7 +185,7 @@ public final class EditorInputLayer implements UiLayer {
         boolean layerRepeat = key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN
                 || key == GLFW.GLFW_KEY_LEFT_BRACKET || key == GLFW.GLFW_KEY_RIGHT_BRACKET;
         if (action == GLFW.GLFW_REPEAT && !s.gizmo.typedActive() && !s.boxEdit.typedActive() && !layerRepeat) return;
-        s.onKey(key, mods);
+        if (!s.libraryPlacementKey(key)) s.onKey(key, mods);
     }
 
     // ------------------------------------------------------------------ mouse
@@ -219,6 +225,11 @@ public final class EditorInputLayer implements UiLayer {
             return;
         }
         if (s != null && !overUi && action == GLFW.GLFW_PRESS && !EditorCamera.get().isNavigating()) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && s.libraryAssetToPlace != null) {
+                Picking.cancelPress();
+                s.confirmLibraryPlacement();
+                return;
+            }
             if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && s.assetPointOwner != null) {
                 Picking.cancelPress();
                 s.pickAssetPoint();

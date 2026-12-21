@@ -67,11 +67,11 @@ public final class TopViewWindow {
         float propH = Math.max(220 * sc, 0.58f * (vp.getSizeY() - 92 * sc));
         float top = vp.getPosY() + 56 * sc + propH + 8 * sc;
         float h = Math.max(220 * sc, vp.getSizeY() - top - 24 * sc - 12 * sc);
-        int cond = s.resetLayout ? imgui.flag.ImGuiCond.Always : imgui.flag.ImGuiCond.FirstUseEver;
+        int cond = imgui.flag.ImGuiCond.FirstUseEver;
         ImGui.setNextWindowPos(vp.getPosX() + vp.getSizeX() - 332 * sc, top, cond);
         ImGui.setNextWindowSize(320 * sc, h, cond);
         ImGui.setNextWindowSizeConstraints(200 * sc, 180 * sc, 4000, 4000);
-        if (Ui.beginWindow("03 TOP VIEW###Top view", OPEN, 0, 0.96f)) drawContent(s);
+        if (Ui.beginWindow(s.workspaces.window(s, "Top view", "Top view"), OPEN, 0, 0.96f)) drawContent(s);
         Ui.endWindow();
         s.showTopView = OPEN.get();
     }

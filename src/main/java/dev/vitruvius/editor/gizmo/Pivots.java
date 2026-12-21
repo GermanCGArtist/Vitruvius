@@ -14,7 +14,7 @@ public final class Pivots {
     private Pivots() {}
 
     public enum Mode {
-        MEDIAN("Median"), ACTIVE("Active object"), BOUNDS("Bounding box");
+        AUTO("Automatic"), MEDIAN("Median"), ACTIVE("Active object"), BOUNDS("Bounding box"), CURSOR("3D cursor");
 
         public final String label;
 
@@ -44,10 +44,10 @@ public final class Pivots {
     public static Vec3i compute(Mode mode, List<Box> boxes, Box active) {
         if (boxes.isEmpty()) return active == null ? Vec3i.ZERO : block(centreOf(active));
         if (mode == Mode.ACTIVE && active != null) return block(centreOf(active));
-        if (mode == Mode.BOUNDS) {
+        if (mode == Mode.BOUNDS || mode == Mode.AUTO && boxes.size() > 1) {
             Box u = boxes.get(0);
             for (Box b : boxes) u = u.union(b);
-            return block(centreOf(u));
+            return mode == Mode.AUTO ? u.min() : block(centreOf(u));
         }
         double[] sum = new double[3];
         for (Box b : boxes) {

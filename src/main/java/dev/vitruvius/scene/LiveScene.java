@@ -30,6 +30,29 @@ public final class LiveScene {
 
     private final Map<String, LivePlacement> placements = new LinkedHashMap<>();
     private final SectionGrid grid = new SectionGrid();
+    private final Map<Long, BitSet> dimmedSections = new java.util.concurrent.ConcurrentHashMap<>();
+    private Set<UUID> foregroundOwners;
+
+    /** Restricts emphasis in the editor while keeping the composed world and surface queries intact. */
+    public synchronized void emphasizeOwners(Set<UUID> owners) {
+        if (Objects.equals(foregroundOwners, owners)) return;
+        foregroundOwners = owners == null ? null : Set.copyOf(owners);
+        List<LivePlacement> active = activePlacements();
+        for (long key : grid.populatedSections()) {
+            evaluateSection(SectionGrid.sectionX(key), SectionGrid.sectionY(key), SectionGrid.sectionZ(key), active);
+        }
+        version.incrementAndGet();
+    }
+
+    public boolean dimmedAt(int x, int y, int z) {
+        BitSet bits = dimmedSections.get(SectionGrid.sectionKey(x >> 4, y >> 4, z >> 4));
+        return bits != null && bits.get(SectionGrid.localIndex(x, y, z));
+    }
+
+    public BitSet dimmedBlocks(int sx, int sy, int sz) {
+        BitSet bits = dimmedSections.get(SectionGrid.sectionKey(sx, sy, sz));
+        return bits == null ? new BitSet() : (BitSet) bits.clone();
+    }
     private final AtomicLong version = new AtomicLong(1L);
     private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
     private volatile boolean renderingEnabled = true;
@@ -129,6 +152,8 @@ public final class LiveScene {
         synchronized (this) {
             placements.clear();
             grid.clear();
+            dimmedSections.clear();
+            foregroundOwners = null;
             version.incrementAndGet();
         }
         notifyListeners();
@@ -242,11 +267,7 @@ public final class LiveScene {
         int maxSy = Math.floorDiv(box.maxExclusive().y() - 1, 16);
         int maxSz = Math.floorDiv(box.maxExclusive().z() - 1, 16);
 
-        List<LivePlacement> activeSorted = new ArrayList<>();
-        for (LivePlacement p : placements.values()) {
-            if (p.isActive()) activeSorted.add(p);
-        }
-        activeSorted.sort((a, b) -> FrontOrder.compare(a.frontOrder(), a.ownerId(), b.frontOrder(), b.ownerId()));
+        List<LivePlacement> activeSorted = activePlacements();
 
         for (int sy = minSy; sy <= maxSy; sy++) {
             for (int sz = minSz; sz <= maxSz; sz++) {
@@ -255,6 +276,13 @@ public final class LiveScene {
                 }
             }
         }
+    }
+
+    private List<LivePlacement> activePlacements() {
+        List<LivePlacement> active = new ArrayList<>();
+        for (LivePlacement placement : placements.values()) if (placement.isActive()) active.add(placement);
+        active.sort((a, b) -> FrontOrder.compare(a.frontOrder(), a.ownerId(), b.frontOrder(), b.ownerId()));
+        return active;
     }
 
     private void evaluateSection(int sx, int sy, int sz, List<LivePlacement> activeSorted) {
@@ -271,10 +299,12 @@ public final class LiveScene {
             }
         }
         if (candidates.isEmpty()) {
+            dimmedSections.remove(key);
             grid.setSection(key, null);
             return;
         }
 
+        BitSet dimmed = null;
         String[] result = null;
         for (int ly = 0; ly < 16; ly++) {
             int wy = baseY + ly;
@@ -282,25 +312,24 @@ public final class LiveScene {
                 int wz = baseZ + lz;
                 for (int lx = 0; lx < 16; lx++) {
                     int wx = baseX + lx;
-                    String chosen = evaluateVoxel(wx, wy, wz, candidates);
-                    if (chosen != null) {
+                    int voxel = (ly << 8) | (lz << 4) | lx;
+                    for (LivePlacement placement : candidates) {
+                        String raw = placement.rawBlockAt(wx, wy, wz);
+                        if (BlockPaletteGrid.isAir(raw) || isCutByBooleans(wx, wy, wz, placement)) continue;
                         if (result == null) result = new String[4096];
-                        result[(ly << 8) | (lz << 4) | lx] = chosen;
+                        result[voxel] = raw;
+                        if (foregroundOwners != null && !foregroundOwners.contains(placement.ownerId())) {
+                            if (dimmed == null) dimmed = new BitSet(4096);
+                            dimmed.set(voxel);
+                        }
+                        break;
                     }
                 }
             }
         }
+        if (dimmed == null) dimmedSections.remove(key);
+        else dimmedSections.put(key, dimmed);
         grid.setSection(key, result);
-    }
-
-    private String evaluateVoxel(int wx, int wy, int wz, List<LivePlacement> candidates) {
-        for (LivePlacement p : candidates) {
-            String raw = p.rawBlockAt(wx, wy, wz);
-            if (BlockPaletteGrid.isAir(raw)) continue;
-            if (isCutByBooleans(wx, wy, wz, p)) continue;
-            return raw;
-        }
-        return null;
     }
 
     private boolean isCutByBooleans(int wx, int wy, int wz, LivePlacement p) {

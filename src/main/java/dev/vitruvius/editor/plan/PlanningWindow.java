@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 
@@ -30,8 +31,15 @@ public final class PlanningWindow {
     private PlanningWindow() {}
 
     private static final ImBoolean OPEN = new ImBoolean(false);
+    private static final ImBoolean INCLUDE_UNKNOWN = new ImBoolean(false);
+    private static boolean verify;
+    private static Map<PlanJob.Discrepancy, Map<String, List<PlanJob.Issue>>> issueGroups;
     private static final ImBoolean ONLY_MISSING = new ImBoolean(true);
     private static final ImString FILTER = new ImString(64);
+    private record FilterState(String query, boolean onlyMissing, boolean includeUnknown) {}
+    private static final java.util.EnumMap<dev.vitruvius.editor.view.Workspaces.Kind, FilterState> filters =
+            new java.util.EnumMap<>(dev.vitruvius.editor.view.Workspaces.Kind.class);
+    private static dev.vitruvius.editor.view.Workspaces.Kind filterWorkspace;
     private static PlanJob job;
     private static String title = "";
     private static ProjectNode project;
@@ -39,8 +47,14 @@ public final class PlanningWindow {
 
     /** Starts counting for these nodes and shows the window. */
     public static void open(EditorSession s, List<Node> nodes) {
+        open(s, nodes, false);
+    }
+
+    public static void open(EditorSession s, List<Node> nodes, boolean verifyMode) {
+        verify = verifyMode;
+        issueGroups = null;
         if (nodes.isEmpty() || Reconciler.core() == null) return;
-        job = new PlanJob(Reconciler.core(), nodes);
+        job = new PlanJob(Reconciler.core(), nodes, verifyMode);
         title = nodes.size() == 1 ? nodes.get(0).name() : nodes.size() + " objects";
         project = s.scene().projectOf(nodes.get(0));
         ticked.clear();
@@ -48,6 +62,8 @@ public final class PlanningWindow {
         OPEN.set(true);
         if (job.copies() == 0) s.toast(ToastQueue.Level.INFO, "Nothing placed there to count (hidden objects are left out)");
     }
+
+    public static void setVisible(boolean visible) { OPEN.set(visible); }
 
     public static boolean isOpen() {
         return OPEN.get();
@@ -58,12 +74,28 @@ public final class PlanningWindow {
     }
 
     public static void draw(EditorSession s) {
-        if (!OPEN.get() || job == null) return;
-        job.step(4_000_000L);                                     // 4 ms a frame while counting
+        if (!OPEN.get()) return;
+        var workspace = s.workspaces.active();
+        if (workspace != filterWorkspace) {
+            if (filterWorkspace != null) {
+                filters.put(filterWorkspace, new FilterState(FILTER.get(), ONLY_MISSING.get(), INCLUDE_UNKNOWN.get()));
+            }
+            filterWorkspace = workspace;
+            FilterState filter = filters.getOrDefault(workspace, new FilterState("", true, false));
+            FILTER.set(filter.query());
+            ONLY_MISSING.set(filter.onlyMissing());
+            INCLUDE_UNKNOWN.set(filter.includeUnknown());
+        }
+        if (job != null) job.step(4_000_000L);                                     // 4 ms a frame while counting
         float sc = Ui.s();
-        ImGui.setNextWindowSize(640 * sc, 520 * sc, ImGuiCond.FirstUseEver);
-        if (Ui.beginWindow("REQUIREMENTS: " + title + "###Requirements", OPEN, 0, 0.97f)) {
-            if (!job.finished()) {
+        var viewport = ImGui.getMainViewport();
+        ImGui.setNextWindowPos(viewport.getPosX() + 56 * sc, viewport.getPosY() + 112 * sc, ImGuiCond.FirstUseEver);
+        ImGui.setNextWindowSize(Math.min(760 * sc, viewport.getSizeX() - 70 * sc),
+                Math.min(520 * sc, viewport.getSizeY() - 150 * sc), ImGuiCond.FirstUseEver);
+        if (Ui.beginWindow(s.workspaces.window(s, (verify ? "Verify" : "Planning") + (title.isBlank() ? "" : " · " + title), "Requirements"), OPEN, 0, 0.97f)) {
+            if (job == null) {
+                ImGui.textWrapped("Open a project to inspect the blocks required by its scene.");
+            } else if (!job.finished()) {
                 ImGui.progressBar((float) job.progress(), -1, 0, String.format(Locale.ROOT, "Counting %d copies… %.0f%%", job.copies(), job.progress() * 100));
             } else {
                 body(s, sc);
@@ -73,34 +105,41 @@ public final class PlanningWindow {
     }
 
     private static void body(EditorSession s, float sc) {
+        if (verify) {
+            drawIssues();
+            return;
+        }
         List<PlanJob.Line> lines = job.result();
         long totalItems = 0, missingItems = 0;
         for (PlanJob.Line l : lines) {
             totalItems += l.total();
-            missingItems += l.missing();
+            missingItems += l.gathering(INCLUDE_UNKNOWN.get());
         }
-        ImGui.checkbox("Only what is not built yet", ONLY_MISSING);
-        ImGui.sameLine();
-        ImGui.setNextItemWidth(160 * sc);
+        ImGui.checkbox("Only outstanding materials or corrections", ONLY_MISSING);
+        ImGui.checkbox("Include unknowns in gathering totals", INCLUDE_UNKNOWN);
+        ImGui.setNextItemWidth(Math.min(160 * sc, ImGui.getContentRegionAvailX()));
         ImGui.inputTextWithHint("##pfilter", "Filter items…", FILTER);
-        ImGui.sameLine();
+        if (ImGui.getContentRegionAvailX() >= 310 * sc) ImGui.sameLine();
         if (Ui.button("Export to Excel", true, !lines.isEmpty(), 0, null)) export(s, lines);
         ImGui.textColored(Ui.c(MubTheme.DIM), String.format(Locale.ROOT, "%d kinds, %,d items in all, %,d still needed%s", lines.size(), totalItems, missingItems,
-                job.unloaded() > 0 ? String.format(Locale.ROOT, " (%,d blocks in unloaded chunks count as missing)", job.unloaded()) : ""));
+                job.unloaded() > 0 ? String.format(Locale.ROOT, " (%,d blocks in unloaded chunks)", job.unloaded()) : ""));
         String q = FILTER.get().strip().toLowerCase(Locale.ROOT);
-        int flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp;
-        if (ImGui.beginTable("##plan", 6, flags)) {
+        int flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.ScrollY
+                | ImGuiTableFlags.ScrollX | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.Resizable;
+        if (ImGui.beginTable("##plan", 8, flags)) {
             ImGui.tableSetupScrollFreeze(0, 1);
-            ImGui.tableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 3f);
-            ImGui.tableSetupColumn(ONLY_MISSING.get() ? "Needed" : "Total", ImGuiTableColumnFlags.WidthStretch, 1f);
-            ImGui.tableSetupColumn("Stacks", ImGuiTableColumnFlags.WidthStretch, 1f);
-            ImGui.tableSetupColumn("SB + st + items", ImGuiTableColumnFlags.WidthStretch, 1.8f);
-            ImGui.tableSetupColumn("Have", ImGuiTableColumnFlags.WidthStretch, 0.9f);
+            ImGui.tableSetupColumn("Item", ImGuiTableColumnFlags.WidthFixed, 150 * sc);
+            ImGui.tableSetupColumn(ONLY_MISSING.get() ? "Needed" : "Total", ImGuiTableColumnFlags.WidthFixed, 68 * sc);
+            ImGui.tableSetupColumn("Stacks", ImGuiTableColumnFlags.WidthFixed, 60 * sc);
+            ImGui.tableSetupColumn("SB + st + items", ImGuiTableColumnFlags.WidthFixed, 106 * sc);
+            ImGui.tableSetupColumn("Have", ImGuiTableColumnFlags.WidthFixed, 55 * sc);
             ImGui.tableSetupColumn("Done", ImGuiTableColumnFlags.WidthFixed, 40 * sc);
+            ImGui.tableSetupColumn("Unknown", ImGuiTableColumnFlags.WidthFixed, 72 * sc);
+            ImGui.tableSetupColumn("Corrections", ImGuiTableColumnFlags.WidthFixed, 85 * sc);
             ImGui.tableHeadersRow();
             for (PlanJob.Line l : lines) {
-                long n = ONLY_MISSING.get() ? l.missing() : l.total();
-                if (n == 0) continue;
+                long n = ONLY_MISSING.get() ? l.gathering(INCLUDE_UNKNOWN.get()) : l.total();
+                if (n == 0 && l.unknown() == 0 && l.corrections() == 0) continue;
                 if (!q.isEmpty() && !l.name().toLowerCase(Locale.ROOT).contains(q) && !l.id().contains(q)) continue;
                 boolean done = ticked.contains(l.id());
                 ImGui.tableNextRow();
@@ -123,8 +162,43 @@ public final class PlanningWindow {
                     saveTicks(s);
                 }
                 ImGui.popID();
+                ImGui.tableSetColumnIndex(6);
+                ImGui.text(Long.toString(l.unknown()));
+                ImGui.tableSetColumnIndex(7);
+                ImGui.text(Long.toString(l.corrections()));
             }
             ImGui.endTable();
+        }
+    }
+
+    private static void drawIssues() {
+        if (issueGroups == null) {
+            issueGroups = new java.util.EnumMap<>(PlanJob.Discrepancy.class);
+            for (PlanJob.Issue issue : job.issues()) {
+                issueGroups.computeIfAbsent(issue.type(), unused -> new java.util.TreeMap<>())
+                        .computeIfAbsent(issue.material(), unused -> new ArrayList<>()).add(issue);
+            }
+        }
+        if (issueGroups.isEmpty()) ImGui.text("No discrepancies in loaded chunks.");
+        for (var group : issueGroups.entrySet()) {
+            String type = switch (group.getKey()) {
+                case MISSING -> "Missing";
+                case WRONG_BLOCK -> "Wrong block";
+                case WRONG_STATE -> "Wrong state";
+            };
+            int count = group.getValue().values().stream().mapToInt(List::size).sum();
+            if (!ImGui.treeNode(type + " (" + count + ")")) continue;
+            for (var material : group.getValue().entrySet()) {
+                if (!ImGui.treeNode(material.getKey() + " (" + material.getValue().size() + ")")) continue;
+                for (PlanJob.Issue issue : material.getValue()) {
+                    var at = issue.location();
+                    if (ImGui.selectable(at.x() + ", " + at.y() + ", " + at.z())) {
+                        dev.vitruvius.editor.cam.EditorCamera.get().setTarget(at.x() + .5, at.y() + .5, at.z() + .5);
+                    }
+                }
+                ImGui.treePop();
+            }
+            ImGui.treePop();
         }
     }
 
@@ -132,9 +206,10 @@ public final class PlanningWindow {
     public static Path export(EditorSession s, List<PlanJob.Line> lines) {
         List<XlsxWriter.Row> rows = new ArrayList<>();
         for (PlanJob.Line l : lines) {
-            long n = ONLY_MISSING.get() ? l.missing() : l.total();
-            if (n == 0 && ONLY_MISSING.get()) continue;
-            rows.add(new XlsxWriter.Row(l.name(), l.total(), l.missing(), l.stackSize(), l.available(), ticked.contains(l.id())));
+            long n = ONLY_MISSING.get() ? l.gathering(INCLUDE_UNKNOWN.get()) : l.total();
+            if (n == 0 && ONLY_MISSING.get() && l.unknown() == 0 && l.corrections() == 0) continue;
+            rows.add(new XlsxWriter.Row(l.name(), l.total(), l.missing(), l.stackSize(), l.available(), ticked.contains(l.id()), l.unknown(), l.corrections(),
+                    l.gathering(INCLUDE_UNKNOWN.get())));
         }
         String safe = title.replaceAll("[\\\\/:*?\"<>|]", "_").strip();
         Path file = s.schematicsDir().resolve("Exports").resolve((safe.isEmpty() ? "Requirements" : safe) + " requirements.xlsx");

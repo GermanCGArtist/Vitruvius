@@ -101,6 +101,35 @@ class LocksTest {
     }
 
     @Test
+    void editLocksSkipDirectMovesAndBlockDeletionButCarryWithParent() {
+        AssemblyNode parent = fx.asm(fx.p, "parent", 0, 0, 0);
+        ObjectNode part = fx.obj(parent, "part", 1, 0, 0);
+        part.setLocks(Node.LOCK_EDIT);
+        assertEquals(Fx.ids(b), Locks.editableTransforms(fx.scene, Fx.ids(part, b)));
+        fx.roundTrip(new Move(Fx.ids(part, b), new Vec3i(3, 0, 0)));
+        assertEquals(new Vec3i(1, 0, 0), fx.world(part));
+        assertEquals(new Vec3i(23, 0, 0), fx.world(b));
+        assertNotNull(fx.refusal(new Delete(Fx.ids(parent))));
+        assertNotNull(fx.refusal(new Rename(part.id(), "new name")));
+        fx.roundTrip(new Move(Fx.ids(parent, part), new Vec3i(4, 0, 0)));
+        assertEquals(new Vec3i(5, 0, 0), fx.world(part));
+        assertEquals(new Vec3i(1, 0, 0), fx.pos(part));
+    }
+
+    @Test
+    void inheritedEditLocksPreserveTheChildSetting() {
+        AssemblyNode parent = fx.asm(fx.p, "parent", 0, 0, 0);
+        ObjectNode tower = fx.obj(parent, "tower", 1, 0, 0);
+        ObjectNode gate = fx.obj(parent, "gate", 2, 0, 0);
+        tower.setLocks(Node.LOCK_EDIT);
+        fx.roundTrip(new SetLocks(Fx.ids(parent), Node.LOCK_EDIT, true));
+        assertTrue(gate.editLocked());
+        fx.roundTrip(new SetLocks(Fx.ids(parent), Node.LOCK_EDIT, false));
+        assertFalse(gate.editLocked());
+        assertTrue(tower.editLocked());
+    }
+
+    @Test
     void clampZeroesLockedComponents() {
         assertEquals(new Vec3i(0, 2, 0), Locks.clamp(Node.LOCK_X | Node.LOCK_Z, new Vec3i(1, 2, 3)));
     }

@@ -32,7 +32,7 @@ public final class SetLocks extends BaseCommand {
         if (p.refusal() != null) return p.refusal();
         for (Node n : p.nodes()) {
             if (n instanceof ProjectNode || n instanceof LooseNode) return new Refusal("A project cannot be locked; lock the objects inside it");
-            Refusal r = Nodes.readOnly(n);
+            Refusal r = (bits & Node.LOCK_TRANSFORM) != 0 ? Nodes.readOnly(n) : Nodes.linkedReadOnly(n);
             if (r != null) return r;
         }
         return null;

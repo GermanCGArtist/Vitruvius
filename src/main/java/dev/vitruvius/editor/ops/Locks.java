@@ -44,6 +44,11 @@ public final class Locks {
         return Nodes.inverse(t);
     }
 
+    /** The editable transform roots shared by commands and the viewport preview. */
+    public static List<UUID> editableTransforms(Scene scene, Collection<UUID> ids) {
+        return Nodes.movables(scene, ids).nodes().stream().map(Node::id).toList();
+    }
+
     /** The world move bits locked for every node an edit of these ids would move; 0 when nothing can be moved. */
     public static int commonWorldMoveMask(Scene scene, Collection<UUID> ids) {
         List<Node> nodes = Nodes.movables(scene, ids).nodes();

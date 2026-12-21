@@ -51,7 +51,7 @@ class PlanTest {
         Path f = dir.resolve("out").resolve("Castle requirements.xlsx");
         XlsxWriter.write(f, "Requirements: Castle <east>", "note & more", List.of(
                 new XlsxWriter.Row("Stone Bricks", 4000, 3500, 64, 200, false),
-                new XlsxWriter.Row("Oak Door", 10, 4, 64, 0, true)));
+                new XlsxWriter.Row("Oak Door", 10, 4, 64, 0, true, 2, 1, 6)));
         Map<String, String> parts = unzip(f);
         assertTrue(parts.keySet().containsAll(List.of("[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels",
                 "xl/styles.xml", "xl/worksheets/sheet1.xml")), parts.keySet().toString());
@@ -63,8 +63,11 @@ class PlanTest {
         assertTrue(sheet.contains("<c r=\"D4\"><v>55</v></c>"), "3500 / 64 rounded up = 55 stacks");
         assertTrue(sheet.contains("<c r=\"F4\" t=\"inlineStr\"><is><t>2 SB + 44</t></is></c>"));
         assertTrue(sheet.contains("<c r=\"H5\" t=\"inlineStr\"><is><t>✓</t></is></c>"), "a ticked row keeps its tick");
+        assertTrue(sheet.contains("<c r=\"I5\"><v>2</v></c>"));
+        assertTrue(sheet.contains("<c r=\"J5\"><v>1</v></c>"));
+        assertTrue(sheet.contains("<c r=\"K5\"><v>6</v></c>"));
         assertTrue(sheet.contains("state=\"frozen\""), "the header stays visible");
-        assertTrue(sheet.contains("<autoFilter ref=\"A3:H5\"/>"));
+        assertTrue(sheet.contains("<autoFilter ref=\"A3:K5\"/>"));
         assertTrue(sheet.contains("<dataValidation type=\"list\"") && sheet.contains("sqref=\"H4:H5\""), "the Done drop-down");
         assertTrue(sheet.contains("<conditionalFormatting sqref=\"A4:H5\">"), "a ticked row turns green");
         assertTrue(parts.get("xl/workbook.xml").contains("name=\"Requirements  Castle &lt;east&gt;\""), "the sheet name drops ':' and is escaped");

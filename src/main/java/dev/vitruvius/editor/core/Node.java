@@ -16,8 +16,8 @@ import java.util.UUID;
  */
 public abstract class Node {
     /** Lock bits ({@link #locks()}): moving along the parent's X, Y or Z axis, turning or mirroring, picking in the viewport. */
-    public static final int LOCK_X = 1, LOCK_Y = 2, LOCK_Z = 4, LOCK_ROT = 8, LOCK_SELECT = 16;
-    public static final int LOCK_MOVE = LOCK_X | LOCK_Y | LOCK_Z, LOCK_TRANSFORM = LOCK_MOVE | LOCK_ROT, LOCK_ALL = LOCK_TRANSFORM | LOCK_SELECT;
+    public static final int LOCK_X = 1, LOCK_Y = 2, LOCK_Z = 4, LOCK_ROT = 8, LOCK_SELECT = 16, LOCK_EDIT = 32;
+    public static final int LOCK_MOVE = LOCK_X | LOCK_Y | LOCK_Z, LOCK_TRANSFORM = LOCK_MOVE | LOCK_ROT, LOCK_ALL = LOCK_TRANSFORM | LOCK_SELECT | LOCK_EDIT;
 
     private final UUID id;
     private String name;
@@ -66,6 +66,13 @@ public abstract class Node {
 
     public boolean locked(int bits) {
         return (locks & bits) != 0;
+    }
+
+    public boolean editLocked() {
+        for (Node node = this; node != null; node = node.parent()) {
+            if (node.locked(LOCK_EDIT)) return true;
+        }
+        return false;
     }
 
     /** The parent, or null for a top-level node (project, loose) and for a node that is not attached. */

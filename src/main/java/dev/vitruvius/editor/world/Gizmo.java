@@ -213,6 +213,7 @@ public final class Gizmo {
             if (toast) s.toast(ToastQueue.Level.WARN, "Cannot move the selection: " + s.selectionLockReason());
             return false;
         }
+        ids = Locks.editableTransforms(s.scene(), ids);
         WorldBoxes wb = s.boxes();
         List<Box> boxes = new ArrayList<>();
         List<Integer> masks = new ArrayList<>();
@@ -566,6 +567,7 @@ public final class Gizmo {
         View v = view(mc);
         List<BoxSelect.Item> items = new ArrayList<>();
         for (WorldBoxes.Owned o : s.boxes().owners().values()) {
+            if (!s.inViewportScope(o.owner().id()) || WorldBoxes.pickLocked(o.owner())) continue;
             if (WorldBoxes.pickLocked(o.owner())) continue;
             double[] c = dev.vitruvius.editor.gizmo.Pivots.centreOf(o.union());
             double[] p = ViewMath.project(v.basis(), v.cam(), v.fov(), v.w(), v.h(), c[0], c[1], c[2]);

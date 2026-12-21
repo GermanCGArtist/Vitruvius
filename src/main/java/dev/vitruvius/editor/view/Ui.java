@@ -9,7 +9,7 @@ import imgui.flag.ImGuiHoveredFlags;
 import imgui.flag.ImGuiStyleVar;
 import imgui.type.ImBoolean;
 
-/** Small drawing and widget helpers shared by the editor windows (vintage terminal aesthetic). Render thread only. */
+/** Shared editor controls and theme tokens. Render thread only. */
 public final class Ui {
     private Ui() {}
 
@@ -36,11 +36,24 @@ public final class Ui {
     }
 
     public static int c(int rgb) {
-        return MubTheme.u32(rgb);
+        return MubTheme.u32(surface(rgb));
     }
 
     public static int c(int rgb, float a) {
-        return MubTheme.u32(rgb, a);
+        return MubTheme.u32(surface(rgb), a);
+    }
+
+    private static int surface(int rgb) {
+        if (LiskovUiHost.themePreset() != MubTheme.Preset.SYNTH_TERMINAL) return rgb;
+        if (rgb == MubTheme.BG) return 0x191b1e;
+        if (rgb == MubTheme.PANEL) return 0x222428;
+        if (rgb == MubTheme.SURFACE) return 0x2a2d32;
+        if (rgb == MubTheme.BTN) return 0x31343a;
+        if (rgb == MubTheme.HOVER) return 0x393d45;
+        if (rgb == MubTheme.BORDER_HI) return 0x44484f;
+        if (rgb == MubTheme.LINE) return 0x33373d;
+        if (rgb == MubTheme.LINE2) return 0x2b2e33;
+        return rgb;
     }
 
     // ------------------------------------------------------------------ windows
@@ -75,6 +88,7 @@ public final class Ui {
         styleColors = 5;
         MubTheme.push(MubTheme.uiBold());
         boolean visible = ImGui.begin(title, open, flags | imgui.flag.ImGuiWindowFlags.NoCollapse);
+        WorkspaceDocking.recordWindow(title);
         ImGui.popFont();
         ImGui.popStyleVar();                       // the taller title frame padding
         styleVars--;
@@ -85,6 +99,10 @@ public final class Ui {
         if (visible && ImGui.isWindowHovered(imgui.flag.ImGuiHoveredFlags.RootAndChildWindows)) {
             int k = title.indexOf("###");
             hoveredWindow = k >= 0 ? title.substring(k + 3) : title;
+            if (hoveredWindow.startsWith("vitruvius-")) {
+                int last = hoveredWindow.lastIndexOf('-');
+                if (last >= 0) hoveredWindow = hoveredWindow.substring(last + 1);
+            }
         }
         return visible;
     }

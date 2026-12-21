@@ -23,7 +23,7 @@ public final class SetHidden extends BaseCommand {
         Nodes.Pick p = Nodes.resolve(c.scene(), ids);
         if (p.refusal() != null) return p.refusal();
         for (Node n : p.nodes()) {
-            Refusal r = Nodes.readOnly(n);
+            Refusal r = Nodes.linkedReadOnly(n);
             if (r != null) return r;
         }
         return null;

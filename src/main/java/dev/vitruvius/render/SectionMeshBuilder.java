@@ -137,6 +137,7 @@ public final class SectionMeshBuilder {
         Minecraft mc = Minecraft.getInstance();
         var modelSet = mc.getModelManager().getBlockStateModelSet();
         BlockColors blockColors = mc.getBlockColors();
+        java.util.BitSet dimmed = scene.dimmedBlocks(sx, sy, sz);
 
         List<Quad> solid = new ArrayList<>();
         List<Quad> cutout = new ArrayList<>();
@@ -184,9 +185,9 @@ public final class SectionMeshBuilder {
                         if (shouldCullFace(state, grid, scene, layers, wx, wy, wz, lx, ly, lz, dir, parseCache)) {
                             continue;
                         }
-                        emitParts(parts, dir, ox, oy, oz, state, blockColors, solid, cutout, translucent);
+                        emitParts(parts, dir, ox, oy, oz, state, blockColors, dimmed.get(idx), solid, cutout, translucent);
                     }
-                    emitParts(parts, null, ox, oy, oz, state, blockColors, solid, cutout, translucent);
+                    emitParts(parts, null, ox, oy, oz, state, blockColors, dimmed.get(idx), solid, cutout, translucent);
                 }
             }
         }
@@ -431,6 +432,7 @@ public final class SectionMeshBuilder {
             float ox, float oy, float oz,
             BlockState state,
             BlockColors blockColors,
+            boolean dimmed,
             List<Quad> solid,
             List<Quad> cutout,
             List<Quad> translucent
@@ -443,6 +445,11 @@ public final class SectionMeshBuilder {
                 float shade = DIR_SHADE[lit.ordinal()];
                 Direction faceDir = q.direction();
                 int rgb = info.isTinted() ? resolveTint(state, blockColors, info.tintIndex()) : 0xFFFFFF;
+                if (dimmed) {
+                    int r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+                    int gray = (r * 3 + g * 6 + b) / 10;
+                    rgb = ((r + gray) * 2 / 5 << 16) | ((g + gray) * 2 / 5 << 8) | (b + gray) * 2 / 5;
+                }
 
                 var p0 = q.position(0);
                 var p1 = q.position(1);

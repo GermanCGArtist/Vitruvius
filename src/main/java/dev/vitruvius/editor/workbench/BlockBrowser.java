@@ -48,7 +48,10 @@ final class BlockBrowser {
             ImGui.openPopup(popup);
         }
         Ui.tooltip("Browse Minecraft blocks.");
-        ImGui.setNextWindowSize(420,420,ImGuiCond.Appearing);
+        float scale = Ui.s();
+        var viewport = ImGui.getMainViewport();
+        ImGui.setNextWindowSize(Math.min(440 * scale, viewport.getSizeX() * .94f),
+                Math.min(440 * scale, viewport.getSizeY() * .9f), ImGuiCond.Appearing);
         if (!ImGui.beginPopup(popup)) return;
         if (ImGui.isWindowAppearing()) ImGui.setKeyboardFocusHere();
         boolean refilter = ImGui.inputTextWithHint("##block-search","Search blocks by name or ID",search);
@@ -68,7 +71,7 @@ final class BlockBrowser {
         ImGui.beginChild("##block-results",0,0,true);
         if (refilter) ImGui.setScrollY(0);
         if (matches.isEmpty()) ImGui.textDisabled("No blocks match your search.");
-        float rowHeight = Math.max(34,ImGui.getTextLineHeight()+6);
+        float rowHeight = Math.max(34 * scale, ImGui.getTextLineHeight() + 6 * scale);
         ImGuiListClipper clipper = new ImGuiListClipper();
         clipper.begin(matches.size(),rowHeight+ImGui.getStyle().getItemSpacingY());
         while (clipper.step()) {

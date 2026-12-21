@@ -2,6 +2,7 @@ package dev.vitruvius.editor.assets;
 
 import dev.vitruvius.editor.EditorSession;
 import dev.vitruvius.editor.core.Node;
+import dev.vitruvius.editor.core.Transform;
 import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.ops.AddObject;
 import dev.vitruvius.editor.ops.FileSystemPort;
@@ -26,6 +27,11 @@ public final class AssetPlacer {
 
     /** Adds the file at the block and selects it. Returns the new object's id (null for other mods' files or a refusal). */
     public static UUID place(EditorSession s, String relPath, Vec3i at) {
+        return place(s, relPath, Transform.IDENTITY.withPos(at));
+    }
+
+    public static UUID place(EditorSession s, String relPath, Transform transform) {
+        Vec3i at = transform.pos();
         String lower = relPath.toLowerCase(Locale.ROOT);
         for (var a : dev.vitruvius.api.VitruviusApi.assetTypes()) {
             if (!lower.endsWith(a.extension())) continue;
@@ -39,7 +45,7 @@ public final class AssetPlacer {
         }
         var scene = s.scene();
         UUID parent = scene.activeProject() != null ? scene.activeProject().id() : scene.loose().id();
-        AddObject cmd = new AddObject(parent, -1, null, relPath, at);
+        AddObject cmd = new AddObject(parent, -1, null, relPath, transform);
         if (!s.actions.execute(cmd)) return null;
         s.selection.set(cmd.objectId());
         Node n = scene.byId(cmd.objectId());

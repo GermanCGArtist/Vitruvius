@@ -91,6 +91,22 @@ public final class EditorCamera {
         lastNanos = 0;
     }
 
+    public record View(double x, double y, double z, float distance, float yaw, float pitch, boolean ortho) {}
+
+    public View view() {
+        return new View(tx, ty, tz, dist, yaw, pitch, ortho);
+    }
+
+    public void restore(View view) {
+        sx = tx = view.x();
+        sy = ty = view.y();
+        sz = tz = view.z();
+        sDist = dist = view.distance();
+        sYaw = yaw = view.yaw();
+        sPitch = pitch = view.pitch();
+        setOrtho(view.ortho());
+    }
+
     // ------------------------------------------------------------------ views (numpad)
 
     /** Whether the view is orthographic. */

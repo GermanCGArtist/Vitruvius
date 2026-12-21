@@ -22,7 +22,8 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.Level;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.SlabBlock;
@@ -39,7 +40,12 @@ import java.util.*;
  */
 public final class PlanJob {
     public record Line(String id, String name, ItemStack stack, long total, long missing, long mismatched, long available,
-                       int stackSize) {}
+                       int stackSize, long unknown, long corrections) {
+        public long gathering(boolean includeUnknown) { return missing + (includeUnknown ? unknown : 0); }
+    }
+
+    public enum Discrepancy { MISSING, WRONG_BLOCK, WRONG_STATE }
+    public record Issue(Discrepancy type, String material, Vec3i location) {}
 
     private record Task(Schematic schematic, Path file, Transform world) {}
 
@@ -47,6 +53,10 @@ public final class PlanJob {
     private final Object2IntOpenHashMap<Item> total = new Object2IntOpenHashMap<>();
     private final Object2IntOpenHashMap<Item> missing = new Object2IntOpenHashMap<>();
     private final Object2IntOpenHashMap<Item> mismatched = new Object2IntOpenHashMap<>();
+    private final Object2IntOpenHashMap<Item> unknown = new Object2IntOpenHashMap<>();
+    private final Object2IntOpenHashMap<Item> corrections = new Object2IntOpenHashMap<>();
+    private final Set<Issue> issues = new java.util.LinkedHashSet<>();
+    private final boolean verify;
     private final Map<String, BlockState> parsedCache = new HashMap<>();
     private final long volume;
     private long done, unloaded;
@@ -57,6 +67,11 @@ public final class PlanJob {
     private List<Line> result;
 
     public PlanJob(ReconcileCore core, Collection<Node> roots) {
+        this(core, roots, false);
+    }
+
+    public PlanJob(ReconcileCore core, Collection<Node> roots, boolean verify) {
+        this.verify = verify;
         Set<Node> rs = Collections.newSetFromMap(new IdentityHashMap<>());
         rs.addAll(roots);
         VitruviusPlacementPort port = VitruviusPlacementPort.shared();
@@ -86,10 +101,11 @@ public final class PlanJob {
     public double progress() { return result != null ? 1 : Math.min(1, done / (double) volume); }
     public long unloaded() { return unloaded; }
     public List<Line> result() { return result; }
+    public Set<Issue> issues() { return Collections.unmodifiableSet(issues); }
 
     public boolean step(long budgetNanos) {
         if (result != null) return true;
-        Level level = Minecraft.getInstance().level;
+        ClientLevel level = Minecraft.getInstance().level;
         long end = System.nanoTime() + budgetNanos;
         while (taskIndex < tasks.size()) {
             Task t = tasks.get(taskIndex);
@@ -110,6 +126,7 @@ public final class PlanJob {
             long n = (long) sx * sy * sz;
             BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
             while (blockIndex < n) {
+                if ((blockIndex & 255) == 0 && System.nanoTime() > end) return false;
                 long i = blockIndex++;
                 done++;
                 int x = (int) (i % sx), z = (int) ((i / sx) % sz), y = (int) (i / ((long) sx * sz));
@@ -126,17 +143,22 @@ public final class PlanJob {
                 total.addTo(item, itemCount);
                 Vec3i w = t.world().apply(new Vec3i(r.posX() + x, r.posY() + y, r.posZ() + z));
                 pos.set(w.x(), w.y(), w.z());
-                if (level == null || !level.hasChunkAt(pos)) {
+                if (level == null || level.getChunkSource().getChunk(w.x() >> 4, w.z() >> 4, ChunkStatus.FULL, false) == null) {
                     unloaded++;
-                    missing.addTo(item, itemCount);
+                    unknown.addTo(item, itemCount);
                     continue;
                 }
                 BlockState have = level.getBlockState(pos);
                 if (have.getBlock() != expected.getBlock()) {
                     missing.addTo(item, itemCount);
                     if (!have.isAir()) mismatched.addTo(item, itemCount);
+                    if (verify) issues.add(new Issue(have.isAir() ? Discrepancy.MISSING : Discrepancy.WRONG_BLOCK,
+                            BuiltInRegistries.ITEM.getKey(item).toString(), w));
+                } else if (!have.equals(expected)) {
+                    corrections.addTo(item, 1);
+                    if (verify) issues.add(new Issue(Discrepancy.WRONG_STATE,
+                            BuiltInRegistries.ITEM.getKey(item).toString(), w));
                 }
-                if ((blockIndex & 1023) == 0 && System.nanoTime() > end) return false;
             }
             regionIndex++;
             blockIndex = 0;
@@ -196,7 +218,7 @@ public final class PlanJob {
                     missing.getInt(item),
                     mismatched.getInt(item),
                     availableCounts.getOrDefault(item, 0L),
-                    st.getMaxStackSize()));
+                    st.getMaxStackSize(), unknown.getInt(item), corrections.getInt(item)));
         }
         out.sort((a, b) -> a.missing() != b.missing() ? Long.compare(b.missing(), a.missing()) : a.name().compareToIgnoreCase(b.name()));
         result = out;

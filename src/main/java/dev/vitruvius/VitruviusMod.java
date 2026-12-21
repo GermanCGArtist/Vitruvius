@@ -15,6 +15,7 @@ import net.fabricmc.loader.api.FabricLoader;
 public final class VitruviusMod implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
+        dev.vitruvius.editor.EditorUiTest.configureScreenshots();
         migrateOldConfig();   // the mod used to be called Litematica Array (id schemarray)
         VitruviusPaths.fs();   // Liskov's filesystem before any setting is read
         EditorMode.init();   // F6 editor mode

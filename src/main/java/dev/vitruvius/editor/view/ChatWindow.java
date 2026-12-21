@@ -78,10 +78,10 @@ public final class ChatWindow {
         float sc = Ui.s();
         var vp = ImGui.getMainViewport();
         OPEN.set(s.showChat);
-        ImGui.setNextWindowPos(vp.getPosX() + 12 * sc, vp.getPosY() + vp.getSizeY() - 300 * sc, s.resetLayout ? ImGuiCond.Always : ImGuiCond.FirstUseEver);
-        ImGui.setNextWindowSize(460 * sc, 250 * sc, s.resetLayout ? ImGuiCond.Always : ImGuiCond.FirstUseEver);
+        ImGui.setNextWindowPos(vp.getPosX() + 12 * sc, vp.getPosY() + vp.getSizeY() - 300 * sc, ImGuiCond.FirstUseEver);
+        ImGui.setNextWindowSize(460 * sc, 250 * sc, ImGuiCond.FirstUseEver);
         ImGui.setNextWindowSizeConstraints(240 * sc, 120 * sc, 4000, 4000);
-        boolean visible = Ui.beginWindow("04 CHAT###Chat", OPEN, 0, 0.94f);
+        boolean visible = Ui.beginWindow(s.workspaces.window(s, "Chat", "Chat"), OPEN, 0, 0.94f);
         if (visible) drawContent(s, sc);
         Ui.endWindow();
         s.showChat = OPEN.get();

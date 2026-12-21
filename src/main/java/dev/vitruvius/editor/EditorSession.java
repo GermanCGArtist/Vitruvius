@@ -5,6 +5,8 @@ import dev.vitruvius.editor.core.AssemblyBounds;
 import dev.vitruvius.editor.core.AssemblyNode;
 import dev.vitruvius.editor.core.Box;
 import dev.vitruvius.editor.core.Node;
+import dev.vitruvius.editor.core.Mirror;
+import dev.vitruvius.editor.core.Transform;
 import dev.vitruvius.editor.core.ObjectNode;
 import dev.vitruvius.editor.core.Overlaps;
 import dev.vitruvius.editor.core.ProjectNode;
@@ -103,6 +105,97 @@ public final class EditorSession {
     private NioFileSystemPort port;
     private Path schematicsDir;
 
+    private final java.util.Map<UUID, ProjectSelection> projectSelections = new java.util.HashMap<>();
+    public final dev.vitruvius.editor.view.Workspaces workspaces = new dev.vitruvius.editor.view.Workspaces();
+    private record ProjectSelection(List<UUID> ids, UUID active) {}
+    private UUID viewportOwnerScope;
+    private Set<UUID> viewportOwners = Set.of();
+
+    /** Change the viewport editing scope independently from the camera. */
+    public void showProject(ProjectNode project, boolean recoverView) {
+        UUID next = project == null ? null : project.id();
+        UUID previous = tree.scope();
+        if (!java.util.Objects.equals(previous, next)) {
+            var destination = scene().activeProject();
+            if (destination != null && next != null) workspaces.leaveProject(destination.id());
+            if (previous != null) {
+                rememberProjectSelection(previous);
+            } else {
+                for (ProjectNode open : scene().projects()) {
+                    if (selection.ids().stream().anyMatch(id -> belongsTo(id, open.id()))) {
+                        rememberProjectSelection(open.id());
+                    }
+                }
+            }
+            tree.setScope(next);
+            updateProjectEmphasis();
+            if (next != null) {
+                pm.setActive(next);
+                ProjectSelection remembered = projectSelections.computeIfAbsent(next, this::loadProjectSelection);
+                if (remembered == null) selection.clear();
+                else {
+                    selection.setAll(remembered.ids().stream().filter(id -> belongsTo(id, next)).toList());
+                    selection.makeActive(remembered.active());
+                }
+            }
+            gizmo.cancel();
+            dev.vitruvius.editor.mc.Picking.clearHover();
+        }
+        if (project != null && scene().activeProject() != project) pm.setActive(project.id());
+        if (recoverView && project != null) workspaces.restoreProjectView(this, project);
+    }
+
+    private void rememberProjectSelection(UUID project) {
+        List<UUID> ids = selection.ids().stream().filter(id -> belongsTo(id, project)).toList();
+        UUID active = ids.contains(selection.active()) ? selection.active() : ids.isEmpty() ? null : ids.getLast();
+        projectSelections.put(project, new ProjectSelection(ids, active));
+        String serialized = ids.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(","));
+        setUiSetting("project.selection." + project, (active == null ? "" : active.toString()) + ";" + serialized);
+    }
+
+    private ProjectSelection loadProjectSelection(UUID project) {
+        String saved = uiSetting("project.selection." + project, ";");
+        String[] parts = saved.split(";", -1);
+        if (parts.length != 2 || parts[0].isBlank()) return new ProjectSelection(List.of(), null);
+        try {
+            return new ProjectSelection(java.util.Arrays.stream(parts[1].split(",")).map(UUID::fromString).toList(),
+                    UUID.fromString(parts[0]));
+        } catch (IllegalArgumentException ignored) {
+            return new ProjectSelection(List.of(), null);
+        }
+    }
+
+    public void rememberActiveProjectSelection() {
+        var active = scene().activeProject();
+        if (active == null) return;
+        if (active.id().equals(tree.scope()) || selection.ids().stream().anyMatch(id -> belongsTo(id, active.id()))) {
+            rememberProjectSelection(active.id());
+        }
+    }
+
+    private boolean belongsTo(UUID id, UUID project) {
+        Node node = scene().byId(id);
+        ProjectNode owner = node == null ? null : scene().projectOf(node);
+        return owner != null && owner.id().equals(project);
+    }
+
+    public void updateProjectEmphasis() {
+        UUID scope = tree.scope();
+        Node project = scope == null ? null : scene().byId(scope);
+        Set<UUID> foreground = project == null || !EditorMode.isActive() ? null : project.subtree().stream()
+                .map(Node::id)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        viewportOwnerScope = foreground == null ? null : scope;
+        viewportOwners = foreground == null ? Set.of() : foreground;
+        dev.vitruvius.scene.LiveScene.shared().emphasizeOwners(foreground);
+    }
+
+    public boolean inViewportScope(UUID id) {
+        UUID scope = tree.scope();
+        if (scope == null) return true;
+        return scope.equals(viewportOwnerScope) ? viewportOwners.contains(id) : belongsTo(id, scope);
+    }
+
     public final SelectionModel selection = new SelectionModel();
     public final TreeModel tree = new TreeModel();
     public final ToastQueue toasts = new ToastQueue();
@@ -117,7 +210,7 @@ public final class EditorSession {
     /** Local view is on (see {@link #toggleLocalView()}); runtime only. */
     public boolean localView;
     /** Pivot mode of the toolbar dropdown. Saved in the UI config. */
-    public Pivots.Mode pivotMode = Pivots.Mode.MEDIAN;
+    public Pivots.Mode pivotMode = Pivots.Mode.AUTO;
     /** The move gizmo, ring, typed transforms and box select. */
     public final Gizmo gizmo = new Gizmo(this);
     /** Edit mode for the boxes of objects of other mods (E). */
@@ -134,7 +227,6 @@ public final class EditorSession {
     /** New objects, empties and instances go to the 3D cursor (when it is set) instead of the looked-at block. */
     public boolean placeAtCursor = true;
     public boolean popupOpen;
-    public boolean resetLayout;
 
     private boolean dirtyFlag;
     private int dirtyTicks;
@@ -160,9 +252,9 @@ public final class EditorSession {
         dev.vitruvius.editor.mc.ManagedPlacements.setHideBoxes(flag("hideLitematicaBoxes", true));
         dev.vitruvius.render.VitruviusWorldRenderer.setGhostAlpha(flag("solidPreview", false) ? 1f : GHOST_ALPHA);
         try {
-            pivotMode = Pivots.Mode.valueOf(config.getProperty("pivot", Pivots.Mode.MEDIAN.name()));
+            pivotMode = Pivots.Mode.valueOf(config.getProperty("pivot", Pivots.Mode.AUTO.name()));
         } catch (IllegalArgumentException e) {
-            pivotMode = Pivots.Mode.MEDIAN;
+            pivotMode = Pivots.Mode.AUTO;
         }
         sync();
     }
@@ -207,6 +299,7 @@ public final class EditorSession {
     public Vec3i pivotOf(List<UUID> ids) {
         WorldBoxes wb = boxes();
         Scene sc = scene();
+        ids = dev.vitruvius.editor.ops.Locks.editableTransforms(sc, ids);
         List<Box> boxes = new ArrayList<>();
         for (UUID id : ids) {
             Box b = wb.unionOf(sc, List.of(id));
@@ -215,7 +308,8 @@ public final class EditorSession {
         if (boxes.isEmpty()) return null;
         UUID a = selection.active();
         Box active = a == null || !ids.contains(a) ? null : wb.unionOf(sc, List.of(a));
-        return Pivots.compute(pivotMode, boxes, active);
+        if (pivotMode == Pivots.Mode.CURSOR && cursor3d != null) return cursor3d;
+        return Pivots.compute(pivotMode == Pivots.Mode.CURSOR ? Pivots.Mode.AUTO : pivotMode, boxes, active);
     }
 
     /** True when the selection cannot be moved (it is, or holds, a part of a linked assembly): the gizmo shows disabled. */
@@ -337,6 +431,8 @@ public final class EditorSession {
         if (now == scene) return;
         if (schematicsDir == null) schematicsDir = dev.vitruvius.VitruviusPaths.schematicsDir();
         scene = now;
+        projectSelections.clear();
+        tree.setScope(null);
         gizmo.cancel();
         if (localOwners != null) setLocalOwners(null);          // a new world: the filter's ids do not exist there
         port = new NioFileSystemPort(schematicsDir, () -> {
@@ -486,6 +582,51 @@ public final class EditorSession {
     }
 
     public Path assetToPlace;
+    public String libraryAssetToPlace;
+    private Transform libraryPlacement = Transform.IDENTITY;
+
+    public void beginLibraryPlacement(String path) {
+        libraryAssetToPlace = path;
+        libraryPlacement = Transform.IDENTITY;
+        workspaces.request(dev.vitruvius.editor.view.Workspaces.Kind.LAYOUT);
+    }
+
+    public boolean libraryPlacementKey(int key) {
+        if (libraryAssetToPlace == null) return false;
+        switch (key) {
+            case org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE -> libraryAssetToPlace = null;
+            case org.lwjgl.glfw.GLFW.GLFW_KEY_R -> {
+                libraryPlacement = new Transform(Vec3i.ZERO, libraryPlacement.rot().rotate(1),
+                        libraryPlacement.mirror());
+            }
+            case org.lwjgl.glfw.GLFW.GLFW_KEY_M -> libraryPlacement = new Transform(Vec3i.ZERO, libraryPlacement.rot(),
+                    libraryPlacement.mirror() == Mirror.NONE ? Mirror.FRONT_BACK : Mirror.NONE);
+            default -> { return false; }
+        }
+        return true;
+    }
+
+    private Transform libraryPlacementAtCursor() {
+        return libraryPlacement.withPos(surfaceBlockAtCursor());
+    }
+
+    public Box libraryPlacementPreview() {
+        if (libraryAssetToPlace == null) return null;
+        Vec3i size = sizeOfFile(schematicsDir().resolve(libraryAssetToPlace));
+        if (size == null) size = new Vec3i(1, 1, 1);
+        return new Box(Vec3i.ZERO, size).transformed(libraryPlacementAtCursor());
+    }
+
+    public void confirmLibraryPlacement() {
+        if (libraryAssetToPlace != null) confirmLibraryPlacement(surfaceBlockAtCursor());
+    }
+
+    void confirmLibraryPlacement(Vec3i position) {
+        String path = libraryAssetToPlace;
+        if (path == null) return;
+        libraryAssetToPlace = null;
+        dev.vitruvius.editor.assets.AssetPlacer.place(this, path, libraryPlacement.withPos(position));
+    }
     public UUID assetPointOwner;
     public String assetPointControl;
 
@@ -584,22 +725,25 @@ public final class EditorSession {
      * then Litematica's schematic world), or {@link #spawnBlock()} when the ray hits nothing.
      */
     public Vec3i surfaceBlockAtCursor() {
+        return surfaceBlockAt(dev.liskov.ui.host.LiskovUiHost.cursorX(), dev.liskov.ui.host.LiskovUiHost.cursorY());
+    }
+
+    Vec3i surfaceBlockAt(double x, double y) {
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.level == null) return spawnBlock();
-        double[] ray = dev.vitruvius.editor.mc.Picking.rayAt(mc, dev.liskov.ui.host.LiskovUiHost.cursorX(), dev.liskov.ui.host.LiskovUiHost.cursorY());
+        double[] ray = dev.vitruvius.editor.mc.Picking.rayAt(mc, x, y);
         var from = new net.minecraft.world.phys.Vec3(ray[0], ray[1], ray[2]);
         var to = from.add(ray[3] * 256, ray[4] * 256, ray[5] * 256);
-        try {
-            var hit = mc.level.clip(new net.minecraft.world.level.ClipContext(from, to, net.minecraft.world.level.ClipContext.Block.OUTLINE,
-                    net.minecraft.world.level.ClipContext.Fluid.NONE, net.minecraft.world.phys.shapes.CollisionContext.empty()));
-            if (hit != null && hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK) {
-                var b = hit.getBlockPos().relative(hit.getDirection());
-                return new Vec3i(b.getX(), b.getY(), b.getZ());
-            }
-        } catch (RuntimeException ignored) {
-            // fall back below
+        var schematic = dev.vitruvius.editor.mc.Picking.schematicSurface(from, to, false);
+        var hit = mc.level.clip(new net.minecraft.world.level.ClipContext(from, to, net.minecraft.world.level.ClipContext.Block.OUTLINE,
+                net.minecraft.world.level.ClipContext.Fluid.NONE, net.minecraft.world.phys.shapes.CollisionContext.empty()));
+        if (hit != null && hit.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK) hit = null;
+        if (schematic != null && (hit == null || from.distanceToSqr(schematic.getLocation()) < from.distanceToSqr(hit.getLocation()))) {
+            hit = schematic;
         }
-        return spawnBlock();
+        if (hit == null) return spawnBlock();
+        var adjacent = hit.getBlockPos().relative(hit.getDirection());
+        return new Vec3i(adjacent.getX(), adjacent.getY(), adjacent.getZ());
     }
 
     /** Where something new goes: the 3D cursor when it is set and {@link #placeAtCursor} is on, else {@link #spawnBlock()}. */
@@ -912,6 +1056,14 @@ public final class EditorSession {
         } catch (IOException e) {
             LOG.debug("[vitruvius] cannot save the editor ui config", e);
         }
+    }
+
+    public String uiSetting(String key, String fallback) {
+        return config.getProperty(key, fallback);
+    }
+
+    public void setUiSetting(String key, String value) {
+        if (!value.equals(config.setProperty(key, value))) saveConfig();
     }
 
     public boolean flag(String key, boolean def) {
@@ -1273,7 +1425,8 @@ public final class EditorSession {
 
         @Override
         public void setActive(ProjectNode p) {
-            pm.setActive(p.id());
+            if (tree.scope() == null) pm.setActive(p.id());
+            else showProject(p, false);
         }
 
         @Override

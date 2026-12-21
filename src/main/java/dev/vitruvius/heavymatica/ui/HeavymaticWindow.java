@@ -86,6 +86,9 @@ public final class HeavymaticWindow implements UiLayer {
     }
 
     private boolean windowOpen;
+    private boolean quick;
+    private String selectedPreset;
+    private boolean focusPresets;
     private int activeTab; // 0 = Placements, 1 = Presets
     private UUID selectedPlacementId;
     private final ImString presetFilter = new ImString("", 64);
@@ -111,7 +114,16 @@ public final class HeavymaticWindow implements UiLayer {
         else openWindow();
     }
 
+    public static void toggleQuick() {
+        if (INSTANCE.windowOpen) closeWindow();
+        else {
+            openWindow();
+            INSTANCE.quick = true;
+        }
+    }
+
     public static void openWindow() {
+        INSTANCE.quick = false;
         INSTANCE.windowOpen = true;
         INSTANCE.syncCursorState();
     }
@@ -214,7 +226,10 @@ public final class HeavymaticWindow implements UiLayer {
             syncCursorState();
             return;
         }
-        if (windowOpen) drawMainWindow();
+        if (windowOpen) {
+            if (quick) drawQuick();
+            else drawMainWindow();
+        }
         if (activeNameRole != null) drawNameRoleModal();
         if (activeConfirm != null) drawConfirmModal();
         syncCursorState();
@@ -222,16 +237,46 @@ public final class HeavymaticWindow implements UiLayer {
 
     // ------------------------------------------------------------------ main window
 
+    private void drawQuick() {
+        ImBoolean open = new ImBoolean(true);
+        ImGui.setNextWindowSize(370 * Ui.s(), 340 * Ui.s(), ImGuiCond.FirstUseEver);
+        if (Ui.beginWindow("Terrain###vitruvius_terrain_quick", open, ImGuiWindowFlags.NoDocking, 0.96f)) {
+            if (ImGui.button(HeavymaticRender.showOutlines() ? "Hide outlines" : "Show outlines")) {
+                HeavymaticRender.toggleOutlines();
+            }
+            ImGui.sameLine();
+            if (ImGui.button("Open Terrain workspace")) {
+                Minecraft mc = Minecraft.getInstance();
+                dev.vitruvius.editor.EditorMode.enter(mc);
+                var session = dev.vitruvius.editor.EditorSession.get();
+                if (session != null) {
+                    session.workspaces.request(dev.vitruvius.editor.view.Workspaces.Kind.TERRAIN);
+                    quick = false;
+                    focusPresets = selectedPreset != null;
+                }
+            }
+            ImGui.separator();
+            drawPresetsTab(Ui.s());
+        }
+        Ui.endWindow();
+        if (!open.get()) windowOpen = false;
+    }
+
     private void drawMainWindow() {
         float sc = Ui.s();
         ImGuiViewport vp = ImGui.getMainViewport();
         float w = Math.min(860 * sc, vp.getSizeX() - 40 * sc);
-        float h = Math.min(580 * sc, vp.getSizeY() - 56 * sc);
-        ImGui.setNextWindowPos(vp.getPosX() + (vp.getSizeX() - w) * 0.5f, vp.getPosY() + (vp.getSizeY() - h) * 0.5f, ImGuiCond.FirstUseEver);
+        var session = EditorMode.isActive() ? dev.vitruvius.editor.EditorSession.get() : null;
+        float top = session == null ? 28 * sc : 112 * sc;
+        float h = Math.min(580 * sc, vp.getSizeY() - top - 40 * sc);
+        ImGui.setNextWindowPos(vp.getPosX() + (vp.getSizeX() - w) * 0.5f,
+                vp.getPosY() + Math.max(top, (vp.getSizeY() - h) * 0.5f), ImGuiCond.FirstUseEver);
         ImGui.setNextWindowSize(w, h, ImGuiCond.FirstUseEver);
 
         ImBoolean open = new ImBoolean(true);
-        if (Ui.beginWindow("Heavymatica###vitruvius_heavymatica", open, ImGuiWindowFlags.NoDocking, 0.96f)) {
+        String title = session == null ? "Heavymatica###vitruvius_heavymatica"
+                : session.workspaces.window(session, "Terrain", "Heavymatica");
+        if (Ui.beginWindow(title, open, session == null ? ImGuiWindowFlags.NoDocking : 0, 0.96f)) {
             boolean outlinesOn = HeavymaticRender.showOutlines();
             if (ImGui.smallButton("Outlines: " + (outlinesOn ? "ON" : "OFF"))) {
                 HeavymaticRender.toggleOutlines();
@@ -248,7 +293,9 @@ public final class HeavymaticWindow implements UiLayer {
                     drawPlacementsTab(sc);
                     ImGui.endTabItem();
                 }
-                if (ImGui.beginTabItem("Presets (" + PresetLibrary.names().size() + ")")) {
+                int tabFlags = focusPresets ? imgui.flag.ImGuiTabItemFlags.SetSelected : 0;
+                if (ImGui.beginTabItem("Presets (" + PresetLibrary.names().size() + ")", null, tabFlags)) {
+                    focusPresets = false;
                     activeTab = 1;
                     drawPresetsTab(sc);
                     ImGui.endTabItem();
@@ -482,7 +529,7 @@ public final class HeavymaticWindow implements UiLayer {
         }
 
         if (LitematicaSelectionBridge.available()) {
-            ImGui.sameLine();
+            if (ImGui.getContentRegionAvailX() > 560 * sc) ImGui.sameLine();
             List<Box3i> lmBoxes = CreateFromSelection.litematicaBoxes();
             boolean hasLm = !lmBoxes.isEmpty();
             if (!hasLm) ImGui.beginDisabled();
@@ -496,7 +543,7 @@ public final class HeavymaticWindow implements UiLayer {
         }
 
         ImGui.dummy(0, 4 * sc);
-        ImGui.setNextItemWidth(260 * sc);
+        ImGui.setNextItemWidth(Math.min(260 * sc, ImGui.getContentRegionAvailX()));
         ImGui.inputTextWithHint("##preset_filter", "Filter presets...", presetFilter);
 
         List<String> names = PresetLibrary.names();
@@ -514,16 +561,16 @@ public final class HeavymaticWindow implements UiLayer {
                 if (spec == null) ImGui.beginDisabled();
                 if (ImGui.smallButton("Place")) placePreset(name, spec);
                 if (spec == null) ImGui.endDisabled();
-                ImGui.sameLine();
-                if (ImGui.smallButton("Delete")) {
-                    confirmDeleteOrRun("Delete preset",
-                            "Delete preset " + name + "? Placements already in the world stay.",
-                            () -> PresetLibrary.delete(name));
+                if (!quick) {
+                    ImGui.sameLine();
+                    if (ImGui.smallButton("Delete")) {
+                        confirmDeleteOrRun("Delete preset",
+                                "Delete preset " + name + "? Placements already in the world stay.",
+                                () -> PresetLibrary.delete(name));
+                    }
                 }
                 ImGui.sameLine();
-                ImGui.text(name);
-                ImGui.sameLine();
-                Ui.smallDim("  " + info);
+                if (ImGui.selectable(name + " · " + info, name.equals(selectedPreset))) selectedPreset = name;
                 ImGui.popID();
             }
             if (shown == 0) {
@@ -540,6 +587,7 @@ public final class HeavymaticWindow implements UiLayer {
         HeavymaticPlacement p = HeavymaticPlacement.create(spec, name, pos.getX(), pos.getY(), pos.getZ());
         PlacementStore.add(p);
         selectedPlacementId = p.id();
+        selectedPreset = name;
         CreateFromSelection.say("Placed '" + name + "' at " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + ".");
         windowOpen = false;
     }

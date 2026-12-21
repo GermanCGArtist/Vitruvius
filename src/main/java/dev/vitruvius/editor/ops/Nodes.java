@@ -116,6 +116,11 @@ final class Nodes {
 
     /** A refusal when the node is a part of a linked assembly (read-only), else null. */
     static Refusal readOnly(Node n) {
+        if (n.editLocked()) return new Refusal(q(n) + " is locked against editing");
+        return linkedReadOnly(n);
+    }
+
+    static Refusal linkedReadOnly(Node n) {
         AssemblyNode a = linkedAncestor(n);
         if (a == null) return null;
         return new Refusal(q(n) + " is part of the linked assembly " + q(a) + " and read-only here. Make the assembly local first.");
@@ -174,7 +179,8 @@ final class Nodes {
             bearers(n, b);
             for (Node x : b) if (!out.contains(x)) out.add(x);
         }
-        if (out.isEmpty()) return Pick.fail("Nothing to move: the selection holds no objects");
+        out.removeIf(Node::editLocked);
+        if (out.isEmpty()) return Pick.fail("No editable transform in the selection");
         for (Node n : out) {
             Refusal r = readOnly(n);
             if (r != null) return new Pick(List.of(), r);

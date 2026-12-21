@@ -20,17 +20,21 @@ public final class AddObject extends BaseCommand {
     private final int index;
     private final String name;
     private final String sourcePath;
-    private final Vec3i pos;
+    private final Transform transform;
     private final UUID newId = Ids.newId();
 
     /** @param index position among the parent's children, negative = the end */
     public AddObject(UUID parentId, int index, String name, String sourcePath, Vec3i pos) {
+        this(parentId, index, name, sourcePath, Transform.IDENTITY.withPos(pos));
+    }
+
+    public AddObject(UUID parentId, int index, String name, String sourcePath, Transform transform) {
         super("Add");
         this.parentId = parentId;
         this.index = index;
         this.name = name == null || name.isBlank() ? FileSystemPort.nameOf(sourcePath) : name.strip();
         this.sourcePath = sourcePath;
-        this.pos = pos;
+        this.transform = transform;
     }
 
     /** The id the new object gets (stable across redo). */
@@ -63,7 +67,7 @@ public final class AddObject extends BaseCommand {
         }
         ObjectNode o = new ObjectNode(newId, Nodes.uniqueSiblingName(p, stripExtension(name)));
         o.setFile(file);
-        o.setTransform(Transform.IDENTITY.withPos(pos));
+        o.setTransform(transform);
         setLabel("Add " + o.name());
         p.addChild(index < 0 ? p.children().size() : Math.min(index, p.children().size()), o);
         touch(o);

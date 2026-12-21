@@ -1,6 +1,11 @@
 package dev.vitruvius.editor;
 
 import dev.vitruvius.editor.core.ProjectNode;
+import dev.vitruvius.editor.core.Vec3i;
+import dev.vitruvius.editor.cam.EditorCamera;
+import dev.vitruvius.editor.assets.AssetPlacer;
+import dev.vitruvius.editor.mc.Picking;
+import dev.vitruvius.editor.view.Workspaces;
 import dev.vitruvius.editor.io.ProjectIo;
 import dev.vitruvius.editor.io.ProjectLayout;
 import dev.vitruvius.editor.sync.LiskovShare;
@@ -25,7 +30,9 @@ import java.util.function.BooleanSupplier;
 public final class EditorUiTest {
     public enum Target {
         NEW, NAME, CREATE, CANCEL_NEW, OPEN, LOCAL_ENTRY, SHARED_ENTRY,
-        ROW, RENAME_MENU, RENAME, CLOSE_MENU, FILTER, CLEAR, SHARE
+        ROW, RENAME_MENU, RENAME, CLOSE_MENU, FILTER, CLEAR, SHARE,
+        WORKSPACE_LAYOUT, WORKSPACE_ASSEMBLY, WORKSPACE_ASSETS, WORKSPACE_PLANNING, WORKSPACE_TERRAIN, WORKSPACE_VERIFY,
+        ASSET_FIXTURE, PLACE_FIXTURE, WINDOWS, RESET_LAYOUT, RESTORE_LAYOUT
     }
 
     private enum Flow {
@@ -55,8 +62,23 @@ public final class EditorUiTest {
     private static UUID projectId;
     private static Path directory;
     private static String observed = "";
+    private static ProjectNode foreground, background;
+    private static UUID frontObject, backObject;
+    private static Vec3i backgroundAt;
+    private static UUID distantObject;
+    private static int assemblyNodes;
+    private static String assemblyCamera;
+    private static final String FIXTURE = "Workspace fixture.litematic";
+    private static final String LAYOUT_DOCK = "workspace.LAYOUT.default.dock";
 
     private EditorUiTest() {}
+
+    public static void configureScreenshots() {
+        if (MODE.equals("workspaces") && Boolean.getBoolean("vitruvius.uitest.screenshots")) {
+            // Minecraft sets headless mode in Main. Only the dedicated graphical test needs desktop capture.
+            System.setProperty("java.awt.headless", "false");
+        }
+    }
 
     public static void tick(Minecraft mc) {
         if (MODE.isEmpty() || finished) return;
@@ -65,9 +87,10 @@ public final class EditorUiTest {
             check(System.nanoTime() < deadline, "timed out waiting for " + (steps.isEmpty() ? "editor" : steps.peek().label())
                     + "; rendered controls: " + observed);
             if (mc.level == null) {
-                if (MODE.equals("local") && !requestedWorld && mc.gui.screen() instanceof TitleScreen) {
+                if (!MODE.equals("publish") && !MODE.equals("receive") && !requestedWorld && mc.gui.screen() instanceof TitleScreen) {
                     requestedWorld = true;
-                    EditorSelfTest.openWorld(mc, WORLD);
+                    String world = MODE.equals("recoveryRead") ? WORLD + "-restarted" : WORLD;
+                    EditorSelfTest.openWorld(mc, System.getProperty("vitruvius.uitest.world", world));
                 }
                 return;
             }
@@ -101,6 +124,10 @@ public final class EditorUiTest {
                 started = true;
                 switch (MODE) {
                     case "local" -> nextCase();
+                    case "workspaces" -> workspaceCases();
+                    case "advanced" -> advancedCases();
+                    case "recoveryWrite" -> prepareRecovery();
+                    case "recoveryRead" -> verifyRecovery();
                     case "publish" -> publishCase();
                     case "receive" -> receiveCase();
                     default -> throw new IllegalStateException("unknown vitruvius.uitest mode " + MODE);
@@ -324,6 +351,237 @@ public final class EditorUiTest {
     private static void key(int key) {
         doStep("press key " + key, () -> ImGui.getIO().addKeyEvent(key, true));
         doStep("release key " + key, () -> ImGui.getIO().addKeyEvent(key, false));
+    }
+
+    private static void advancedCases() {
+        caseLabel = "scoped selection, snapping, undo, and interactive placement";
+        doStep("create overlapping project scopes", () -> {
+            var player = Minecraft.getInstance().player;
+            backgroundAt = new Vec3i(player.getBlockX(), player.getBlockY() + 4, player.getBlockZ() + 5);
+            background = session.projects().newProject("Background", Vec3i.ZERO);
+            foreground = session.projects().newProject("Foreground", Vec3i.ZERO);
+            var blocks = dev.vitruvius.schematic.BlockPaletteGrid.builder(2, 1, 1);
+            blocks.set(0, 0, 0, "minecraft:stone");
+            blocks.set(1, 0, 0, "minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]");
+            try {
+                dev.vitruvius.schematic.LitematicCodec.write(
+                        dev.vitruvius.schematic.Schematic.singleRegion("Workspace fixture", "Vitruvius", blocks.build()),
+                        session.schematicsDir().resolve(FIXTURE));
+            } catch (IOException e) {
+                throw new IllegalStateException("Could not write scoped test fixture", e);
+            }
+            session.showProject(background, false);
+            backObject = AssetPlacer.place(session, FIXTURE, backgroundAt);
+            session.showProject(foreground, false);
+            frontObject = AssetPlacer.place(session, FIXTURE, backgroundAt.add(new Vec3i(0, 0, 5)));
+            check(backObject != null && frontObject != null, "failed to place the scoped test objects");
+            var camera = EditorCamera.get();
+            camera.restore(new EditorCamera.View(backgroundAt.x() + .5, backgroundAt.y() + .5,
+                    backgroundAt.z() + 5.5, 15, 0, 0, false));
+            var original = camera.view();
+            session.showProject(background, false);
+            check(camera.view().equals(original), "single project click moved the camera");
+            check(backObject.equals(session.selection.active()), "background selection was not restored");
+            session.showProject(foreground, false);
+            check(frontObject.equals(session.selection.active()), "foreground selection was not restored");
+            session.showProject(null, false);
+            check(frontObject.equals(session.selection.active()), "All discarded the current selection");
+            session.selection.add(backObject);
+            check(session.actions.move(new Vec3i(1, 0, 0)), "explicit cross-project move was refused");
+            check(session.actions.undo(), "cross-project move did not undo");
+            session.showProject(foreground, false);
+            check(session.selection.ids().equals(List.of(frontObject)), "selection escaped the project scope");
+        });
+        waitFor("composed inactive surface", () -> "minecraft:stone".equals(dev.vitruvius.scene.LiveScene.shared()
+                .blockStateAt(backgroundAt.x(), backgroundAt.y(), backgroundAt.z())));
+        doStep("pick through inactive voxels and snap to their face", () -> {
+            var game = Minecraft.getInstance();
+            double x = game.getWindow().getScreenWidth() / 2.0, y = game.getWindow().getScreenHeight() / 2.0;
+            var hit = Picking.pickAt(session, game, x, y);
+            check(frontObject.equals(hit.owner()) && !hit.cycle().contains(backObject), "inactive geometry intercepted picking");
+            check(session.surfaceBlockAt(x, y).equals(backgroundAt.add(new Vec3i(0, 0, -1))),
+                    "placement did not snap to the front of inactive geometry");
+        });
+        click(Target.WORKSPACE_ASSETS);
+        click(Target.ASSET_FIXTURE);
+        click(Target.PLACE_FIXTURE);
+        waitFor("placement preview in Layout", () -> session.workspaces.active() == Workspaces.Kind.LAYOUT
+                && FIXTURE.equals(session.libraryAssetToPlace));
+        doStep("cancel the preview without adding an object", () -> {
+            int before = foreground.children().size();
+            check(session.libraryPlacementKey(org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE), "Escape did not consume placement");
+            check(foreground.children().size() == before && session.libraryAssetToPlace == null, "cancel committed an asset");
+        });
+        click(Target.WORKSPACE_ASSETS);
+        click(Target.PLACE_FIXTURE);
+        waitFor("second placement preview", () -> session.workspaces.active() == Workspaces.Kind.LAYOUT
+                && FIXTURE.equals(session.libraryAssetToPlace));
+        doStep("confirm a rotated and mirrored placement once", () -> {
+            int before = foreground.children().size();
+            var backgroundTransform = session.scene().byId(backObject).localTransform();
+            session.libraryPlacementKey(org.lwjgl.glfw.GLFW.GLFW_KEY_R);
+            session.libraryPlacementKey(org.lwjgl.glfw.GLFW.GLFW_KEY_M);
+            Vec3i position = backgroundAt.add(new Vec3i(0, 0, -1));
+            session.confirmLibraryPlacement(position);
+            session.confirmLibraryPlacement(position);
+            check(foreground.children().size() == before + 1, "confirm did not add exactly one active-project object");
+            var placed = session.scene().byId(session.selection.active());
+            check(placed.localTransform().pos().equals(position), "placement did not use the snapped coordinate");
+            check(placed.localTransform().rot() != dev.vitruvius.editor.core.Rot.NONE
+                    && placed.localTransform().mirror() != dev.vitruvius.editor.core.Mirror.NONE, "placement lost rotation or mirror");
+            check(session.scene().byId(backObject).localTransform().equals(backgroundTransform), "snapping modified the reference");
+            check(session.actions.undo() && foreground.children().size() == before, "placement did not undo");
+        });
+        doStep("set a reversed stair in the world", () -> {
+            var game = Minecraft.getInstance();
+            var server = game.getSingleplayerServer();
+            var pos = new net.minecraft.core.BlockPos(backgroundAt.x() + 1, backgroundAt.y(), backgroundAt.z());
+            var reversed = net.minecraft.world.level.block.Blocks.OAK_STAIRS.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.StairBlock.FACING, net.minecraft.core.Direction.WEST);
+            server.execute(() -> server.overworld().setBlockAndUpdate(pos, reversed));
+        });
+        waitFor("client receives reversed stair", () -> {
+            var pos = new net.minecraft.core.BlockPos(backgroundAt.x() + 1, backgroundAt.y(), backgroundAt.z());
+            return Minecraft.getInstance().level.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.OAK_STAIRS);
+        });
+        doStep("count one correction and zero replacement stairs", () -> {
+            var job = new dev.vitruvius.editor.plan.PlanJob(dev.vitruvius.editor.mc.Reconciler.core(), List.of(background), true);
+            check(job.step(100_000_000L), "small verification did not finish");
+            var stairs = job.result().stream().filter(line -> line.id().equals("minecraft:oak_stairs")).findFirst().orElseThrow();
+            check(stairs.corrections() == 1 && stairs.missing() == 0, "reversed stair was counted as a replacement");
+            check(job.issues().stream().anyMatch(issue -> issue.material().equals("minecraft:oak_stairs")
+                    && issue.type() == dev.vitruvius.editor.plan.PlanJob.Discrepancy.WRONG_STATE), "wrong-state group omitted the stair");
+        });
+        doStep("place an identical fixture in an unloaded chunk", () -> {
+            session.showProject(background, false);
+            distantObject = AssetPlacer.place(session, FIXTURE, backgroundAt.add(new Vec3i(0, 0, 512)));
+            check(distantObject != null, "failed to place the unloaded test fixture");
+        });
+        waitFor("composed unloaded fixture", () -> "minecraft:stone".equals(dev.vitruvius.scene.LiveScene.shared()
+                .blockStateAt(backgroundAt.x(), backgroundAt.y(), backgroundAt.z() + 512)));
+        doStep("keep unknown materials out of confirmed missing", () -> {
+            var job = new dev.vitruvius.editor.plan.PlanJob(dev.vitruvius.editor.mc.Reconciler.core(), List.of(background));
+            check(job.step(100_000_000L), "small planning job did not finish");
+            var stone = job.result().stream().filter(line -> line.id().equals("minecraft:stone")).findFirst().orElseThrow();
+            check(stone.total() == 2 && stone.missing() == 1 && stone.unknown() == 1
+                    && stone.gathering(false) == 1 && stone.gathering(true) == 2, "unknown was not kept separate: " + stone);
+            check(session.actions.undo() && session.scene().byId(distantObject) == null, "could not undo unloaded fixture");
+        });
+        click(Target.WORKSPACE_ASSEMBLY);
+        waitFor("initial assembly preview", () -> session.workspaces.active() == Workspaces.Kind.ASSEMBLY
+                && session.workbench.previewReady());
+        doStep("edit the unsaved assembly graph", () -> {
+            session.workbench.selfTestMoveOutput();
+            assemblyNodes = session.workbench.selfTestNodes();
+            assemblyCamera = session.workbench.selfTestViewState();
+        });
+        click(Target.WORKSPACE_LAYOUT);
+        waitFor("leave edited graph", () -> session.workspaces.active() == Workspaces.Kind.LAYOUT);
+        click(Target.WORKSPACE_ASSEMBLY);
+        waitFor("return to edited graph", () -> session.workspaces.active() == Workspaces.Kind.ASSEMBLY
+                && session.workbench.previewReady());
+        doStep("unfinished assembly and preview survive switching", () -> {
+            check(session.workbench.selfTestNodes() == assemblyNodes, "workspace switching lost unfinished nodes");
+            check(session.workbench.selfTestViewState().equals(assemblyCamera), "workspace switching moved the assembly preview");
+        });
+        doStep("advanced pass", EditorUiTest::pass);
+    }
+
+    private static com.google.gson.JsonObject savedDock() {
+        return com.google.gson.JsonParser.parseString(session.uiSetting(LAYOUT_DOCK, "{}")).getAsJsonObject();
+    }
+
+    private static boolean panelDocked() {
+        session.workspaces.save(session);
+        var state = savedDock();
+        if (!state.has("panels") || !state.getAsJsonObject("panels").has("Scene")) return false;
+        var panel = state.getAsJsonObject("panels").getAsJsonObject("Scene");
+        float viewportWidth = ImGui.getMainViewport().getSizeX();
+        return panel.get("dock").getAsInt() != 0 && panel.get("x").getAsFloat() > viewportWidth * .6f
+                && panel.get("width").getAsFloat() < viewportWidth * .4f;
+    }
+
+    private static void prepareRecovery() {
+        caseLabel = "persist a docked Outliner before restarting";
+        waitFor("initial workspace dock tree", () -> savedDock().has("root"));
+        doStep("dock Outliner to the right", () -> {
+            int root = savedDock().getAsJsonObject("root").get("id").getAsInt();
+            var side = new imgui.type.ImInt();
+            imgui.internal.ImGui.dockBuilderSplitNode(root, imgui.flag.ImGuiDir.Right, .27f, side, new imgui.type.ImInt());
+            imgui.internal.ImGui.dockBuilderDockWindow("Outliner###vitruvius-LAYOUT-default-Scene", side.get());
+            imgui.internal.ImGui.dockBuilderFinish(root);
+        });
+        waitFor("docked Outliner saved", EditorUiTest::panelDocked);
+        doStep("recovery fixture saved", EditorUiTest::pass);
+    }
+
+    private static void verifyRecovery() {
+        caseLabel = "restore a docked Outliner after restart, then reset and restore it";
+        waitFor("docked Outliner restored after restart", EditorUiTest::panelDocked);
+        click(Target.WINDOWS);
+        click(Target.RESET_LAYOUT);
+        waitFor("fresh layout generation", () -> !session.workspaces.layoutKey(session).equals("workspace.LAYOUT.default"));
+        click(Target.WINDOWS);
+        click(Target.RESTORE_LAYOUT);
+        waitFor("previous dock tree restored", () -> session.workspaces.layoutKey(session).equals("workspace.LAYOUT.default")
+                && panelDocked());
+        doStep("recovery pass", EditorUiTest::pass);
+    }
+
+    private static void workspaceCases() {
+        openNew();
+        type("Workspace test");
+        key(ImGuiKey.Enter);
+        waitFor("workspace project", () -> session.scene().activeProject() != null);
+        doStep("add workspace schematic", () -> {
+            String name = "Workshop sample.litematic";
+            var blocks = dev.vitruvius.schematic.BlockPaletteGrid.builder(3, 3, 3);
+            for (int x = 0; x < 3; x++) {
+                for (int z = 0; z < 3; z++) blocks.set(x, 0, z, "minecraft:stone_bricks");
+                blocks.set(x, 1, 0, "minecraft:oak_planks");
+            }
+            try {
+                dev.vitruvius.schematic.LitematicCodec.write(
+                        dev.vitruvius.schematic.Schematic.singleRegion("Workshop sample", "Vitruvius", blocks.build()),
+                        session.schematicsDir().resolve(name));
+            } catch (IOException e) {
+                throw new IllegalStateException("Could not write workspace test fixture", e);
+            }
+            var player = Minecraft.getInstance().player;
+            var at = new dev.vitruvius.editor.core.Vec3i(player.getBlockX(), player.getBlockY(), player.getBlockZ() + 5);
+            check(dev.vitruvius.editor.assets.AssetPlacer.place(session, name, at) != null, "workspace fixture was not placed");
+            session.actions.run("frame");
+        });
+        var active = dev.vitruvius.editor.view.Workspaces.Kind.values();
+        for (var workspace : active) {
+            click(Target.valueOf("WORKSPACE_" + workspace.name()));
+            waitFor("workspace " + workspace.name(), () -> session.workspaces.active() == workspace);
+            if (Boolean.getBoolean("vitruvius.uitest.screenshots")) {
+                long[] available = {0};
+                waitFor("wait for rendered " + workspace.name(), () -> {
+                    if (available[0] == 0) available[0] = System.nanoTime() + 800_000_000L;
+                    return System.nanoTime() >= available[0];
+                });
+                doStep("capture " + workspace.name(), () -> {
+                    var game = Minecraft.getInstance();
+                    var window = game.getWindow();
+                    Path directory = game.gameDirectory.toPath().resolve("screenshots");
+                    Path file = directory.resolve(workspace.name().toLowerCase(java.util.Locale.ROOT) + ".png");
+                    try {
+                        Files.createDirectories(directory);
+                        var bounds = new java.awt.Rectangle(window.getX(), window.getY(), window.getScreenWidth(), window.getScreenHeight());
+                        var image = new java.awt.Robot().createScreenCapture(bounds);
+                        javax.imageio.ImageIO.write(image, "png", file.toFile());
+                        System.out.println("VITUI SCREENSHOT " + file.getFileName());
+                    } catch (IOException | java.awt.AWTException e) {
+                        throw new IllegalStateException("Could not capture workspace " + workspace.name() + ": " + e, e);
+                    }
+                });
+            }
+        }
+        click(Target.WORKSPACE_LAYOUT);
+        waitFor("return to Layout", () -> session.workspaces.active() == dev.vitruvius.editor.view.Workspaces.Kind.LAYOUT);
+        doStep("workspace pass", EditorUiTest::pass);
     }
 
     private static void waitFor(String label, BooleanSupplier ready) {

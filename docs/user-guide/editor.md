@@ -32,7 +32,7 @@ Press **F6** (rebindable under *Controls → Key Binds → Vitruvius → Toggle 
 
 - the mouse is released and the crosshair and hand disappear,
 - the camera starts exactly where your eyes are, then moves independently of your player,
-- the Scene, Properties and Top view windows, the toolbar and the status bar appear.
+- Layout shows viewport tools on the left, the Outliner above Properties on the right, and status across the bottom.
 
 Press **F6** again, or click the **EDITOR F6** chip in the toolbar, to leave. **Esc** does nothing in editor mode (no
 pause menu), so you cannot leave by accident.
@@ -49,9 +49,14 @@ work.
 
 The game stays visible between the windows and the mouse there belongs to the 3D view. Drag a window's title to float
 it, or hold **Shift** while dragging to dock it to an edge. **Tab** hides or shows all windows (the toolbar and status
-bar stay). *Windows → Reset layout* in the toolbar puts them back.
+bar stay). Use **Windows** to open optional panels such as Top view, the Asset Browser, or Planning.
 
-### Scene window
+Switch between **Layout**, **Assembly**, **Assets**, **Planning**, **Terrain**, and **Verify** from the top strip. The
+project and its undo history follow you. The workspaces keep their own panel layouts. Use **Windows → Reset current
+workspace** to recover its defaults, or **Restore previous layout** to undo a layout reset. Layout also offers
+**Classic layout**. **Reset all workspaces** asks for confirmation.
+
+### Outliner
 
 The tree of everything in the editor, open projects first (the active one has an **ACTIVE** badge) and **Loose** last.
 
@@ -61,15 +66,17 @@ The tree of everything in the editor, open projects first (the active one has an
 - **Drag** a row to reorder it (a teal line shows where), onto a folder to move it in, or onto another project to move
   the object there. A red row means the drop is not allowed, and the reason is shown.
 - The **eye** icon hides an object. Hidden objects have their placements removed from the world.
-- With two or more projects open, **tabs** above the filter show one project at a time (**All** shows every project
-  and Loose). The active project's tab has a dot; double-click a tab to make that project active.
+- Click a project tab to make it the destination for new objects and restrict viewport selection to its objects.
+  Double-click to restore its saved view or frame it. **All** shows every project and Loose, keeps the current
+  selection, and lets you add objects from different projects. Geometry outside the active tab still supports snapping.
 - The filter field (**Ctrl F**) narrows the tree. Chips restrict it to schematics, assemblies or areas. Tags narrow it
   further: `t:instance`, `t:empty`, `t:capture`, `t:array`, `t:folder`, `t:cutter`, `t:hidden`, `t:locked` (several
   tags: any of them) and `p:<part of a project name>`; the rest of the text is searched in the names.
 - **View** (under the chips): everything, the active project only, the selection only, or what is visible only; and
   **Collapse all** / **Expand all**.
-- The **padlock** next to the eye locks an object against moving and turning (the same as `Alt L`); hover a row to see
-  it when it is not locked.
+- The **cursor** controls viewport selection and the **padlock** protects against direct edits and deletion. The eye,
+  cursor, and edit lock apply to descendants. An unlocked assembly can carry locked parts in a transform. The
+  transform axis locks remain in Properties.
 - **Issues (n)** appears when objects overlap or a placement is missing, and lists them.
 - Badges: `xN` an array of N copies, a blade icon a Boolean, `P1`/`P2` overlap priorities, `!` a placement that
   Litematica no longer has (the row is greyed out; it is never deleted automatically).
@@ -80,12 +87,14 @@ The tree of everything in the editor, open projects first (the active one has an
 Shows the selection. For an object:
 
 - the **name** and file path (click the path to copy it) and the block count,
-- **Transform**: Location X/Y/Z (drag, double-click to type, or use the − / + steppers; Shift steps by 16),
+- **Transform**: Location X/Y/Z (enter a coordinate or an offset such as `+=50`, or use the − / + steppers; Shift steps by 16),
   Rotation (0, 90, 180, 270) and Mirror X,
 - **Front order**,
 - **Modifiers**: **+ Array** and **+ Boolean**.
 
-For several objects it shows a batch view with a shared pivot. Folders, projects and Loose have their own sections, for
+For several objects, **All selected** shows the minimum corner of the editable bounds as the group location.
+**Active only** lets you edit the active item while keeping the selection. Use **Align position** to align on an axis
+against the active object, the selection bounds, the 3D cursor, or a coordinate. Folders, projects and Loose have their own sections, for
 example **Make active** and **Convert to project...**.
 
 ### Top view
@@ -114,6 +123,9 @@ groups move into a **...** menu. The status bar shows context hints, the derived
 | Fly | Hold the right mouse button, then `W` `A` `S` `D`, `Q` down, `E` up. `Shift` is about three times faster; the wheel changes the speed. |
 | Frame the selection | `F` or numpad `.` |
 
+In gameplay, press **H** for the Terrain quick panel. It exposes presets and outlines. **Open Terrain workspace**
+opens the full Heavymatica controls.
+
 A right click without moving the mouse (under about 4 px) opens the context menu instead of flying.
 
 ### Planning: what a build needs
@@ -121,17 +133,26 @@ A right click without moving the mouse (under about 4 px) opens the context menu
 Right click a project, folder, assembly, instance or a selection and choose **Show requirements…**. The editor
 counts every placed copy (array copies, instances and linked assemblies included, after the front order trimmed
 them) and turns the blocks into items the way Litematica's material list does. The list shows, per item, the total
-or (**Only what is not built yet**, on by default) what is still missing in the world, the stacks, the split into
+or (**Only outstanding materials or corrections**, on by default) what is still missing in the world, the stacks, the split into
 shulker boxes (SB, 27 stacks), stacks and items, and what you carry (green when it is enough). Tick items off as
 you gather them; the ticks are saved with the project.
 
 **Export to Excel** writes `Exports/<name> requirements.xlsx` in the schematics folder: a formatted sheet with a
 frozen header and filters, the same columns, and a *Done* drop-down (✓) that turns a row green.
 
-A block counts as built when the world has the same block there (its facing is not compared). Blocks in chunks that
-are not loaded count as missing; hidden objects are not counted.
+A block of the right material in the wrong state, such as a reversed stair, counts as present with one correction.
+Unloaded blocks contribute to **Unknown**. Turn on **Include unknowns in gathering totals** to count them alongside
+confirmed missing blocks for gathering. The Excel sheet keeps these quantities in separate columns.
 
-### Asset browser
+In **Verify**, open a discrepancy type and a material group to see the affected coordinates. Click a coordinate
+to move the view there.
+
+### Assets and the Asset Browser
+
+In **Assets**, click a schematic to inspect its size, block count, author and 3D preview. **Place in viewport** opens
+Layout with a movable preview. Press **R** to rotate or **M** to mirror, click to place, or press **Esc** to cancel.
+**Place at the 3D cursor or view** adds it immediately.
+
 
 **Ctrl Shift A** (or *Windows ▸ Asset browser*) opens the asset browser at the bottom of the screen; dock it wherever
 you like. The left side lists the folders of the schematics folder, the right side shows a thumbnail of every

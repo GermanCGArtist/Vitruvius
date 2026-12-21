@@ -73,7 +73,7 @@ public final class AssetLibraryPanel {
                 session.assetPointOwner = null;
                 session.assetPointControl = null;
                 session.assetToPlace = entry.file();
-                if (authoring) session.workbench.open = false;
+                session.workspaces.request(dev.vitruvius.editor.view.Workspaces.Kind.LAYOUT);
                 session.toast(dev.vitruvius.editor.ui.ToastQueue.Level.INFO, "Click the viewport to place " + entry.name());
             }
             ImGui.endGroup();

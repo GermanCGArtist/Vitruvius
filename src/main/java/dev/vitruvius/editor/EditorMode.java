@@ -91,6 +91,9 @@ public final class EditorMode {
         try {
             EditorSession s = EditorSession.get();
             if (s != null) {
+                s.workspaces.save(s);
+                s.updateProjectEmphasis();
+                s.libraryAssetToPlace = null;
                 s.gizmo.cancel();                            // a running drag or typed transform ends like Esc
                 s.showShape = false;
             }
