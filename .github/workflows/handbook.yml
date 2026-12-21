@@ -1,0 +1,40 @@
+name: Handbook preview
+on:
+  push:
+    branches: [docs/handbook-masterplan, main]
+    paths: ['handbook/**', 'mkdocs.yml', 'docs/reference/nodes.md', 'handbook_reference.py', 'handbook_diagrams.py', '.github/workflows/handbook.yml']
+  pull_request:
+    paths: ['handbook/**', 'mkdocs.yml', 'docs/reference/nodes.md', 'handbook_reference.py', 'handbook_diagrams.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y graphviz
+      - run: pip install mkdocs-material==9.6.21
+      - run: python handbook_reference.py && git diff --exit-code -- handbook/nodes
+      - run: python -m mkdocs build --strict
+      - uses: actions/upload-artifact@v4
+        with:
+          name: handbook-preview
+          path: site
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          path: site
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment: github-pages
+    steps:
+      - uses: actions/deploy-pages@v4

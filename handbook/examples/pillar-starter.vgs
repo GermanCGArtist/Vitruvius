@@ -1,0 +1,13 @@
+# Challenge starter: run this graph, then enter Pillar to add a base and cap.
+pillar = assembly
+enter pillar fresh
+width = number_input name="Width" value=3 integer=true
+height = number_input name="Shaft height" value=7 integer=true
+material = block_state_input name="Shaft material" block=minecraft:stone_bricks
+shaft_size = vector x=width y=height z=width
+shaft = shape shape=box size=shaft_size block=material fill=material
+output shaft
+leave
+output pillar
+display pillar
+arrange

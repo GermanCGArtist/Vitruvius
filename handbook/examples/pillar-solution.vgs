@@ -1,0 +1,24 @@
+# Finished pillar with a shaft and two centered trim courses.
+pillar = assembly
+enter pillar fresh
+width = number_input name="Width" value=3 integer=true
+height = number_input name="Shaft height" value=7 integer=true
+material = block_state_input name="Shaft material" block=minecraft:stone_bricks
+trim_material = block_state_input name="Trim material" block=minecraft:polished_andesite
+
+shaft_size = vector x=width y=height z=width
+shaft = shape shape=box size=shaft_size block=material fill=material
+
+# Two extra blocks give the trim a one-block overhang on each side.
+trim_width = add a=width b=2
+trim_size = vector x=trim_width y=1 z=trim_width
+base = shape shape=box size=trim_size block=trim_material fill=trim_material
+raised_shaft = align_top asset=shaft support=base
+cap = align_top asset=base support=raised_shaft
+base_and_shaft = merge lower=base upper=raised_shaft
+finished = merge lower=base_and_shaft upper=cap
+output finished
+leave
+output pillar
+display pillar
+arrange

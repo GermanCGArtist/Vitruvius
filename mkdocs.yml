@@ -1,0 +1,30 @@
+site_name: Vitruvius   /   Field manual
+site_url: https://germancgartist.github.io/Vitruvius/
+docs_dir: handbook
+repo_url: https://github.com/GermanCGArtist/Vitruvius
+edit_uri: ''
+theme:
+  name: material
+  font: false
+  palette:
+    - scheme: default
+      toggle: {icon: material/weather-night, name: Dark theme}
+    - scheme: slate
+      toggle: {icon: material/weather-sunny, name: Light theme}
+  features: [navigation.expand, navigation.footer]
+plugins: [search]
+extra_css: [style.css]
+extra_javascript: [study.js]
+hooks: [handbook_diagrams.py]
+markdown_extensions: [tables, pymdownx.superfences]
+nav:
+  - Handbook: index.md
+  - Getting started: start.md
+  - Workbench Academy: academy.md
+  - Node encyclopedia:
+    - Shape generator: nodes/shape.md
+    - Value and Integer: nodes/value.md
+    - Array: nodes/array.md
+    - Merge: nodes/merge.md
+    - Output: nodes/output.md
+  - Example library: examples/README.md

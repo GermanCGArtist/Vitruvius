@@ -1,0 +1,5 @@
+# A solid cube with the same material on the outside and inside.
+cube = shape shape=box size=[3,3,3] block=minecraft:stone_bricks fill=minecraft:stone_bricks
+output cube
+display cube
+arrange
