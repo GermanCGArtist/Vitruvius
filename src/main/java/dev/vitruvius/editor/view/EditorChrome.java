@@ -459,6 +459,7 @@ public final class EditorChrome {
                 ImGui.endMenu();
             }
             if (ImGui.menuItem("Quick guide")) guideRequest = true;
+            if (ImGui.menuItem("Handbook")) HandbookWindow.open(null);
             ImGui.endPopup();
         }
     }
@@ -471,6 +472,10 @@ public final class EditorChrome {
         ImGui.setNextWindowSizeConstraints(380 * sc, 0, 460 * sc, 700 * sc);
         if (ImGui.beginPopup("##guide")) {
             Ui.label("Quick guide");
+            if (ImGui.button("Open handbook")) {
+                ImGui.closeCurrentPopup();
+                HandbookWindow.open(null);
+            }
             ImGui.textWrapped("Navigate: hold the middle mouse button to orbit, Shift + middle to pan, the wheel zooms toward the cursor. "
                     + "Hold the right mouse button and use W A S D, Q and E to fly; a short right click opens the menu.");
             Ui.section("Keys");

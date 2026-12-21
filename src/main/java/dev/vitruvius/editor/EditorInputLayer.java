@@ -7,6 +7,7 @@ import dev.vitruvius.editor.mc.Picking;
 import dev.vitruvius.editor.view.ChatWindow;
 import dev.vitruvius.editor.view.ContextMenus;
 import dev.vitruvius.editor.view.EditorChrome;
+import dev.vitruvius.editor.view.HandbookWindow;
 import dev.vitruvius.editor.view.PropertiesWindow;
 import dev.vitruvius.editor.view.SceneWindow;
 import dev.vitruvius.editor.view.ShapeWindow;
@@ -63,6 +64,7 @@ public final class EditorInputLayer implements UiLayer {
         }
         try {
             drawUi(s);
+            HandbookWindow.draw();
         } catch (RuntimeException | LinkageError e) {
             uiFailed = true;
             LOG.warn("[vitruvius] editor UI failed", e);
@@ -126,6 +128,7 @@ public final class EditorInputLayer implements UiLayer {
 
     @Override
     public boolean wantsKey(int key, int scancode, int action, int mods) {
+        if (HandbookWindow.ownsInput()) return true;
         Minecraft mc = Minecraft.getInstance();
         if (mc.gui.screen() != null) return LiskovUiHost.imguiWantsKeyboard();       // chat: it gets the keys
         if (LiskovUiHost.imguiWantsTextInput()) return true;                    // a text field is active
@@ -140,6 +143,7 @@ public final class EditorInputLayer implements UiLayer {
             dev.vitruvius.editor.view.PieMenu.onKeyRelease(key);             // hold, point, let go
             return;
         }
+        if (HandbookWindow.ownsInput()) return;
         if (dev.vitruvius.editor.view.PieMenu.isOpen()) {                     // a pie owns the keys: Esc closes it
             if (action == GLFW.GLFW_PRESS && key == GLFW.GLFW_KEY_ESCAPE) dev.vitruvius.editor.view.PieMenu.close();
             return;
@@ -201,6 +205,7 @@ public final class EditorInputLayer implements UiLayer {
 
     @Override
     public void onMouseButton(int button, int action, int mods) {
+        if (HandbookWindow.ownsInput()) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.gui.screen() != null && action == GLFW.GLFW_PRESS) return;
         boolean overUi = LiskovUiHost.imguiWantsMouse();
@@ -281,6 +286,7 @@ public final class EditorInputLayer implements UiLayer {
 
     @Override
     public void onScroll(double dx, double dy) {
+        if (HandbookWindow.ownsInput()) return;
         try {
             EditorSession fs = EditorSession.get();                               // the workbench viewport flies: the wheel sets its speed
             if (fs != null && fs.workbench.flyScroll(dy)) return;

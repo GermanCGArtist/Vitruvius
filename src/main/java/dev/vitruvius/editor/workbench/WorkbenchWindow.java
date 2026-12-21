@@ -4,6 +4,7 @@ import dev.vitruvius.editor.EditorSession;
 import dev.vitruvius.editor.assets.AssetBrowserWindow;
 import dev.vitruvius.editor.mc.LinkPaths;
 import dev.vitruvius.editor.view.EditorIcons;
+import dev.vitruvius.editor.view.HandbookWindow;
 import dev.vitruvius.editor.view.ShapeWindow;
 import dev.vitruvius.editor.view.Ui;
 import dev.vitruvius.shape.ShapeSpec;
@@ -759,11 +760,31 @@ public final class WorkbenchWindow {
         ImGui.popFont();
     }
 
+    private static String handbookNodeSlug(Op op) {
+        return switch (op) {
+            case NUMBER -> "value";
+            case VECTOR -> "combine-xyz";
+            case ALIGN_TOP -> "align-to-side";
+            case CURVE_POINTS -> "curve-to-points";
+            case CURVE_BLOCKS -> "curve-to-blocks";
+            case CURVE_INSTANCE -> "instance-on-curve";
+            case RANDOM -> "random-value";
+            case ADD, SUBTRACT, MULTIPLY, DIVIDE -> "arithmetic";
+            case GEOMETRY_INPUT, NUMBER_INPUT, VECTOR_INPUT, BLOCK_STATE_INPUT, SURFACE_INPUT, POINTS_INPUT, CURVE_INPUT ->
+                    "subnet-input-nodes";
+            default -> op.name().toLowerCase(java.util.Locale.ROOT).replace('_', '-');
+        };
+    }
+
     private void graphToolbar(EditorSession session) {
         ImGui.alignTextToFramePadding();
         panelTitle("Graph");
         toolbarItem("Frame all");
         if (ImGui.button("Frame all")) nodes.frame();
+        if (selected != null) {
+            toolbarItem("Node help");
+            if (ImGui.button("Node help")) HandbookWindow.open(selected.op.name().equals("PYTHON") ? "reference/python" : "nodes/" + handbookNodeSlug(selected.op));
+        }
         toolbarItem("Actions");
         if (ImGui.button("Actions")) ImGui.openPopup("Graph actions");
         if (ImGui.beginPopup("Graph actions")) {
@@ -832,7 +853,9 @@ public final class WorkbenchWindow {
 
     private void toolbar(EditorSession session) {
         if (ImGui.button("Back to scene")) open=false;
-        ImGui.sameLine();
+        toolbarItem("Handbook");
+        if (ImGui.button("Handbook")) HandbookWindow.open("academy");
+        toolbarItem("File");
         if (ImGui.button("File")) { choices=session.listLasm(); ImGui.openPopup("Assembly file"); }
         if (ImGui.beginPopup("Assembly file")) {
             if (ImGui.menuItem("New assembly")) requestNew(session,false);
