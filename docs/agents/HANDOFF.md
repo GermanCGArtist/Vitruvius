@@ -1,26 +1,36 @@
-# Milestone 1 · development preview
+# Vitruvius handbook · development build
 
-![Chromium desktop preview of the handbook](handbook-preview.jpg)
+[Start here](../../handbook/start.md) · [Academy](../../handbook/academy.md) · [Operations](../../handbook/reference/operations.md) · [Examples](../../handbook/examples/README.md)
 
-[Start here](../../handbook/start.md) · [Academy](../../handbook/academy.md) · [Examples](../../handbook/examples/README.md) · [Array](../../handbook/nodes/array.md)
+![Desktop homepage with the interactive colonnade study](handbook-preview.jpg)
 
-## Reproduce the preview
+[Dark theme node card](handbook-node.jpg) · [Mobile lesson](handbook-mobile.jpg)
 
-Install Python 3.12 and Graphviz with dot on PATH. From the repository root run
+## Verified revision
+
+The owner authorized expansion. Commit 966bb26d5ea39ec621e9d7133ae18b2348738af3 passed the [mod and example tests](https://github.com/GermanCGArtist/Vitruvius/actions/runs/50832090811) and [handbook build](https://github.com/GermanCGArtist/Vitruvius/actions/runs/50832090709). Download the respective artifacts from these runs. Serve the extracted website folder containing index.html with `python -m http.server 8000` and visit http://localhost:8000/.
+
+The handbook has 73 pages, including 72 offline topics. The Java enum supplies 61 operations. Related inputs and arithmetic operations share help cards. Earlier port notes still carry their alpha.84 provenance. The 27 scripts are evaluated and saved to temporary assemblies for validation by HandbookExamplesTest. Course studies can differ from their downloadable counterparts. Headless checks do not establish rendered appearance.
+
+## Rebuild from the repository root
+
+Install Python 3.12 and Graphviz with dot on PATH. Use Java 25 with the Liskov dependencies in the mod build workflow for the tests.
 
 ```sh
 python -m pip install mkdocs-material==9.6.21
 python handbook_reference.py
+python handbook_registry.py
+python handbook_catalog.py
 python -m mkdocs build --strict
+python testlinks.py
+bash ./gradlew test --tests '*HandbookExamplesTest'
 python -m mkdocs serve
 ```
 
-Open the local address printed by MkDocs. The workflow builds a preview artifact. Production deployment requires a manual run from main after review and Pages configuration.
+Commit the regenerated cards, navigation, manifests and TSV resources with related source changes. The example menu uses the bundled TSV without downloading or running remote code.
 
-## Resume
+## Remaining acceptance checks
 
-Base 6f70ec20e00676871ace21727ec33916e78d77fb. Development target alpha.109. Local strict build passed. Nine site pages, six diagrams, four GraphScripts and seven tested slider positions. Node cards derive from the alpha.84 Markdown reference. Replace this interim extraction with live registry data and compare defaults before sign-off. The scripts are additional exercises with different dimensions from the manual lessons.
-
-M1-01 remains open. Check the published release and run a clean Java 25 Minecraft 26.3 instance. The branch manifest and README support standalone use. The old editor introduction still describes Litematica. Verify before revising it. Compare the Liskov minimum in the manifest with the recommended version in the guide.
-
-M1-02 through 04 are partial. Confirm CI and Pages, implement capture tooling, stage versioned examples in the dedicated repository, replay all examples and walkthroughs and collect actual game captures. No client runtime has been verified. Recheck lesson scripts against their matching project states. Continue with audits and the worker restart test in the [queue](TASKS.md). Do not expand until the owner approves. Report bugs separately.
+- Use a disposable Minecraft 26.3 instance to test clean installation, project reload, cutaways, modal input, contextual help and script import. Verify legacy defaults against the installed build. Keep product defects separate.
+- Run `python handbook_capture.py /path/to/instance/screenshots /path/to/private/captures --build 2.0.0-alpha.109`. Stage each requested scene manually at 1920 × 1080 and press the screenshot key. The collector watches for fresh PNGs, records hashes and resumes completed scenes. Review privacy, positioning and annotations before adding images to the public manual. No game captures have been supplied.
+- Examples remain in handbook/examples pending creation of the separate repository. The development build has no release archive yet. Production deployment requires GitHub Pages configured for Actions and a manual dispatch from main after integration.

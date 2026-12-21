@@ -4,6 +4,22 @@ A standalone client-side Fabric 3D scene editor, persistent-VBO schematic render
 
 > **Status.** This is the **2.0 line, currently alpha** (`2.0.0-alpha.78+`, Minecraft 26.3, powered by [Liskov](https://github.com/GermanCGArtist/Liskov)). Mod id: `vitruvius`, package: `dev.vitruvius` (`provides: ["heavymatica"]`).
 
+## Builder’s handbook
+
+**[Start here](handbook/start.md)** · [Workbench Academy](handbook/academy.md) · [61 operations](handbook/reference/operations.md) · [27 example scripts](handbook/examples/README.md) · [Controls](handbook/reference/controls.md)
+
+| I want to… | Read |
+|---|---|
+| Build a schematic or plan a large project | [Editor](handbook/field/editor.md) · [Materials](handbook/field/planning.md) · [Sharing](handbook/field/collaboration.md) |
+| Excavate or design a shape | [Heavymatica](handbook/field/heavymatica.md) · [Shapes](handbook/reference/shapes.md) |
+| Learn the Workbench | [First three lessons](handbook/academy.md) · [Beginner](handbook/course/beginner.md) · [Intermediate](handbook/course/intermediate.md) · [Advanced](handbook/course/advanced.md) · [Expert](handbook/course/expert.md) |
+| Find an answer quickly | [Cookbook](handbook/field/cookbook.md) · [Migration](handbook/reference/migration.md) · [Troubleshooting](handbook/reference/troubleshooting.md) |
+| Automate a build | [Python](handbook/reference/python.md) · [MCP](handbook/reference/mcp.md) · [Mod API](handbook/reference/api.md) |
+
+On this development branch use **Editor → Quick guide → Open handbook** to search offline. In the Workbench select a node and choose **Node help**. Save your work before opening **File → Handbook examples**. Read the script before pressing **Run script**.
+
+[Desktop preview](docs/agents/handbook-preview.jpg) · [Dark theme](docs/agents/handbook-node.jpg) · [Mobile preview](docs/agents/handbook-mobile.jpg) · [Build and verification](docs/agents/HANDOFF.md)
+
 ## What it does
 
 | Feature | Summary | Guide |
@@ -62,7 +78,7 @@ Download a pre-release jar from the [releases](https://github.com/GermanCGArtist
 
 ## Documentation
 
-All documentation is in [`docs/`](docs/README.md):
+Earlier reference material is in [`docs/`](docs/README.md):
 
 - [Editor guide](docs/user-guide/editor.md): the 2.0 editor, projects, assemblies, modifiers, exports, sharing
 - [Assembly Workbench](docs/user-guide/assembly-workbench.md) ([Node reference](docs/reference/nodes.md))

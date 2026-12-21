@@ -1,8 +1,8 @@
 # Editor guide (2.0)
 
-The editor is a second way to work with Litematica placements: a free camera, a scene tree, a gizmo and undo, in the
-style of Blender. It does not replace Litematica. Every object in the editor becomes an ordinary Litematica placement,
-so rendering, printing, the verifier and the material list keep working.
+Vitruvius 2.0 reads .litematic files directly. The standalone renderer works without Litematica or malilib.
+
+> **Legacy notes.** Some sections below describe the older Litematica integration. For standalone installations follow the [current walkthrough](../../handbook/start.md), [editor exercises](../../handbook/field/editor.md) and [planning guide](../../handbook/field/planning.md).
 
 Contents: [Concepts](#concepts) · [Opening the editor](#opening-the-editor) · [The windows](#the-windows) ·
 [Moving around](#moving-around) · [Selecting](#selecting) · [Transforming](#transforming) ·
