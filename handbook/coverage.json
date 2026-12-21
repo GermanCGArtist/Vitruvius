@@ -32,7 +32,7 @@
   {
     "topic": "examples",
     "source": "handbook/examples/README.md",
-    "sha256": "7523e70d7f41be6259d6271a83b7cb25fe6e35082f5c515fce0a679aa0d458a1",
+    "sha256": "5a47a522904fe0635695a636697c971eff63a1d13ca656f3c4c56361781733fc",
     "runtime": "pending"
   },
   {
@@ -87,6 +87,12 @@
     "topic": "nodes/assembly",
     "source": "handbook/nodes/assembly.md",
     "sha256": "449b606a371efbf1f80bd2d4f5d34451e61c1cf293855de9da06e88dd46a16cb",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/blast",
+    "source": "handbook/nodes/blast.md",
+    "sha256": "035c0015536e172ab7322359e13ad96a3b6629624e876a9e912f9ec5a49af27f",
     "runtime": "pending"
   },
   {
@@ -162,9 +168,45 @@
     "runtime": "pending"
   },
   {
+    "topic": "nodes/dot",
+    "source": "handbook/nodes/dot.md",
+    "sha256": "8be7e041ad7e268072f3e355fcc13b3307315e30848ca40643f5e55e32006b13",
+    "runtime": "pending"
+  },
+  {
     "topic": "nodes/edit",
     "source": "handbook/nodes/edit.md",
     "sha256": "abfb0153952ff921ef2a2db4ca689720e3b11a9b830fd5175cd0dc16c2c57c50",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/field-input",
+    "source": "handbook/nodes/field-input.md",
+    "sha256": "7ea720f8c20f8578dd0add38ba656649d4dfc381d0de0a3140bd03cc6887f196",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/field-math",
+    "source": "handbook/nodes/field-math.md",
+    "sha256": "9b63597dbb27b6bbf2ad73b5fe6d2ed96b74967f84505dfcfbe4b4cf5d34e8dd",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/field-remap",
+    "source": "handbook/nodes/field-remap.md",
+    "sha256": "46d9e609e9117253c3d5ab15e3b30bff39d030e1f426b96483e67e983c21dd7c",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/filter-points",
+    "source": "handbook/nodes/filter-points.md",
+    "sha256": "0c562184ce59a3023d4da0a7fde348ec062fce8fcbecc3c78ad76d9451dae50c",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/group",
+    "source": "handbook/nodes/group.md",
+    "sha256": "00e452842e3ca0df5f3b00b0afbde8b2655137f00da26718ec9b48cb6d4a69ee",
     "runtime": "pending"
   },
   {
@@ -180,6 +222,12 @@
     "runtime": "pending"
   },
   {
+    "topic": "nodes/mask",
+    "source": "handbook/nodes/mask.md",
+    "sha256": "a6cd58cf62923ea5a9c0e631a5d83591621b94f5c1dd085556e5df1aabd9d92b",
+    "runtime": "pending"
+  },
+  {
     "topic": "nodes/math",
     "source": "handbook/nodes/math.md",
     "sha256": "c20b53760bc561eef35bfca56f3271cb516f3d8a17656aa36a360e2a178ac586",
@@ -192,9 +240,39 @@
     "runtime": "pending"
   },
   {
+    "topic": "nodes/mirror",
+    "source": "handbook/nodes/mirror.md",
+    "sha256": "5ce888d0e78fa5290db580d3dafaebda227e97d4342dd9e67981b2ed6cbc6f81",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/noise",
+    "source": "handbook/nodes/noise.md",
+    "sha256": "083f2fdcbe2d76f6741657b8515031721960e502af5784658264cfae3689b96e",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/null",
+    "source": "handbook/nodes/null.md",
+    "sha256": "c43c1cfeebe335a490d401b0391a9d50697b2b4f0c389e1d9a98b8b16e23bad5",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/object-merge",
+    "source": "handbook/nodes/object-merge.md",
+    "sha256": "f52941d9e10e2e80fd8937152b08219258a4666d66e04a6fe732336d4e5423a1",
+    "runtime": "pending"
+  },
+  {
     "topic": "nodes/output",
     "source": "handbook/nodes/output.md",
     "sha256": "2d0a3e009b71f49e89ba2a7ce02039ef3774dbacb65a407304d31b2eefda133b",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/paint-by-field",
+    "source": "handbook/nodes/paint-by-field.md",
+    "sha256": "29736fb0b5dda8c4d1d2b080af89ddd00479c06709d616bbc3c5cc8f7c3cb5be",
     "runtime": "pending"
   },
   {
@@ -207,6 +285,18 @@
     "topic": "nodes/repeat",
     "source": "handbook/nodes/repeat.md",
     "sha256": "b909132597130ffc437aacd1928696552978b9db0220b0c02972bad9863604d2",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/replace",
+    "source": "handbook/nodes/replace.md",
+    "sha256": "06003e6fa25cefa8dd06b9decd7ee404015aa6c5c59503e9b6ffb71c2777d22a",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/sample-field",
+    "source": "handbook/nodes/sample-field.md",
+    "sha256": "02091f2c0e874f3c1ccda6baeef649f14c2710767be3525c0f0c8590587f2875",
     "runtime": "pending"
   },
   {
@@ -225,6 +315,12 @@
     "topic": "nodes/shape",
     "source": "handbook/nodes/shape.md",
     "sha256": "45a79f6243a0c6666d408ca2634e1dbab49a3c85e33f526d2fffd8a0b5ca144f",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/shell",
+    "source": "handbook/nodes/shell.md",
+    "sha256": "8c89700170232a99329c76364284afbcca242e764b8cbcfb4a79fddb03dc8d7b",
     "runtime": "pending"
   },
   {
@@ -297,6 +393,12 @@
     "topic": "reference/migration",
     "source": "handbook/reference/migration.md",
     "sha256": "23b6af092423403c88af105e93c1a60153cdefae87e4a1d835089edf4d2a8cf2",
+    "runtime": "pending"
+  },
+  {
+    "topic": "reference/operations",
+    "source": "handbook/reference/operations.md",
+    "sha256": "eac7cd42e1e2516c98ae6f3b59783a852beff3bab8d47988d1a15496ae60ea90",
     "runtime": "pending"
   },
   {

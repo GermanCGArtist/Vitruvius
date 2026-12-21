@@ -38,3 +38,7 @@ def save(p,items):
     p.write_text(json.dumps(items,indent=2,ensure_ascii=False)+'\n')
 save(root/'coverage.json',records)
 save(root/'examples/catalog.json',[dict(id=p.stem,file=p.name,sha256=digest(p),target='2.0.0-alpha.109',runtime='pending') for p in sorted((root/'examples').glob('*.vgs'))])
+import base64
+resource.with_name('examples.tsv').write_text(''.join(
+    p.stem+'\t'+base64.b64encode(p.read_bytes()).decode('ascii')+'\n'
+    for p in sorted((root/'examples').glob('*.vgs'))))

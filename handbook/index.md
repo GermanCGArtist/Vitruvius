@@ -23,6 +23,9 @@
 - [Explore the example files](examples/README.md) — inspect the graph scripts before running them.
 
 ## Find a node by task
+ 
+[Search the complete operation index](reference/operations.md) · [Keyboard controls](reference/controls.md) · [Troubleshooting](reference/troubleshooting.md)
+
 
 [Make a shape](nodes/shape.md) · [Control a count](nodes/value.md) · [Repeat geometry](nodes/array.md) · [Combine layers](nodes/merge.md) · [Publish geometry](nodes/output.md)
 

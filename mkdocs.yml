@@ -37,6 +37,7 @@ nav:
     - "Add / Subtract / Multiply / Divide": nodes/arithmetic.md
     - "Array": nodes/array.md
     - "Assembly": nodes/assembly.md
+    - "Blast": nodes/blast.md
     - "Block state": nodes/block-state.md
     - "Block": nodes/block.md
     - "Bounds": nodes/bounds.md
@@ -49,17 +50,32 @@ nav:
     - "Curve to points": nodes/curve-to-points.md
     - "Curve": nodes/curve.md
     - "Cut": nodes/cut.md
+    - "Dot": nodes/dot.md
     - "Edit": nodes/edit.md
+    - "Field input": nodes/field-input.md
+    - "Field math": nodes/field-math.md
+    - "Field remap": nodes/field-remap.md
+    - "Filter points": nodes/filter-points.md
+    - "Group": nodes/group.md
     - "Instance on curve": nodes/instance-on-curve.md
     - "Instance": nodes/instance.md
+    - "Mask": nodes/mask.md
     - "Math": nodes/math.md
     - "Merge": nodes/merge.md
+    - "Mirror": nodes/mirror.md
+    - "Noise": nodes/noise.md
+    - "Null": nodes/null.md
+    - "Object merge": nodes/object-merge.md
     - "Output": nodes/output.md
+    - "Paint by field": nodes/paint-by-field.md
     - "Random value": nodes/random-value.md
     - "Repeat": nodes/repeat.md
+    - "Replace": nodes/replace.md
+    - "Sample field": nodes/sample-field.md
     - "Scatter": nodes/scatter.md
     - "Separate XYZ": nodes/separate-xyz.md
     - "Shape generator": nodes/shape.md
+    - "Shell": nodes/shell.md
     - "Source": nodes/source.md
     - "Subnet Input Nodes": nodes/subnet-input-nodes.md
     - "Surface": nodes/surface.md
@@ -73,6 +89,7 @@ nav:
     - "Controls": reference/controls.md
     - "Connect an MCP client": reference/mcp.md
     - "Migrate an existing installation": reference/migration.md
+    - "Workbench operation index": reference/operations.md
     - "Python nodes": reference/python.md
     - "Settings and files": reference/settings.md
     - "Shape generator": reference/shapes.md

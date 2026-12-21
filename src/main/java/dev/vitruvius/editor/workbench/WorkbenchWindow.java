@@ -851,6 +851,45 @@ public final class WorkbenchWindow {
         return active;
     }
 
+    private static final class Examples {
+        static final java.util.Map<String,String> scripts = load();
+        private static java.util.Map<String,String> load() {
+            var entries = new java.util.LinkedHashMap<String,String>();
+            try (var stream = WorkbenchWindow.class.getResourceAsStream("/assets/vitruvius/examples.tsv")) {
+                if (stream == null) return entries;
+                var utf = java.nio.charset.StandardCharsets.UTF_8;
+                for (String line : new String(stream.readAllBytes(), utf).lines().toList()) {
+                    String[] pair = line.split("\t", 2);
+                    if (pair.length == 2) entries.put(pair[0], new String(java.util.Base64.getDecoder().decode(pair[1]), utf));
+                }
+            } catch (java.io.IOException | IllegalArgumentException e) {
+                entries.clear();
+            }
+            return entries;
+        }
+    }
+
+    private void exampleMenu(EditorSession session) {
+        if (!ImGui.beginMenu("Handbook examples")) return;
+        if (dirty || scriptDialogOpen) {
+            ImGui.textUnformatted("Save the assembly and close Graph script first.");
+        } else if (Examples.scripts.isEmpty()) {
+            ImGui.textUnformatted("No examples bundled.");
+        } else {
+            ImGui.textUnformatted("Start a new assembly and review the script");
+            for (var entry : Examples.scripts.entrySet()) {
+                if (ImGui.menuItem(entry.getKey().replace('-', ' '))) {
+                    newAssembly(session, false);
+                    scriptText.set(entry.getValue(), true);
+                    scriptError = "";
+                    scriptDialogOpen = true;
+                    break;
+                }
+            }
+        }
+        ImGui.endMenu();
+    }
+
     private void toolbar(EditorSession session) {
         if (ImGui.button("Back to scene")) open=false;
         toolbarItem("Handbook");
@@ -860,6 +899,7 @@ public final class WorkbenchWindow {
         if (ImGui.beginPopup("Assembly file")) {
             if (ImGui.menuItem("New assembly")) requestNew(session,false);
             if (ImGui.menuItem("New shelf example")) requestNew(session,true);
+            exampleMenu(session);
             if (ImGui.menuItem("New scene project")) {
                 open=false; session.showScene=true; session.windowsHidden=false; session.newProjectRequest=true;
             }

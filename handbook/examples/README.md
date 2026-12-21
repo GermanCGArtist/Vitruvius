@@ -10,6 +10,9 @@ These Vitruvius GraphScripts build with vanilla blocks and require no external a
 | [pillar-solution.vgs](pillar-solution.vgs) | A 3 × 7 × 3 shaft between 5 × 1 × 5 polished-andesite courses. Expect 113 blocks across 5 × 9 × 5. |
 
 ## Run in Minecraft
+ 
+On the handbook branch, save your work and copy any unsaved script text before closing Graph script. Choose **File → Handbook examples**. Selecting a study opens a fresh assembly and replaces the script buffer. Review the text and press **Run script**. To use a downloaded file instead, follow these steps.
+
 
 1. Load a world and press **F6**. Open **Assembly workbench** from the editor’s window menu.
 2. Use **File → New assembly** for each example. If the new assembly opens with a starter node, you can leave it in place. The script rewires **Assembly Output** to the example.
