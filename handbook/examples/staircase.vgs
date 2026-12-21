@@ -1,0 +1,6 @@
+# Staircase
+tread = shape shape=box size=[1,1,3] block=minecraft:stone_bricks fill=minecraft:stone_bricks
+result = array geometry=tread step=[1,1,0] count=6
+output result
+display result
+arrange

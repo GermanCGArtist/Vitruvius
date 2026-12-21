@@ -1,0 +1,15 @@
+# Gothic Cathedral
+nave = assembly
+enter nave fresh
+bay = assembly
+enter bay fresh
+rib = shape shape=arch size=[9,7,1] block=minecraft:deepslate_bricks fill=minecraft:deepslate_bricks axis=2 param1=2
+output rib
+leave
+bays = array geometry=bay step=[0,0,4] count=6
+output bays
+leave
+result = transform geometry=nave offset=[0,1,0]
+output result
+display result
+arrange

@@ -1,0 +1,12 @@
+# Terrain Generator
+result = python 
+code result <<<
+for x in range(24):
+    for z in range(24):
+        h = 2 + ((x * x + 3 * z * z + 2 * x * z) % 31) // 6
+        geo.fill(x, 0, z, x, h - 1, z, "stone")
+        geo.set(x, h, z, "grass_block")
+>>>
+output result
+display result
+arrange

@@ -1,0 +1,21 @@
+# Procedural Megabase
+module = assembly
+enter module fresh
+shell = shape shape=box size=[9,7,9] block=minecraft:deepslate_bricks fill=minecraft:deepslate_bricks
+void = shape shape=box size=[7,6,7] block=minecraft:stone_bricks fill=minecraft:stone_bricks
+inside = transform geometry=void offset=[1,1,1]
+room = cut geometry=shell cutter=inside
+output room
+leave
+wing = array geometry=module step=[12,0,0] count=3
+wings = array geometry=wing step=[0,0,15] count=2
+extent = bounds geometry=wings
+length = component vector=extent axis=0
+depth = component vector=extent axis=2
+deck_size = vector x=length y=2 z=depth
+deck = shape shape=box size=deck_size block=minecraft:polished_deepslate fill=minecraft:polished_deepslate
+raised = align_top asset=wings support=deck
+result = merge upper=raised lower=deck
+output result
+display result
+arrange

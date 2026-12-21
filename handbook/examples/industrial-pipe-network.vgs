@@ -1,0 +1,9 @@
+# Industrial Pipe Network
+main = curve_line start=[0,3,0] end=[14,3,0]
+branch = curve_line start=[7,3,0] end=[7,3,10]
+pipe = curve_blocks curve=main block=minecraft:copper_block
+branch_pipe = curve_blocks curve=branch block=minecraft:copper_block
+result = merge upper=branch_pipe lower=pipe
+output result
+display result
+arrange

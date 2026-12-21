@@ -1,0 +1,9 @@
+# Redstone Laboratory
+lamp = block block=minecraft:redstone_lamp
+lever = block block=minecraft:lever[face=floor,facing=east,powered=false]
+up = transform geometry=lever offset=[0,1,0]
+station = merge upper=up lower=lamp
+result = array geometry=station step=[3,0,0] count=4
+output result
+display result
+arrange

@@ -1,0 +1,14 @@
+# Modular Storage Hall
+crate = block block=minecraft:barrel
+shelves = array geometry=crate step=[1,0,0] count=8
+storage = array geometry=shelves step=[0,0,3] count=4
+extent = bounds geometry=storage
+length = component vector=extent axis=0
+depth = component vector=extent axis=2
+floor_size = vector x=length y=1 z=depth
+floor = shape shape=box size=floor_size block=minecraft:smooth_stone fill=minecraft:smooth_stone
+above = align_top asset=storage support=floor
+result = merge upper=above lower=floor
+output result
+display result
+arrange

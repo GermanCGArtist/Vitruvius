@@ -1,0 +1,9 @@
+# Python Generator
+result = python a=6
+code result <<<
+for i in range(int(a)):
+    geo.fill(i * 3, 0, 0, i * 3, i + 1, 0, "quartz_block")
+>>>
+output result
+display result
+arrange

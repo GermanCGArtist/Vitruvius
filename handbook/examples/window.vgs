@@ -1,0 +1,8 @@
+# Window
+wall = shape shape=box size=[7,5,1] block=minecraft:stone_bricks fill=minecraft:stone_bricks
+opening = shape shape=box size=[3,3,1] block=minecraft:stone_bricks fill=minecraft:stone_bricks
+moved = transform geometry=opening offset=[2,1,0]
+result = cut geometry=wall cutter=moved
+output result
+display result
+arrange

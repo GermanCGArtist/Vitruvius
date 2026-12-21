@@ -1,0 +1,12 @@
+# Pitched Roof
+result = python 
+code result <<<
+for x in range(9):
+    rise = x
+    if x > 4:
+        rise = 8 - x
+    geo.fill(x, rise, 0, x, rise, 11, "spruce_planks")
+>>>
+output result
+display result
+arrange

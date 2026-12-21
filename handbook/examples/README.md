@@ -33,3 +33,34 @@ Pass the path to your copy of the example to the Gradle task. With the example a
 ```
 
 [Assembly Workbench guide](https://github.com/GermanCGArtist/Vitruvius/blob/main/docs/user-guide/assembly-workbench.md) · [GraphScript and CLI reference](https://github.com/GermanCGArtist/Vitruvius/blob/main/docs/user-guide/mcp-server.md) · [Node reference](https://github.com/GermanCGArtist/Vitruvius/blob/main/docs/reference/nodes.md)
+
+
+## Supplementary projects
+
+Each file is a self-contained study for a project in the handbook masterplan. The bridge, cathedral, pipes, city and megabase use simplified geometry. The Redstone Laboratory builds block states for testing after placement in Minecraft. The Terrain Generator and Spiral Tower use compact height and phase calculations.
+
+| Project | GraphScript | What to check |
+|---|---|---|
+| Staircase | [staircase.vgs](staircase.vgs) | Six treads rise one block per step along X. |
+| Garden Wall | [garden-wall.vgs](garden-wall.vgs) | Five cobblestone panels repeat with one-block gaps. |
+| Window | [window.vgs](window.vgs) | A centered 3 × 3 opening cuts through the wall. |
+| Roman Arch | [roman-arch.vgs](roman-arch.vgs) | An arch band repeats across the arcade. This study covers the curved spans. |
+| Modular Facade | [modular-facade.vgs](modular-facade.vgs) | Enter Bay to edit the window module. Every copy updates. |
+| Watchtower | [watchtower.vgs](watchtower.vgs) | The cap sits flush on the shaft and overhangs its footprint. |
+| Pitched Roof | [pitched-roof.vgs](pitched-roof.vgs) | Height rises toward the central ridge and falls symmetrically. |
+| Suspension Bridge | [suspension-bridge.vgs](suspension-bridge.vgs) | Paired hanging runs follow a stepped sag. The deck is a voxel study. |
+| Weathered Wall | [weathered-wall.vgs](weathered-wall.vgs) | Noise drives the field palette. Change Seed to move the patches. |
+| Configurable Doorway | [configurable-doorway.vgs](configurable-doorway.vgs) | Set the integer selector to 0 for a wall and 1 for an opening. |
+| Castle Battlements | [castle-battlements.vgs](castle-battlements.vgs) | The row of merlons aligns flush with the wall top. |
+| Gothic Cathedral | [gothic-cathedral.vgs](gothic-cathedral.vgs) | Repeated aisle bays frame a nave. This is a massing study of nesting. |
+| Spiral Tower | [spiral-tower.vgs](spiral-tower.vgs) | A stepped helix climbs around the core. The phase table approximates a circular sample. |
+| Procedural Tree | [procedural-tree.vgs](procedural-tree.vgs) | Change the random seed to vary trunk height. The canopy remains seated on top. |
+| Parametric Aqueduct | [parametric-aqueduct.vgs](parametric-aqueduct.vgs) | Increase Count on Spans and watch the deck length match the new footprint. |
+| Industrial Pipe Network | [industrial-pipe-network.vgs](industrial-pipe-network.vgs) | Two paths meet at a right angle. This graph represents pipe routes with solid voxels. |
+| Modular Storage Hall | [modular-storage-hall.vgs](modular-storage-hall.vgs) | Edit the storage row count. The floor sizes itself to the storage footprint. |
+| Terrain Generator | [terrain-generator.vgs](terrain-generator.vgs) | A deterministic piecewise height field gives each column a grass cap. |
+| City Generator | [city-generator.vgs](city-generator.vgs) | The grid repeats a whole block along two axes. Buildings are massing volumes. |
+| Redstone Laboratory | [redstone-laboratory.vgs](redstone-laboratory.vgs) | Four isolated switch-and-lamp stations are spaced for in-world testing after placement. |
+| Python Generator | [python-generator.vgs](python-generator.vgs) | Changing the Python node’s first numeric input changes the number of upright columns. |
+| AI-Assisted Builder | [ai-assisted-builder.vgs](ai-assisted-builder.vgs) | Use the same script with MCP run_script. Verify that three tower modules appear in Preview. |
+| Procedural Megabase | [procedural-megabase.vgs](procedural-megabase.vgs) | Two rows of modules sit on the shared deck. This capstone produces a structural layout. |

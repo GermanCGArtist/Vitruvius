@@ -1,0 +1,6 @@
+# Roman Arch
+span = shape shape=arch size=[9,6,2] block=minecraft:sandstone fill=minecraft:sandstone axis=2 param1=2
+result = array geometry=span step=[8,0,0] count=3
+output result
+display result
+arrange

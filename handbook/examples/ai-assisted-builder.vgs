@@ -1,0 +1,6 @@
+# AI-Assisted Builder
+tower = shape shape=cylinder size=[5,8,5] block=minecraft:stone_bricks fill=minecraft:stone_bricks
+result = array geometry=tower step=[8,0,0] count=3
+output result
+display result
+arrange

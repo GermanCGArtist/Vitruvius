@@ -1,0 +1,13 @@
+# Modular Facade
+bay = assembly
+enter bay fresh
+wall = shape shape=box size=[7,6,1] block=minecraft:stone_bricks fill=minecraft:stone_bricks
+opening = shape shape=box size=[3,3,1] block=minecraft:stone_bricks fill=minecraft:stone_bricks
+moved = transform geometry=opening offset=[2,2,0]
+pierced = cut geometry=wall cutter=moved
+output pierced
+leave
+result = array geometry=bay step=[7,0,0] count=4
+output result
+display result
+arrange

@@ -1,0 +1,12 @@
+# Suspension Bridge
+result = python 
+code result <<<
+geo.fill(0, 0, 0, 18, 0, 4, "oak_planks")
+for x in range(19):
+    height = 2 + ((x - 9) * (x - 9)) // 18
+    geo.fill(x, 1, 0, x, height, 0, "chain")
+    geo.fill(x, 1, 4, x, height, 4, "chain")
+>>>
+output result
+display result
+arrange

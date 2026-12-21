@@ -1,0 +1,7 @@
+# Weathered Wall
+wall = shape shape=box size=[16,7,2] block=minecraft:stone_bricks fill=minecraft:stone_bricks
+variation = noise scale=5 seed=14
+result = paint_by_field geometry=wall field=variation
+output result
+display result
+arrange

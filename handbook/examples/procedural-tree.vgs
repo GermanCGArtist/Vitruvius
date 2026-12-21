@@ -1,0 +1,10 @@
+# Procedural Tree
+height = random min=4 max=8 seed=14
+size = vector x=1 y=height z=1
+trunk = shape shape=box size=size block=minecraft:oak_log fill=minecraft:oak_log
+crown = shape shape=ellipsoid size=[5,4,5] block=minecraft:oak_leaves[persistent=true] fill=minecraft:oak_leaves[persistent=true]
+raised = align_top asset=crown support=trunk
+result = merge upper=raised lower=trunk
+output result
+display result
+arrange

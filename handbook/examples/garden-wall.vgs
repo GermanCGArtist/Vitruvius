@@ -1,0 +1,6 @@
+# Garden Wall
+panel = shape shape=box size=[4,3,1] block=minecraft:cobblestone fill=minecraft:cobblestone
+result = array geometry=panel step=[5,0,0] count=5
+output result
+display result
+arrange

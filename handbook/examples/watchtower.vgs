@@ -1,0 +1,8 @@
+# Watchtower
+shaft = shape shape=box size=[5,9,5] block=minecraft:stone_bricks fill=minecraft:stone_bricks
+cap = shape shape=box size=[7,2,7] block=minecraft:spruce_planks fill=minecraft:spruce_planks
+aligned = align_top asset=cap support=shaft
+result = merge upper=aligned lower=shaft
+output result
+display result
+arrange
