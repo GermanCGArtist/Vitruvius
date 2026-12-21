@@ -1,12 +1,12 @@
 # Value / Integer
 
-## Control several counts
+## Control two repeat counts together
 
-**Integer → Array count**
+**Integer → two Array count sockets**
 
-Set Integer to 3. Wire it to two Array count inputs. Increase it to 4 and compare both outputs. A four-by-four grid has 16 positions before overlaps.
+Wire an Integer set to 3 to the Count of two Arrays chained along X and Z. Use steps wider than the asset on each axis. Changing the Integer to 4 gives a four-by-four grid of 16 copies.
 
-**Troubleshooting.** A wired count follows its upstream value. Change the Integer instead of the local field.
+**Troubleshooting.** A wired Count follows its upstream value. Change the Integer to update both Arrays.
 
 ## Ports and defaults
 
@@ -19,6 +19,6 @@ Outputs a constant or referenced number. Available in `Shift A → Input` as **V
 - **Type**: `Float` or `Integer`. Integer mode rounds to whole numbers and displays an integer field.
 - **Value**: Numeric value (default `1`). Supports relative references and expressions.
 
-[Related node](array.md) · [Practice in the Academy](../academy.md)
+[Related node · Array](array.md) · [Practice in the Academy](../academy.md)
 
 Port data comes from the repository’s alpha.84 reference. Recheck defaults on alpha.109 before relying on them.

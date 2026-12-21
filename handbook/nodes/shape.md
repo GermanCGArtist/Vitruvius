@@ -2,11 +2,11 @@
 
 ## Make a solid test block
 
-**Box → Output**
+**Shape generator → Output**
 
-Set Size to (5,5,5) and use stone for outline and fill. A solid result contains 125 blocks. With a one-block shell and no fill the 27 interior cells disappear.
+Choose Box, set Size to (5, 5, 5), and use stone for outline and fill. A solid result contains 125 blocks. Clearing the fill with a one-block shell removes the 27 interior cells.
 
-**Troubleshooting.** If the centre looks empty, check the fill and slice through the middle.
+**Troubleshooting.** If the center looks empty, check the fill and slice through the middle.
 
 ## Ports and defaults
 
@@ -42,6 +42,6 @@ Generates procedural voxel shapes with configurable dimensions, shell thickness,
 | `Tube` | Yes | `Wall width` | — | Open-ended cylinder along `axis` with a hollow core (`Wall width` thick). |
 | `Grid` | Yes | `Spacing` | `Line width` | Lattice of lines (`1`-thick layer if `sizeAxis == 1`, otherwise a 3D lattice along all three axes). |
 
-[Related node](array.md) · [Practice in the Academy](../academy.md)
+[Related node · Array](array.md) · [Practice in the Academy](../academy.md)
 
 Port data comes from the repository’s alpha.84 reference. Recheck defaults on alpha.109 before relying on them.

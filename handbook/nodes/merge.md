@@ -2,9 +2,9 @@
 
 ## Give one material priority
 
-**Stone box + gold block → Merge → Output**
+**Stone box and gold block → Merge → Output**
 
-Connect a stone box to lower and a gold block to upper. Make sure both occupy the origin. Swap the inputs and inspect that cell. The upper block wins.
+Connect a stone box to Lower and a gold block to Upper. Make sure both occupy the origin. Swap the inputs and inspect that cell. The upper block wins.
 
 **Troubleshooting.** If the overlay disappears, disconnect the mask and check that the inputs overlap.
 
@@ -26,6 +26,6 @@ Combines `upper` and `lower` geometries. At occupied cells, `upper` takes priori
 - **Swap priority** (shown when both `upper` and `lower` are wired): Swaps the `upper` and `lower` connections.
 - **Connect panes, bars, fences, and walls**: Recalculates neighbor block connections on the output.
 
-[Related node](output.md) · [Practice in the Academy](../academy.md)
+[Related node · Output](output.md) · [Practice in the Academy](../academy.md)
 
 Port data comes from the repository’s alpha.84 reference. Recheck defaults on alpha.109 before relying on them.

@@ -1,0 +1,332 @@
+[
+  {
+    "topic": "academy",
+    "source": "handbook/academy.md",
+    "sha256": "8d90cea85f5836f2798f1b44241491c618b6a96c9663b5dfd8e6be72ff56ff09",
+    "runtime": "pending"
+  },
+  {
+    "topic": "course/advanced",
+    "source": "handbook/course/advanced.md",
+    "sha256": "0a5c94a7fc04d2a8aaf4e68123e8d1137dec1f6ebc0ede54e297ed5f15440d57",
+    "runtime": "pending"
+  },
+  {
+    "topic": "course/beginner",
+    "source": "handbook/course/beginner.md",
+    "sha256": "8bb73e81ceb1fef7a9a5bf892735b1c54c454eb4ecae182274088bc7f474eec9",
+    "runtime": "pending"
+  },
+  {
+    "topic": "course/expert",
+    "source": "handbook/course/expert.md",
+    "sha256": "fb6cf771c854d6ee37ea29ade0707789b843872729fd8452159af2b18f85f5fe",
+    "runtime": "pending"
+  },
+  {
+    "topic": "course/intermediate",
+    "source": "handbook/course/intermediate.md",
+    "sha256": "0e45967adf6da6120c6d08a90e25fef48f124027ad36efd97652ec3f47b2ac8c",
+    "runtime": "pending"
+  },
+  {
+    "topic": "examples",
+    "source": "handbook/examples/README.md",
+    "sha256": "7523e70d7f41be6259d6271a83b7cb25fe6e35082f5c515fce0a679aa0d458a1",
+    "runtime": "pending"
+  },
+  {
+    "topic": "field/collaboration",
+    "source": "handbook/field/collaboration.md",
+    "sha256": "dbf03009686e36de7ababb6729f459b7155134be91ebe6d55f662001dd0103c3",
+    "runtime": "pending"
+  },
+  {
+    "topic": "field/cookbook",
+    "source": "handbook/field/cookbook.md",
+    "sha256": "90585954de026d267331fb2fe5927ec91edce54e40fd1ab0275597d5af535065",
+    "runtime": "pending"
+  },
+  {
+    "topic": "field/editor",
+    "source": "handbook/field/editor.md",
+    "sha256": "f960947ec4054a0dd4ffa3fea727456925e28128510346bad6dc680033bebb0f",
+    "runtime": "pending"
+  },
+  {
+    "topic": "field/heavymatica",
+    "source": "handbook/field/heavymatica.md",
+    "sha256": "2231cccd3168d21f137e8856d8dc25e29d812fd6ae7552a06f8558201268e2e7",
+    "runtime": "pending"
+  },
+  {
+    "topic": "field/planning",
+    "source": "handbook/field/planning.md",
+    "sha256": "0da1c0581933d4f2c1a22ea0a856e7800b9b99c3f00e17a5fb099db386efea4e",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/align-to-side",
+    "source": "handbook/nodes/align-to-side.md",
+    "sha256": "bbbadf54c8416c2bc01baede719d2a207279d1e8756ada1ff818d712e553a0a7",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/arithmetic",
+    "source": "handbook/nodes/arithmetic.md",
+    "sha256": "a91802844d134e7e4152d71191e6fe741a9c36620e3de138e1f803496e0866e1",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/array",
+    "source": "handbook/nodes/array.md",
+    "sha256": "540c9c2fe2673353f1050d57ad071b4333f7a62ae05572bd1b8c26662761424a",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/assembly",
+    "source": "handbook/nodes/assembly.md",
+    "sha256": "449b606a371efbf1f80bd2d4f5d34451e61c1cf293855de9da06e88dd46a16cb",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/block-state",
+    "source": "handbook/nodes/block-state.md",
+    "sha256": "0b8cdc80503983d4f2418f7cd783f8496cd9d0d0cf2657c1101a409eb5c754e9",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/block",
+    "source": "handbook/nodes/block.md",
+    "sha256": "4125c818901e71fb2d0e54250851e1fdda03f843a2d0293e12e92289fedd5866",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/bounds",
+    "source": "handbook/nodes/bounds.md",
+    "sha256": "19c29d86526a5b1ccf346a3bab5ff9ba3e1f6ffb233a93e0f70767496a108c8b",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/clip",
+    "source": "handbook/nodes/clip.md",
+    "sha256": "1fb1fb1c46f4dedb3d6746cc1a28ab8290aa005d146b22c0748502c652ac184f",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/combine-xyz",
+    "source": "handbook/nodes/combine-xyz.md",
+    "sha256": "c435295f174b7182394fa158aaf7a91351c1457e379017ebd0af5a4608773263",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/component",
+    "source": "handbook/nodes/component.md",
+    "sha256": "2ff70f6649b8057ed94e0b2fe9b70b45ffb33b1269c2a95d4c7f59fa413e0fd3",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/curve-circle",
+    "source": "handbook/nodes/curve-circle.md",
+    "sha256": "6fa1b7b6a4e3b06656eb053b2830c632d72270ed17a94a83a60c062e3c7ee059",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/curve-line",
+    "source": "handbook/nodes/curve-line.md",
+    "sha256": "025cf481466f9dfd233f1c0de2693d64545cbad22d079526d06755df2a340db4",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/curve-to-blocks",
+    "source": "handbook/nodes/curve-to-blocks.md",
+    "sha256": "5a4de65971bda7f268c06ca8c733042c77b2e877d795fd0411d45b09bc30ec8e",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/curve-to-points",
+    "source": "handbook/nodes/curve-to-points.md",
+    "sha256": "e0c733249f3d4d8b62e63d01d83b85a525be15f84b1da8ccf28e2dbba24773ea",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/curve",
+    "source": "handbook/nodes/curve.md",
+    "sha256": "3d581a2f9bc1ca2b43143600fb61357fcb440fccf4210d4ded64fe719df00fe1",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/cut",
+    "source": "handbook/nodes/cut.md",
+    "sha256": "6501568391cc3d3e27b43ed2eb78da1cb8f23c78d5c2157edc0c2021bad2e71d",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/edit",
+    "source": "handbook/nodes/edit.md",
+    "sha256": "abfb0153952ff921ef2a2db4ca689720e3b11a9b830fd5175cd0dc16c2c57c50",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/instance-on-curve",
+    "source": "handbook/nodes/instance-on-curve.md",
+    "sha256": "64110525bed9da2d35bd504604172f9cbdf2d15cdb32982af6bcfc333196baca",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/instance",
+    "source": "handbook/nodes/instance.md",
+    "sha256": "32a23be615ab6de49a1b94bdd56930dd97b0baf756fc28cbfe40b8a891708612",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/math",
+    "source": "handbook/nodes/math.md",
+    "sha256": "c20b53760bc561eef35bfca56f3271cb516f3d8a17656aa36a360e2a178ac586",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/merge",
+    "source": "handbook/nodes/merge.md",
+    "sha256": "9ce740eb00d0311e7f00c62eb9f6b87baead67b0c2a84d774eba16467c1c8f9f",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/output",
+    "source": "handbook/nodes/output.md",
+    "sha256": "2d0a3e009b71f49e89ba2a7ce02039ef3774dbacb65a407304d31b2eefda133b",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/random-value",
+    "source": "handbook/nodes/random-value.md",
+    "sha256": "7deab5d7ad79f7ed25cdf14deb2c4eae46e9565bea5719aea30d6772e6c5e954",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/repeat",
+    "source": "handbook/nodes/repeat.md",
+    "sha256": "b909132597130ffc437aacd1928696552978b9db0220b0c02972bad9863604d2",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/scatter",
+    "source": "handbook/nodes/scatter.md",
+    "sha256": "32b7b5992100981e89d87ecb9675233e97c5d5dcb6cad6073aefe83b3130c9ef",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/separate-xyz",
+    "source": "handbook/nodes/separate-xyz.md",
+    "sha256": "ea6f4ce95c1cfe2f145e5392f171422b340acc857244bbd31417f030fb3de7ec",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/shape",
+    "source": "handbook/nodes/shape.md",
+    "sha256": "45a79f6243a0c6666d408ca2634e1dbab49a3c85e33f526d2fffd8a0b5ca144f",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/source",
+    "source": "handbook/nodes/source.md",
+    "sha256": "d0fa0f62a9be5c655c41e5c9a2a55d660d96eae8dfd79c7ab0c8ae150aa6e49b",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/subnet-input-nodes",
+    "source": "handbook/nodes/subnet-input-nodes.md",
+    "sha256": "f0bdca275d2ab860aebf35a166e2216e5fc4baa0ffc8b2854b64ea2eb34724c8",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/surface",
+    "source": "handbook/nodes/surface.md",
+    "sha256": "c7f8b1847e74d3f807d94ad969aea10f62a893b69275831bc43b2f1192875315",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/switch",
+    "source": "handbook/nodes/switch.md",
+    "sha256": "c9ebdbdf0ece399b19f7046a81bb0b2e0f1623ab7cf2667275b4bb8e96c3ac3b",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/transform",
+    "source": "handbook/nodes/transform.md",
+    "sha256": "cb46e69cf976f1fe647b83e035bca5aa856a05bc9b389de96cee577d18dd61f4",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/value",
+    "source": "handbook/nodes/value.md",
+    "sha256": "fff75a5c6c3e5dab276d279f39d83350cedca07dcffcabeb40eccc619b77c9a9",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/vector-math",
+    "source": "handbook/nodes/vector-math.md",
+    "sha256": "d2320aba7fd47f1f8953da003fdf25b95a464b98214409cbbfa2405942d3bbc0",
+    "runtime": "pending"
+  },
+  {
+    "topic": "nodes/vector-measure",
+    "source": "handbook/nodes/vector-measure.md",
+    "sha256": "15b01e47c56d930dfce35ae286b33ee045f66a4ef6e6c831f90af14ea2e22e56",
+    "runtime": "pending"
+  },
+  {
+    "topic": "reference/api",
+    "source": "handbook/reference/api.md",
+    "sha256": "773c738a6684228621ec4156413a4c0a48e6986adc5f65a349988a5621a93a3d",
+    "runtime": "pending"
+  },
+  {
+    "topic": "reference/controls",
+    "source": "handbook/reference/controls.md",
+    "sha256": "64dcbcc57852731243cc3b49d70890eb261c04720318ddabb8edbcfd04567e34",
+    "runtime": "pending"
+  },
+  {
+    "topic": "reference/mcp",
+    "source": "handbook/reference/mcp.md",
+    "sha256": "b3db06ca80f1efbd6a993359ac50d7563e8c58a75a5907bc4526fcf6c8f792bc",
+    "runtime": "pending"
+  },
+  {
+    "topic": "reference/migration",
+    "source": "handbook/reference/migration.md",
+    "sha256": "23b6af092423403c88af105e93c1a60153cdefae87e4a1d835089edf4d2a8cf2",
+    "runtime": "pending"
+  },
+  {
+    "topic": "reference/python",
+    "source": "handbook/reference/python.md",
+    "sha256": "266b7d4622beb9b3ce5bf950c0986a9ddea8a08094201743ed54e939d647db82",
+    "runtime": "pending"
+  },
+  {
+    "topic": "reference/settings",
+    "source": "handbook/reference/settings.md",
+    "sha256": "6862700d66f623ef0d7c80d62c8b151eac9cf3302767dcf52e8f412cd1ae1583",
+    "runtime": "pending"
+  },
+  {
+    "topic": "reference/shapes",
+    "source": "handbook/reference/shapes.md",
+    "sha256": "98282e3d4f9a1360679a81a6023be8c455bab0ebc1ce64a4d78ce73090e7ffeb",
+    "runtime": "pending"
+  },
+  {
+    "topic": "reference/troubleshooting",
+    "source": "handbook/reference/troubleshooting.md",
+    "sha256": "660c69db7e796b209e54e0ca8aa76d4999b7b229c1a0ae27ffd7278cfa3e1ab0",
+    "runtime": "pending"
+  },
+  {
+    "topic": "start",
+    "source": "handbook/start.md",
+    "sha256": "c3b9fb3f90acdfe818a342d69169f5a674c6b33c7605f07f74160a2489918447",
+    "runtime": "pending"
+  }
+]

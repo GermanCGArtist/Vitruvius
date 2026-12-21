@@ -11,20 +11,70 @@ theme:
       toggle: {icon: material/weather-night, name: Dark theme}
     - scheme: slate
       toggle: {icon: material/weather-sunny, name: Light theme}
-  features: [navigation.expand, navigation.footer]
+  features: [navigation.footer, navigation.top]
 plugins: [search]
 extra_css: [style.css]
 extra_javascript: [study.js]
 hooks: [handbook_diagrams.py]
 markdown_extensions: [tables, pymdownx.superfences]
 nav:
-  - Handbook: index.md
-  - Getting started: start.md
-  - Workbench Academy: academy.md
+  - "The builder’s handbook": index.md
+  - "Start here": start.md
+  - "Assembly Workbench Academy": academy.md
+  - Field guides:
+    - "Share a project with other builders": field/collaboration.md
+    - "Workbench cookbook": field/cookbook.md
+    - "Organize and edit a building scene": field/editor.md
+    - "Lay out an excavation with Heavymatica": field/heavymatica.md
+    - "Plan materials for a build": field/planning.md
+  - Workbench projects:
+    - "Beginner projects": course/beginner.md
+    - "Intermediate projects": course/intermediate.md
+    - "Advanced projects": course/advanced.md
+    - "Expert projects": course/expert.md
   - Node encyclopedia:
-    - Shape generator: nodes/shape.md
-    - Value and Integer: nodes/value.md
-    - Array: nodes/array.md
-    - Merge: nodes/merge.md
-    - Output: nodes/output.md
-  - Example library: examples/README.md
+    - "Align to side": nodes/align-to-side.md
+    - "Add / Subtract / Multiply / Divide": nodes/arithmetic.md
+    - "Array": nodes/array.md
+    - "Assembly": nodes/assembly.md
+    - "Block state": nodes/block-state.md
+    - "Block": nodes/block.md
+    - "Bounds": nodes/bounds.md
+    - "Clip": nodes/clip.md
+    - "Combine XYZ": nodes/combine-xyz.md
+    - "Component": nodes/component.md
+    - "Curve circle": nodes/curve-circle.md
+    - "Curve line": nodes/curve-line.md
+    - "Curve to blocks": nodes/curve-to-blocks.md
+    - "Curve to points": nodes/curve-to-points.md
+    - "Curve": nodes/curve.md
+    - "Cut": nodes/cut.md
+    - "Edit": nodes/edit.md
+    - "Instance on curve": nodes/instance-on-curve.md
+    - "Instance": nodes/instance.md
+    - "Math": nodes/math.md
+    - "Merge": nodes/merge.md
+    - "Output": nodes/output.md
+    - "Random value": nodes/random-value.md
+    - "Repeat": nodes/repeat.md
+    - "Scatter": nodes/scatter.md
+    - "Separate XYZ": nodes/separate-xyz.md
+    - "Shape generator": nodes/shape.md
+    - "Source": nodes/source.md
+    - "Subnet Input Nodes": nodes/subnet-input-nodes.md
+    - "Surface": nodes/surface.md
+    - "Switch": nodes/switch.md
+    - "Transform": nodes/transform.md
+    - "Value / Integer": nodes/value.md
+    - "Vector math": nodes/vector-math.md
+    - "Vector measure": nodes/vector-measure.md
+  - Reference:
+    - "Mod API": reference/api.md
+    - "Controls": reference/controls.md
+    - "Connect an MCP client": reference/mcp.md
+    - "Migrate an existing installation": reference/migration.md
+    - "Python nodes": reference/python.md
+    - "Settings and files": reference/settings.md
+    - "Shape generator": reference/shapes.md
+    - "Troubleshooting": reference/troubleshooting.md
+  - "Assembly Workbench examples": examples/README.md

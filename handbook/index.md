@@ -16,8 +16,10 @@
 ## Choose a project
 
 - [Install and place your first schematic](start.md#place-your-first-schematic) — move a build and check your saved project.
-- [Explore a terrain cutaway](start.md#preview-an-excavation) — see what lies under a proposed dig.
+- [Explore a terrain cutaway](field/heavymatica.md) — see what lies under a proposed dig.
 - [Learn the Assembly Workbench](academy.md) — make a cube, inspect a shelf and expose a pillar’s controls.
+- [Plan a build](field/planning.md) · [Organise a scene](field/editor.md) · [Share a project](field/collaboration.md)
+- [Solve a Workbench problem](field/cookbook.md) — spacing, dimensions, symmetry and missing geometry.
 - [Explore the example files](examples/README.md) — inspect the graph scripts before running them.
 
 ## Find a node by task

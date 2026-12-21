@@ -1,0 +1,191 @@
+[
+  {
+    "id": "ai-assisted-builder",
+    "file": "ai-assisted-builder.vgs",
+    "sha256": "8bd88a04742241e36295be1e14c02ceef919b5142766fc62427a200551a829c0",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "castle-battlements",
+    "file": "castle-battlements.vgs",
+    "sha256": "c4d7a976e71a02d9eaa783545d93774e1d918fc435225125be9eb289999dc9f5",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "city-generator",
+    "file": "city-generator.vgs",
+    "sha256": "cfc1bd8c734cb129fbfa19feb2f24f1bd764bde2342b8e3e931334158f10831c",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "configurable-doorway",
+    "file": "configurable-doorway.vgs",
+    "sha256": "5830b7c0453af438a912cce98cbd0bba9389128d84c3a994226a4fa5e0f3d993",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "cube",
+    "file": "cube.vgs",
+    "sha256": "5506b85d9dbead197457efcbe16bdcc8037271890de384048bea9d9e7d216cfc",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "garden-wall",
+    "file": "garden-wall.vgs",
+    "sha256": "5445e34a6d7fa22805add82adfef029d7b208fb25c1456152df28aa4a1ee193e",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "gothic-cathedral",
+    "file": "gothic-cathedral.vgs",
+    "sha256": "dcddd350736bfd6875a8db4c7df72e66323bbfbc647abccb891bd09508c4c30e",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "industrial-pipe-network",
+    "file": "industrial-pipe-network.vgs",
+    "sha256": "183ebeb8b63de9cdc0b312ceefe6f7319c43d59c42cffe283f74d9666fef494a",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "modular-facade",
+    "file": "modular-facade.vgs",
+    "sha256": "7d6b922caae73bef6e32dcb219e0d08c844d753c0184ccc5aee03fc811780988",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "modular-storage-hall",
+    "file": "modular-storage-hall.vgs",
+    "sha256": "f8eecf2dcdaa344d330ffdc4b3927e6a6c9742b676fc2c24c7e3298dd92b6865",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "parametric-aqueduct",
+    "file": "parametric-aqueduct.vgs",
+    "sha256": "f399a9d6355733e4c7707f1d77aa90420760fb54f0be9a43f1a406edc7353efa",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "pillar-solution",
+    "file": "pillar-solution.vgs",
+    "sha256": "72f84bd05d8d39ad91f4e14b99589ca3276cb88acf26fee45ad36b92c821385b",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "pillar-starter",
+    "file": "pillar-starter.vgs",
+    "sha256": "45ca5e86457114cafc601b8341ad3a7d6bad31b566c8fc28966348673fb8dd80",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "pitched-roof",
+    "file": "pitched-roof.vgs",
+    "sha256": "c2910f683d2841a5b0ac4e4784748470a6df8b0a5f717861758e265f31409a36",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "procedural-megabase",
+    "file": "procedural-megabase.vgs",
+    "sha256": "0ec736cfc2ea4280c6c4d95b19405d6ac4287bdfbee9b143a76dcd6e381869d7",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "procedural-tree",
+    "file": "procedural-tree.vgs",
+    "sha256": "37fce766617b2f7f6e52a141429794c7968b712bb05686983b21fdc04c024197",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "python-generator",
+    "file": "python-generator.vgs",
+    "sha256": "ebf56390f2c43cf4b8e58c6285fbb37a796fe11ec37c72d10c7da30a1be66db6",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "redstone-laboratory",
+    "file": "redstone-laboratory.vgs",
+    "sha256": "67a96a80f97a25cf156a9697e16ad58848cf1f4b51f9167ff822228e233b6ab1",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "roman-arch",
+    "file": "roman-arch.vgs",
+    "sha256": "31495008f8b24cd98a5987793fe5bb4513dc62cfe8d5e0411189fdbd08bb5bcd",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "shelf",
+    "file": "shelf.vgs",
+    "sha256": "fe38ad54229d25bed01988ebb7514b5ec35a875227774ed712fa281de4d0cdf9",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "spiral-tower",
+    "file": "spiral-tower.vgs",
+    "sha256": "5e0d94b366f466ad525cab1ea2295eb03a8eeb389b245df80f3e509d3652227d",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "staircase",
+    "file": "staircase.vgs",
+    "sha256": "f3657d47af77f08915435bd112cf56e5e4b10878be1c4fec917fe8b75bcd85bd",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "suspension-bridge",
+    "file": "suspension-bridge.vgs",
+    "sha256": "53a2fa8907dd3e761864929e7534b63543f60a16c13a4f0d26acd6dc27bb3f2e",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "terrain-generator",
+    "file": "terrain-generator.vgs",
+    "sha256": "0c7777150ad7f82b405cc9c2586b6ee93346288948291f45e9fac1a2b335615c",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "watchtower",
+    "file": "watchtower.vgs",
+    "sha256": "8f000ae79bbb59bb3ebb2ef7d7755fbbd92128d1cc3cf6d50d8423b1fae3173b",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "weathered-wall",
+    "file": "weathered-wall.vgs",
+    "sha256": "6c3699cc797fd4339cb97f7db15750f6c0ae45e2c93bc26a2f0ef3683dc13fbc",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  },
+  {
+    "id": "window",
+    "file": "window.vgs",
+    "sha256": "3e6d108200ff1f2d6028e319968ff90e14ebe3c95dc8140d6189a7106776e883",
+    "target": "2.0.0-alpha.109",
+    "runtime": "pending"
+  }
+]

@@ -70,3 +70,14 @@ flowchart TD
 - [Assembly Workbench node reference](https://github.com/GermanCGArtist/Vitruvius/blob/main/docs/reference/nodes.md)
 
 The shelf lesson follows the documented example. The cube and pillar are practice exercises assembled from the documented nodes and controls.
+
+## Keep building
+
+| Level | Exercises | What to practise |
+|---|---|---|
+| [Beginner](course/beginner.md) | Staircase, wall and window | Step vectors, spacing and cutouts |
+| [Intermediate](course/intermediate.md) | Eight designs from arches to battlements | Control a repeated module and swap variants |
+| [Advanced](course/advanced.md) | Seven structural and terrain studies | Combine several groups and inspect their bounds |
+| [Expert](course/expert.md) | Five projects from a city grid to a megabase | Budget large builds, test and automate |
+
+The [example library](examples/README.md) contains related experiments. Some scripts deliberately use different dimensions or construction methods. Compare the output before modifying the graph. Use a disposable assembly when trying a script.

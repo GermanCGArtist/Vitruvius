@@ -4,7 +4,7 @@
 
 **Shape generator → Array → Output**
 
-Set Step to (3,0,0) and Count to 5. The first copy starts at zero. The last starts at (5 − 1) × 3 = 12. Increasing Count grows the work in proportion to the number of copies.
+Feed in a one-block-wide column. Set Step to (3, 0, 0) and Count to 5. The first copy starts at zero and the last starts at (5 − 1) × 3 = 12 blocks along X.
 
 **Troubleshooting.** If only one copy appears, inspect Step. A zero vector places every copy in the same cells.
 
@@ -25,6 +25,6 @@ Repeats input geometry `count` times, stepping by `step` each copy (`0, step, 2*
 - **Count**, **XYZ** (`step`) when unwired.
 - **Connect panes, bars, fences, and walls**: Recalculates neighbor block connections on the output.
 
-[Related node](value.md) · [Practice in the Academy](../academy.md)
+[Related node · Value / Integer](value.md) · [Practice in the Academy](../academy.md)
 
 Port data comes from the repository’s alpha.84 reference. Recheck defaults on alpha.109 before relying on them.

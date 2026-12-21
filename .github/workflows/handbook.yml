@@ -2,9 +2,9 @@ name: Handbook preview
 on:
   push:
     branches: [docs/handbook-masterplan, main]
-    paths: ['handbook/**', 'mkdocs.yml', 'docs/reference/nodes.md', 'handbook_reference.py', 'handbook_diagrams.py', '.github/workflows/handbook.yml']
+    paths: ['handbook/**', 'mkdocs.yml', 'docs/reference/nodes.md', 'handbook_reference.py', 'handbook_diagrams.py', 'handbook_catalog.py', '.github/workflows/handbook.yml']
   pull_request:
-    paths: ['handbook/**', 'mkdocs.yml', 'docs/reference/nodes.md', 'handbook_reference.py', 'handbook_diagrams.py']
+    paths: ['handbook/**', 'mkdocs.yml', 'docs/reference/nodes.md', 'handbook_reference.py', 'handbook_diagrams.py', 'handbook_catalog.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
           python-version: '3.12'
       - run: sudo apt-get update && sudo apt-get install -y graphviz
       - run: pip install mkdocs-material==9.6.21
-      - run: python handbook_reference.py && git diff --exit-code -- handbook/nodes
+      - run: python handbook_reference.py && python handbook_catalog.py && git diff --exit-code -- handbook mkdocs.yml src/main/resources/assets/vitruvius/handbook.tsv
       - run: python -m mkdocs build --strict
       - uses: actions/upload-artifact@v4
         with:
