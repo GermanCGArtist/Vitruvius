@@ -11,6 +11,10 @@ Build a GitHub-hosted handbook for Minecraft builders and technical players. Ass
 3. New work in the mod is limited to documentation capture, reference export, contextual help and example integration. Keep development tools out of production builds. Preserve existing gameplay, project formats and controls.
 4. This is a specification. Proposed examples, shortcuts and integrations require verification before appearing as available features.
 
+## Required delegation and continuity
+
+Follow [AGENTS.md](AGENTS.md) and the [dispatch protocol](docs/agents/DISPATCH.md). Sol maintains the [queue](docs/agents/TASKS.md) and [resume note](docs/agents/HANDOFF.md). Use compact [task briefs](docs/agents/templates/BRIEF.md) with dependency fingerprints and resumable checkpoints. Keep internal coordination material out of public navigation and search. Demonstrate one worker restart during milestone 1 and verify that unchanged work survives while stale evidence is flagged. Include review effort and any available usage data in the owner review.
+
 ## Milestone 1 — reviewable end-to-end handbook
 
 - [ ] Audit the target release and main separately. Record tag, commit, Minecraft, Java, Fabric, Liskov and renderer versions. Resolve the README versus editor guide conflict over Litematica by checking dependencies and running a clean installation. Check file locations, migration and save behaviour.
