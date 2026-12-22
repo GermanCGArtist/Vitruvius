@@ -109,6 +109,11 @@ public final class LiveScene {
         return grid.get(x, y, z);
     }
 
+    /** The evaluated block, also while the blocks are not drawn ({@link #blockStateAt} says air then). */
+    public String evaluatedBlockAt(int x, int y, int z) {
+        return grid.get(x, y, z);
+    }
+
     public void forEachBlockInSection(int sx, int sy, int sz, BlockConsumer consumer) {
         if (!renderingEnabled || consumer == null) return;
         grid.forEachBlock(sx, sy, sz, consumer);

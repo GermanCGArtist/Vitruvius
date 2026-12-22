@@ -102,6 +102,20 @@ open, and never loads `.litematic` block data):
   external boxes (`SceneGraphApi.ResolvedBundle`).
 - `nodeFingerprint(nodeId)` — metadata-only fingerprint for change detection, or `null` if the node no longer exists.
 
+  Since API 5 `originX/Y/Z` is where `filePath` has to be placed (a file whose regions do not start at 0,0,0 needs
+  another origin than the object's position), blocks cut by Booleans or overlaps are left out (a file is written to
+  `<game>/.vitruvius/build` then), a node inside an arrayed assembly gives every copy, and parts of a linked assembly
+  or folder instance are reported under that assembly or instance.
+
+## Live placements (API 5)
+
+What is placed right now, for mods that build it. Works with F6 closed.
+
+- `livePlacements()` — every schematic placement (`List<LivePlacementInfo>`), array copies included. Cheap; for lists.
+- `placementFile(id)` — the `.litematic` and origin that give exactly the blocks the scene shows for one placement
+  (Litematica's rule: mirror, then turn, about the file's own 0,0,0). Writes a file when the source file will not do.
+  `null` when the placement is gone or cannot be written.
+
 ## Rules
 
 - Do not call the API from other threads.

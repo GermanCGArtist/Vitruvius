@@ -51,6 +51,14 @@ public final class VitruviusPaths {
         return fs().vitruviusDir().resolve("config").toAbsolutePath().normalize();
     }
 
+    /**
+     * Schematics written for a build job ({@link dev.vitruvius.scene.BuildFiles}): {@code <game>/.vitruvius/build}. Outside
+     * the watched schematics folder, so they do not show up in the drive or get synced.
+     */
+    public static Path buildCacheDir() {
+        return FabricLoader.getInstance().getGameDir().resolve(".vitruvius").resolve("build").toAbsolutePath().normalize();
+    }
+
     private static volatile boolean legacyHeavymaticaMigrated;
 
     /** Heavymatica presets, placements, and exports folder: {@code <game>/liskov/local/heavymatica}. */

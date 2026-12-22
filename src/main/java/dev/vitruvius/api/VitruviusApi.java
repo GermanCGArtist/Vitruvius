@@ -11,7 +11,8 @@ import java.util.function.Consumer;
 public final class VitruviusApi {
     private VitruviusApi() {}
 
-    public static final int API_VERSION = 4;
+    /** 5: {@link #livePlacements} and {@link #placementFile}; {@link #resolveNodes} gives origins that fit the file. */
+    public static final int API_VERSION = 5;
 
     /** A button on the Shape Generator screen next to the save controls. */
     public record ShapeAction(String label, String hover, Consumer<ShapeActionContext> action) {}
@@ -244,9 +245,104 @@ public final class VitruviusApi {
                 s.scene(),
                 s.boundsEnv(),
                 s::fileOf,
-                id -> null,
+                placedFiles(),
                 nodeIds
         );
+    }
+
+    /** What the scene really shows for a copy (Booleans, overlaps, switched-off regions), looked up by object and pose. */
+    private static java.util.function.Function<dev.vitruvius.editor.core.BakeParts.Part, dev.vitruvius.scene.BuildFiles.Ref> placedFiles() {
+        record Key(java.util.UUID object, dev.vitruvius.editor.core.Transform world) {}
+        java.util.Map<Key, String> ids = new java.util.HashMap<>();
+        var core = dev.vitruvius.editor.mc.Reconciler.core();
+        if (core != null) {
+            for (var r : core.cellRefs()) {
+                if (r.placementId() != null) ids.put(new Key(r.object().id(), r.world().canonical()), r.placementId());
+            }
+        }
+        return part -> {
+            String id = ids.get(new Key(part.object().id(), part.world().canonical()));
+            var live = id == null ? null : dev.vitruvius.scene.LiveScene.shared().placement(id);
+            try {
+                if (live != null) return buildFile(live);
+                var s = dev.vitruvius.editor.EditorSession.get();
+                java.nio.file.Path file = s == null ? null : s.fileOf(part.object(), part.base());
+                var schematic = dev.vitruvius.schematic.SchematicCache.shared().getOrNull(file);
+                return schematic == null ? null : dev.vitruvius.scene.BuildFiles.plain(file, schematic, part.world(),
+                        part.object().name(), dev.vitruvius.VitruviusPaths.buildCacheDir());
+            } catch (java.io.IOException e) {
+                System.out.println("[Vitruvius] no build file for " + part.label() + ": " + e.getMessage());
+                return null;
+            }
+        };
+    }
+
+    private static long buildFilesVersion = -1;
+    private static final java.util.Map<String, dev.vitruvius.scene.BuildFiles.Ref> buildFiles = new java.util.HashMap<>();
+
+    /** Kept until the scene changes: a preview or preflight asks for the same placements again and again. */
+    private static synchronized dev.vitruvius.scene.BuildFiles.Ref buildFile(dev.vitruvius.scene.LivePlacement p) throws java.io.IOException {
+        var scene = dev.vitruvius.scene.LiveScene.shared();
+        long version = scene.version();
+        if (version != buildFilesVersion) {
+            buildFiles.clear();
+            buildFilesVersion = version;
+        }
+        var known = buildFiles.get(p.id());
+        if (known != null && java.nio.file.Files.isRegularFile(known.file())) return known;
+        var made = dev.vitruvius.scene.BuildFiles.fileFor(scene, p, dev.vitruvius.VitruviusPaths.buildCacheDir());
+        buildFiles.put(p.id(), made);
+        return made;
+    }
+
+    // ---- (API 5) what is placed right now, for mods that build it (Manhattan's schem_build) ----
+
+    /**
+     * One schematic placement of the live scene, as {@code Build job for Manhattan / LLM} names it. Only for lists:
+     * {@code sourceFile} (null for an object in memory) may show other blocks than the scene does (Booleans, overlaps,
+     * switched-off regions). Build from {@link #placementFile}. The box is min inclusive, max exclusive.
+     */
+    public record LivePlacementInfo(String id, String name, String sourceFile, int originX, int originY, int originZ,
+                                    String rotation, String mirror, boolean enabled,
+                                    int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {}
+
+    /** A {@code .litematic} and the origin to place it at. */
+    public record PlacementFile(String filePath, int originX, int originY, int originZ) {}
+
+    private static long livePlacementsVersion = -1;
+    private static List<LivePlacementInfo> livePlacements = List.of();
+
+    /** Every schematic placement of the live scene, array copies and parts of links included. Cheap: no files are read or written. */
+    public static synchronized List<LivePlacementInfo> livePlacements() {
+        var scene = dev.vitruvius.scene.LiveScene.shared();
+        long version = scene.version();
+        if (version == livePlacementsVersion) return livePlacements;
+        var all = scene.placements();
+        List<LivePlacementInfo> out = new ArrayList<>(all.size());
+        for (var p : all) {
+            String file = p.sourceFile() == null ? null : p.sourceFile().toAbsolutePath().normalize().toString();
+            var box = p.worldBox();
+            var o = dev.vitruvius.scene.BuildFiles.fileOrigin(p.transform(), p.schematic());
+            out.add(new LivePlacementInfo(p.id(), p.name(), file, o.x(), o.y(), o.z(),
+                    SceneGraphApi.toMcRotation(p.transform().rot()), SceneGraphApi.toMcMirror(p.transform().mirror()), p.isActive(),
+                    box.min().x(), box.min().y(), box.min().z(), box.maxExclusive().x(), box.maxExclusive().y(), box.maxExclusive().z()));
+        }
+        livePlacements = List.copyOf(out);
+        livePlacementsVersion = version;
+        return livePlacements;
+    }
+
+    /** The file to build a live placement from, written when needed; null when it is gone or cannot be written. */
+    public static PlacementFile placementFile(String id) {
+        var p = id == null ? null : dev.vitruvius.scene.LiveScene.shared().placement(id);
+        if (p == null) return null;
+        try {
+            var r = buildFile(p);
+            return new PlacementFile(r.file().toAbsolutePath().normalize().toString(), r.origin().x(), r.origin().y(), r.origin().z());
+        } catch (java.io.IOException | RuntimeException e) {
+            System.out.println("[Vitruvius] no build file for " + p.name() + ": " + e.getMessage());
+            return null;
+        }
     }
 
     /**

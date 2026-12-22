@@ -3,6 +3,7 @@ package dev.vitruvius.api;
 import com.google.gson.JsonObject;
 import dev.vitruvius.editor.core.ArrayModifier;
 import dev.vitruvius.editor.core.AssemblyBounds;
+import dev.vitruvius.editor.core.AssemblyNode;
 import dev.vitruvius.editor.core.FolderNode;
 import dev.vitruvius.editor.core.Mirror;
 import dev.vitruvius.editor.core.ObjectNode;
@@ -111,6 +112,90 @@ class SceneGraphApiTest {
         SceneGraphApi.ResolvedHeavymatic prot = bundle.heavymatics().stream()
                 .filter(h -> "PROTECT".equals(h.role())).findFirst().orElseThrow();
         assertArrayEquals(new int[]{100, 60, 206, 104, 63, 207}, prot.worldBoxes().get(0));
+    }
+
+    private static final AssemblyBounds.Env ENV = new AssemblyBounds.Env() {
+        @Override public Vec3i size(ObjectNode o, Path base) { return new Vec3i(4, 6, 4); }
+        @Override public AssemblyBounds.Linked linked(AssemblyNode a, Path base) { return new AssemblyBounds.Linked(linkedParts, null); }
+    };
+    private static List<dev.vitruvius.editor.core.Node> linkedParts = List.of();
+
+    private static ArrayModifier twice(int dx) {
+        ArrayModifier m = new ArrayModifier();
+        m.count = 2;
+        m.useConstant = true;
+        m.constant = new int[]{dx, 0, 0};
+        return m;
+    }
+
+    private static SceneGraphApi.ResolvedBundle resolve(Scene scene, UUID id) {
+        return SceneGraphApi.resolve(scene, ENV, (o, base) -> Path.of("/schematics", o.file()), null, List.of(id));
+    }
+
+    @Test
+    void aNodeInsideAnArrayedAssemblyGivesEveryCopyAndNoSibling() {
+        Scene scene = new Scene();
+        ProjectNode proj = new ProjectNode("P");
+        AssemblyNode asm = new AssemblyNode("House");
+        asm.mods().add(twice(20));
+        ObjectNode wall = new ObjectNode("Wall", "wall.litematic");
+        ObjectNode roof = new ObjectNode("Roof", "roof.litematic");
+        asm.addChild(wall);
+        asm.addChild(roof);
+        proj.addChild(asm);
+        scene.openProject(proj);
+
+        List<SceneGraphApi.ResolvedSchematic> all = resolve(scene, asm.id()).schematics();
+        List<SceneGraphApi.ResolvedSchematic> walls = resolve(scene, wall.id()).schematics();
+        assertEquals(4, all.size());
+        assertEquals(2, walls.size());
+        assertTrue(walls.stream().allMatch(s -> s.sourceNodeId().equals(wall.id())));
+        assertEquals(all.stream().filter(s -> s.sourceNodeId().equals(wall.id())).map(SceneGraphApi.ResolvedSchematic::originX).toList(),
+                walls.stream().map(SceneGraphApi.ResolvedSchematic::originX).toList());
+
+        String before = SceneGraphApi.fingerprint(scene, ENV, wall.id());
+        ((ArrayModifier) asm.mods().get(0)).count = 3;
+        assertNotEquals(before, SceneGraphApi.fingerprint(scene, ENV, wall.id()), "one more copy of the wall");
+    }
+
+    @Test
+    void partsOfALinkAreReportedUnderTheAssemblyAndChangeItsFingerprint() {
+        Scene scene = new Scene();
+        ProjectNode proj = new ProjectNode("P");
+        AssemblyNode asm = new AssemblyNode("Linked");
+        asm.setSource(new AssemblyNode.Link("assemblies/house.lasm"));
+        proj.addChild(asm);
+        scene.openProject(proj);
+        ObjectNode part = new ObjectNode("Wall", "wall.litematic");
+        linkedParts = List.of(part);
+        try {
+            List<SceneGraphApi.ResolvedSchematic> out = resolve(scene, asm.id()).schematics();
+            assertEquals(1, out.size());
+            assertEquals(asm.id(), out.get(0).sourceNodeId());
+            assertNotNull(out.get(0).fingerprint());
+            assertEquals(SceneGraphApi.fingerprint(scene, ENV, asm.id()), out.get(0).fingerprint());
+            part.setTransform(new Transform(new Vec3i(3, 0, 0), Rot.NONE, Mirror.NONE));
+            assertNotEquals(out.get(0).fingerprint(), SceneGraphApi.fingerprint(scene, ENV, asm.id()));
+        } finally {
+            linkedParts = List.of();
+        }
+    }
+
+    @Test
+    void nodesInAHiddenFolderAreLeftOut() {
+        Scene scene = new Scene();
+        ProjectNode proj = new ProjectNode("P");
+        FolderNode folder = new FolderNode("Off");
+        ObjectNode obj = new ObjectNode("Wall", "wall.litematic");
+        folder.addChild(obj);
+        proj.addChild(folder);
+        scene.openProject(proj);
+        String before = SceneGraphApi.fingerprint(scene, ENV, obj.id());
+        folder.setHidden(true);
+        SceneGraphApi.ResolvedBundle b = resolve(scene, obj.id());
+        assertTrue(b.schematics().isEmpty());
+        assertEquals(1, b.warnings().size());
+        assertNotEquals(before, SceneGraphApi.fingerprint(scene, ENV, obj.id()));
     }
 
     @Test
