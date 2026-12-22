@@ -14,8 +14,12 @@ import java.util.Map;
 public final class BakeParts {
     private BakeParts() {}
 
-    /** One placed copy of an object: the object, the cell ("" for the original), what its file is relative to, and its world transform. */
-    public record Part(ObjectNode object, String cell, Path base, Transform world) {
+    /**
+     * One placed copy of an object: the object, the cell ("" for the original), what its file is relative to, and its
+     * world transform. {@code holder} is the outermost linked assembly or folder instance the copy comes from (a node
+     * of the scene, unlike the parts of a link), or null for an object that stands in the scene itself.
+     */
+    public record Part(ObjectNode object, String cell, Path base, Transform world, Node holder) {
         /** "Tower", or "Tower #1,0,0" for an array copy. */
         public String label() {
             return cell.isEmpty() ? object.name() : object.name() + " #" + cell;
@@ -29,41 +33,42 @@ public final class BakeParts {
      */
     public static List<Part> collect(List<Node> nodes, Transform parentWorld, Path base, AssemblyBounds.Env env) {
         List<Part> out = new ArrayList<>();
-        for (Node n : nodes) walk(n, parentWorld, base, env, "", 0, out);
+        for (Node n : nodes) walk(n, parentWorld, base, env, "", 0, null, out);
         return out;
     }
 
-    private static void walk(Node n, Transform parentWorld, Path base, AssemblyBounds.Env env, String prefix, int depth, List<Part> out) {
+    private static void walk(Node n, Transform parentWorld, Path base, AssemblyBounds.Env env, String prefix, int depth, Node holder, List<Part> out) {
         if (n.hidden() || depth > AssemblyBounds.MAX_DEPTH) return;
         if (n instanceof ObjectNode o) {
             Transform w = parentWorld.then(o.transform());
-            out.add(new Part(o, prefix, base, w));
+            out.add(new Part(o, prefix, base, w, holder));
             Vec3i size = env.size(o, base);
             if (size == null) return;
             for (Map.Entry<String, Vec3i> c : ArrayCells.cells(AssemblyBounds.arrays(o.mods()), size).entrySet()) {
-                out.add(new Part(o, join(prefix, c.getKey()), base, new Transform(w.apply(c.getValue()), w.rot(), w.mirror())));
+                out.add(new Part(o, join(prefix, c.getKey()), base, new Transform(w.apply(c.getValue()), w.rot(), w.mirror()), holder));
             }
         } else if (n instanceof AssemblyNode a) {
+            Node h = holder == null && a.isLinked() ? a : holder;
             AssemblyBounds.Linked parts = AssemblyBounds.partsOf(a, base, env);
             if (parts == null) return;
             Transform aw = parentWorld.then(a.transform());
-            for (Node p : parts.parts()) walk(p, aw, parts.base(), env, prefix, depth + 1, out);
+            for (Node p : parts.parts()) walk(p, aw, parts.base(), env, prefix, depth + 1, h, out);
             if (AssemblyBounds.hasEnabledArray(a)) {
                 for (Map.Entry<String, Vec3i> c : AssemblyBounds.frame(a, base, env).cells().entrySet()) {
                     Transform cw = new Transform(aw.apply(c.getValue()), aw.rot(), aw.mirror());
-                    for (Node p : parts.parts()) walk(p, cw, parts.base(), env, join(prefix, c.getKey()), depth + 1, out);
+                    for (Node p : parts.parts()) walk(p, cw, parts.base(), env, join(prefix, c.getKey()), depth + 1, h, out);
                 }
             }
         } else if (n instanceof FolderNode) {
-            for (Node c : n.children()) walk(c, parentWorld, base, env, prefix, depth, out);
+            for (Node c : n.children()) walk(c, parentWorld, base, env, prefix, depth, holder, out);
         } else if (n instanceof InstanceNode in) {
             FolderNode f = in.target();
             if (f == null) return;
             Transform iw = parentWorld.then(in.transform());
-            for (Node c : f.children()) if (!(c instanceof InstanceNode)) walk(c, iw, base, env, join(prefix, in.id().toString()), depth + 1, out);
+            for (Node c : f.children()) if (!(c instanceof InstanceNode)) walk(c, iw, base, env, join(prefix, in.id().toString()), depth + 1, holder == null ? in : holder, out);
         } else if (n instanceof EmptyNode e) {
             Transform ew = parentWorld.then(e.transform());
-            for (Node c : n.children()) walk(c, ew, base, env, prefix, depth, out);
+            for (Node c : n.children()) walk(c, ew, base, env, prefix, depth, holder, out);
         }
     }
 

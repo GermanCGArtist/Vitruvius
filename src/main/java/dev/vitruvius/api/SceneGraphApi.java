@@ -23,6 +23,8 @@ import dev.vitruvius.editor.core.Rot;
 import dev.vitruvius.editor.core.Scene;
 import dev.vitruvius.editor.core.Transform;
 import dev.vitruvius.editor.core.Vec3i;
+import dev.vitruvius.scene.BuildFiles;
+import dev.vitruvius.schematic.SchematicCache;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -85,6 +87,11 @@ public final class SceneGraphApi {
      * One lazily resolved schematic placement (including array copies and linked/nested assembly parts).
      * Carries only the filesystem path and world transform — never full schematic block bytes.
      *
+     * <p>{@code filePath} placed at the origin (mirror, then turn, about the file's own (0,0,0), as Litematica does)
+     * gives the blocks the editor shows. {@code sourceNodeId} is always a node of the scene: a part of a linked
+     * assembly or of a folder instance is reported under that assembly or instance.
+     *
+     * @param trimmedDerived the file was written for this copy (cut by a Boolean or an overlap, in memory only, or not a {@code .litematic})
      * @param rotation Minecraft {@code Rotation} name: {@code NONE}, {@code CLOCKWISE_90}, {@code CLOCKWISE_180}, {@code COUNTERCLOCKWISE_90}
      * @param mirror   Minecraft {@code Mirror} name: {@code NONE}, {@code LEFT_RIGHT}, {@code FRONT_BACK}
      * @param worldBounds inclusive {@code [minX, minY, minZ, maxX, maxY, maxZ]}, or {@code null} if size is unknown
@@ -183,7 +190,7 @@ public final class SceneGraphApi {
             Scene scene,
             AssemblyBounds.Env env,
             BiFunction<ObjectNode, Path, Path> fileResolver,
-            Function<UUID, Path> derivedFileResolver,
+            Function<BakeParts.Part, BuildFiles.Ref> placedFileResolver,
             Collection<UUID> nodeIds
     ) {
         List<ResolvedSchematic> schematics = new ArrayList<>();
@@ -217,24 +224,41 @@ public final class SceneGraphApi {
         // 1. Expand schematics (ObjectNode, AssemblyNode, FolderNode, ProjectNode, LooseNode, InstanceNode, EmptyNode)
         Set<String> seenSchem = new LinkedHashSet<>();
         for (Node root : topMost) {
+            if (hiddenAbove(root)) {
+                warnings.add("'" + root.name() + "' is inside a hidden folder or assembly and was left out.");
+                continue;
+            }
             List<Node> walkTargets = (root instanceof ProjectNode || root instanceof LooseNode)
                     ? root.children()
                     : List.of(root);
             Transform parentWorld = (root instanceof ProjectNode || root instanceof LooseNode)
                     ? Transform.IDENTITY
                     : (root.parent() == null ? Transform.IDENTITY : scene.worldTransform(root.parent()));
+            // A node inside an arrayed assembly stands once per copy of that assembly: collect from the assembly, keep the node.
+            AssemblyNode arrayed = outermostArrayedAssembly(root);
+            if (arrayed != null) {
+                walkTargets = List.of(arrayed);
+                parentWorld = arrayed.parent() == null ? Transform.IDENTITY : scene.worldTransform(arrayed.parent());
+            }
             List<BakeParts.Part> parts = BakeParts.collect(walkTargets, parentWorld, null, env);
             for (BakeParts.Part part : parts) {
                 ObjectNode obj = part.object();
-                Path derived = (part.base() == null && part.cell().isEmpty() && derivedFileResolver != null)
-                        ? derivedFileResolver.apply(obj.id())
-                        : null;
-                Path file = derived != null ? derived
-                        : (fileResolver != null ? fileResolver.apply(obj, part.base()) : null);
-                if (file == null) {
-                    warnings.add("Schematic '" + part.label() + "' has no resolvable file path.");
+                Node source = part.holder() != null ? part.holder() : obj;
+                if (arrayed != null && !isUnder(source, root)) continue;
+                String label = part.cell().isEmpty() ? source.name() : source.name() + " #" + part.cell();
+                BuildFiles.Ref placed = placedFileResolver != null ? placedFileResolver.apply(part) : null;
+                if (placed == null) {
+                    Path plain = fileResolver != null ? fileResolver.apply(obj, part.base()) : null;
+                    if (plain != null) {
+                        placed = new BuildFiles.Ref(plain,
+                                BuildFiles.fileOrigin(part.world(), SchematicCache.shared().getOrNull(plain)), false);
+                    }
+                }
+                if (placed == null) {
+                    warnings.add("Schematic '" + label + "' has no resolvable file path.");
                     continue;
                 }
+                Path file = placed.file();
                 String fileStr = file.toAbsolutePath().normalize().toString();
                 Transform w = part.world();
                 String dedupKey = obj.id() + "|" + part.cell() + "|" + w.pos().x() + "," + w.pos().y() + "," + w.pos().z()
@@ -252,20 +276,20 @@ public final class SceneGraphApi {
                         };
                     }
                 }
-                String fp = fingerprint(scene, env, obj.id());
+                String fp = fingerprint(scene, env, source.id());
                 schematics.add(new ResolvedSchematic(
-                        obj.id(),
-                        part.label(),
+                        source.id(),
+                        label,
                         part.cell(),
                         fileStr,
-                        w.pos().x(),
-                        w.pos().y(),
-                        w.pos().z(),
+                        placed.origin().x(),
+                        placed.origin().y(),
+                        placed.origin().z(),
                         toMcRotation(w.rot()),
                         toMcMirror(w.mirror()),
                         bounds,
                         !obj.hidden(),
-                        derived != null,
+                        placed.derived(),
                         fp
                 ));
             }
@@ -273,8 +297,14 @@ public final class SceneGraphApi {
 
         // 2. Expand Heavymatica ExternalNodes under the requested roots
         List<SceneObjectView> views = new ArrayList<>();
-        views.addAll(ObjectTypes.viewsUnder(scene, HEAVYMATICA_TYPE_ID, env, selectedSet));
-        views.addAll(ObjectTypes.viewsUnder(scene, HEAVYMATICA_LEGACY_TYPE_ID, env, selectedSet));
+        for (String type : List.of(HEAVYMATICA_TYPE_ID, HEAVYMATICA_LEGACY_TYPE_ID)) {
+            for (ObjectTypes.Placed p : ObjectTypes.placedIn(scene, type, env)) {
+                Node own = scene.byId(p.id());
+                Node source = own != null ? own : p.ownerId() == null ? null : scene.byId(p.ownerId());
+                if (source == null || selected.stream().noneMatch(s -> isUnder(source, s))) continue;
+                views.add(new SceneObjectView(source.id(), p.name(), p.cell(), p.world(), p.data(), p.hidden()));
+            }
+        }
         for (SceneObjectView view : views) {
             if (view == null || view.hidden()) continue;
             parseHeavymaticView(scene, env, view, heavymatics, warnings);
@@ -397,11 +427,19 @@ public final class SceneGraphApi {
         Node n = scene.byId(nodeId);
         if (n == null) return null;
         StringBuilder sb = new StringBuilder(128);
-        appendFingerprint(scene, n, sb);
+        appendFingerprint(scene, env, n, sb, 0);
+        // what stands above the node decides whether and how often it is placed
+        for (Node p = n.parent(); p != null; p = p.parent()) {
+            if (p.hidden()) sb.append("hidden by ").append(p.id()).append(';');
+            if (p instanceof AssemblyNode a && AssemblyBounds.hasEnabledArray(a)) {
+                sb.append("copies ").append(env == null ? a.mods() : AssemblyBounds.frame(a, null, env).cells()).append(';');
+            }
+        }
         return shortSha256(sb.toString());
     }
 
-    private static void appendFingerprint(Scene scene, Node n, StringBuilder sb) {
+    private static void appendFingerprint(Scene scene, AssemblyBounds.Env env, Node n, StringBuilder sb, int depth) {
+        if (depth > AssemblyBounds.MAX_DEPTH) return;
         Transform w = scene.worldTransform(n);
         sb.append(kindOf(n)).append('|')
                 .append(n.id()).append('|')
@@ -414,12 +452,53 @@ public final class SceneGraphApi {
             sb.append(o.file()).append('|').append(o.mods()).append(';');
         } else if (n instanceof ExternalNode e) {
             sb.append(e.typeId()).append('|').append(e.data()).append('|').append(e.mods()).append(';');
+            appendPlacementSpec(e.data(), sb);
         } else if (n instanceof AssemblyNode a) {
             sb.append(a.source()).append('|').append(a.mods()).append('|').append(a.paramOverrides()).append(';');
+            // the parts of a link live in its file, not below the node
+            AssemblyBounds.Linked parts = a.isLinked() ? AssemblyBounds.partsOf(a, null, env) : null;
+            if (parts != null) for (Node c : parts.parts()) appendFingerprint(scene, env, c, sb, depth + 1);
+        } else if (n instanceof InstanceNode in && in.target() != null) {
+            for (Node c : in.target().children()) {
+                if (!(c instanceof InstanceNode)) appendFingerprint(scene, env, c, sb, depth + 1);
+            }
         }
         for (Node c : n.children()) {
-            appendFingerprint(scene, c, sb);
+            appendFingerprint(scene, env, c, sb, depth);
         }
+    }
+
+    /** A Heavymatic that only points to its placement: its regions and visibility are in the placement, not in the node. */
+    private static void appendPlacementSpec(JsonObject data, StringBuilder sb) {
+        if (data == null || data.has("spec") || !data.has("placementId") || !data.get("placementId").isJsonPrimitive()) return;
+        PlacementSpecData p;
+        try {
+            p = heavymaticPlacementResolver.apply(UUID.fromString(data.get("placementId").getAsString()));
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        if (p == null) return;
+        sb.append(p.enabled()).append('|').append(p.specJson()).append('|')
+                .append(p.regionVisible() == null ? "" : new java.util.TreeMap<>(p.regionVisible())).append(';');
+    }
+
+    private static boolean isUnder(Node n, Node root) {
+        for (Node x = n; x != null; x = x.parent()) if (x == root) return true;
+        return false;
+    }
+
+    private static boolean hiddenAbove(Node n) {
+        for (Node p = n.parent(); p != null; p = p.parent()) if (p.hidden()) return true;
+        return false;
+    }
+
+    /** The outermost assembly above {@code n} whose array places it more than once, or null. */
+    private static AssemblyNode outermostArrayedAssembly(Node n) {
+        AssemblyNode out = null;
+        for (Node p = n.parent(); p != null; p = p.parent()) {
+            if (p instanceof AssemblyNode a && AssemblyBounds.hasEnabledArray(a)) out = a;
+        }
+        return out;
     }
 
     /**
@@ -458,7 +537,7 @@ public final class SceneGraphApi {
         return liveScene.view(union);
     }
 
-    private static String toMcRotation(Rot r) {
+    static String toMcRotation(Rot r) {
         if (r == null) return "NONE";
         return switch (r) {
             case NONE -> "NONE";
@@ -468,7 +547,7 @@ public final class SceneGraphApi {
         };
     }
 
-    private static String toMcMirror(Mirror m) {
+    static String toMcMirror(Mirror m) {
         if (m == null) return "NONE";
         return switch (m) {
             case NONE -> "NONE";

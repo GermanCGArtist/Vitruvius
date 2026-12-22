@@ -23,7 +23,7 @@
     "fabricloader": ">=0.19.3",
     "fabric-api": "*",
     "minecraft": "${minecraft_dep}",
-    "liskov": ">=0.2.3",
+    "liskov": ">=0.4.0",
     "java": ">=25"
   },
   "suggests": {

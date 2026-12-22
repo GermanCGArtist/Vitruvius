@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The "Build job for Manhattan / LLM" text: every Litematica placement of a selection with what an LLM needs to write
+ * The "Build job for Manhattan / LLM" text: every placement of a selection with what an LLM needs to write
  * the Manhattan script that builds it (name, file, pose, world box, the blocks in it), as a Manhattan script whose
  * notes are {@code //} comments and that ends with one {@code schem_build} per placement. Pure (no Minecraft).
  */
@@ -49,18 +49,18 @@ public final class BuildJobText {
         sb.append("// Vitruvius build job ").append(label);
         if (totalParts > 1) sb.append(" (part ").append(part).append('/').append(totalParts).append(')');
         sb.append(": ").append(on.size())
-                .append(on.size() == 1 ? " Litematica placement" : " Litematica placements");
+                .append(on.size() == 1 ? " placement" : " placements");
         if (all != null) sb.append(", world bounds ").append(range(all));
         sb.append(", ").append(totalBlocks).append(" blocks\n");
-        sb.append("// Manhattan builds Litematica placements by name with schem_build(name, mode, missing):\n");
+        sb.append("// Manhattan builds these Vitruvius placements by name with schem_build(name, mode, missing):\n");
         sb.append("//   mode \"add\" (default) fills only empty spots, \"fix\" also replaces wrong blocks, \"exact\" digs the schematic's air first;\n");
         sb.append("//   missing \"skip\" (default) leaves out blocks it has no item for, \"strict\" stops at the first missing item.\n");
         sb.append("// schem_materials(name) / schem_needed(name) give the items still needed; schem_left() the blocks still missing overall.\n");
-        sb.append("// Bots without Litematica read the placements from config/litematica/litematica_<server>_dim_minecraft_<dimension>.json:\n");
-        sb.append("//   copy that file from the account that placed them (after leaving the world) into each bot's config/litematica/.\n");
+        sb.append("// This works on the client that has this Vitruvius scene open. For other bots, import the objects in Manhattan's\n");
+        sb.append("//   Job Studio (drag them from the Scene window) and submit the job to the Fleet: it carries the schematics along.\n");
         sb.append("// Each placement below can go to a different bot. Block counts are schematic blocks, not items (a door is 2 blocks).\n");
         int off = entries.size() - on.size();
-        if (off > 0) sb.append("// ").append(off).append(off == 1 ? " placement is" : " placements are").append(" disabled in Litematica and left out.\n");
+        if (off > 0) sb.append("// ").append(off).append(off == 1 ? " placement is" : " placements are").append(" disabled and left out.\n");
         if (!total.isEmpty()) sb.append("// all blocks: ").append(blocks(total, Integer.MAX_VALUE)).append('\n');
         for (Entry e : on) {
             sb.append("// ---\n");
