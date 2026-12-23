@@ -17,7 +17,7 @@ public final class BlockPaletteGrid {
     private final List<String> palette;
     private final int bitsPerEntry;
     private final long[] packedData;
-    private final int nonAirCount;
+    private volatile int nonAirCount;
 
     public BlockPaletteGrid(int sizeX, int sizeY, int sizeZ, List<String> palette, int bitsPerEntry, long[] packedData) {
         this(sizeX, sizeY, sizeZ, palette, bitsPerEntry, packedData, -1);
@@ -33,14 +33,21 @@ public final class BlockPaletteGrid {
         this.palette = palette == null || palette.isEmpty() ? List.of(AIR) : List.copyOf(palette);
         this.bitsPerEntry = Math.max(2, bitsPerEntry);
         this.packedData = packedData == null ? new long[0] : packedData.clone();
-        this.nonAirCount = nonAirCount >= 0 ? nonAirCount : countNonAir();
+        this.nonAirCount = nonAirCount >= 0 ? nonAirCount : -1;
     }
 
     public int sizeX() { return sizeX; }
     public int sizeY() { return sizeY; }
     public int sizeZ() { return sizeZ; }
     public long volume() { return (long) sizeX * sizeY * sizeZ; }
-    public int nonAirCount() { return nonAirCount; }
+    public int nonAirCount() {
+        int c = nonAirCount;
+        if (c < 0) {
+            c = countNonAir();
+            nonAirCount = c;
+        }
+        return c;
+    }
     public List<String> palette() { return palette; }
     public int bitsPerEntry() { return bitsPerEntry; }
     public long[] packedDataCopy() { return packedData.clone(); }
@@ -74,16 +81,16 @@ public final class BlockPaletteGrid {
     }
 
     private int countNonAir() {
-        int vol = sizeX * sizeY * sizeZ;
+        long vol = volume();
         if (vol == 0 || packedData.length == 0) return 0;
         boolean[] isAirId = new boolean[palette.size()];
         for (int i = 0; i < palette.size(); i++) {
             isAirId[i] = isAir(palette.get(i));
         }
-        int count = 0;
+        long count = 0;
         long mask = (1L << bitsPerEntry) - 1L;
-        for (int idx = 0; idx < vol; idx++) {
-            long startBit = (long) idx * bitsPerEntry;
+        for (long idx = 0; idx < vol; idx++) {
+            long startBit = idx * bitsPerEntry;
             int wordIdx = (int) (startBit >>> 6);
             if (wordIdx >= packedData.length) break;
             int bitOffset = (int) (startBit & 63L);
@@ -99,7 +106,7 @@ public final class BlockPaletteGrid {
                 count++;
             }
         }
-        return count;
+        return count > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) count;
     }
 
     public static boolean isAir(String blockState) {

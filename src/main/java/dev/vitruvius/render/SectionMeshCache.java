@@ -17,13 +17,16 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,14 +38,25 @@ import java.util.concurrent.Executors;
 /**
  * Persistent GPU VBO ({@link GpuBuffer}) cache for {@code 16x16x16} schematic sections.
  *
- * <p>Background threads build section-local vertex buffers ONCE whenever a section changes;
- * the render thread uploads them ONCE into persistent RenderPearl {@link GpuBuffer}s (OpenGL + Vulkan).
- * Subsequent frames issue pure GPU draw calls with zero per-frame vertex building or CPU->GPU uploads.
+ * <p>Background threads build section-local block and diff vertex buffers off-thread, prioritized
+ * nearest-to-camera; the render thread uploads them within a bounded per-frame time budget into
+ * persistent RenderPearl {@link GpuBuffer}s (OpenGL + Vulkan).
  */
 public final class SectionMeshCache {
     private static final int FULL_BRIGHT = 0x00F000F0;
     private static final float DIFF_INFLATE = 0.003f;
-    private static final int MAX_UPLOADS_PER_FRAME = 16;
+    private static final long BLOCK_UPLOAD_BUDGET_NS = 4_000_000L; // 4 ms/frame
+    private static final long DIFF_UPLOAD_BUDGET_NS = 2_000_000L;  // 2 ms/frame
+    private static final int MAX_UPLOADS_PER_FRAME = 64;
+    private static final int MAX_DIFF_DISPATCH_PER_FRAME = 16;
+    private static final BlockState AIR = Blocks.AIR.defaultBlockState();
+
+    /** Progress snapshot for the loading HUD. */
+    public record Progress(String label, int done, int total) {
+        public float fraction() {
+            return total <= 0 ? 0f : Math.max(0f, Math.min(1f, (float) done / total));
+        }
+    }
 
     /** Raw CPU-built vertex buffer ready for one-time GPU upload. */
     public record CpuLayer(byte[] bytes, int indexCount) {
@@ -125,14 +139,18 @@ public final class SectionMeshCache {
             CpuLayer solid, CpuLayer cutout, CpuLayer translucent
     ) {}
 
+    private record PendingDiffUpload(long key, int sx, int sy, int sz, CpuLayer diff) {}
+
     private final Map<Long, GpuSection> sections = new ConcurrentHashMap<>();
     private final Set<Long> inFlight = ConcurrentHashMap.newKeySet();
+    private final Set<Long> inFlightDiffs = ConcurrentHashMap.newKeySet();
     private final Set<Long> dirtyDiffs = ConcurrentHashMap.newKeySet();
     private final Set<Long> dirtyWorldSections = ConcurrentHashMap.newKeySet();
     private final ConcurrentLinkedQueue<PendingBlockUpload> pendingUploads = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<PendingDiffUpload> pendingDiffUploads = new ConcurrentLinkedQueue<>();
 
     private final ExecutorService executor = Executors.newFixedThreadPool(
-            Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)),
+            Math.max(2, Math.min(8, Math.max(2, Runtime.getRuntime().availableProcessors() - 2))),
             r -> {
                 Thread t = new Thread(r, "vitruvius-vbo-builder");
                 t.setDaemon(true);
@@ -144,11 +162,21 @@ public final class SectionMeshCache {
     private volatile LayerView lastLayerView;
     private volatile boolean pendingClear;
 
+    private volatile int meshBatchTotal;
+    private volatile int meshBatchDone;
+    private volatile int diffBatchTotal;
+    private volatile int diffBatchDone;
+
     public void invalidateAll() {
         pendingClear = true;
         dirtyDiffs.clear();
         dirtyWorldSections.clear();
         pendingUploads.clear();
+        pendingDiffUploads.clear();
+        meshBatchTotal = 0;
+        meshBatchDone = 0;
+        diffBatchTotal = 0;
+        diffBatchDone = 0;
         lastSceneVersion = -1L;
     }
 
@@ -202,11 +230,38 @@ public final class SectionMeshCache {
         }
     }
 
-    /**
-     * Render-thread sync: prunes removed sections, schedules off-thread VBO builds for dirty sections,
-     * uploads completed VBOs into persistent {@link GpuBuffer}s, and updates dirty diff VBOs.
-     */
+    /** Current meshing or diff-building progress for HUD display, or {@code null} when idle/tiny. */
+    public Progress progress() {
+        int mPending = inFlight.size() + pendingUploads.size();
+        int mTotal = meshBatchTotal;
+        if (mPending > 0 && mTotal >= 8) {
+            return new Progress("Meshing schematic", Math.min(meshBatchDone, mTotal), mTotal);
+        }
+        int dPending = inFlightDiffs.size() + dirtyDiffs.size() + pendingDiffUploads.size();
+        int dTotal = diffBatchTotal;
+        if (dPending > 0 && dTotal >= 8) {
+            return new Progress("Building diff overlay", Math.min(diffBatchDone, dTotal), dTotal);
+        }
+        return null;
+    }
+
     public void sync(LiveScene scene, VitruviusLayerState layerState, Level level, boolean showDiffs) {
+        sync(scene, layerState, level, showDiffs, 0.0, 0.0, 0.0);
+    }
+
+    /**
+     * Render-thread sync: prunes removed sections, schedules off-thread block & diff VBO builds
+     * prioritized nearest-to-camera, and uploads completed VBOs within per-frame time budgets.
+     */
+    public void sync(
+            LiveScene scene,
+            VitruviusLayerState layerState,
+            Level level,
+            boolean showDiffs,
+            double camX,
+            double camY,
+            double camZ
+    ) {
         if (pendingClear) {
             pendingClear = false;
             closeAllSections();
@@ -232,45 +287,81 @@ public final class SectionMeshCache {
             dirtyDiffs.removeIf(k -> !populated.contains(k));
             dirtyWorldSections.removeIf(k -> !populated.contains(k));
 
+            List<Long> toBuild = new ArrayList<>();
             if (layersChanged) {
                 lastLayerView = layers;
                 lastSceneVersion = sceneVer;
                 for (long key : populated) {
-                    scheduleRebuild(key, level);
-                    dirtyDiffs.add(key);
+                    toBuild.add(key);
+                    if (showDiffs) dirtyDiffs.add(key);
                 }
             } else {
                 lastSceneVersion = sceneVer;
                 for (long dirtyKey : scene.dirtySections()) {
                     if (populated.contains(dirtyKey)) {
-                        scheduleRebuild(dirtyKey, level);
-                        dirtyDiffs.add(dirtyKey);
+                        toBuild.add(dirtyKey);
+                        if (showDiffs) dirtyDiffs.add(dirtyKey);
                     }
                     scene.clearDirtySection(dirtyKey);
                 }
                 for (long key : populated) {
                     if (!sections.containsKey(key)) {
-                        scheduleRebuild(key, level);
-                        dirtyDiffs.add(key);
+                        toBuild.add(key);
+                        if (showDiffs) dirtyDiffs.add(key);
                     }
+                }
+            }
+
+            if (!toBuild.isEmpty()) {
+                sortNearest(toBuild, camX, camY, camZ);
+                int scheduled = 0;
+                for (long key : toBuild) {
+                    if (scheduleRebuild(key, level)) scheduled++;
+                }
+                if (scheduled > 0) {
+                    meshBatchTotal += scheduled;
                 }
             }
         }
 
-        // Rebuild sections whose placed world blocks changed (so matching ghosts disappear immediately)
+        // Rebuild sections whose placed world blocks changed (prioritized nearest-to-camera)
         if (!dirtyWorldSections.isEmpty()) {
-            int worldBudget = 8;
-            for (Long key : dirtyWorldSections) {
+            List<Long> worldList = new ArrayList<>(dirtyWorldSections);
+            sortNearest(worldList, camX, camY, camZ);
+            int worldBudget = 16;
+            for (Long key : worldList) {
                 if (worldBudget-- <= 0) break;
                 if (inFlight.contains(key)) continue;
                 dirtyWorldSections.remove(key);
-                scheduleRebuild(key, level);
+                if (scheduleRebuild(key, level)) {
+                    meshBatchTotal++;
+                }
             }
         }
 
-        // Upload completed off-thread vertex buffers to persistent GPU VBOs (bounded per frame)
+        // Dispatch off-thread diff builds prioritized nearest-to-camera
+        if (showDiffs && level != null && !dirtyDiffs.isEmpty()) {
+            List<Long> diffList = new ArrayList<>(dirtyDiffs);
+            sortNearest(diffList, camX, camY, camZ);
+            int dispatchBudget = MAX_DIFF_DISPATCH_PER_FRAME;
+            for (Long key : diffList) {
+                if (dispatchBudget-- <= 0) break;
+                if (!sections.containsKey(key)) {
+                    dirtyDiffs.remove(key);
+                    continue;
+                }
+                if (inFlightDiffs.contains(key)) continue;
+                dirtyDiffs.remove(key);
+                if (scheduleDiffRebuild(key, level)) {
+                    diffBatchTotal = Math.max(diffBatchTotal, diffBatchDone + inFlightDiffs.size() + dirtyDiffs.size() + pendingDiffUploads.size());
+                }
+            }
+        }
+
+        // Upload completed off-thread vertex buffers to persistent GPU VBOs (time-budgeted per frame)
         GpuDevice device = RenderSystem.tryGetDevice();
         if (device != null) {
+            long startNs = System.nanoTime();
             int uploads = MAX_UPLOADS_PER_FRAME;
             PendingBlockUpload pending;
             while (uploads-- > 0 && (pending = pendingUploads.poll()) != null) {
@@ -284,24 +375,47 @@ public final class SectionMeshCache {
                         uploadLayer(device, "cutout", p.sx(), p.sy(), p.sz(), p.cutout()),
                         uploadLayer(device, "translucent", p.sx(), p.sy(), p.sz(), p.translucent())
                 );
-                dirtyDiffs.add(p.key());
+                meshBatchDone++;
+                if (showDiffs) {
+                    dirtyDiffs.add(p.key());
+                }
+                if (System.nanoTime() - startNs >= BLOCK_UPLOAD_BUDGET_NS) break;
             }
 
-            // Rebuild & upload a bounded number of dirty diff VBOs per frame on the render thread
-            if (showDiffs && level != null && !dirtyDiffs.isEmpty()) {
-                int budget = 4;
-                for (Long key : dirtyDiffs) {
-                    if (budget-- <= 0) break;
-                    dirtyDiffs.remove(key);
-                    GpuSection sec = sections.get(key);
-                    if (sec == null) continue;
-                    List<SectionMeshBuilder.DiffBox> diffs =
-                            SectionMeshBuilder.buildDiffs(sec.sx, sec.sy, sec.sz, scene, layers, level);
-                    CpuLayer diffCpu = packDiffs(sec.sx, sec.sy, sec.sz, diffs);
-                    sec.replaceDiffs(uploadLayer(device, "diff", sec.sx, sec.sy, sec.sz, diffCpu));
+            if (showDiffs && !pendingDiffUploads.isEmpty()) {
+                long diffStartNs = System.nanoTime();
+                int diffUploads = MAX_UPLOADS_PER_FRAME;
+                PendingDiffUpload pendingDiff;
+                while (diffUploads-- > 0 && (pendingDiff = pendingDiffUploads.poll()) != null) {
+                    GpuSection sec = sections.get(pendingDiff.key());
+                    if (sec != null) {
+                        sec.replaceDiffs(uploadLayer(device, "diff", pendingDiff.sx(), pendingDiff.sy(), pendingDiff.sz(), pendingDiff.diff()));
+                    }
+                    diffBatchDone++;
+                    if (System.nanoTime() - diffStartNs >= DIFF_UPLOAD_BUDGET_NS) break;
                 }
             }
         }
+
+        // Reset high-water progress counters when queues drain
+        if (inFlight.isEmpty() && pendingUploads.isEmpty() && dirtyWorldSections.isEmpty()) {
+            meshBatchTotal = 0;
+            meshBatchDone = 0;
+        }
+        if (inFlightDiffs.isEmpty() && dirtyDiffs.isEmpty() && pendingDiffUploads.isEmpty()) {
+            diffBatchTotal = 0;
+            diffBatchDone = 0;
+        }
+    }
+
+    private static void sortNearest(List<Long> keys, double camX, double camY, double camZ) {
+        if (keys.size() <= 1) return;
+        keys.sort(Comparator.comparingDouble(k -> {
+            double dx = (SectionPos.x(k) << 4) + 8.0 - camX;
+            double dy = (SectionPos.y(k) << 4) + 8.0 - camY;
+            double dz = (SectionPos.z(k) << 4) + 8.0 - camZ;
+            return dx * dx + dy * dy + dz * dz;
+        }));
     }
 
     private void closeAllSections() {
@@ -311,13 +425,10 @@ public final class SectionMeshCache {
         sections.clear();
     }
 
-    private void scheduleRebuild(long key, Level level) {
+    private boolean scheduleRebuild(long key, Level level) {
         if (!inFlight.add(key)) {
-            // A build of this section is running with older scene or world data. Dropping the request left the old
-            // mesh up for good (a schematic chunk stayed missing until the layer was hidden and shown again), so
-            // queue it: the world-section pass below starts it once the running build is done.
             dirtyWorldSections.add(key);
-            return;
+            return false;
         }
         int sx = SectionPos.x(key);
         int sy = SectionPos.y(key);
@@ -340,6 +451,34 @@ public final class SectionMeshCache {
                 inFlight.remove(key);
             }
         });
+        return true;
+    }
+
+    private boolean scheduleDiffRebuild(long key, Level level) {
+        if (!inFlightDiffs.add(key)) return false;
+        int sx = SectionPos.x(key);
+        int sy = SectionPos.y(key);
+        int sz = SectionPos.z(key);
+        BlockState[] paddedWorld = snapshotWorldSectionPadded(level, sx, sy, sz);
+        if (paddedWorld == null) {
+            inFlightDiffs.remove(key);
+            return false;
+        }
+        executor.execute(() -> {
+            try {
+                LiveScene scene = LiveScene.shared();
+                LayerView layers = VitruviusLayerState.shared().read();
+                List<SectionMeshBuilder.DiffBox> diffs =
+                        SectionMeshBuilder.buildDiffsFromSnapshot(sx, sy, sz, scene, layers, paddedWorld);
+                CpuLayer diffCpu = packDiffs(sx, sy, sz, diffs);
+                pendingDiffUploads.add(new PendingDiffUpload(key, sx, sy, sz, diffCpu));
+            } catch (Throwable t) {
+                System.out.println("[Vitruvius] section diff build failed: " + t);
+            } finally {
+                inFlightDiffs.remove(key);
+            }
+        });
+        return true;
     }
 
     private static BlockState[] snapshotWorldSection(Level level, int sx, int sy, int sz) {
@@ -361,6 +500,70 @@ public final class SectionMeshCache {
         return snap;
     }
 
+    private static BlockState[] snapshotWorldSectionPadded(Level level, int sx, int sy, int sz) {
+        if (level == null) return null;
+        LevelChunk center = level.getChunkSource().getChunkNow(sx, sz);
+        if (center == null) return null;
+        BlockState[] padded = new BlockState[18 * 18 * 18];
+
+        int secIdx = level.getSectionIndexFromSectionY(sy);
+        LevelChunkSection centerSec = (secIdx >= 0 && secIdx < level.getSectionsCount()) ? center.getSection(secIdx) : null;
+        boolean centerEmpty = centerSec == null || centerSec.hasOnlyAir();
+
+        for (int ly = 0; ly < 16; ly++) {
+            for (int lz = 0; lz < 16; lz++) {
+                int row = ((ly + 1) * 18 + (lz + 1)) * 18 + 1;
+                for (int lx = 0; lx < 16; lx++) {
+                    padded[row + lx] = centerEmpty ? AIR : centerSec.getBlockState(lx, ly, lz);
+                }
+            }
+        }
+
+        // Fill 1-block neighbor border for accurate diff face culling
+        fillBorderFace(level, sx, sy, sz, -1, 0, 0, padded);
+        fillBorderFace(level, sx, sy, sz, 1, 0, 0, padded);
+        fillBorderFace(level, sx, sy, sz, 0, -1, 0, padded);
+        fillBorderFace(level, sx, sy, sz, 0, 1, 0, padded);
+        fillBorderFace(level, sx, sy, sz, 0, 0, -1, padded);
+        fillBorderFace(level, sx, sy, sz, 0, 0, 1, padded);
+        return padded;
+    }
+
+    private static void fillBorderFace(Level level, int sx, int sy, int sz, int dx, int dy, int dz, BlockState[] padded) {
+        int nSecIdx = level.getSectionIndexFromSectionY(sy + dy);
+        if (nSecIdx < 0 || nSecIdx >= level.getSectionsCount()) return;
+        LevelChunk nChunk = level.getChunkSource().getChunkNow(sx + dx, sz + dz);
+        if (nChunk == null) return;
+        LevelChunkSection nSec = nChunk.getSection(nSecIdx);
+        boolean empty = nSec == null || nSec.hasOnlyAir();
+
+        if (dx != 0) {
+            int srcX = dx < 0 ? 15 : 0;
+            int dstX = dx < 0 ? 0 : 17;
+            for (int ly = 0; ly < 16; ly++) {
+                for (int lz = 0; lz < 16; lz++) {
+                    padded[((ly + 1) * 18 + (lz + 1)) * 18 + dstX] = empty ? AIR : nSec.getBlockState(srcX, ly, lz);
+                }
+            }
+        } else if (dy != 0) {
+            int srcY = dy < 0 ? 15 : 0;
+            int dstY = dy < 0 ? 0 : 17;
+            for (int lz = 0; lz < 16; lz++) {
+                for (int lx = 0; lx < 16; lx++) {
+                    padded[(dstY * 18 + (lz + 1)) * 18 + (lx + 1)] = empty ? AIR : nSec.getBlockState(lx, srcY, lz);
+                }
+            }
+        } else if (dz != 0) {
+            int srcZ = dz < 0 ? 15 : 0;
+            int dstZ = dz < 0 ? 0 : 17;
+            for (int ly = 0; ly < 16; ly++) {
+                for (int lx = 0; lx < 16; lx++) {
+                    padded[((ly + 1) * 18 + dstZ) * 18 + (lx + 1)] = empty ? AIR : nSec.getBlockState(lx, ly, srcZ);
+                }
+            }
+        }
+    }
+
     private static CpuLayer packQuads(int sx, int sy, int sz, List<SectionMeshBuilder.Quad> quads, VertexFormat format) {
         if (quads.isEmpty()) return CpuLayer.EMPTY;
         float ox = sx << 4;
@@ -376,8 +579,6 @@ public final class SectionMeshCache {
                 int b = Math.min(255, Math.round((q.rgb() & 0xFF) * q.shade()));
                 int argb = 0xFF000000 | (r << 16) | (g << 8) | b;
 
-                // Tiny inward bias along face normal prevents z-fighting on full-cube outer faces;
-                // non-full models (torches, rails, glass panes, stairs) keep exact coordinates.
                 float bx = q.applyInwardBias() ? -q.nx() * 0.0015f : 0f;
                 float by = q.applyInwardBias() ? -q.ny() * 0.0015f : 0f;
                 float bz = q.applyInwardBias() ? -q.nz() * 0.0015f : 0f;

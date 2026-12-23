@@ -4,6 +4,7 @@ import dev.vitruvius.editor.core.Mirror;
 import dev.vitruvius.editor.core.Rot;
 import dev.vitruvius.editor.core.Transform;
 import dev.vitruvius.editor.core.Vec3i;
+import dev.vitruvius.render.SchematicLoadingHud;
 import dev.vitruvius.scene.LivePlacement;
 import dev.vitruvius.scene.LiveScene;
 import dev.vitruvius.schematic.Schematic;
@@ -12,6 +13,8 @@ import dev.vitruvius.schematic.SchematicCache;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Standalone {@link PlacementPort} backed directly by {@link LiveScene} and {@link SchematicCache}.
@@ -24,8 +27,15 @@ public final class VitruviusPlacementPort implements PlacementPort {
         return SHARED;
     }
 
+    private static final long SYNC_VOLUME_LIMIT = 65_536L;
+
     private final LiveScene scene;
     private final Map<String, PlacementState> states = new ConcurrentHashMap<>();
+    private final ExecutorService loader = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "vitruvius-schematic-loader");
+        t.setDaemon(true);
+        return t;
+    });
 
     public VitruviusPlacementPort() {
         this(LiveScene.shared());
@@ -46,15 +56,43 @@ public final class VitruviusPlacementPort implements PlacementPort {
             boolean render,
             String preferredId) {
         if (file == null) return null;
-        Schematic schematic = SchematicCache.shared().getOrNull(file);
-        if (schematic == null) return null;
         String id = resolveId(preferredId);
         Transform transform = new Transform(origin, rot, mirror).canonical();
         PlacementState st = new PlacementState(file, transform.pos(), transform.rot(), transform.mirror(), enabled, render, name);
         states.put(id, st);
-        scene.putPlacement(new LivePlacement(
-                id, name, file, schematic, transform, enabled, render, 0, null, List.of(), Set.of()));
+
+        Schematic cached = SchematicCache.shared().getIfCached(file);
+        if (cached != null && cached.totalVolume() <= SYNC_VOLUME_LIMIT) {
+            scene.putPlacement(new LivePlacement(
+                    id, name, file, cached, transform, enabled, render, 0, null, List.of(), Set.of()));
+        } else {
+            scheduleLoad(id, st);
+        }
         return id;
+    }
+
+    private void scheduleLoad(String id, PlacementState initialState) {
+        String label = (initialState.name() != null && !initialState.name().isBlank())
+                ? initialState.name()
+                : (initialState.file() != null ? initialState.file().getFileName().toString() : "schematic");
+        SchematicLoadingHud.beginLoad(label);
+        loader.execute(() -> {
+            try {
+                Schematic schematic = SchematicCache.shared().getOrNull(initialState.file());
+                PlacementState latest = states.get(id);
+                if (latest == null || schematic == null) {
+                    if (schematic == null) states.remove(id);
+                    return;
+                }
+                scene.putPlacement(new LivePlacement(
+                        id, latest.name(), latest.file(), schematic, latest.transform(),
+                        latest.enabled(), latest.render(), 0, null, List.of(), Set.of()));
+            } catch (Throwable t) {
+                System.out.println("[Vitruvius] async schematic load failed (" + label + "): " + t);
+            } finally {
+                SchematicLoadingHud.endLoad();
+            }
+        });
     }
 
     /**
@@ -163,11 +201,14 @@ public final class VitruviusPlacementPort implements PlacementPort {
 
     private boolean restore(String id, PlacementState st) {
         if (st.file() == null) return false;
-        Schematic schematic = SchematicCache.shared().getOrNull(st.file());
-        if (schematic == null) return false;
         states.put(id, st);
-        scene.putPlacement(new LivePlacement(
-                id, st.name(), st.file(), schematic, st.transform(), st.enabled(), st.render(), 0, null, List.of(), Set.of()));
+        Schematic cached = SchematicCache.shared().getIfCached(st.file());
+        if (cached != null && cached.totalVolume() <= SYNC_VOLUME_LIMIT) {
+            scene.putPlacement(new LivePlacement(
+                    id, st.name(), st.file(), cached, st.transform(), st.enabled(), st.render(), 0, null, List.of(), Set.of()));
+        } else {
+            scheduleLoad(id, st);
+        }
         return true;
     }
 

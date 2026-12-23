@@ -35,6 +35,22 @@ public final class SchematicCache {
         return loaded;
     }
 
+    /** Returns the cached schematic if already parsed and up to date, without reading from disk. */
+    public Schematic getIfCached(Path path) {
+        if (path == null) return null;
+        Path norm = path.toAbsolutePath().normalize();
+        Entry existing = entries.get(norm);
+        if (existing == null) return null;
+        try {
+            if (existing.mtimeMillis == Files.getLastModifiedTime(norm).toMillis()
+                    && existing.size == Files.size(norm)) {
+                return existing.schematic;
+            }
+        } catch (IOException ignored) {
+        }
+        return null;
+    }
+
     public Schematic getOrNull(Path path) {
         if (path == null || !Files.isRegularFile(path)) return null;
         try {

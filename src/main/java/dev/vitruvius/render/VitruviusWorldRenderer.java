@@ -72,6 +72,7 @@ public final class VitruviusWorldRenderer {
 
         LevelRenderEvents.END_MAIN.register(VitruviusWorldRenderer::onEndMain);
         LevelRenderEvents.BEFORE_GIZMOS.register(VitruviusWorldRenderer::onBeforeGizmos);
+        SchematicLoadingHud.init();
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> CACHE.invalidateAll());
 
@@ -152,6 +153,10 @@ public final class VitruviusWorldRenderer {
         CACHE.invalidateAll();
     }
 
+    public static SectionMeshCache.Progress meshProgress() {
+        return CACHE.progress();
+    }
+
     private static void onEndMain(LevelRenderContext ctx) {
         LiveScene scene = LiveScene.shared();
         if (!scene.isRenderingEnabled()) return;
@@ -159,14 +164,14 @@ public final class VitruviusWorldRenderer {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
 
-        long t0 = System.nanoTime();
-        CACHE.sync(scene, VitruviusLayerState.shared(), mc.level, showDiffOverlays);
-        long t1 = System.nanoTime();
-
         var camState = ctx.levelState().cameraRenderState;
         if (camState == null || camState.pos == null || camState.viewRotationMatrix == null) return;
         Vec3 camPos = camState.pos;
         var frustum = camState.cullFrustum;
+
+        long t0 = System.nanoTime();
+        CACHE.sync(scene, VitruviusLayerState.shared(), mc.level, showDiffOverlays, camPos.x, camPos.y, camPos.z);
+        long t1 = System.nanoTime();
 
         ChunkHandoff handoff = chunkHandoff(mc, camPos);
 

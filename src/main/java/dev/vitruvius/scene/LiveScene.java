@@ -309,6 +309,16 @@ public final class LiveScene {
             return;
         }
 
+        // Fast path: single unrotated, unmirrored placement with no Boolean rules.
+        // Reads directly from each region's BlockPaletteGrid without inverse transforms or string splitting.
+        if (candidates.size() == 1) {
+            LivePlacement p = candidates.get(0);
+            if (p.booleans().isEmpty() && p.transform().rot() == Rot.NONE && p.transform().mirror() == Mirror.NONE) {
+                evaluateSingleUnrotatedSection(key, baseX, baseY, baseZ, p);
+                return;
+            }
+        }
+
         BitSet dimmed = null;
         String[] result = null;
         for (int ly = 0; ly < 16; ly++) {
@@ -332,6 +342,57 @@ public final class LiveScene {
                 }
             }
         }
+        if (dimmed == null) dimmedSections.remove(key);
+        else dimmedSections.put(key, dimmed);
+        grid.setSection(key, result);
+    }
+
+    private void evaluateSingleUnrotatedSection(long key, int baseX, int baseY, int baseZ, LivePlacement p) {
+        Vec3i pos = p.transform().pos();
+        int ox = pos.x(), oy = pos.y(), oz = pos.z();
+        boolean shouldDim = foregroundOwners != null && !foregroundOwners.contains(p.ownerId());
+        String[] result = null;
+        BitSet dimmed = null;
+
+        for (SchematicRegion region : p.schematic().regions().values()) {
+            if (p.disabledRegions().contains(region.name())) continue;
+            BlockPaletteGrid rGrid = region.blocks();
+            int rBaseX = ox + region.posX();
+            int rBaseY = oy + region.posY();
+            int rBaseZ = oz + region.posZ();
+
+            int startX = Math.max(baseX, rBaseX);
+            int startY = Math.max(baseY, rBaseY);
+            int startZ = Math.max(baseZ, rBaseZ);
+            int endX = Math.min(baseX + 16, rBaseX + rGrid.sizeX());
+            int endY = Math.min(baseY + 16, rBaseY + rGrid.sizeY());
+            int endZ = Math.min(baseZ + 16, rBaseZ + rGrid.sizeZ());
+            if (startX >= endX || startY >= endY || startZ >= endZ) continue;
+
+            for (int wy = startY; wy < endY; wy++) {
+                int ly = wy - baseY;
+                int ry = wy - rBaseY;
+                int yOff = ly << 8;
+                for (int wz = startZ; wz < endZ; wz++) {
+                    int lz = wz - baseZ;
+                    int rz = wz - rBaseZ;
+                    int yzOff = yOff | (lz << 4);
+                    for (int wx = startX; wx < endX; wx++) {
+                        int voxel = yzOff | (wx - baseX);
+                        if (result != null && result[voxel] != null) continue;
+                        String raw = rGrid.get(wx - rBaseX, ry, rz);
+                        if (BlockPaletteGrid.isAir(raw)) continue;
+                        if (result == null) result = new String[4096];
+                        result[voxel] = raw;
+                        if (shouldDim) {
+                            if (dimmed == null) dimmed = new BitSet(4096);
+                            dimmed.set(voxel);
+                        }
+                    }
+                }
+            }
+        }
+
         if (dimmed == null) dimmedSections.remove(key);
         else dimmedSections.put(key, dimmed);
         grid.setSection(key, result);
