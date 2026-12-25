@@ -169,6 +169,11 @@ public final class VitruviusPlacementPort implements PlacementPort {
     }
 
     @Override
+    public boolean ownsPlacements() {
+        return true;
+    }
+
+    @Override
     public void markRebuild(String hashId) {
         if (hashId == null) return;
         LivePlacement lp = scene.placement(hashId);

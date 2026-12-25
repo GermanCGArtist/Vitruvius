@@ -35,6 +35,14 @@ public interface PlacementPort {
 
     void markRebuild(String hashId);
 
+    /**
+     * Whether placements exist only because the reconciler made them. Then one that is gone (after a restart, or after
+     * visiting another world) is created again; otherwise the user removed it in the other mod's list.
+     */
+    default boolean ownsPlacements() {
+        return false;
+    }
+
     /** Makes the sub-region on/off states of {@code toId} equal those of {@code fromId}. */
     void copySubRegions(String fromId, String toId);
 }
