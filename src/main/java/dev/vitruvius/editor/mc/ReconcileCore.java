@@ -87,6 +87,7 @@ public final class ReconcileCore {
     private DerivedPort derived = slot -> null;
     /** Every placed copy of the last pass (see {@link CellRef}). */
     private List<CellRef> cellRefs = List.of();
+    private List<CellRef> wireRefs = List.of();
     /** Where the derived files of Loose objects live (a folder with {@code .cache/derived}); null = none. */
     private Path looseCache;
     /** Base placements this class hid because their object is a wire cutter (so un-wiring shows them again). */
@@ -133,6 +134,11 @@ public final class ReconcileCore {
     /** The copies the last pass placed (visible ones only), in walk order: base cell first for every object. */
     public List<CellRef> cellRefs() {
         return cellRefs;
+    }
+
+    /** The copies of wire objects: not shown, counted or trimmed, so not in {@link #cellRefs}, but they still cut. */
+    public List<CellRef> wireRefs() {
+        return wireRefs;
     }
 
     /** The folder that holds {@code .cache/derived} for Loose objects, or null. */
@@ -213,6 +219,7 @@ public final class ReconcileCore {
         restored = new HashSet<>();
         wireHidden.clear();
         cellRefs = List.of();
+        wireRefs = List.of();
         resolved.clear();
         batch.clear();
         batchAt = 0;
@@ -243,6 +250,7 @@ public final class ReconcileCore {
         final Set<String> modelIds = new HashSet<>();
         final Set<String> claimed = new HashSet<>();
         final List<CellRef> cells = new ArrayList<>();
+        final List<CellRef> wires = new ArrayList<>();
         int created, updated, removed, adopted, deferred;
 
         Run(Scene scene, int tick, Set<String> existing) {
@@ -277,6 +285,7 @@ public final class ReconcileCore {
         }
         prevModelIds = r.modelIds;
         cellRefs = r.cells;
+        wireRefs = r.wires;
         if (!restored.isEmpty()) {
             for (String id : restored) {
                 if (!r.modelIds.contains(id) && r.existing.remove(id)) {
@@ -509,7 +518,7 @@ public final class ReconcileCore {
             String id = ids.get(key);
             if (id != null && !r.claimed.add(id)) id = null;   // another node already owns this placement
             PlacementState st = id == null || !r.existing.contains(id) ? null : isBase ? bs : port.read(id);
-            if (!ob.wire()) r.cells.add(new CellRef(slotOf(s.base(), key), ob, base, key, t, owner, proj, ids));
+            (ob.wire() ? r.wires : r.cells).add(new CellRef(slotOf(s.base(), key), ob, base, key, t, owner, proj, ids));
             Path cellFile = ob.wire() ? file : derivedOr(slotOf(s.base(), key), file);
             boolean wrongFile = st != null && !samePath(st.file(), cellFile);
             if (st == null || wrongFile) {

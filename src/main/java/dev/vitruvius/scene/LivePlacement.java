@@ -95,6 +95,23 @@ public final class LivePlacement {
                 newFrontOrder, newOwnerId, newBooleans, disabledRegions);
     }
 
+    /**
+     * Whether this placement has a block at a world position, as a cutting shape: unlike {@link #rawBlockAt} also while
+     * its own blocks are not drawn (a cutter shown as wire), and without working out the turned block state.
+     */
+    public boolean solidAt(int wx, int wy, int wz) {
+        if (!enabled) return false;
+        Vec3i lo = worldBox.min(), hi = worldBox.maxExclusive();
+        if (wx < lo.x() || wy < lo.y() || wz < lo.z() || wx >= hi.x() || wy >= hi.y() || wz >= hi.z()) return false;
+        Vec3i local = inverseTransform.apply(new Vec3i(wx, wy, wz));
+        for (var region : schematic.regions().values()) {
+            if (disabledRegions.contains(region.name())) continue;
+            int rx = local.x() - region.posX(), ry = local.y() - region.posY(), rz = local.z() - region.posZ();
+            if (region.blocks().inBounds(rx, ry, rz) && !BlockPaletteGrid.isAir(region.blocks().get(rx, ry, rz))) return true;
+        }
+        return false;
+    }
+
     public String rawBlockAt(int wx, int wy, int wz) {
         if (!isActive()) return BlockPaletteGrid.AIR;
         if (!worldBox.contains(new Vec3i(wx, wy, wz))) return BlockPaletteGrid.AIR;

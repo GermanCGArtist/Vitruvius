@@ -281,13 +281,18 @@ public final class Reconciler {
 
     private static void syncLiveSceneRules() {
         if (core == null || pm == null || pm.scene() == null) return;
-        LiveScene live = LiveScene.shared();
-        List<ReconcileCore.CellRef> refs = core.cellRefs();
+        syncRules(LiveScene.shared(), core.cellRefs(), core.wireRefs());
+    }
+
+    /** Gives every placed copy its front order and Booleans. Wire objects get no rules but count as cutters. */
+    static void syncRules(LiveScene live, List<ReconcileCore.CellRef> refs, List<ReconcileCore.CellRef> wires) {
         Map<UUID, List<String>> placementsByNode = new HashMap<>();
-        for (ReconcileCore.CellRef ref : refs) {
-            if (ref.placementId() == null) continue;
-            for (Node n = ref.object(); n != null; n = n.parent()) {
-                placementsByNode.computeIfAbsent(n.id(), k -> new ArrayList<>()).add(ref.placementId());
+        for (List<ReconcileCore.CellRef> list : List.of(refs, wires)) {
+            for (ReconcileCore.CellRef ref : list) {
+                if (ref.placementId() == null) continue;
+                for (Node n = ref.object(); n != null; n = n.parent()) {
+                    placementsByNode.computeIfAbsent(n.id(), k -> new ArrayList<>()).add(ref.placementId());
+                }
             }
         }
         for (ReconcileCore.CellRef ref : refs) {
