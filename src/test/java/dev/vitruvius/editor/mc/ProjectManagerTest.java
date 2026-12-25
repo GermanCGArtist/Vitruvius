@@ -314,4 +314,52 @@ class ProjectManagerTest {
         assertFalse(pm.isDirty(p.id()));
         assertEquals(onDisk, Files.readString(file), "nothing was written over the file");
     }
+
+    private Path looseFile() throws IOException {
+        try (var s = Files.list(config.resolve("vitruvius").resolve("editor-loose"))) {
+            return s.filter(p -> p.toString().endsWith(".lasm")).findFirst().orElseThrow();
+        }
+    }
+
+    private static Path broken(Path file) throws IOException {
+        try (var s = Files.list(file.getParent())) {
+            return s.filter(p -> p.getFileName().toString().startsWith(file.getFileName() + ".broken-")).findFirst().orElseThrow();
+        }
+    }
+
+    @Test
+    void anUnreadableLooseFileIsSetAsideInsteadOfOverwritten() throws IOException {
+        ProjectManager pm = manager("sp:w");
+        pm.scene().loose().addChild(new ObjectNode("tower", "files/tower.litematic"));
+        pm.leaveWorld();
+        Path f = looseFile();
+        String text = Files.readString(f);
+        String damaged = text.substring(0, text.length() - 5);
+        Files.writeString(f, damaged);
+
+        ProjectManager again = manager("sp:w");
+        assertTrue(again.scene().loose().children().isEmpty());
+        again.scene().loose().addChild(new ObjectNode("new", "files/new.litematic"));
+        again.leaveWorld();
+        assertEquals(damaged, Files.readString(broken(f)));
+        assertEquals("new", manager("sp:w").scene().loose().children().get(0).name(), "saving goes on in a fresh file");
+    }
+
+    @Test
+    void anUnreadableSessionFileDoesNotCostTheLooseObjects() throws IOException {
+        for (String w : List.of("sp:a", "sp:b")) {
+            ProjectManager pm = manager(w);
+            pm.scene().loose().addChild(new ObjectNode("tower", "files/tower.litematic"));
+            pm.leaveWorld();
+        }
+        Path session = config.resolve("vitruvius").resolve("editor-session.json");
+        Files.writeString(session, "{ broken");
+        for (String w : List.of("sp:a", "sp:b")) {   // b is entered after the session file was written afresh
+            ProjectManager pm = manager(w);
+            assertEquals(1, pm.scene().loose().children().size(), w);
+            assertTrue(pm.migrated());
+            pm.leaveWorld();
+        }
+        assertEquals("{ broken", Files.readString(broken(session)));
+    }
 }
