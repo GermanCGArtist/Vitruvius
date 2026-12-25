@@ -160,6 +160,43 @@ public final class GraphEvaluator {
     public Map<String,Field.Image> fieldImages() { return images == null ? Map.of() : Collections.unmodifiableMap(images); }
     /** Stops the evaluation with a CancellationException soon after this turns true. */
     public GraphEvaluator cancelWhen(BooleanSupplier stop) { cancelled = stop == null ? () -> false : stop; return this; }
+    static JsonObject roleMetadata(String name, dev.vitruvius.heavymatica.core.RegionRole role) {
+        JsonObject meta = new JsonObject();
+        meta.addProperty("name", name);
+        meta.addProperty("role", role.name());
+        return meta;
+    }
+
+    // Grow disjoint boxes in X, then Z, then Y. Only extend across complete rows or layers.
+    static void assignRole(JsonObject meta, Geometry source, Geometry result, Runnable check) {
+        if (source.blocks.isEmpty()) throw new IllegalArgumentException("Assign Role needs input blocks");
+        var remaining = new HashSet<>(source.blocks.keySet());
+        var starts = new ArrayList<>(remaining);
+        starts.sort(Comparator.comparingInt(Vec3i::y).thenComparingInt(Vec3i::z).thenComparingInt(Vec3i::x));
+        for (var p : starts) {
+            if (!remaining.contains(p)) continue;
+            check.run();
+            int x1 = Math.incrementExact(p.x()), z1 = Math.incrementExact(p.z()), y1 = Math.incrementExact(p.y());
+            while (remaining.contains(new Vec3i(x1,p.y(),p.z()))) x1 = Math.incrementExact(x1);
+            rows: while (true) {
+                for (int x=p.x(); x<x1; x++)
+                    if (!remaining.contains(new Vec3i(x,p.y(),z1))) break rows;
+                z1 = Math.incrementExact(z1);
+            }
+            layers: while (true) {
+                for (int z=p.z(); z<z1; z++)
+                    for (int x=p.x(); x<x1; x++)
+                        if (!remaining.contains(new Vec3i(x,y1,z))) break layers;
+                y1 = Math.incrementExact(y1);
+            }
+            for (int y=p.y(); y<y1; y++)
+                for (int z=p.z(); z<z1; z++)
+                    for (int x=p.x(); x<x1; x++) remaining.remove(new Vec3i(x,y,z));
+            if (result.regions.size() >= LIMIT) throw new IllegalArgumentException("Too many role boxes");
+            result.regions.add(new Region(meta,new Box(p,new Vec3i(x1,y1,z1))));
+        }
+    }
+
     private void checkCancelled() {
         if (cancelled.getAsBoolean()) throw new CancellationException("Evaluation cancelled");
     }
@@ -815,6 +852,7 @@ public final class GraphEvaluator {
             case BLOCK_STATE -> { return n.refs.containsKey(NodeRefs.VALUE) ? reference(n,NodeRefs.VALUE,n.refs.get(NodeRefs.VALUE)) : n.block; }
             case NULL, DOT -> { return input(n,"input",null,()->empty(n.type())); }
             case OBJECT_MERGE -> { return objectMerge(n); }
+            case ASSIGN_ROLE -> assignRole(roleMetadata(n.name,n.role),geo(n,"geometry"),result,this::checkCancelled);
             case MIRROR -> {
                 Geometry source = geo(n,"geometry");
                 Geometry mirrored = mirror(n,source);

@@ -41,6 +41,7 @@ public final class AssemblyGraph {
         /** Houdini's Null: passes its input through unchanged; a fixed, named point to reference or merge from. */
         NULL(Type.GEOMETRY, "input"),
         /** Houdini's Mirror: reflects geometry across a plane on one axis, keeping the original by default. */
+        ASSIGN_ROLE(Type.GEOMETRY, "geometry"),
         MIRROR(Type.GEOMETRY, "geometry"),
         /** Houdini's Group: names a selection of blocks (by block, box, mask geometry and a random share). */
         GROUP(Type.GEOMETRY, "geometry", "mask", "percent", "seed"),
@@ -202,6 +203,7 @@ public final class AssemblyGraph {
         /** Houdini's bypass flag (Blender's mute): the node passes its first input of its own type through unchanged. */
         public boolean bypassed;
         /** Group, Blast, Replace, Shell: the group a node makes or works on; blank means every block. */
+        public dev.vitruvius.heavymatica.core.RegionRole role = dev.vitruvius.heavymatica.core.RegionRole.DIG;
         public String group = "";
         /** Group and Replace: only blocks of this id (properties ignored); blank matches every block. */
         public String match = "";

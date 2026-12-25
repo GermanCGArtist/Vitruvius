@@ -79,6 +79,9 @@ record PythonTasks(int count, int workers) {
 
     private static void overlay(Geometry out, Geometry part, BooleanSupplier stop) {
         int visited = 0;
+        if (out.regions.size() + part.regions.size() > GraphEvaluator.LIMIT)
+            throw new IllegalArgumentException("Too many role boxes in combined Python output");
+        out.regions.addAll(part.regions);
         for (var entry : part.blocks.entrySet()) {
             if ((visited++ & 4095) == 0) check(stop);
             if (out.blocks.size() >= GraphEvaluator.LIMIT && !out.blocks.containsKey(entry.getKey()))

@@ -164,6 +164,8 @@ For custom alignment, build a translation with **Bounds**, **Separate XYZ**, **M
 
 **File → Save as** lets you choose the assembly name and destination folder. The first save also asks for a destination. The file is a version 2 `.lasm` containing the graph and its inline groups. Save As keeps source links aimed at their original files. Use **File → New scene project** to create a scene project from scratch or **File → New assembly** to start a graph. **Link to scene** inserts the graph’s published output into the active project. Vitruvius generates the placement schematic in a sibling `.workbench` directory when resolving a link.
 
+Use **Geometry > Assign role** between a block source (such as Shape Generator) and Assembly Output. Choose a terrain role (default DIG). The node outputs only role boxes covering occupied blocks, preserving holes. Rename the node to name the region. For multiple roles, merge separate Assign role branches. To export the original blocks too, bake the upstream node separately.
+
 **Bake** uses the root Assembly Output, including while another node or subnet is flagged. **Bake this node** exports a selected geometry branch. The dialog identifies the source and shows its block and region counts. Choose an export folder and a new name to write the blocks as a `.litematic` or the role volumes as a `.heavymatic`. Bake each format for a mixed result. Sources and existing exports are protected from accidental replacement.
 
 **File → Auto-reload from disk** (enabled by default) watches the open `.lasm` file and automatically reloads it (preserving camera and selection) whenever an external tool or CLI updates it while there are no unsaved edits. **File → Graph script…** opens a compact text view where you can dump the current level to GraphScript, copy it, or paste and run a script in one undoable step.
@@ -199,6 +201,9 @@ print(geo.count(), "blocks")
 | `geo.set(x, y, z, "minecraft:stone")` | Places a block (`stone` alone means `minecraft:stone`) |
 | `geo.get(x, y, z)`, `geo.has(x, y, z)` | The block there, or `None`; whether there is one |
 | `geo.remove(x, y, z)`, `geo.clear()` | Removes one block, or all |
+| `geo.role_box(x1,y1,z1,x2,y2,z2,role,name)` | Adds one inclusive Heavymatic box without generating blocks. The name is optional. |
+| `geo.assign_role(role,name)` | Converts current blocks into exact boxes, retaining existing regions. The name is optional. |
+| `geo.clear_roles()` | Removes all role boxes, preserving blocks. |
 | `geo.fill(x1, y1, z1, x2, y2, z2, block)` | Fills a box (`None` empties it) |
 | `geo.blocks()`, `geo.positions()` | `[(x, y, z, block), ...]`, `[(x, y, z), ...]` |
 | `geo.bounds()`, `geo.count()` | `(minx, miny, minz, maxx, maxy, maxz)` or `None`; number of blocks |
@@ -214,6 +219,14 @@ are no classes, `try`, or other modules. Errors show on the node with their line
 code.
 
 ### Code editor features
+
+For a 31 × 60 × 128 excavation, connect Python to Assembly Output and bake as `.heavymatic`. Both corners are included.
+
+```python
+geo.role_box(0, 0, 0, 30, 59, 127, "DIG", "Pit")
+```
+
+For a connected shape or scripted blocks, use `geo.assign_role("DIG")` instead. Available roles are DIG, CLEAR, FLOOD, FILL, PROTECT, STAIRS and CUSTOM. Bounds include role boxes. Block counts exclude them.
 
 For large generators, use `geo.fill` for uniform runs. Both endpoints are included. A single call can replace the inner loop of a terrain generator. Guard against empty runs because reversed endpoints also fill a box.
 

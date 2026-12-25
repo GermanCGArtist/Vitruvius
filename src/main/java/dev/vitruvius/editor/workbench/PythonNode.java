@@ -1,5 +1,8 @@
 package dev.vitruvius.editor.workbench;
 
+import com.google.gson.JsonObject;
+import dev.vitruvius.heavymatica.core.RegionRole;
+import dev.vitruvius.editor.workbench.GraphEvaluator.Region;
 import dev.vitruvius.editor.core.Box;
 import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.workbench.GraphEvaluator.Cell;
@@ -41,6 +44,8 @@ public final class PythonNode {
               # @param details bool "Details" true   |   # @param bark block "Bark" "minecraft:oak_wood"
             geo.set(x, y, z, "minecraft:stone")   geo.get(x, y, z) -> block or None   geo.remove(x, y, z)
             geo.has(x, y, z)   geo.fill(x1, y1, z1, x2, y2, z2, block)   geo.clear()   geo.count()
+            geo.role_box(x1,y1,z1,x2,y2,z2,"DIG","Pit") adds an inclusive Heavymatic box.
+            geo.assign_role("DIG") converts blocks to boxes. geo.clear_roles() removes role boxes.
             geo.blocks() -> [(x, y, z, block), ...]   geo.bounds() -> (minx, miny, minz, maxx, maxy, maxz) or None
             geo.merge(other, dx=0, dy=0, dz=0)   geo.copy()   new_geo()   geo.group(name) -> [(x, y, z)]
             geo.add_to_group(name, x, y, z) (set and fill keep a block's groups)   noise(x, y, z, scale=16, seed=0) -> 0..1   hash(x, y, z, seed) -> 0..1
@@ -460,6 +465,21 @@ public final class PythonNode {
             return new Vec3i(coord(a.get(at)), coord(a.get(at + 1)), coord(a.get(at + 2)));
         }
 
+        private static JsonObject metadata(List<Object> args, Map<String,Object> kw, int start) {
+            if (args.size() > start + 2 || args.size() < start || kw.keySet().stream().anyMatch(k -> !k.equals("role") && !k.equals("name")))
+                throw new IllegalArgumentException("Expected role and optional region name");
+            Object value = args.size() > start ? args.get(start) : kw.get("role");
+            RegionRole role;
+            try {
+                role = RegionRole.valueOf(String.valueOf(value).strip().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ex) {
+                throw new IllegalArgumentException("Choose a role from " + Arrays.toString(RegionRole.values()));
+            }
+            Object name = args.size() > start + 1 ? args.get(start+1) : kw.getOrDefault("name",role.name());
+            if (!(name instanceof String text) || text.isBlank()) throw new IllegalArgumentException("Expected a region name");
+            return GraphEvaluator.roleMetadata(text.strip(),role);
+        }
+
         private static int coord(Object o) {
             double d = PyScript.num(o);
             if (!Double.isFinite(d) || Math.abs(d) > 30_000_000) throw new IllegalArgumentException("coordinate out of range: " + d);
@@ -513,6 +533,29 @@ public final class PythonNode {
                     delete(pos(a, 0, "remove"));
                     return null;
                 };
+                case "role_box" -> (Builtin) (a, k) -> {
+                    writable("role_box");
+                    var p = pos(a,0,"role_box");
+                    var q = pos(a,3,"role_box");
+                    var lo = new Vec3i(Math.min(p.x(),q.x()),Math.min(p.y(),q.y()),Math.min(p.z(),q.z()));
+                    var hi = new Vec3i(Math.max(p.x(),q.x())+1,Math.max(p.y(),q.y())+1,Math.max(p.z(),q.z())+1);
+                    if (g.regions.size() >= GraphEvaluator.LIMIT) throw new IllegalArgumentException("Too many role boxes");
+                    g.regions.add(new Region(metadata(a,k,6),new Box(lo,hi)));
+                    return null;
+                };
+                case "assign_role" -> (Builtin) (a, k) -> {
+                    writable("assign_role");
+                    GraphEvaluator.assignRole(metadata(a,k,0),g,g,py::checkCancellation);
+                    g.blocks.clear();
+                    g.groups.clear();
+                    g.winners.clear();
+                    return null;
+                };
+                case "clear_roles" -> (Builtin) (a, k) -> {
+                    writable("clear_roles");
+                    g.regions.clear();
+                    return null;
+                };
                 case "fill" -> (Builtin) (a, k) -> {
                     writable("fill");
                     if (a.size() < 7) throw new IllegalArgumentException("fill(x1, y1, z1, x2, y2, z2, block)");
@@ -547,7 +590,7 @@ public final class PythonNode {
                     return out;
                 };
                 case "bounds" -> (Builtin) (a, k) -> {
-                    if (g.blocks.isEmpty()) return null;
+                    if (g.blocks.isEmpty() && g.regions.isEmpty()) return null;
                     Box b = g.bounds();
                     return new Tuple(List.of((long) b.min().x(), (long) b.min().y(), (long) b.min().z(),
                             (long) b.maxExclusive().x() - 1, (long) b.maxExclusive().y() - 1, (long) b.maxExclusive().z() - 1));
@@ -557,6 +600,14 @@ public final class PythonNode {
                     writable("merge");
                     if (a.isEmpty() || !(a.getFirst() instanceof GeoObject other)) throw new IllegalArgumentException("merge(other_geo, dx=0, dy=0, dz=0)");
                     int dx = offset(a, k, 1, "dx"), dy = offset(a, k, 2, "dy"), dz = offset(a, k, 3, "dz");
+                    int count = other.g.regions.size();
+                    if (g.regions.size() + count > GraphEvaluator.LIMIT) throw new IllegalArgumentException("Too many role boxes");
+                    Vec3i delta = new Vec3i(dx,dy,dz);
+                    for (int i=0; i<count; i++) {
+                        if ((i & 4095) == 0) py.checkCancellation();
+                        var r = other.g.regions.get(i);
+                        g.regions.add(new Region(r.metadata(),new Box(r.box().min().add(delta),r.box().maxExclusive().add(delta))));
+                    }
                     for (var e : other.g.blocks.entrySet()) {
                         Vec3i p = e.getKey();
                         put(new Vec3i(p.x() + dx, p.y() + dy, p.z() + dz), e.getValue().state(), false);

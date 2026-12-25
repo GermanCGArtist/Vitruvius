@@ -139,7 +139,7 @@ final class NodeEditor {
             case BLOCK_STATE -> 0xC9986B;
             case SWITCH -> 0xA88BC9;
             case NULL, DOT, OBJECT_MERGE -> 0x8E949E;
-            case MIRROR, REPLACE, SHELL -> 0x7A90AD;
+            case ASSIGN_ROLE, MIRROR, REPLACE, SHELL -> 0x7A90AD;
             case GROUP, BLAST -> 0xC98B6B;
             case CURVE, CURVE_LINE, CURVE_CIRCLE -> 0x8FB86A;
             case CURVE_POINTS -> 0xBA7E96;
@@ -1276,7 +1276,7 @@ final class NodeEditor {
             case GROUP -> "group";
             case BLAST -> "trash";
             case REPLACE -> "brush";
-            case SHELL -> "box";
+            case ASSIGN_ROLE, SHELL -> "box";
             case CURVE, CURVE_LINE, CURVE_CIRCLE -> "shape";
             case CURVE_POINTS -> "loose";
             case CURVE_BLOCKS -> "brush";
@@ -1311,6 +1311,7 @@ final class NodeEditor {
             case REPLACE -> (n.match.isBlank() ? "all" : n.match.replace("minecraft:", "")) + " → "
                     + (n.inputs.containsKey("block") ? "" : n.block.replace("minecraft:", "")) + (n.value < 100 ? " · " + Vec3d.fmt(n.value) + "%" : "");
             case MIRROR -> "xyz".charAt(Math.clamp(n.axis, 0, 2)) + (n.keep ? "" : " · copy only");
+            case ASSIGN_ROLE -> n.role.name();
             case SHELL -> n.fillInside ? "fill" : "hollow " + n.thickness;
             case OBJECT_MERGE -> n.path.isBlank() ? "?" : n.path;
             case NULL -> n.switchType == Type.GEOMETRY ? "" : n.switchType.name().toLowerCase(Locale.ROOT).replace('_', ' ');
@@ -1753,7 +1754,7 @@ final class NodeEditor {
     private static final List<Map.Entry<String, List<Op>>> CATEGORIES = List.of(
             Map.entry("Generate", List.of(Op.BLOCK, Op.SHAPE)),
             Map.entry("Input", List.of(Op.NUMBER, Op.BLOCK_STATE)),
-            Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.MIRROR, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.CLIP, Op.SHELL, Op.INSTANCE)),
+            Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.MIRROR, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.CLIP, Op.ASSIGN_ROLE, Op.SHELL, Op.INSTANCE)),
             Map.entry("Measure", List.of(Op.BOUNDS)),
             Map.entry("Math", List.of(Op.MATH, Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE, Op.RANDOM)),
             Map.entry("Vector", List.of(Op.VECTOR_MATH, Op.VECTOR_MEASURE, Op.SEPARATE_XYZ, Op.VECTOR, Op.COMPONENT)),

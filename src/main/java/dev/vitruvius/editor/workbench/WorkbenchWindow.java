@@ -1339,7 +1339,7 @@ public final class WorkbenchWindow {
         ImGui.sameLine();
         if (ImGui.button("Write .heavymatic")) safely(()->{
             var geometry=bakeResult;
-            if (geometry.regions.isEmpty()) throw new IOException("This output has no role volumes");
+            if (geometry.regions.isEmpty()) throw new IOException("No role boxes. Connect Assign Role after your block geometry.");
             Path p=target(bakeFolder.path(),exportName.get(),".heavymatic");
             Files.createDirectories(p.getParent());
             Files.writeString(p,WorkbenchFiles.regionsJson(geometry,exportName.get()),StandardOpenOption.CREATE_NEW);
@@ -2042,6 +2042,14 @@ public final class WorkbenchWindow {
     /** Parameters of Mirror, Group, Blast, Replace, Hollow / fill, Object merge, Instance, Repeat and assembly presets. */
     private void drawToolNodes(Node n) {
         switch (n.op) {
+            case ASSIGN_ROLE -> {
+                if (parameterCombo("Role",n.role.name())) {
+                    for (var role : dev.vitruvius.heavymatica.core.RegionRole.values())
+                        if (ImGui.selectable(role.name(),role==n.role)) edit("Assign role",()->n.role=role);
+                    ImGui.endCombo();
+                }
+                ImGui.textWrapped("Convert occupied blocks to role boxes. Empty spaces stay empty.");
+            }
             case MIRROR -> {
                 axisCombo(n,"Mirror axis");
                 Ui.tooltip("The axis the copy is flipped along: X mirrors east and west.");
