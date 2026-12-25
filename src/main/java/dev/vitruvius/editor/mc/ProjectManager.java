@@ -229,11 +229,14 @@ public final class ProjectManager {
         return p;
     }
 
-    /** Saves and closes a project; its placements are removed (see {@link #setCloseHook}). */
+    /**
+     * Saves and closes a project; its placements are removed (see {@link #setCloseHook}). False, with the project still
+     * open, when it cannot be saved: closing it would lose the changes.
+     */
     public boolean close(UUID id) {
         ProjectNode p = find(id);
         if (p == null) return false;
-        save(p, Snap.AUTO);
+        if (!save(p, Snap.AUTO)) return false;
         closeHook.accept(p);
         scene.closeProject(p);
         saved.remove(id);

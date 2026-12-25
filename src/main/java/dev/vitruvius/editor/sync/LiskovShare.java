@@ -475,7 +475,10 @@ public final class LiskovShare implements MenuModel.SyncHook {
             toast(ToastQueue.Level.ERROR, "Cannot copy \"" + p.name() + "\" to the server drive: " + e.getMessage());
             return;
         }
-        pm.close(p.id());
+        if (!pm.close(p.id())) {
+            toast(ToastQueue.Level.ERROR, "Cannot save \"" + p.name() + "\", so it stays open and is not shared yet");
+            return;
+        }
         ProjectNode shared = openHere(pm, target, wasActive);
         if (shared == null) return;
         push(shared, "Share " + shared.name(), true);
@@ -492,17 +495,20 @@ public final class LiskovShare implements MenuModel.SyncHook {
         Path target = root.resolve(folder);
         boolean wasActive = pm.scene().activeProject() == p;
         try {
-            pm.save(p.id());
+            if (!pm.save(p.id())) throw new IOException("could not save the project");
             ShareCore.writeBundle(target, ShareCore.bundle(dir));
         } catch (IOException | RuntimeException e) {
             toast(ToastQueue.Level.ERROR, "Cannot copy \"" + p.name() + "\" to the local drive: " + e.getMessage());
             return;
         }
         String rel = repoPath(p);
+        if (!pm.close(p.id())) {
+            toast(ToastQueue.Level.ERROR, "Cannot save \"" + p.name() + "\", so it stays open and shared");
+            return;
+        }
         if (rel != null) client().setOpen(VcsStore.repoIdFor(rel), false);
         generation.merge(p.id(), 1, Integer::sum);
         awaiting.remove(p.id());
-        pm.close(p.id());
         ProjectNode copy = openHere(pm, target, wasActive);
         if (copy != null) toast(ToastQueue.Level.INFO, "Now editing a local copy of \"" + copy.name() + "\" (" + target + "). The shared one stays on the server.");
     }

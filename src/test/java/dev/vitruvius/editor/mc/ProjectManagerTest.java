@@ -362,4 +362,25 @@ class ProjectManagerTest {
         }
         assertEquals("{ broken", Files.readString(broken(session)));
     }
+
+    @Test
+    void aProjectThatCannotBeSavedStaysOpen() throws IOException {
+        ProjectManager pm = manager("sp:w");
+        List<ProjectNode> closed = new ArrayList<>();
+        pm.setCloseHook(closed::add);
+        ProjectNode p = pm.newProject("Castle");
+        p.addChild(new ObjectNode("unsaved", "files/a.litematic"));
+        Path file = ProjectLayout.saveFile(pm.projectDir(p));
+        Files.delete(file);
+        Files.createDirectory(file);                       // a folder with content cannot be replaced by the file
+        Files.writeString(file.resolve("x"), "x");
+        assertFalse(pm.close(p.id()));
+        assertEquals(List.of(p), pm.projects());
+        assertTrue(closed.isEmpty(), "its placements stay");
+
+        Files.delete(file.resolve("x"));
+        Files.delete(file);
+        assertTrue(pm.close(p.id()), "closes once it can be saved");
+        assertEquals(List.of(p), closed);
+    }
 }

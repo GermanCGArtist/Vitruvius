@@ -1435,6 +1435,8 @@ public final class EditorSession {
             if (ok) {
                 undo.clear();
                 EditorSession.this.toast(ToastQueue.Level.INFO, "Closed \"" + p.name() + "\" (saved)");
+            } else {
+                EditorSession.this.toast(ToastQueue.Level.ERROR, "Cannot save \"" + p.name() + "\", so it stays open (see the log)");
             }
             return ok;
         }
