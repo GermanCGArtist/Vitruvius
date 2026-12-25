@@ -6,6 +6,7 @@ import dev.vitruvius.editor.core.Transform;
 import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.io.BakeLayout;
 import dev.vitruvius.scene.BlockStateTransform;
+import dev.vitruvius.scene.ExportScene;
 import dev.vitruvius.schematic.BlockPaletteGrid;
 import dev.vitruvius.schematic.Schematic;
 import dev.vitruvius.schematic.SchematicCache;
@@ -14,6 +15,7 @@ import dev.vitruvius.schematic.SchematicRegion;
 import dev.vitruvius.shape.mc.ShapeSaver;
 import net.minecraft.nbt.CompoundTag;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -27,20 +29,28 @@ import java.util.function.Function;
 /**
  * "Bake to one .litematic": merges parts into one {@link Schematic} with one sub-region per source
  * sub-region of every placed part (array copies included), placed by the part's world transform and relative to the
- * bake origin.
+ * bake origin. Blocks a part loses to Booleans and to objects in front are left out.
  */
 public final class Bake {
     private Bake() {}
 
-    public record Result(Path file, int regions, long blocks, int skippedParts, String error) {
+    /** @param cut blocks left out because of Booleans and the front order */
+    public record Result(Path file, int regions, long blocks, long cut, int skippedParts, String error) {
         public boolean ok() {
             return error == null;
         }
     }
 
-    private record Src(BakeParts.Part part, Schematic schematic, SchematicRegion region, String name) {}
+    private record Src(BakeParts.Part part, Schematic schematic, SchematicRegion region, String name, ExportScene.Removal removal) {}
 
-    public static Result bake(List<BakeParts.Part> parts, Function<BakeParts.Part, Path> fileOf, Path outDir, String stem, String author) {
+    /** What a part loses; reads the schematics of its cutters, so it runs on the worker. */
+    @FunctionalInterface
+    public interface Cuts {
+        ExportScene.Removal of(BakeParts.Part part) throws IOException;
+    }
+
+    public static Result bake(List<BakeParts.Part> parts, Function<BakeParts.Part, Path> fileOf, Cuts cuts, Path outDir, String stem,
+                              String author) throws IOException {
         Map<Path, Schematic> loaded = new HashMap<>();
         List<Src> srcs = new ArrayList<>();
         int skipped = 0;
@@ -56,13 +66,14 @@ public final class Bake {
                 skipped++;
                 continue;
             }
+            ExportScene.Removal removal = cuts.of(part);
             Collection<SchematicRegion> regions = s.regions().values();
             for (SchematicRegion r : regions) {
                 String name = part.label() + (regions.size() > 1 ? "/" + r.name() : "");
-                srcs.add(new Src(part, s, r, name));
+                srcs.add(new Src(part, s, r, name, removal));
             }
         }
-        if (srcs.isEmpty()) return new Result(null, 0, 0, skipped, "Nothing to bake: no readable schematic in the selection");
+        if (srcs.isEmpty()) return new Result(null, 0, 0, 0, skipped, "Nothing to bake: no readable schematic in the selection");
 
         List<BakeLayout.Source> sources = new ArrayList<>();
         for (Src s : srcs) {
@@ -74,7 +85,7 @@ public final class Bake {
         BakeLayout.Plan plan = BakeLayout.plan(sources);
 
         Map<String, SchematicRegion> outRegions = new LinkedHashMap<>();
-        long blocks = fillAll(srcs, plan, outRegions);
+        Counts counts = fillAll(srcs, plan, outRegions);
         loaded.clear();
         srcs.clear();
 
@@ -85,9 +96,9 @@ public final class Bake {
             SchematicIo.writeLitematic(out, outFile);
             SchematicCache.shared().invalidate(outFile);
         } catch (Exception e) {
-            return new Result(null, plan.regions().size(), blocks, skipped, "Writing the file failed: " + e.getMessage());
+            return new Result(null, plan.regions().size(), counts.blocks, counts.cut, skipped, "Writing the file failed: " + e.getMessage());
         }
-        return new Result(outFile, plan.regions().size(), blocks, skipped, null);
+        return new Result(outFile, plan.regions().size(), counts.blocks, counts.cut, skipped, null);
     }
 
     private static final int BAKE_THREADS = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors() - 1));
@@ -98,24 +109,28 @@ public final class Bake {
         return t;
     });
 
-    private static long fillAll(List<Src> srcs, BakeLayout.Plan plan, Map<String, SchematicRegion> outRegions) {
+    private record Counts(long blocks, long cut) {}
+
+    private static Counts fillAll(List<Src> srcs, BakeLayout.Plan plan, Map<String, SchematicRegion> outRegions) {
         List<BakeLayout.Region> regions = plan.regions();
         if (regions.size() <= 1) {
-            long blocks = 0;
+            long blocks = 0, cut = 0;
             for (BakeLayout.Region r : regions) {
                 BuiltRegion built = fill(srcs.get(r.source()), r, plan.origin());
                 outRegions.put(r.name(), built.region);
                 blocks += built.count;
+                cut += built.cut;
             }
-            return blocks;
+            return new Counts(blocks, cut);
         }
-        AtomicLong blocks = new AtomicLong();
+        AtomicLong blocks = new AtomicLong(), cut = new AtomicLong();
         List<CompletableFuture<BuiltRegion>> futures = new ArrayList<>(regions.size());
         for (BakeLayout.Region r : regions) {
             Src s = srcs.get(r.source());
             futures.add(CompletableFuture.supplyAsync(() -> {
                 BuiltRegion built = fill(s, r, plan.origin());
                 blocks.addAndGet(built.count);
+                cut.addAndGet(built.cut);
                 return built;
             }, BAKE_POOL));
         }
@@ -124,17 +139,17 @@ public final class Bake {
             BuiltRegion built = f.join();
             outRegions.put(built.region.name(), built.region);
         }
-        return blocks.get();
+        return new Counts(blocks.get(), cut.get());
     }
 
-    private record BuiltRegion(SchematicRegion region, long count) {}
+    private record BuiltRegion(SchematicRegion region, long count, long cut) {}
 
     private static BuiltRegion fill(Src s, BakeLayout.Region r, Vec3i origin) {
         BlockPaletteGrid from = s.region.blocks();
         int dsx = r.size().x(), dsy = r.size().y(), dsz = r.size().z();
         BlockPaletteGrid.Builder builder = BlockPaletteGrid.builder(dsx, dsy, dsz);
         Transform t = s.part.world().canonical();
-        long count = 0;
+        long count = 0, cut = 0;
         for (int y = 0; y < from.sizeY(); y++) {
             for (int z = 0; z < from.sizeZ(); z++) {
                 for (int x = 0; x < from.sizeX(); x++) {
@@ -145,6 +160,10 @@ public final class Bake {
                     int dy = moved.y() - origin.y() - r.pos().y();
                     int dz = moved.z() - origin.z() - r.pos().z();
                     if (dx < 0 || dy < 0 || dz < 0 || dx >= dsx || dy >= dsy || dz >= dsz) continue;
+                    if (s.removal.removes(moved.x(), moved.y(), moved.z())) {
+                        cut++;
+                        continue;
+                    }
                     builder.set(dx, dy, dz, BlockStateTransform.transform(st, t.rot(), t.mirror()));
                     count++;
                 }
@@ -160,6 +179,7 @@ public final class Bake {
             int dy = moved.y() - origin.y() - r.pos().y();
             int dz = moved.z() - origin.z() - r.pos().z();
             if (dx < 0 || dy < 0 || dz < 0 || dx >= dsx || dy >= dsy || dz >= dsz) continue;
+            if (s.removal.removes(moved.x(), moved.y(), moved.z())) continue;
             CompoundTag copy = be.copy();
             copy.putInt("x", dx);
             copy.putInt("y", dy);
@@ -167,6 +187,6 @@ public final class Bake {
             bes.add(copy);
         }
         SchematicRegion reg = new SchematicRegion(r.name(), r.pos().x(), r.pos().y(), r.pos().z(), builder.build(), bes, List.of());
-        return new BuiltRegion(reg, count);
+        return new BuiltRegion(reg, count, cut);
     }
 }

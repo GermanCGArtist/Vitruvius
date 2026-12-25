@@ -14,6 +14,9 @@ import dev.vitruvius.editor.io.ZipExport;
 import dev.vitruvius.editor.mc.Bake;
 import dev.vitruvius.editor.mc.LinkPaths;
 import dev.vitruvius.editor.ui.ToastQueue;
+import dev.vitruvius.scene.BuildFiles;
+import dev.vitruvius.scene.ExportScene;
+import dev.vitruvius.schematic.SchematicIo;
 import net.minecraft.client.Minecraft;
 
 import java.io.IOException;
@@ -143,8 +146,8 @@ public final class EditorExports {
     // ------------------------------------------------------------------------------------------ litematic
 
     /**
-     * Export as .litematic for one object: its file, copied; for an object with trims or Booleans the derived file
-     * (cuts and front-order trims applied).
+     * Export as .litematic for one object: its file, copied; an object that loses blocks to Booleans or to objects in
+     * front is written without them, as the world shows it.
      */
     public void exportLitematic(ObjectNode o) {
         Path src = s.fileOf(o);
@@ -156,10 +159,13 @@ public final class EditorExports {
         String file = src.getFileName().toString();
         if (!base.isBlank() && !file.toLowerCase().startsWith(base.toLowerCase())) file = base + ProjectLayout.SCHEMATIC_EXT;
         Path out = dir().resolve(ZipExport.uniqueName(dir(), stripExt(file), ProjectLayout.SCHEMATIC_EXT));
-        // a trimmed or cut object exports its derived variant (what Litematica shows), built first when needed
+        BakeParts.Part part = new BakeParts.Part(o, "", null, s.scene().worldTransform(o), null);
+        ExportScene.Cut cut = s.exportScene(List.of(part)).cutOf(part);
         async("litematic " + o.name(), () -> {
-            Files.createDirectories(out.getParent());
-            Files.copy(src, out);
+            long removed = ExportScene.writeCut(src, part.world(), cut.open(), out);
+            if (removed > 0) return "Exported to " + shown(out) + " (without " + removed + " blocks lost to Booleans or objects in front)";
+            if (BuildFiles.isLitematic(src)) Files.copy(src, out);
+            else SchematicIo.writeLitematic(SchematicIo.read(src), out);   // .schem and .nbt sources
             return "Exported to " + shown(out);
         }, ToastQueue.Level.INFO);
     }
@@ -173,18 +179,23 @@ public final class EditorExports {
             Transform parent = n.parent() == null ? Transform.IDENTITY : s.scene().worldTransform(n.parent());
             parts.addAll(BakeParts.collect(List.of(n), parent, null, env));
         }
+        parts.removeIf(p -> p.object().wire());   // a cutter shown as wire has no blocks of its own in the world
         if (parts.isEmpty()) {
             s.toast(ToastQueue.Level.INFO, "Nothing to bake");
             return;
         }
+        ExportScene placed = s.exportScene(parts);
+        java.util.Map<BakeParts.Part, ExportScene.Cut> cuts = new java.util.IdentityHashMap<>();
+        for (BakeParts.Part p : parts) cuts.put(p, placed.cutOf(p));
         String file = ZipExport.uniqueName(dir(), name == null || name.isBlank() ? "Bake" : name, ProjectLayout.SCHEMATIC_EXT);
         String stem = stripExt(file);
         Path out = dir();
         async("bake " + stem, () -> {
             Files.createDirectories(out);
-            Bake.Result r = Bake.bake(parts, p -> s.fileOf(p.object(), p.base()), out, stem, Compat.playerName());
+            Bake.Result r = Bake.bake(parts, p -> s.fileOf(p.object(), p.base()), p -> cuts.get(p).open(), out, stem, Compat.playerName());
             if (!r.ok()) throw new IOException(r.error());
             return "Baked " + r.regions() + " sub-regions, " + r.blocks() + " blocks to " + shown(r.file())
+                    + (r.cut() > 0 ? " (without " + r.cut() + " blocks lost to Booleans or objects in front)" : "")
                     + (r.skippedParts() > 0 ? " (" + r.skippedParts() + " parts skipped: file missing)" : "");
         }, ToastQueue.Level.INFO);
     }
@@ -230,7 +241,9 @@ public final class EditorExports {
         var port = dev.vitruvius.editor.mc.VitruviusPlacementPort.shared();
         var live = dev.vitruvius.scene.LiveScene.shared();
         record Pending(dev.vitruvius.editor.mc.PlacementState st, String object, String cell, String project,
-                       dev.vitruvius.editor.core.Box world, dev.vitruvius.schematic.Schematic loaded) {}
+                       dev.vitruvius.editor.core.Box world, dev.vitruvius.schematic.Schematic loaded,
+                       dev.vitruvius.scene.LivePlacement cut) {}
+        var allPlaced = live.placements();
         List<Pending> todo = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         int notPlaced = 0;
@@ -252,7 +265,8 @@ public final class EditorExports {
             if (size == null) size = new dev.vitruvius.editor.core.Vec3i(1, 1, 1);
             todo.add(new Pending(st, r.object().name(), r.cell(), r.project() == null ? null : r.project().name(),
                     dev.vitruvius.editor.core.Box.ofSize(size).transformed(r.world()),
-                    st.enabled() ? sch : null));
+                    st.enabled() ? sch : null,
+                    lp != null && lp.isActive() && BuildFiles.mayDiffer(lp, allPlaced) ? lp : null));
         }
         if (todo.isEmpty()) {
             s.toast(ToastQueue.Level.INFO, notPlaced > 0 ? "The schematics are not placed in LiveScene yet (wrong world or dimension?)"
@@ -268,6 +282,8 @@ public final class EditorExports {
                 java.util.Map<String, Long> blocks;
                 if (!p.st().enabled()) {
                     blocks = java.util.Map.of();
+                } else if (p.cut() != null) {   // Booleans or overlaps: count what schem_build will build
+                    blocks = BuildFiles.shownBlocks(live, p.cut());
                 } else if (p.st().file() != null) {
                     blocks = counts.computeIfAbsent(p.st().file(), f -> {
                         var sc = p.loaded() != null ? p.loaded() : dev.vitruvius.schematic.SchematicCache.shared().getOrNull(f);
