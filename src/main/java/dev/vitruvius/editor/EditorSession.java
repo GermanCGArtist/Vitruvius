@@ -941,9 +941,9 @@ public final class EditorSession {
         toast(ToastQueue.Level.INFO, "Cutter: " + t.name());
     }
 
-    /** The mask plan of an object as it is now (client thread). */
-    public dev.vitruvius.editor.core.MaskPlan.Plan planOf(ObjectNode o, dev.vitruvius.editor.core.MaskPlan.Filter f) {
-        return DerivedFiles.shared().planOf(scene(), o, f);
+    /** The scene around these parts, for working out what each of them loses (client thread). */
+    public dev.vitruvius.scene.ExportScene exportScene(List<dev.vitruvius.editor.core.BakeParts.Part> parts) {
+        return dev.vitruvius.scene.ExportScene.around(scene(), parts, pm.world(), pm.dim(), boundsEnv, this::fileOf);
     }
 
     public boolean applying(UUID objectId) {
@@ -951,37 +951,57 @@ public final class EditorSession {
     }
 
     /**
-     * Apply Boolean: builds the file of this Boolean alone (the derived file of the plan with only this modifier; a
-     * cache hit is immediate), then runs {@code ApplyBoolean}. The status bar and the button show the progress.
+     * Apply Boolean: writes the object's file without the blocks this Boolean alone removes (on a worker), then runs
+     * {@code ApplyBoolean}. The button shows the progress.
      */
     public void applyBoolean(ObjectNode o, int index) {
         if (applying != null) return;
         ProjectNode proj = scene().projectOf(o);
         Path source = fileOf(o);
-        if (proj == null || source == null) {
+        if (proj == null || source == null || index < 0 || index >= o.mods().size()) {
             toast(ToastQueue.Level.WARN, "\"" + o.name() + "\" needs to be in a project to apply a Boolean");
             return;
         }
-        var plan = planOf(o, dev.vitruvius.editor.core.MaskPlan.Filter.onlyBoolean(index));
-        if (plan.isEmpty()) {
-            toast(ToastQueue.Level.WARN, "The Boolean removes nothing, so there is nothing to apply");
-            return;
-        }
         UUID id = o.id();
+        String file = o.file();
+        Transform world = scene().worldTransform(o);
+        dev.vitruvius.editor.core.Modifier modifier = o.mods().get(index).copy();
+        var part = new dev.vitruvius.editor.core.BakeParts.Part(o, "", null, world, null);
+        var cut = exportScene(List.of(part)).cutOf(part, index);
+        Path target = ProjectLayout.derivedFile(projectDir(proj), id, "apply-" + Long.toHexString(System.currentTimeMillis()));
         applying = id;
-        ToastQueue.Toast progress = toast(ToastQueue.Level.INFO, "Building the cut for \"" + o.name() + "\"…");
-        DerivedFiles.shared().build(plan, source, projectDir(proj), b -> {
+        toast(ToastQueue.Level.INFO, "Building the cut for \"" + o.name() + "\"…");
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return dev.vitruvius.scene.ExportScene.writeCut(source, world, cut.open(), target);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e.getMessage(), e);
+            }
+        }).whenComplete((removed, error) -> Minecraft.getInstance().execute(() -> {
             applying = null;
-            if (!b.ok() || b.file() == null) {
-                toast(ToastQueue.Level.ERROR, "Apply failed: " + (b.error() == null ? "no file" : b.error()));
+            if (error != null) {
+                Throwable cause = error.getCause() != null ? error.getCause() : error;
+                LOG.warn("[vitruvius] Apply Boolean failed", error);
+                toast(ToastQueue.Level.ERROR, "Apply failed: " + cause.getMessage());
                 return;
             }
-            Node now = scene().byId(id);
-            if (!(now instanceof ObjectNode no) || index >= no.mods().size()) return;
-            String rel = schematicsDir.relativize(b.file().toAbsolutePath().normalize()).toString().replace(java.io.File.separatorChar, '/');
+            if (removed == 0) {
+                toast(ToastQueue.Level.WARN, "The Boolean removes nothing, so there is nothing to apply");
+                return;
+            }
+            if (!(scene().byId(id) instanceof ObjectNode now)) return;
+            if (!now.file().equals(file) || !scene().worldTransform(now).equals(world)
+                    || index >= now.mods().size() || !now.mods().get(index).equals(modifier)) {
+                toast(ToastQueue.Level.WARN, "\"" + now.name() + "\" changed while the cut was built; apply it again");
+                return;
+            }
+            String rel = schematicsDir.relativize(target.toAbsolutePath().normalize()).toString().replace(java.io.File.separatorChar, '/');
             actions.transaction("Apply Boolean", List.of(new dev.vitruvius.editor.ops.ApplyBoolean(id, index, rel)));
-            toast(ToastQueue.Level.INFO, "Applied: \"" + no.name() + "\" now uses " + no.file());
-        });
+            if (now.file().equals(file)) return;   // refused: the command said why
+            boolean copies = now.mods().stream().anyMatch(m -> m instanceof dev.vitruvius.editor.core.ArrayModifier a && a.enabled && a.count > 1);
+            toast(ToastQueue.Level.INFO, "Applied: \"" + now.name() + "\" now uses " + now.file()
+                    + (copies ? "; its array copies now all have the cut of the original" : ""));
+        }));
     }
 
     /** Blocks the front-order trims take from this object, or -1 while unknown. */

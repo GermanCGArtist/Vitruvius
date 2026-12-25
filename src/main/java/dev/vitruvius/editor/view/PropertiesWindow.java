@@ -1473,7 +1473,9 @@ public final class PropertiesWindow {
             } else if (info != null && info.status() == DerivedFiles.Status.FAILED) {
                 Ui.colored(MubTheme.ERR, "Rebuild failed" + (info.error() == null ? "" : ": " + info.error()));
                 if (ImGui.smallButton("Retry")) DerivedFiles.shared().retryFailed();
-            } else if (info == null || info.booleanRemoved() < 0) {
+            } else if (info == null) {
+                Ui.smallDim("Live: the world shows the cut.");
+            } else if (info.booleanRemoved() < 0) {
                 Ui.smallDim("Rebuilding…");
             } else if (info.booleanRemoved() == 0) {
                 Ui.colored(MubTheme.WARN, "The cutter doesn't touch this object: nothing is removed.");
