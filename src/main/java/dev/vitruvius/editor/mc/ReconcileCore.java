@@ -457,7 +457,7 @@ public final class ReconcileCore {
 
         String baseId = ids.get(ObjectNode.BASE_CELL);
         PlacementState bs = baseId != null && r.existing.contains(baseId) ? port.read(baseId) : null;
-        if (!linked && proj == null && baseId != null && bs == null) {
+        if (!port.ownsPlacements() && !linked && proj == null && baseId != null && bs == null) {
             ob.setMissing(true);   // a Loose object whose placement is not in Litematica: keep the node, stop reconciling it
             return;
         }

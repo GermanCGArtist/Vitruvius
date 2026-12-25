@@ -12,6 +12,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -110,6 +111,9 @@ public final class EasyPlaceHandler {
 
         BlockHitResult placementHit = computePlacementHit(targetPos, hitFace, expected);
         if (mc.gameMode == null) return InteractionResult.PASS;
+        // e.g. a pile of snow layers only gives way to more snow: the block would go next to it
+        BlockPlaceContext context = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, player.getMainHandItem(), placementHit);
+        if (!context.getClickedPos().equals(targetPos)) return InteractionResult.FAIL;
 
         placing = true;
         try {
@@ -130,10 +134,12 @@ public final class EasyPlaceHandler {
     }
 
     /**
-     * Computes a {@link BlockHitResult} against the support face of {@code targetPos} with sub-block
-     * coordinates adjusted for slabs ({@code TOP}/{@code BOTTOM}) and stairs/trapdoors ({@code Half}).
+     * Computes a {@link BlockHitResult} on {@code targetPos} itself, with the face and sub-block coordinates adjusted
+     * for slabs ({@code TOP}/{@code BOTTOM}) and stairs/trapdoors ({@code Half}). The target is empty or replaceable, and
+     * vanilla puts a block into a replaceable block that is clicked. Clicking the neighbour instead only works while that
+     * one is solid: with air there, the block went into the neighbour's position.
      */
-    private static BlockHitResult computePlacementHit(BlockPos targetPos, Direction preferredFace, BlockState expected) {
+    static BlockHitResult computePlacementHit(BlockPos targetPos, Direction preferredFace, BlockState expected) {
         Direction placeAgainstFace = preferredFace;
         double hitX = targetPos.getX() + 0.5;
         double hitY = targetPos.getY() + 0.5;
@@ -152,8 +158,10 @@ public final class EasyPlaceHandler {
             Half half = expected.getValue(BlockStateProperties.HALF);
             if (half == Half.TOP) {
                 hitY = targetPos.getY() + 0.75;
+                placeAgainstFace = Direction.DOWN;
             } else {
                 hitY = targetPos.getY() + 0.25;
+                placeAgainstFace = Direction.UP;
             }
         }
 
@@ -168,8 +176,7 @@ public final class EasyPlaceHandler {
             placeAgainstFace = expected.getValue(BlockStateProperties.FACING);
         }
 
-        BlockPos supportPos = targetPos.relative(placeAgainstFace.getOpposite());
         Vec3 hitVec = new Vec3(hitX, hitY, hitZ);
-        return new BlockHitResult(hitVec, placeAgainstFace, supportPos, false);
+        return new BlockHitResult(hitVec, placeAgainstFace, targetPos, false);
     }
 }

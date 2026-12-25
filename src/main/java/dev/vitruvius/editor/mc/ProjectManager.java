@@ -73,6 +73,8 @@ public final class ProjectManager {
     private String dim = "minecraft:overworld";
     private final Map<UUID, String> saved = new HashMap<>();
     private String savedLoose;
+    /** An unreadable Loose or session file that could not be set aside: never written over until the next world entry or start. */
+    private boolean looseBlocked, sessionBlocked;
     private Consumer<ProjectNode> closeHook = p -> {};
     private Consumer<ProjectNode> saveHook = p -> {};
     private HistoryHook historyHook = (p, dir, explicit) -> {};
@@ -141,6 +143,7 @@ public final class ProjectManager {
         this.dim = dimension;
         saved.clear();
         savedLoose = null;
+        looseBlocked = false;
         LooseNode loose = loadLoose(existingIds, lookup);
         scene = new Scene(loose);
         savedLoose = looseText(loose);
@@ -226,11 +229,14 @@ public final class ProjectManager {
         return p;
     }
 
-    /** Saves and closes a project; its placements are removed (see {@link #setCloseHook}). */
+    /**
+     * Saves and closes a project; its placements are removed (see {@link #setCloseHook}). False, with the project still
+     * open, when it cannot be saved: closing it would lose the changes.
+     */
     public boolean close(UUID id) {
         ProjectNode p = find(id);
         if (p == null) return false;
-        save(p, Snap.AUTO);
+        if (!save(p, Snap.AUTO)) return false;
         closeHook.accept(p);
         scene.closeProject(p);
         saved.remove(id);
@@ -389,16 +395,23 @@ public final class ProjectManager {
         JsonObject w = worldEntry(false);
         boolean migrated = w != null && w.has("migrated") && w.get("migrated").isJsonPrimitive() && w.get("migrated").getAsBoolean();
         Path file = looseFile();
-        if (migrated) {
-            LooseNode loose = new LooseNode(Ids.derived("la1:loose"));
-            if (Files.exists(file)) {
-                try {
-                    for (Node n : AssemblyIo.read(file).nodes) loose.addChild(n);
-                } catch (IOException | RuntimeException e) {
-                    System.out.println("[Vitruvius] cannot read " + file + ": " + e.getMessage());
-                }
+        LooseNode stored = new LooseNode(Ids.derived("la1:loose"));
+        if (Files.exists(file)) {
+            try {
+                for (Node n : AssemblyIo.read(file).nodes) stored.addChild(n);
+            } catch (IOException | RuntimeException e) {
+                System.out.println("[Vitruvius] cannot read " + file + ": " + e.getMessage());
+                looseBlocked = !setAside(file);
+                stored = new LooseNode(Ids.derived("la1:loose"));
             }
-            return loose;
+        }
+        // Loose objects without the "migrated" mark: the session file was lost. Migrating again would replace them.
+        if (migrated || looseBlocked || !stored.children().isEmpty()) {
+            if (!migrated && !looseBlocked) {
+                worldEntry(true).addProperty("migrated", true);
+                writeSession();
+            }
+            return stored;
         }
         Path cfg = env.configDir();
         try {
@@ -420,6 +433,19 @@ public final class ProjectManager {
         }
     }
 
+    /** Renames an unreadable file to {@code <name>.broken-<time>} so nothing saves over it; false if that failed. */
+    private static boolean setAside(Path file) {
+        Path to = file.resolveSibling(file.getFileName() + ".broken-" + System.currentTimeMillis());
+        try {
+            Files.move(file, to);
+            System.out.println("[Vitruvius] kept the unreadable file as " + to);
+            return true;
+        } catch (IOException e) {
+            System.out.println("[Vitruvius] cannot set aside " + file + ", it will not be written: " + e.getMessage());
+            return false;
+        }
+    }
+
     private Path looseFile() {
         String key = world == null ? "" : world;
         return env.configDir().resolve("editor-loose")
@@ -433,6 +459,7 @@ public final class ProjectManager {
     }
 
     private void saveLoose() {
+        if (looseBlocked) return;
         try {
             String text = looseText(scene.loose());
             AssemblyIo.Lasm l = new AssemblyIo.Lasm("Loose");
@@ -456,9 +483,11 @@ public final class ProjectManager {
             try {
                 JsonElement e = com.google.gson.JsonParser.parseString(Files.readString(f, StandardCharsets.UTF_8));
                 if (e.isJsonObject()) return e.getAsJsonObject();
+                System.out.println("[Vitruvius] " + f + " holds no session");
             } catch (IOException | RuntimeException ex) {
                 System.out.println("[Vitruvius] cannot read " + f + ": " + ex.getMessage());
             }
+            sessionBlocked = !setAside(f);
         }
         return new JsonObject();
     }
@@ -501,11 +530,13 @@ public final class ProjectManager {
     }
 
     private void writeSession() {
+        JsonObject s = session();   // reads the file first, which decides whether it may be written
+        if (sessionBlocked) return;
         Path f = sessionFile();
         try {
             Files.createDirectories(f.getParent());
             Path tmp = f.resolveSibling(f.getFileName() + ".tmp");
-            Files.writeString(tmp, new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(session()), StandardCharsets.UTF_8);
+            Files.writeString(tmp, new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(s), StandardCharsets.UTF_8);
             Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             System.out.println("[Vitruvius] cannot write " + f + ": " + e.getMessage());
