@@ -64,13 +64,6 @@ public final class DerivedFiles implements DerivedPort {
     /** What the UI shows about one object (its base cell). Counts are -1 until known. */
     public record Info(Status status, String error, long removed, long booleanRemoved, Map<UUID, Long> trimBy) {}
 
-    /** The outcome of an on-demand build (Apply, export). */
-    public record Build(Path file, long removed, String error) {
-        public boolean ok() {
-            return error == null;
-        }
-    }
-
     private static final DerivedFiles SHARED = new DerivedFiles();
 
     public static DerivedFiles shared() {
@@ -303,30 +296,6 @@ public final class DerivedFiles implements DerivedPort {
         e.removed = r.removed;
         e.booleanRemoved = r.booleanRemoved;
         e.trimBy = r.trimBy;
-    }
-
-    /**
-     * Builds the derived file of a plan now (Apply, exports): a cache hit answers at once, otherwise a job runs on
-     * the worker. {@code done} is called on the client thread.
-     */
-    public void build(MaskPlan.Plan plan, Path source, Path projectDir, Consumer<Build> done) {
-        if (plan.isEmpty()) {
-            done.accept(new Build(source, 0, null));
-            return;
-        }
-        Path target = ProjectLayout.derivedFile(projectDir, plan.objectId(), plan.hash());
-        if (Files.isRegularFile(target)) {
-            done.accept(new Build(target, -1, null));
-            return;
-        }
-        submit(new Object(), new Job(plan, source, target, true, r -> done.accept(new Build(r.error == null ? target : null, r.removed, r.error))));
-    }
-
-    /** The plan of one object as it is now (used by Apply and the exports); empty without a reconciler. */
-    public MaskPlan.Plan planOf(Scene scene, ObjectNode o, MaskPlan.Filter f) {
-        ProjectNode p = scene.projectOf(o);
-        if (core == null || p == null) return MaskPlan.emptyPlan(o.id());
-        return MaskPlan.plan(scene, o, scene.frontOwnersInWorld(p.world()), new PlanEnv(scene, core), f);
     }
 
     /** Moves derived files of a project that no copy uses any more to {@code .trash/derived}. Never deletes. */

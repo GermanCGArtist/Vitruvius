@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
@@ -66,8 +67,7 @@ public final class BuildFiles {
                     String full = s.blockAt(x, y, z);
                     if (BlockPaletteGrid.isAir(full)) continue;
                     Vec3i w = p.transform().apply(new Vec3i(x, y, z));
-                    String own = p.rawBlockAt(w.x(), w.y(), w.z());
-                    if (BlockPaletteGrid.isAir(own) || !own.equals(scene.evaluatedBlockAt(w.x(), w.y(), w.z()))) {
+                    if (!shown(scene, p, w)) {
                         changed = true;
                         continue;
                     }
@@ -91,6 +91,29 @@ public final class BuildFiles {
         Schematic stamped = new Schematic(s.name(), s.author(), s.description(), 0, 0, s.sizeX(), s.sizeY(), s.sizeZ(),
                 s.regions(), s.originX(), s.originY(), s.originZ());
         return new Ref(write(stamped, name, cacheDir), origin, true);
+    }
+
+    /** Whether the scene shows this placement's own block at a world position (not cut, covered or switched off). */
+    private static boolean shown(LiveScene scene, LivePlacement p, Vec3i w) {
+        String own = p.rawBlockAt(w.x(), w.y(), w.z());
+        return !BlockPaletteGrid.isAir(own) && own.equals(scene.evaluatedBlockAt(w.x(), w.y(), w.z()));
+    }
+
+    /** The blocks {@link #fileFor} would put in the file of an active placement, by block id. */
+    public static Map<String, Long> shownBlocks(LiveScene scene, LivePlacement p) {
+        Schematic s = p.schematic();
+        Map<String, Long> out = new LinkedHashMap<>();
+        for (int y = 0; y < s.sizeY(); y++) {
+            for (int z = 0; z < s.sizeZ(); z++) {
+                for (int x = 0; x < s.sizeX(); x++) {
+                    String state = p.disabledRegions().isEmpty() ? s.blockAt(x, y, z) : localBlock(p, x, y, z);
+                    if (BlockPaletteGrid.isAir(state) || !shown(scene, p, p.transform().apply(new Vec3i(x, y, z)))) continue;
+                    int bracket = state.indexOf('[');
+                    out.merge(bracket >= 0 ? state.substring(0, bracket) : state, 1L, Long::sum);
+                }
+            }
+        }
+        return out;
     }
 
     private static String localBlock(LivePlacement p, int x, int y, int z) {

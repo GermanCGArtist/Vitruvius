@@ -388,23 +388,22 @@ ones, and ties are broken by id so the result is always the same.
 - **Intersect** keeps only those.
 
 **Apply Boolean → .litematic** bakes the cut into a new file `files/<name>_bool.litematic`, points the object at it and
-removes the modifier. Undo restores everything, and the file is moved to `.trash/`, never deleted.
+removes the modifier. Undo restores everything, and the file is moved to `.trash/`, never deleted. On an object with an
+Array, every copy then has the cut of the original, because they all share the new file.
 
 ### How it is done
 
-Trims and Booleans are not drawn by a trick. The editor writes real, trimmed `.litematic` files into
-`.cache/derived/` on a background thread and tells Litematica to place those instead. That is why the material list,
-printers, the verifier and Syncmatica all see the trimmed result. While you drag with the gizmo nothing is rebuilt; the
-rebuild starts after you release. The status bar shows "Rebuilding n derived files...".
+The world is worked out in memory: every copy of an object is shown without the blocks it loses, and your files are not
+changed. The `.litematic` exports, the bake and the build job leave out the same blocks. *Apply Boolean* writes its result
+to `.cache/derived/` first and then copies it into the project.
 
-Limits: an object can have at most 256 distinct trimmed variants per pass; copies beyond that keep the original file
-and the status bar warns you. A wire object, a hidden object, an area from another mod and a Loose object that has no
-front number never trim anything.
+A wire object, a hidden object and an area from another mod never trim anything. Exports also ignore a Loose object that
+has no front number.
 
 ### Wire objects
 
 *Draw as wire cutter* switches an object to a dotted outline: its own placement is hidden and it is never counted or
-trimmed, nor does it trim anything. It is meant for objects that only serve as a cutting shape. A wire object cannot have
+trimmed, nor does it trim anything, but Booleans that use it still cut. It is meant for objects that only serve as a cutting shape. A wire object cannot have
 a Boolean itself; *Show cutter blocks* turns it back into a normal object.
 
 ## Hiding and local view
@@ -420,8 +419,8 @@ thread.
 
 | Export | Produces |
 |---|---|
-| Object → **Schematic (.litematic)** | A copy of the file. |
-| Object → **Baked with modifiers (.litematic)** | One schematic with arrays and trims applied. |
+| Object → **Schematic (.litematic)** | The file, without the blocks the object loses to Booleans and to objects in front. |
+| Object → **Baked with modifiers (.litematic)** | One schematic with arrays, Booleans and trims applied. |
 | Assembly → **Assembly (.zip)** | Self-contained: the `.lasm` and every file it needs. |
 | Folder → **Export folder (.zip)** | The folder's objects. |
 | Project → **Project (.zip)** | The project folder without `.cache` and `.trash`. Links to *other* projects stay as `../Other` and need that project beside it. |
@@ -482,7 +481,7 @@ other placements keep their boxes either way.
 | An object is greyed out with `!` | Its Litematica placement was deleted. Right-click → **Delete**, or re-create the placement. |
 | The server log says *moved too quickly* | Update to 2.0.0-alpha.34 or newer. Older versions moved the spectator player to the camera in one jump. |
 | A shape or object looks cut off | It is being trimmed by something in front of it. Check front order and Booleans, and the Issues list. |
-| A Boolean or trim does not show yet | The derived file is still being written. Watch the status bar. |
+| A Boolean or trim does not show yet | The schematic of the cutter or of the object in front is still loading. |
 | A node has a **MOD** badge and is grey | It belongs to another mod that is not installed. It keeps its data and can still be moved, hidden and deleted. |
 | "Placement not found" | See above. |
 | The editor UI vanished after an error | The log has a line starting with `[vitruvius] editor UI failed`. Restart the game and report it with that log. |

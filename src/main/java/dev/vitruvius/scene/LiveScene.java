@@ -403,7 +403,7 @@ public final class LiveScene {
             boolean hitTarget = false;
             for (String targetId : rule.targetPlacementIds()) {
                 LivePlacement target = placements.get(targetId);
-                if (target != null && target.isActive() && !BlockPaletteGrid.isAir(target.rawBlockAt(wx, wy, wz))) {
+                if (target != null && target.solidAt(wx, wy, wz)) {
                     hitTarget = true;
                     break;
                 }
