@@ -139,7 +139,7 @@ final class NodeEditor {
             case BLOCK_STATE -> 0xC9986B;
             case SWITCH -> 0xA88BC9;
             case NULL, DOT, OBJECT_MERGE -> 0x8E949E;
-            case ASSIGN_ROLE, MIRROR, REPLACE, SHELL -> 0x7A90AD;
+            case ASSIGN_ROLE, MIRROR, SYMMETRY_ARRAY, REPLACE, SHELL -> 0x7A90AD;
             case GROUP, BLAST -> 0xC98B6B;
             case CURVE, CURVE_LINE, CURVE_CIRCLE -> 0x8FB86A;
             case CURVE_POINTS -> 0xBA7E96;
@@ -1278,6 +1278,7 @@ final class NodeEditor {
             case NULL, DOT -> "input";
             case OBJECT_MERGE -> "link";
             case MIRROR -> "mirror";
+            case SYMMETRY_ARRAY -> "rotate";
             case GROUP -> "group";
             case BLAST -> "trash";
             case REPLACE -> "brush";
@@ -1321,7 +1322,10 @@ final class NodeEditor {
             case BLAST -> (n.keepOnly ? "keep " : "delete ") + (n.group.isBlank() ? "all" : n.group);
             case REPLACE -> (n.match.isBlank() ? "all" : n.match.replace("minecraft:", "")) + " → "
                     + (n.inputs.containsKey("block") ? "" : n.block.replace("minecraft:", "")) + (n.value < 100 ? " · " + Vec3d.fmt(n.value) + "%" : "");
-            case MIRROR -> "xyz".charAt(Math.clamp(n.axis, 0, 2)) + (n.keep ? "" : " · copy only");
+            case MIRROR -> "xyz".charAt(Math.clamp(n.axis, 0, 2)) + (n.keep ? "" : " · copy only")
+                    + (n.pivotCenter ? " @ center" : n.usePivot ? " @ " + n.pivot.format() : "");
+            case SYMMETRY_ARRAY -> (n.symmetryMode == null ? SymmetryMode.ROTATE_4 : n.symmetryMode).label
+                    + (n.pivotCenter ? " @ center" : n.inputs.containsKey("pivot") || n.refs.containsKey("pivot") ? "" : " @ " + n.pivot.format());
             case ASSIGN_ROLE -> n.role.name();
             case SHELL -> n.fillInside ? "fill" : "hollow " + n.thickness;
             case OBJECT_MERGE -> n.path.isBlank() ? "?" : n.path;
@@ -1373,8 +1377,11 @@ final class NodeEditor {
     private static String transformSummary(Node n) {
         String offset = n.vector.format();
         var rotation = new GridRotation(n.turnsX, n.turns, n.turnsZ);
-        if (rotation.equals(GridRotation.NONE)) return offset;
-        return offset + " / " + rotation.x() * 90 + "° " + rotation.y() * 90 + "° " + rotation.z() * 90 + "°";
+        String base = rotation.equals(GridRotation.NONE) ? offset
+                : offset + " / " + rotation.x() * 90 + "° " + rotation.y() * 90 + "° " + rotation.z() * 90 + "°";
+        if (n.pivotCenter) return base + " @ center";
+        if (n.usePivot || n.inputs.containsKey("pivot") || n.refs.containsKey("pivot")) return base + " @ " + n.pivot.format();
+        return base;
     }
 
     // ------------------------------------------------------------------ mouse
@@ -1771,7 +1778,7 @@ final class NodeEditor {
     private static final List<Map.Entry<String, List<Op>>> CATEGORIES = List.of(
             Map.entry("Generate", List.of(Op.BLOCK, Op.SHAPE)),
             Map.entry("Input", List.of(Op.NUMBER, Op.BLOCK_STATE)),
-            Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.MIRROR, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.CLIP, Op.ASSIGN_ROLE, Op.SHELL, Op.INSTANCE)),
+            Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.MIRROR, Op.SYMMETRY_ARRAY, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.CLIP, Op.ASSIGN_ROLE, Op.SHELL, Op.INSTANCE)),
             Map.entry("Measure", List.of(Op.BOUNDS)),
             Map.entry("Math", List.of(Op.MATH, Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.DIVIDE, Op.RANDOM)),
             Map.entry("Vector", List.of(Op.VECTOR_MATH, Op.VECTOR_MEASURE, Op.SEPARATE_XYZ, Op.VECTOR, Op.COMPONENT)),

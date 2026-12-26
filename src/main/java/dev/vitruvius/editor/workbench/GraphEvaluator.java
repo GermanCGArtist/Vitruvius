@@ -446,6 +446,7 @@ public final class GraphEvaluator {
             case VECTOR -> switch (key) {
                 case "other", "direction", "end", "heading" -> n.otherVector;
                 case "third" -> n.thirdVector;
+                case "pivot" -> n.pivot;
                 case "vector" -> n.op == Op.COMPONENT ? Vec3d.ZERO : n.vector;
                 default -> n.vector;
             };
@@ -598,16 +599,22 @@ public final class GraphEvaluator {
         overlay(dest,source,offset,rotation,includes,true);
     }
     private void overlay(Geometry dest, Geometry source, Vec3i offset, GridRotation rotation, Predicate<Vec3i> includes, boolean copyRegions) {
-        budget((long)source.blocks.size() + source.cuts.size() + source.regions.size());
-        UnaryOperator<Vec3i> move = p -> rotation.apply(p).add(offset);
+        UnaryOperator<Vec3i> move = rotation.equals(GridRotation.NONE) && offset.equals(Vec3i.ZERO)
+                ? UnaryOperator.identity()
+                : p -> rotation.apply(p).add(offset);
         var rotateState = rotation.equals(GridRotation.NONE) ? null : sources.blockRotation(rotation);
-        Map<String,String> states = rotateState == null ? null : new HashMap<>();
+        overlayTransformed(dest, source, move, rotateState, includes, copyRegions);
+    }
+    void overlayTransformed(Geometry dest, Geometry source, UnaryOperator<Vec3i> move, UnaryOperator<String> stateTransform,
+                            Predicate<Vec3i> includes, boolean copyRegions) {
+        budget((long)source.blocks.size() + source.cuts.size() + source.regions.size());
+        Map<String,String> states = stateTransform == null ? null : new HashMap<>();
         for (var entry : source.blocks.entrySet()) {
             Vec3i p = move.apply(entry.getKey());
             if (!includes.test(p)) continue;
             if (dest.blocks.containsKey(p)) dest.overlaps++;
             Cell cell = entry.getValue();
-            if (states != null) cell = new Cell(states.computeIfAbsent(cell.state(),rotateState),cell.blockEntity());
+            if (states != null) cell = new Cell(states.computeIfAbsent(cell.state(),stateTransform),cell.blockEntity());
             dest.put(p,cell);
             String winner=source.winners.get(entry.getKey());
             if (winner!=null) dest.winners.put(p,winner);
@@ -625,7 +632,7 @@ public final class GraphEvaluator {
             if (includes.test(target)) dest.erase(target);
         }
         if (!source.notes.isEmpty())
-            dest.notes.addAll(source.notes, offset.equals(Vec3i.ZERO) && rotateState == null ? Placement.IDENTITY : Placement.of(move));
+            dest.notes.addAll(source.notes, move == UnaryOperator.<Vec3i>identity() && stateTransform == null ? Placement.IDENTITY : Placement.of(move));
         if (copyRegions) for (Region r : source.regions) dest.regions.add(new Region(r.metadata,r.box.transformed(move)));
     }
     record Locations(List<Vec3i> points) {}
@@ -687,27 +694,6 @@ public final class GraphEvaluator {
     static double chance(long seed, Vec3i p) {
         long h = seed * 0x9E3779B97F4A7C15L + p.x() * 0xC2B2AE3D27D4EB4FL + p.y() * 0x165667B19E3779F9L + p.z() * 0x27D4EB2F165667C5L;
         return new SplittableRandom(h).nextDouble();
-    }
-    private Geometry mirror(Node n, Geometry source) {
-        int axis = Math.clamp(n.axis,0,2);
-        Geometry out = new Geometry();
-        if (source.blocks.isEmpty() && source.cuts.isEmpty()) return out;
-        int max = Integer.MIN_VALUE;
-        for (Vec3i p : source.blocks.keySet()) max = Math.max(max,p.get(axis));
-        if (max == Integer.MIN_VALUE) for (Vec3i p : source.cuts) max = Math.max(max,p.get(axis));
-        // A block [c, c+1] mirrored across plane q lands on [2q-c-1, 2q-c]: twice the plane is all we need
-        long twice = n.atEdge ? (n.shareMiddle ? 2L*max+1 : 2L*max+2) : Math.round(2*n.value);
-        UnaryOperator<Vec3i> flip = p -> p.with(axis,(int)(twice - 1 - p.get(axis)));
-        budget((long)source.blocks.size() + source.cuts.size());
-        var mirrorState = sources.blockMirror(axis);
-        Map<String,String> states = new HashMap<>();
-        for (var e : source.blocks.entrySet())
-            out.put(flip.apply(e.getKey()),new Cell(states.computeIfAbsent(e.getValue().state(),mirrorState),e.getValue().blockEntity()));
-        for (Vec3i p : source.cuts) out.erase(flip.apply(p));
-        for (var g : source.groups.entrySet())
-            for (Vec3i p : g.getValue()) if (source.blocks.containsKey(p)) out.group(g.getKey(),flip.apply(p));
-        if (!source.notes.isEmpty()) out.notes.addAll(source.notes,Placement.of(flip));
-        return out;
     }
     private static final Vec3i[] SIDES = {new Vec3i(1,0,0),new Vec3i(-1,0,0),new Vec3i(0,0,1),new Vec3i(0,0,-1),new Vec3i(0,1,0),new Vec3i(0,-1,0)};
     /** Keeps the blocks within thickness steps of the surface (layer by layer: the outline of each Y layer). */
@@ -885,9 +871,15 @@ public final class GraphEvaluator {
             }
             case MIRROR -> {
                 Geometry source = geo(n,"geometry");
-                Geometry mirrored = mirror(n,source);
+                Vec3d pivot = SymmetryOps.resolvePivot(n, source, () -> vec3d(n, "pivot", n.pivot));
+                Geometry mirrored = SymmetryOps.mirror(n, source, pivot, sources, this::overlayTransformed);
                 if (n.keep) overlay(result,source,Vec3i.ZERO);
                 overlay(result,mirrored,Vec3i.ZERO);
+            }
+            case SYMMETRY_ARRAY -> {
+                Geometry source = geo(n,"geometry");
+                Vec3d pivot = SymmetryOps.resolvePivot(n, source, () -> vec3d(n, "pivot", n.pivot));
+                SymmetryOps.symmetryArray(n, source, pivot, result, sources, this::overlayTransformed);
             }
             case GROUP -> {
                 Geometry source = geo(n,"geometry");
@@ -1080,9 +1072,13 @@ public final class GraphEvaluator {
                 return Vec3d.of(switch(n.measure) { case "min" -> b.min(); case "max" -> b.maxExclusive(); default -> b.size(); });
             }
             case TRANSFORM -> {
+                Geometry source = geo(n,"geometry");
                 var rotation = new GridRotation(intNumber(n,"turnsX",n.turnsX),intNumber(n,"turns",n.turns),
                         intNumber(n,"turnsZ",n.turnsZ));
-                overlay(result,geo(n,"geometry"),vec3i(n,"offset",n.vector),rotation,p -> true);
+                Vec3i offset = vec3i(n,"offset",n.vector);
+                Vec3d pivot = SymmetryOps.resolvePivot(n, source, () -> vec3d(n, "pivot", n.pivot));
+                UnaryOperator<Vec3i> move = SymmetryOps.rotationMove(rotation, pivot, offset);
+                overlayTransformed(result, source, move, rotation.equals(GridRotation.NONE) ? null : sources.blockRotation(rotation), p -> true, true);
             }
             case ALIGN_TOP -> {
                 Geometry asset = geo(n,"asset");
@@ -1365,8 +1361,8 @@ public final class GraphEvaluator {
         return taken;
     }
     static boolean supportsNeighborConnections(Op op) {
-        return op == Op.MERGE || op == Op.ARRAY || op == Op.INSTANCE || op == Op.CUT || op == Op.CLIP || op == Op.EDIT
-                || op == Op.CURVE_INSTANCE || op == Op.CURVE_BLOCKS;
+        return op == Op.MERGE || op == Op.ARRAY || op == Op.SYMMETRY_ARRAY || op == Op.INSTANCE || op == Op.CUT
+                || op == Op.CLIP || op == Op.EDIT || op == Op.CURVE_INSTANCE || op == Op.CURVE_BLOCKS;
     }
     private static Box clipBox(Box box, ClipMode mode, Vec3d origin, Node n, Predicate<Vec3i> keep) {
         if (mode == ClipMode.AXES) {

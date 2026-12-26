@@ -760,6 +760,10 @@ public final class WorkbenchWindow {
         if (!gridLoaded) {
             view.grid=session.flag("workbenchGrid",true);
             view.axes=session.flag("workbenchAxes",true);
+            view.showSymmetry=session.flag("workbenchSymmetry",false);
+            try { view.symmetryAxis=SymmetryCheck.Axis.valueOf(session.uiSetting("workbenchSymmetryAxis",SymmetryCheck.Axis.X.name())); }
+            catch (IllegalArgumentException ignored) {}
+            if (view.symmetrySources==null) view.symmetrySources=new WorkbenchFiles(Path.of("."));
             gridLoaded=true;
         }
         ImGui.alignTextToFramePadding();
@@ -777,6 +781,22 @@ public final class WorkbenchWindow {
         if (ImGui.checkbox("Perspective",view.perspective)) view.view("view.ortho");
         Ui.tooltip("Perspective view (Numpad 5). Hold the right mouse button to fly: move the mouse to look, W A S D to move,"
                 +" Q E down / up, Shift faster, wheel sets the speed. Middle mouse still orbits, Shift + middle pans.");
+        toolbarItem("Symmetry",ImGui.getFrameHeight());
+        if (ImGui.checkbox("Symmetry",view.showSymmetry)) { view.showSymmetry=!view.showSymmetry; session.setFlag("workbenchSymmetry",view.showSymmetry); }
+        Ui.tooltip("Highlight symmetry mismatches across the bounding-box center in red.");
+        if (view.showSymmetry) {
+            toolbarItem("", 80*Ui.s());
+            ImGui.setNextItemWidth(80*Ui.s());
+            if (ImGui.beginCombo("##symmetry-axis", view.symmetryAxis.label)) {
+                for (SymmetryCheck.Axis ax : SymmetryCheck.Axis.values()) {
+                    if (ImGui.selectable(ax.label, ax==view.symmetryAxis)) {
+                        view.symmetryAxis=ax;
+                        session.setUiSetting("workbenchSymmetryAxis", ax.name());
+                    }
+                }
+                ImGui.endCombo();
+            }
+        }
         viewportTools(session);
         float problems=annotations.open()?Math.min(ImGui.getContentRegionAvailY()*.32f,150*Ui.s()):0;
         view.stale=failure!=null && preview!=null;
@@ -1884,6 +1904,7 @@ public final class WorkbenchWindow {
         if (n.op==Op.ARRAY && free(n,"step") || n.op==Op.TRANSFORM && free(n,"offset")
                 || n.op==Op.VECTOR || n.op==Op.VECTOR_INPUT)
             vector3d("XYZ",n.vector,v->n.vector=v);
+        if (n.op==Op.TRANSFORM) drawPivotControls(n, true);
         if (n.op==Op.BOUNDS && parameterCombo("Measure",n.measure)) {
             for (String mode:List.of("min","max","size")) if (ImGui.selectable(mode)) edit("Measure",()->n.measure=mode);
             ImGui.endCombo();
@@ -2213,12 +2234,25 @@ public final class WorkbenchWindow {
             case MIRROR -> {
                 axisCombo(n,"Mirror axis");
                 Ui.tooltip("The axis the copy is flipped along: X mirrors east and west.");
-                if (ImGui.checkbox("Plane at the far side",n.atEdge)) edit("Mirror plane",()->n.atEdge=!n.atEdge);
-                Ui.tooltip("Put the mirror plane on the geometry's far face along the axis, so the copy attaches to it.");
-                if (n.atEdge && ImGui.checkbox("Share the middle row",n.shareMiddle)) edit("Share middle row",()->n.shareMiddle=!n.shareMiddle);
-                if (n.atEdge) Ui.tooltip("Mirror around the last row instead of next to it: an odd width, with one shared middle row.");
-                if (!n.atEdge) { number("Plane position",n.value,v->n.value=v); Ui.tooltip("Coordinate of the mirror plane. Whole numbers lie between blocks, .5 through the middle of a block."); }
+                drawPivotControls(n, true);
+                if (!n.usePivot && !n.pivotCenter && free(n,"pivot")) {
+                    if (ImGui.checkbox("Plane at the far side",n.atEdge)) edit("Mirror plane",()->n.atEdge=!n.atEdge);
+                    Ui.tooltip("Put the mirror plane on the geometry's far face along the axis, so the copy attaches to it.");
+                    if (n.atEdge && ImGui.checkbox("Share the middle row",n.shareMiddle)) edit("Share middle row",()->n.shareMiddle=!n.shareMiddle);
+                    if (n.atEdge) Ui.tooltip("Mirror around the last row instead of next to it: an odd width, with one shared middle row.");
+                    if (!n.atEdge) { number("Plane position",n.value,v->n.value=v); Ui.tooltip("Coordinate of the mirror plane. Whole numbers lie between blocks, .5 through the middle of a block."); }
+                }
                 if (ImGui.checkbox("Keep original",n.keep)) edit("Keep original",()->n.keep=!n.keep);
+            }
+            case SYMMETRY_ARRAY -> {
+                SymmetryMode mode = n.symmetryMode == null ? SymmetryMode.ROTATE_4 : n.symmetryMode;
+                if (parameterCombo("Symmetry mode", mode.label)) {
+                    for (SymmetryMode opt : SymmetryMode.values()) {
+                        if (ImGui.selectable(opt.label, opt == mode)) edit("Symmetry mode", () -> n.symmetryMode = opt);
+                    }
+                    ImGui.endCombo();
+                }
+                drawPivotControls(n, false);
             }
             case GROUP -> {
                 string("Group name",n.group,v->n.group=v);
@@ -2279,6 +2313,21 @@ public final class WorkbenchWindow {
             }
             case ASSEMBLY -> drawPresets(n);
             default -> {}
+        }
+    }
+    private void drawPivotControls(Node n, boolean optionalToggle) {
+        boolean pivotWired = !free(n, "pivot");
+        if (optionalToggle && !pivotWired) {
+            if (ImGui.checkbox("Use pivot", n.usePivot)) edit("Use pivot", () -> n.usePivot = !n.usePivot);
+            Ui.tooltip("Rotate or mirror around an explicit pivot in block-index space (e.g. 15 for 0..30, 15.5 for 0..31).");
+        }
+        if (!optionalToggle || n.usePivot || n.pivotCenter || pivotWired) {
+            if (ImGui.checkbox("Center on bounds", n.pivotCenter)) edit("Center on bounds", () -> n.pivotCenter = !n.pivotCenter);
+            Ui.tooltip("Compute pivot automatically as (min + max - 1) / 2 from input bounds.");
+            if (!n.pivotCenter && !pivotWired) {
+                vector3d("Pivot", n.pivot, v -> n.pivot = v);
+                Ui.tooltip("Block-index pivot: integers sit on a block center (15 for 31-wide), .5 between blocks (15.5 for 32-wide).");
+            }
         }
     }
     private void axisCombo(Node n,String label) {

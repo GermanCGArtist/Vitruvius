@@ -18,7 +18,8 @@ public final class ParamBinding {
     public static final String POINTS = "points";
     /** Settings that are not sockets but make sense on a handle. */
     private static final Set<String> SWITCHES = Set.of("curveSmooth", "curveClosed", "curveAlign", "keep", "bypassed", "atEdge", "shareMiddle",
-            "fillInside", "perLayer", "randomTurns", "keepOnly", "useBox", "invertMask", "connectPanes", "noiseFlat", "noiseRidged", "fieldInvert");
+            "usePivot", "pivotCenter", "fillInside", "perLayer", "randomTurns", "keepOnly", "useBox", "invertMask", "connectPanes",
+            "noiseFlat", "noiseRidged", "fieldInvert");
 
     public final Origin at;
     public final Node node;
@@ -60,6 +61,7 @@ public final class ParamBinding {
             case "curveSmooth", "curveClosed" -> n.op == Op.CURVE;
             case "curveAlign" -> n.op == Op.CURVE_INSTANCE;
             case "keep", "atEdge", "shareMiddle" -> n.op == Op.MIRROR;
+            case "usePivot", "pivotCenter" -> n.op == Op.TRANSFORM || n.op == Op.MIRROR || n.op == Op.SYMMETRY_ARRAY;
             case "fillInside", "perLayer" -> n.op == Op.SHELL;
             case "randomTurns" -> n.op == Op.INSTANCE;
             case "keepOnly" -> n.op == Op.BLAST;
