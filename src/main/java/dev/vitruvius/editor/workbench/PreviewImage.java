@@ -20,20 +20,66 @@ public final class PreviewImage {
 
     public enum View { ISO_SE, ISO_SW, ISO_NW, ISO_NE, TOP, FRONT, SIDE }
 
+    /** Cutaway and sign-rendering options for {@link #render(GraphEvaluator.Geometry, View, int, Options)}. */
+    public record Options(Integer minY, Integer maxY, Integer clipY, boolean showSigns) {
+        public static final Options DEFAULT = new Options(null, null, null, true);
+
+        public Integer effectiveMaxY() {
+            if (maxY == null) return clipY;
+            if (clipY == null) return maxY;
+            return Math.min(maxY, clipY);
+        }
+
+        public boolean includesY(int y) {
+            if (minY != null && y < minY) return false;
+            Integer max = effectiveMaxY();
+            return max == null || y <= max;
+        }
+    }
+
+    private record SignLabel(SignTextData.Label label, int plateRgb) {}
+    private record DrawnSign(int x, int y, int depth, SignTextData.Label label, int plateRgb) {}
+
     private static final int BACKGROUND = 0x24272C, CURVE = 0xFF5FD7;
 
     /** A PNG of {@code geometry} at most {@code maxSize} pixels on its longer side. */
     public static byte[] render(GraphEvaluator.Geometry geometry, View view, int maxSize) {
+        return render(geometry, view, maxSize, Options.DEFAULT);
+    }
+
+    /** A PNG of {@code geometry} with optional Y-cutaway bounds and sign text rendering. */
+    public static byte[] render(GraphEvaluator.Geometry geometry, View view, int maxSize, Options options) {
+        if (options == null) options = Options.DEFAULT;
         maxSize = Math.clamp(maxSize, 64, 2048);
-        Map<Vec3i,Integer> colors = new HashMap<>();
-        for (var e : geometry.blocks.entrySet()) colors.put(e.getKey(), color(e.getValue().state()));
-        for (Curve c : geometry.curves) for (Vec3i p : c.rasterize(200_000)) colors.putIfAbsent(p, CURVE);
+        if (geometry == null) return emptyPng();
         if (geometry.field != null) return field(geometry.field, maxSize);
-        if (colors.isEmpty()) return png(new int[64 * 64], 64, 64);
+        Map<Vec3i,Integer> colors = new HashMap<>();
+        List<SignLabel> signs = new ArrayList<>();
+        for (var e : geometry.blocks.entrySet()) {
+            if (!options.includesY(e.getKey().y())) continue;
+            int rgb = color(e.getValue().state());
+            colors.put(e.getKey(), rgb);
+            if (options.showSigns() && e.getValue().blockEntity() != null) {
+                SignTextData.Label label = SignTextData.extract(e.getKey(), e.getValue().state(), e.getValue().blockEntity());
+                if (label != null) signs.add(new SignLabel(label, rgb));
+            }
+        }
+        for (Curve c : geometry.curves) {
+            for (Vec3i p : c.rasterize(200_000)) {
+                if (options.includesY(p.y())) colors.putIfAbsent(p, CURVE);
+            }
+        }
+        if (colors.isEmpty()) return emptyPng();
         return switch (view) {
-            case TOP, FRONT, SIDE -> flat(colors, view, maxSize);
-            default -> iso(colors, view, maxSize);
+            case TOP, FRONT, SIDE -> flat(colors, signs, view, maxSize);
+            default -> iso(colors, signs, view, maxSize);
         };
+    }
+
+    private static byte[] emptyPng() {
+        int[] px = new int[64 * 64];
+        Arrays.fill(px, BACKGROUND);
+        return png(px, 64, 64);
     }
 
     // ------------------------------------------------------------------ isometric
@@ -48,7 +94,16 @@ public final class PreviewImage {
         };
     }
 
-    private static byte[] iso(Map<Vec3i,Integer> colors, View view, int maxSize) {
+    private static Vec3d turnDir(Vec3d d, View view) {
+        return switch (view) {
+            case ISO_SW -> new Vec3d(d.z(), d.y(), -d.x());
+            case ISO_NW -> new Vec3d(-d.x(), d.y(), -d.z());
+            case ISO_NE -> new Vec3d(-d.z(), d.y(), d.x());
+            default -> d;
+        };
+    }
+
+    private static byte[] iso(Map<Vec3i,Integer> colors, List<SignLabel> signs, View view, int maxSize) {
         Map<Vec3i,Integer> turned = new HashMap<>(colors.size() * 2);
         int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
         int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
@@ -69,25 +124,53 @@ public final class PreviewImage {
         Arrays.fill(px, BACKGROUND);
         List<Vec3i> order = new ArrayList<>(turned.keySet());
         order.sort(Comparator.comparingInt((Vec3i p) -> p.x() + p.y() + p.z()).thenComparingInt(Vec3i::y));
+        int[] owner = signs.isEmpty() ? null : new int[w * h];
+        Map<Vec3i, Integer> indexByPos = signs.isEmpty() ? Map.of() : new HashMap<>(order.size() * 2);
+        if (owner != null) Arrays.fill(owner, -1);
         boolean edges = s >= 5;
-        for (Vec3i p : order) {
+        for (int idx = 0; idx < order.size(); idx++) {
+            Vec3i p = order.get(idx);
+            if (owner != null) indexByPos.put(p, idx);
             int c = turned.get(p);
             double x = p.x() - minX, y = p.y() - minY, z = p.z() - minZ;
             boolean top = !turned.containsKey(new Vec3i(p.x(), p.y() + 1, p.z()));
             boolean east = !turned.containsKey(new Vec3i(p.x() + 1, p.y(), p.z()));
             boolean south = !turned.containsKey(new Vec3i(p.x(), p.y(), p.z() + 1));
-            if (top) quad(px, w, h, s, ox, oy, edges, shade(c, 1.0),
+            if (top) quad(px, owner, idx, w, h, s, ox, oy, edges, shade(c, 1.0),
                     x, y + 1, z, x + 1, y + 1, z, x + 1, y + 1, z + 1, x, y + 1, z + 1);
-            if (east) quad(px, w, h, s, ox, oy, edges, shade(c, 0.78),
+            if (east) quad(px, owner, idx, w, h, s, ox, oy, edges, shade(c, 0.78),
                     x + 1, y, z, x + 1, y + 1, z, x + 1, y + 1, z + 1, x + 1, y, z + 1);
-            if (south) quad(px, w, h, s, ox, oy, edges, shade(c, 0.62),
+            if (south) quad(px, owner, idx, w, h, s, ox, oy, edges, shade(c, 0.62),
                     x, y, z + 1, x + 1, y, z + 1, x + 1, y + 1, z + 1, x, y + 1, z + 1);
+        }
+        if (owner != null) {
+            List<DrawnSign> drawn = new ArrayList<>();
+            double invSqrt3 = 1.0 / Math.sqrt(3.0);
+            for (SignLabel sLabel : signs) {
+                SignTextData.Label lbl = sLabel.label();
+                Vec3d tn = turnDir(lbl.normal(), view);
+                if ((tn.x() + tn.y() + tn.z()) * invSqrt3 <= 0.1) continue;
+                Vec3i tp = turn(lbl.pos(), view);
+                Integer idx = indexByPos.get(tp);
+                if (idx == null) continue;
+                double fx = tp.x() - minX + 0.5 + 0.45 * tn.x();
+                double fy = tp.y() - minY + 0.5;
+                double fz = tp.z() - minZ + 0.5 + 0.45 * tn.z();
+                int tu = (int) Math.floor((fx - fz) * s + ox);
+                int tv = (int) Math.floor((fx + fz) * s / 2.0 - fy * s + oy);
+                if (tu < 0 || tu >= w || tv < 0 || tv >= h || owner[tv * w + tu] != idx) continue;
+                drawn.add(new DrawnSign(tu, tv, tp.x() + tp.y() + tp.z(), lbl, sLabel.plateRgb()));
+            }
+            drawn.sort(Comparator.comparingInt(DrawnSign::depth));
+            for (DrawnSign ds : drawn) {
+                PreviewSignRaster.drawPlate(px, w, h, ds.x(), ds.y(), ds.label().lines(), ds.label().rgb(), ds.label().glow(), ds.plateRgb());
+            }
         }
         return png(px, w, h);
     }
 
     /** Fills a convex quad given by four corners in block space; darkens a thin rim when the blocks are big enough. */
-    private static void quad(int[] px, int w, int h, double s, double ox, double oy, boolean edges, int color, double... c) {
+    private static void quad(int[] px, int[] owner, int ownerIdx, int w, int h, double s, double ox, double oy, boolean edges, int color, double... c) {
         double[] u = new double[4], v = new double[4];
         for (int i = 0; i < 4; i++) {
             double x = c[i * 3], y = c[i * 3 + 1], z = c[i * 3 + 2];
@@ -114,13 +197,17 @@ public final class PreviewImage {
                 if (cross < -1e-9) inside = false;
                 else nearest = Math.min(nearest, cross / Math.max(1e-9, Math.hypot(eu, ev)));
             }
-            if (inside) px[y * w + x] = edges && nearest < 1 ? rim : color;
+            if (inside) {
+                int p = y * w + x;
+                px[p] = edges && nearest < 1 ? rim : color;
+                if (owner != null) owner[p] = ownerIdx;
+            }
         }
     }
 
     // ------------------------------------------------------------------ flat views
 
-    private static byte[] flat(Map<Vec3i,Integer> colors, View view, int maxSize) {
+    private static byte[] flat(Map<Vec3i,Integer> colors, List<SignLabel> signs, View view, int maxSize) {
         // (a, b) is the picture plane, d the depth towards the viewer
         int minA = Integer.MAX_VALUE, minB = Integer.MAX_VALUE, maxA = Integer.MIN_VALUE, maxB = Integer.MIN_VALUE;
         int minD = Integer.MAX_VALUE, maxD = Integer.MIN_VALUE;
@@ -150,6 +237,28 @@ public final class PreviewImage {
             int rim = shade(color, 0.8);
             for (int y = 0; y < s; y++) for (int x = 0; x < s; x++)
                 px[(8 + r * s + y) * w + 8 + c * s + x] = s >= 5 && (x == 0 || y == 0) ? rim : color;
+        }
+        if (!signs.isEmpty()) {
+            Vec3d toCam = switch (view) {
+                case TOP -> new Vec3d(0, 1, 0);
+                case FRONT -> new Vec3d(0, 0, 1);
+                default -> new Vec3d(1, 0, 0);
+            };
+            List<DrawnSign> drawn = new ArrayList<>();
+            for (SignLabel sLabel : signs) {
+                SignTextData.Label lbl = sLabel.label();
+                if (lbl.normal().dot(toCam) <= 0.1) continue;
+                int[] abd = project(lbl.pos(), view);
+                int c = abd[0] - minA, r = abd[1] - minB, d = abd[2];
+                if (c < 0 || c >= cols || r < 0 || r >= rows || depth[r * cols + c] != d) continue;
+                int ax = 8 + c * s + s / 2;
+                int ay = 8 + r * s + s / 2;
+                drawn.add(new DrawnSign(ax, ay, d, lbl, sLabel.plateRgb()));
+            }
+            drawn.sort(Comparator.comparingInt(DrawnSign::depth));
+            for (DrawnSign ds : drawn) {
+                PreviewSignRaster.drawPlate(px, w, h, ds.x(), ds.y(), ds.label().lines(), ds.label().rgb(), ds.label().glow(), ds.plateRgb());
+            }
         }
         return png(px, w, h);
     }
