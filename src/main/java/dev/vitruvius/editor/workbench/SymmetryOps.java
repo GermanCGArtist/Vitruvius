@@ -14,7 +14,7 @@ final class SymmetryOps {
     @FunctionalInterface
     interface OverlayFn {
         void apply(Geometry dest, Geometry source, UnaryOperator<Vec3i> move, UnaryOperator<String> stateTransform,
-                   Predicate<Vec3i> includes, boolean copyRegions);
+                   Predicate<Vec3i> includes, boolean copyRegions, String sourceName);
     }
 
     private SymmetryOps() {}
@@ -43,7 +43,7 @@ final class SymmetryOps {
         return p -> rotation.apply(Vec3d.of(p).sub(pivot)).add(pivot).toVec3i().add(offset);
     }
 
-    static Geometry mirror(Node n, Geometry source, Vec3d pivot, Sources sources, OverlayFn overlay) {
+    static Geometry mirror(Node n, Geometry source, Vec3d pivot, Sources sources, OverlayFn overlay, String sourceName) {
         int axis = Math.clamp(n.axis, 0, 2);
         Geometry out = new Geometry();
         boolean pivotMode = usesPivot(n);
@@ -64,11 +64,12 @@ final class SymmetryOps {
             flip = p -> p.with(axis, (int) (twice - 1 - p.get(axis)));
         }
 
-        overlay.apply(out, source, flip, sources.blockMirror(axis), p -> true, true);
+        overlay.apply(out, source, flip, sources.blockMirror(axis), p -> true, true, sourceName);
         return out;
     }
 
-    static void symmetryArray(Node n, Geometry source, Vec3d pivot, Geometry dest, Sources sources, OverlayFn overlay) {
+    static void symmetryArray(Node n, Geometry source, Vec3d pivot, Geometry dest, Sources sources,
+                              OverlayFn overlay, String sourceName) {
         SymmetryMode mode = n.symmetryMode == null ? SymmetryMode.ROTATE_4 : n.symmetryMode;
         switch (mode) {
             case ROTATE_4 -> {
@@ -76,7 +77,7 @@ final class SymmetryOps {
                     GridRotation rot = new GridRotation(0, turns, 0);
                     UnaryOperator<Vec3i> move = rotationMove(rot, pivot, Vec3i.ZERO);
                     UnaryOperator<String> state = rot.equals(GridRotation.NONE) ? null : sources.blockRotation(rot);
-                    overlay.apply(dest, source, move, state, p -> true, true);
+                    overlay.apply(dest, source, move, state, p -> true, true, sourceName);
                 }
             }
             case ROTATE_2 -> {
@@ -84,23 +85,23 @@ final class SymmetryOps {
                     GridRotation rot = new GridRotation(0, turns, 0);
                     UnaryOperator<Vec3i> move = rotationMove(rot, pivot, Vec3i.ZERO);
                     UnaryOperator<String> state = rot.equals(GridRotation.NONE) ? null : sources.blockRotation(rot);
-                    overlay.apply(dest, source, move, state, p -> true, true);
+                    overlay.apply(dest, source, move, state, p -> true, true, sourceName);
                 }
             }
             case MIRROR_X -> {
-                overlay.apply(dest, source, UnaryOperator.identity(), null, p -> true, true);
+                overlay.apply(dest, source, UnaryOperator.identity(), null, p -> true, true, sourceName);
                 long tx = Math.round(2.0 * pivot.x());
                 UnaryOperator<Vec3i> mx = p -> p.with(0, (int) (tx - p.x()));
-                overlay.apply(dest, source, mx, sources.blockMirror(0), p -> true, true);
+                overlay.apply(dest, source, mx, sources.blockMirror(0), p -> true, true, sourceName);
             }
             case MIRROR_Z -> {
-                overlay.apply(dest, source, UnaryOperator.identity(), null, p -> true, true);
+                overlay.apply(dest, source, UnaryOperator.identity(), null, p -> true, true, sourceName);
                 long tz = Math.round(2.0 * pivot.z());
                 UnaryOperator<Vec3i> mz = p -> p.with(2, (int) (tz - p.z()));
-                overlay.apply(dest, source, mz, sources.blockMirror(2), p -> true, true);
+                overlay.apply(dest, source, mz, sources.blockMirror(2), p -> true, true, sourceName);
             }
             case MIRROR_XZ -> {
-                overlay.apply(dest, source, UnaryOperator.identity(), null, p -> true, true);
+                overlay.apply(dest, source, UnaryOperator.identity(), null, p -> true, true, sourceName);
                 long tx = Math.round(2.0 * pivot.x());
                 long tz = Math.round(2.0 * pivot.z());
                 UnaryOperator<Vec3i> mx = p -> p.with(0, (int) (tx - p.x()));
@@ -108,9 +109,9 @@ final class SymmetryOps {
                 UnaryOperator<Vec3i> mxz = p -> new Vec3i((int) (tx - p.x()), p.y(), (int) (tz - p.z()));
                 UnaryOperator<String> mirrorX = sources.blockMirror(0);
                 UnaryOperator<String> mirrorZ = sources.blockMirror(2);
-                overlay.apply(dest, source, mx, mirrorX, p -> true, true);
-                overlay.apply(dest, source, mz, mirrorZ, p -> true, true);
-                overlay.apply(dest, source, mxz, s -> mirrorZ.apply(mirrorX.apply(s)), p -> true, true);
+                overlay.apply(dest, source, mx, mirrorX, p -> true, true, sourceName);
+                overlay.apply(dest, source, mz, mirrorZ, p -> true, true, sourceName);
+                overlay.apply(dest, source, mxz, s -> mirrorZ.apply(mirrorX.apply(s)), p -> true, true, sourceName);
             }
         }
     }

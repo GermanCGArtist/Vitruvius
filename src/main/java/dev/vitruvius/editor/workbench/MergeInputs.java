@@ -236,6 +236,11 @@ public final class MergeInputs {
         return wired;
     }
 
+    @FunctionalInterface
+    public interface LayerOverlay {
+        void accept(Geometry layer, Predicate<Vec3i> includes, String sourceName);
+    }
+
     /**
      * Evaluates a variadic {@link Op#MERGE}: overlays wired {@code in0..in(k-1)} in ascending order, applies
      * {@code mask}/{@code invertMask} to the topmost wired layer, and records {@code winners} for overwritten cells.
@@ -243,28 +248,61 @@ public final class MergeInputs {
     public static void mergeVariadic(Node n, AssemblyGraph graph, Geometry result,
                                      Function<String, Geometry> evalGeo,
                                      BiConsumer<Geometry, Predicate<Vec3i>> overlay) {
+        mergeVariadic(n, graph, result, evalGeo, (layer, includes, sourceName) -> overlay.accept(layer, includes));
+    }
+
+    /**
+     * Evaluates a variadic {@link Op#MERGE}: overlays wired {@code in0..in(k-1)} in ascending order, applies
+     * {@code mask}/{@code invertMask} to the topmost wired layer, and records {@code winners} and overlap node names
+     * for overwritten cells.
+     */
+    public static void mergeVariadic(Node n, AssemblyGraph graph, Geometry result,
+                                     Function<String, Geometry> evalGeo,
+                                     LayerOverlay overlay) {
         List<String> wired = wiredInputs(n);
         Geometry mask = n.inputs.containsKey(MASK) ? evalGeo.apply(MASK) : null;
         Predicate<Vec3i> includes = p -> mask == null || mask.blocks.containsKey(p) != n.invertMask;
         if (mask != null) result.notes.addAll(mask.notes, Placement.IDENTITY);
+        List<Geometry> priorLayers = new ArrayList<>(wired.size());
+        List<String> priorNames = new ArrayList<>(wired.size());
         for (int i = 0; i < wired.size(); i++) {
             String socket = wired.get(i);
             Geometry layer = evalGeo.apply(socket);
             Predicate<Vec3i> layerIncludes = (i == wired.size() - 1) ? includes : p -> true;
+            String sourceName = graph.find(n.inputs.get(socket)).name;
             List<Vec3i> overwritten = null;
+            Map<Vec3i, String> prevOwners = null;
             if (!result.blocks.isEmpty()) {
                 for (Vec3i p : layer.blocks.keySet()) {
                     if (result.blocks.containsKey(p) && layerIncludes.test(p)) {
                         if (overwritten == null) overwritten = new ArrayList<>();
                         overwritten.add(p);
+                        if (result.winners.get(p) == null && priorLayers.size() > 1) {
+                            for (int j = priorLayers.size() - 1; j >= 0; j--) {
+                                if (priorLayers.get(j).blocks.containsKey(p)) {
+                                    if (prevOwners == null) prevOwners = new HashMap<>();
+                                    prevOwners.put(p, priorNames.get(j));
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
             }
-            overlay.accept(layer, layerIncludes);
+            overlay.accept(layer, layerIncludes, sourceName);
+            priorLayers.add(layer);
+            priorNames.add(sourceName);
             if (overwritten != null) {
-                String winner = graph.find(n.inputs.get(socket)).name;
                 for (Vec3i p : overwritten) {
-                    if (result.blocks.containsKey(p)) result.winners.put(p, winner);
+                    if (!result.blocks.containsKey(p)) continue;
+                    if (prevOwners != null && result.overlapNodes.containsKey(p)) {
+                        String prevOwner = prevOwners.get(p);
+                        if (prevOwner != null) {
+                            String incoming = layer.winners.getOrDefault(p, sourceName);
+                            result.overlapNodes.put(p, GraphEvaluator.formatOverlapNode(prevOwner, incoming));
+                        }
+                    }
+                    result.winners.put(p, sourceName);
                 }
             }
         }

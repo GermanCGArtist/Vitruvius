@@ -701,8 +701,48 @@ public final class WorkbenchTools {
                 if (regCount > 0) o.addProperty("regions", regCount);
             }
         }
-        if (scope == null || geo.overlaps == 0) o.addProperty("overlaps", geo.overlaps);
-        else o.addProperty("geometry_overlaps", geo.overlaps);
+        if (scope == null) {
+            o.addProperty("overlaps", geo.overlaps);
+            if (!geo.overlapPositions.isEmpty()) {
+                JsonArray ops = new JsonArray();
+                geo.overlapPositions.stream().limit(32).forEach(p -> ops.add(p.x() + "," + p.y() + "," + p.z()));
+                o.add("overlap_positions", ops);
+            }
+            if (!geo.overlapNodes.isEmpty()) {
+                JsonObject on = new JsonObject();
+                geo.overlapNodes.entrySet().stream().limit(16)
+                        .forEach(e -> on.addProperty(e.getKey().x() + "," + e.getKey().y() + "," + e.getKey().z(), e.getValue()));
+                o.add("overlap_nodes", on);
+            }
+        } else if (geo.overlaps == 0) {
+            o.addProperty("overlaps", 0);
+        } else {
+            List<Vec3i> scopedOverlaps = new ArrayList<>();
+            for (Vec3i p : geo.overlapPositions) {
+                if (scope.contains(p)) scopedOverlaps.add(p);
+            }
+            o.addProperty("overlaps", scopedOverlaps.size());
+            if (geo.overlapPositions.size() >= GraphEvaluator.Geometry.MAX_OVERLAP_POSITIONS) {
+                o.addProperty("overlap_positions_capped", true);
+            }
+            if (geo.overlaps != scopedOverlaps.size()) {
+                o.addProperty("geometry_overlaps", geo.overlaps);
+            }
+            if (!scopedOverlaps.isEmpty()) {
+                JsonArray ops = new JsonArray();
+                scopedOverlaps.stream().limit(32).forEach(p -> ops.add(p.x() + "," + p.y() + "," + p.z()));
+                o.add("overlap_positions", ops);
+                JsonObject on = new JsonObject();
+                for (Vec3i p : scopedOverlaps) {
+                    String who = geo.overlapNodes.get(p);
+                    if (who != null) {
+                        on.addProperty(p.x() + "," + p.y() + "," + p.z(), who);
+                        if (on.size() >= 16) break;
+                    }
+                }
+                if (!on.isEmpty()) o.add("overlap_nodes", on);
+            }
+        }
         return o;
     }
 

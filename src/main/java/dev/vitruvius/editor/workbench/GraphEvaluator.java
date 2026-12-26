@@ -780,7 +780,7 @@ public final class GraphEvaluator {
         long h = seed * 0x9E3779B97F4A7C15L + p.x() * 0xC2B2AE3D27D4EB4FL + p.y() * 0x165667B19E3779F9L + p.z() * 0x27D4EB2F165667C5L;
         return new SplittableRandom(h).nextDouble();
     }
-    private static String formatOverlapNode(String prev, String incoming) {
+    static String formatOverlapNode(String prev, String incoming) {
         if (prev == null || prev.isBlank()) return incoming;
         if (incoming == null || incoming.isBlank() || prev.equals(incoming)) return prev;
         return prev + " vs " + incoming;
@@ -966,14 +966,15 @@ public final class GraphEvaluator {
             case MIRROR -> {
                 Geometry source = geo(n,"geometry");
                 Vec3d pivot = SymmetryOps.resolvePivot(n, source, () -> vec3d(n, "pivot", n.pivot));
-                Geometry mirrored = SymmetryOps.mirror(n, source, pivot, sources, this::overlayTransformed);
-                if (n.keep) overlay(result,source,Vec3i.ZERO);
-                overlay(result,mirrored,Vec3i.ZERO);
+                String srcName = nodeName(n, "geometry");
+                Geometry mirrored = SymmetryOps.mirror(n, source, pivot, sources, this::overlayTransformed, srcName);
+                if (n.keep) overlay(result, source, Vec3i.ZERO, GridRotation.NONE, p -> true, true, srcName);
+                overlay(result, mirrored, Vec3i.ZERO, GridRotation.NONE, p -> true, true, n.keep ? n.name : srcName);
             }
             case SYMMETRY_ARRAY -> {
                 Geometry source = geo(n,"geometry");
                 Vec3d pivot = SymmetryOps.resolvePivot(n, source, () -> vec3d(n, "pivot", n.pivot));
-                SymmetryOps.symmetryArray(n, source, pivot, result, sources, this::overlayTransformed);
+                SymmetryOps.symmetryArray(n, source, pivot, result, sources, this::overlayTransformed, n.name);
             }
             case GROUP -> {
                 Geometry source = geo(n,"geometry");
@@ -1204,7 +1205,7 @@ public final class GraphEvaluator {
                 Vec3i offset = vec3i(n,"offset",n.vector);
                 Vec3d pivot = SymmetryOps.resolvePivot(n, source, () -> vec3d(n, "pivot", n.pivot));
                 UnaryOperator<Vec3i> move = SymmetryOps.rotationMove(rotation, pivot, offset);
-                overlayTransformed(result, source, move, rotation.equals(GridRotation.NONE) ? null : sources.blockRotation(rotation), p -> true, true);
+                overlayTransformed(result, source, move, rotation.equals(GridRotation.NONE) ? null : sources.blockRotation(rotation), p -> true, true, nodeName(n, "geometry"));
             }
             case ALIGN_TOP -> {
                 Geometry asset = geo(n,"asset");
@@ -1235,7 +1236,7 @@ public final class GraphEvaluator {
                     Geometry out = result;
                     MergeInputs.mergeVariadic(n, graph, out,
                             key -> geo(n, key),
-                            (layer, includes) -> overlay(out, layer, Vec3i.ZERO, GridRotation.NONE, includes));
+                            (layer, includes, sourceName) -> overlay(out, layer, Vec3i.ZERO, GridRotation.NONE, includes, true, sourceName));
                 }
             }
             case CUT -> {
