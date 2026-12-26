@@ -1912,6 +1912,25 @@ public final class WorkbenchWindow {
             if ((n.inputs.containsKey("block") || state != null && state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)
                     && ImGui.checkbox("Single door half",n.singleDoorHalf))
                 edit("Single door half",()->n.singleDoorHalf=!n.singleDoorHalf);
+            if (state != null && state.getBlock() instanceof net.minecraft.world.level.block.SignBlock
+                    || (n.inputs.containsKey("block") && n.signText != null)) {
+                ImString text=new ImString(n.signText==null?"":n.signText,256);
+                ImGui.textDisabled("Sign text (up to 4 lines)");
+                if (ImGui.inputTextMultiline("##sign-text-"+n.id,text,ImGui.getContentRegionAvailX(),ImGui.getTextLineHeight()*4.4f)) {
+                    String val=text.get();
+                    edit("Sign text",()->n.signText=val.isEmpty()?null:val);
+                }
+                String curColor=n.signColor==null?"black":n.signColor;
+                if (parameterCombo("Sign color",curColor)) {
+                    for (var dye : net.minecraft.world.item.DyeColor.values()) {
+                        String dyeName=dye.getSerializedName();
+                        if (ImGui.selectable(dyeName,dyeName.equals(curColor)))
+                            edit("Sign color",()->n.signColor=dyeName);
+                    }
+                    ImGui.endCombo();
+                }
+                if (ImGui.checkbox("Glowing text",n.signGlow)) edit("Glowing text",()->n.signGlow=!n.signGlow);
+            }
         }
         if (GraphEvaluator.supportsNeighborConnections(n.op)) {
             if (ImGui.checkbox("Connect panes, bars, fences, and walls",n.connectPanes))

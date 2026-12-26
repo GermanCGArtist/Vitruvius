@@ -134,6 +134,13 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
             geometry.put(other.offset(),new Cell(BlockStateParser.serialize(other.state()),null));
         }
     }
+    @Override public Object blockEntity(String state, String signText, String signColor, boolean signGlow) {
+        if (signText == null || signText.isBlank()) return null;
+        BlockState parsed = BlockParsing.parse(state);
+        if (parsed == null || !(parsed.getBlock() instanceof net.minecraft.world.level.block.SignBlock block)) return null;
+        boolean hanging = block instanceof net.minecraft.world.level.block.HangingSignBlock;
+        return SignTextData.toTag(hanging, signText, signColor, signGlow);
+    }
     @Override public void connectNeighbors(Geometry geometry) {
         Map<String,Optional<BlockState>> palette = new HashMap<>();
         Map<BlockState,String> serialized = new HashMap<>();

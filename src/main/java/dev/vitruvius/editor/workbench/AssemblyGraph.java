@@ -183,6 +183,10 @@ public final class AssemblyGraph {
         /** Drawn as its title bar only (H in the node editor). */
         public boolean collapsed;
         public boolean connectPanes, completeBeds, singleDoorHalf, invertMask;
+        /** Block nodes on signs: front-face text (newline-separated, max 4 lines), dye color name, and glowing flag. */
+        public String signText;
+        public String signColor = "black";
+        public boolean signGlow;
         public Vec3d vector = Vec3d.ZERO;
         public Vec3d otherVector = Vec3d.ZERO;
         public Vec3d thirdVector = Vec3d.ZERO;

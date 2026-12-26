@@ -75,6 +75,8 @@ public final class GraphEvaluator {
         default UnaryOperator<String> blockMirror(int axis) { return state -> state; }
         /** {@code block} with the properties of {@code from} that it also has (facing, half...), for Replace. */
         default String withProperties(String block, String from) { return block; }
+        /** Builds block entity data for a block placed by a BLOCK node (for example, waxed sign text), or null. */
+        default Object blockEntity(String state, String signText, String signColor, boolean signGlow) { return null; }
         /**
          * Identifies the current content of a source file, such as its modification times, so a cached result
          * of a source node is reused only while the file is unchanged. Null means the source is never cached.
@@ -1005,7 +1007,10 @@ public final class GraphEvaluator {
                 result.curves.add(path);
             }
             case BLOCK -> {
-                Cell block = new Cell((String)input(n,"block",n.block),null);
+                String state = (String)input(n,"block",n.block);
+                Object be = (n.signText != null && !n.signText.isBlank())
+                        ? sources.blockEntity(state, n.signText, n.signColor, n.signGlow) : null;
+                Cell block = new Cell(state,be);
                 result.put(Vec3i.ZERO,block);
                 if (n.completeBeds || !n.singleDoorHalf) sources.completeBlock(result,block,n.completeBeds,!n.singleDoorHalf);
             }

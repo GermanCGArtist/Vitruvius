@@ -97,6 +97,8 @@ final class SolidView {
     /** Per distinct quad of {@link #exposed}: atlas uv (null when flat) and draw colour. */
     private float[][] quadUv = new float[0][];
     private int[] quadColor = new int[0];
+    /** Signs with text extracted when {@link #previous} changes, drawn over the block faces in 3D. */
+    private List<SignTextData.Label> signLabels = List.of();
     private static final Vec3i[] NORMALS = {new Vec3i(0,-1,0),new Vec3i(0,1,0),new Vec3i(0,0,-1),
             new Vec3i(0,0,1),new Vec3i(-1,0,0),new Vec3i(1,0,0)};
     private double u(double x,double z) { return x*cy-z*sy; }
@@ -145,6 +147,14 @@ final class SolidView {
                 quadUv[i] = uv;
                 quadColor[i] = ImGui.getColorU32(((rgb>>16)&255)*shade,((rgb>>8)&255)*shade,(rgb&255)*shade,1f);
             }
+            List<SignTextData.Label> labels = new ArrayList<>();
+            for (var entry : g.blocks.entrySet()) {
+                var cell = entry.getValue();
+                if (cell.blockEntity() == null) continue;
+                var label = SignTextData.extract(entry.getKey(), cell.state(), cell.blockEntity());
+                if (label != null) labels.add(label);
+            }
+            signLabels = labels.isEmpty() ? List.of() : labels;
         }
         if (perspective) {
             eyeView = FaceSet.perspective(exposed,new FaceSet.Eye(eyeX,eyeY,eyeZ,yaw,pitch,tanX,tanY),eyeView);
@@ -474,6 +484,7 @@ final class SolidView {
         if (hitFace>=0) hit=new Hit(new Vec3i(exposed.x[hitFace],exposed.y[hitFace],exposed.z[hitFace]),normal(hitFace));
         if (usingAtlas) dl.popTextureID();
         if (stale) dl.addRectFilled(x,y,x+w,y+h,Ui.c(MubTheme.BG,.6f));
+        if (!signLabels.isEmpty() && pixels >= 8) drawSignTexts(dl, x, y, x + w, y + h);
         if (ghost!=null) drawGhost(dl,ghost);
         else { ghostProjection=null; ghostQuads=List.of(); }
         fieldHover = null;
@@ -580,6 +591,69 @@ final class SolidView {
         }
         quads.sort(Comparator.comparingDouble(Quad::depth));
         return quads;
+    }
+
+    private void drawSignTexts(ImDrawList dl, float left, float top, float right, float bottom) {
+        var font = ImGui.getFont();
+        float baseSize = Math.max(1f, ImGui.getFontSize());
+        Vec3d half = new Vec3d(0.5, 0.5, 0.5);
+        Vec3d orthoCam = forward().scale(-1);
+        for (SignTextData.Label label : signLabels) {
+            Vec3d c = label.center();
+            Vec3d toCam = perspective
+                    ? new Vec3d(eyeX - c.x(), eyeY - c.y(), eyeZ - c.z()).normalize()
+                    : orthoCam;
+            if (label.normal().dot(toCam) <= 0.1) continue;
+            float cx = px(c.x(), c.y(), c.z()), cyS = py(c.x(), c.y(), c.z());
+            if (Float.isNaN(cx) || Float.isNaN(cyS) || cx < left - 120 || cx > right + 120 || cyS < top - 80 || cyS > bottom + 80)
+                continue;
+            Vec3d hr = label.right().scale(label.plateWidth() * 0.5);
+            double hh = label.plateHeight() * 0.5;
+            float lx = px(c.x() - hr.x(), c.y(), c.z() - hr.z());
+            float rx = px(c.x() + hr.x(), c.y(), c.z() + hr.z());
+            float ly = py(c.x() - hr.x(), c.y(), c.z() - hr.z());
+            float ry = py(c.x() + hr.x(), c.y(), c.z() + hr.z());
+            float tx = px(c.x(), c.y() + hh, c.z()), ty = py(c.x(), c.y() + hh, c.z());
+            float bx = px(c.x(), c.y() - hh, c.z()), by = py(c.x(), c.y() - hh, c.z());
+            if (Float.isNaN(lx) || Float.isNaN(rx) || Float.isNaN(tx) || Float.isNaN(bx)) continue;
+            float screenW = (float) Math.hypot(rx - lx, ry - ly);
+            float screenH = (float) Math.hypot(bx - tx, by - ty);
+            if (screenW < 18f || screenH < 9f) continue;
+            if (!sees(c.sub(half))) continue;
+
+            int activeLines = 0;
+            for (String line : label.lines()) if (!line.isEmpty()) activeLines++;
+            if (activeLines == 0) continue;
+            float fontSize = Math.clamp(screenH / 4.4f, 6f, 20f);
+            float maxLineW = 0f;
+            for (String line : label.lines()) {
+                if (line.isEmpty()) continue;
+                float lw = ImGui.calcTextSizeX(line) * (fontSize / baseSize);
+                if (lw > maxLineW) maxLineW = lw;
+            }
+            if (maxLineW > screenW * 0.96f && maxLineW > 0f) {
+                fontSize = Math.max(5.5f, fontSize * (screenW * 0.96f / maxLineW));
+            }
+            int fSize = Math.max(5, Math.round(fontSize));
+            float lineH = fSize * 1.08f;
+            float startY = cyS - (4 * lineH) * 0.5f;
+            int col = Ui.c(label.rgb(), 1f);
+            int outline = label.glow() ? Ui.c(label.rgb() == 0x101010 ? 0xD8FFE8 : 0x101010, 0.95f) : 0;
+            for (int i = 0; i < 4; i++) {
+                String line = label.lines()[i];
+                if (line.isEmpty()) continue;
+                float lw = ImGui.calcTextSizeX(line) * (fSize / baseSize);
+                float txLine = cx - lw * 0.5f;
+                float tyLine = startY + i * lineH;
+                if (label.glow()) {
+                    dl.addText(font, fSize, txLine - 1f, tyLine, outline, line);
+                    dl.addText(font, fSize, txLine + 1f, tyLine, outline, line);
+                    dl.addText(font, fSize, txLine, tyLine - 1f, outline, line);
+                    dl.addText(font, fSize, txLine, tyLine + 1f, outline, line);
+                }
+                dl.addText(font, fSize, txLine, tyLine, col, line);
+            }
+        }
     }
 
     private void drawGhost(ImDrawList dl,GraphEvaluator.Geometry ghost) {
