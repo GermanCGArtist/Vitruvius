@@ -554,6 +554,8 @@ public final class GraphScript {
         return switch (n.inputType(socket)) {
             case NUMBER -> switch (socket) {
                 case "count", "seed", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2", "axis", "octaves", "roughness" -> socket;
+                case "steps" -> "stairSteps";
+                case "width" -> "stairWidth";
                 case "a" -> n.op == Op.MATH || n.op == Op.PYTHON ? "mathA" : null;
                 case "min", "along", "low" -> "mathA";
                 case "c", "high", "show", "condition" -> "mathC";
@@ -593,6 +595,7 @@ public final class GraphScript {
             case FIELD_REMAP -> field.equals("mathA") ? "low" : field.equals("mathC") ? "high" : field;
             case FIELD_MATH -> field.equals("value") ? "factor" : field;
             case MASK -> field.equals("value") ? "clearance" : field;
+            case STAIR_FLIGHT -> field.equals("stairSteps") ? "steps" : field.equals("stairWidth") ? "width" : field;
             default -> field;
         };
     }

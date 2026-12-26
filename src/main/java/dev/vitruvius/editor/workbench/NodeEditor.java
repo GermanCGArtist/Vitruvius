@@ -126,7 +126,7 @@ final class NodeEditor {
     /** High-contrast Houdini-inspired muted-bright fill for each node pill category. */
     private static int pillColor(Op op) {
         return switch (op) {
-            case BLOCK, SHAPE, SOURCE -> 0x6E9F94;
+            case BLOCK, SHAPE, SOURCE, STAIR_FLIGHT -> 0x6E9F94;
             case TRANSFORM, ARRAY, ALIGN_TOP, MERGE, CUT, CLIP, EDIT, INSTANCE -> 0x7A90AD;
             case ASSEMBLY -> 0xC7AE7A;
             case REPEAT -> 0xB79BD0;
@@ -139,7 +139,7 @@ final class NodeEditor {
             case BLOCK_STATE -> 0xC9986B;
             case SWITCH -> 0xA88BC9;
             case NULL, DOT, OBJECT_MERGE -> 0x8E949E;
-            case ASSIGN_ROLE, MIRROR, REPLACE, SHELL -> 0x7A90AD;
+            case ASSIGN_ROLE, MIRROR, REPLACE, SHELL, SET_PROPERTY -> 0x7A90AD;
             case GROUP, BLAST -> 0xC98B6B;
             case CURVE, CURVE_LINE, CURVE_CIRCLE -> 0x8FB86A;
             case CURVE_POINTS -> 0xBA7E96;
@@ -1247,7 +1247,7 @@ final class NodeEditor {
 
     private static String icon(Op op) {
         return switch (op) {
-            case SHAPE -> "shape";
+            case SHAPE, STAIR_FLIGHT -> "shape";
             case BLOCK, BLOCK_STATE -> "object";
             case ASSEMBLY -> "assembly";
             case REPEAT -> "sync";
@@ -1280,7 +1280,7 @@ final class NodeEditor {
             case MIRROR -> "mirror";
             case GROUP -> "group";
             case BLAST -> "trash";
-            case REPLACE -> "brush";
+            case REPLACE, SET_PROPERTY -> "brush";
             case ASSIGN_ROLE, SHELL -> "box";
             case CURVE, CURVE_LINE, CURVE_CIRCLE -> "shape";
             case CURVE_POINTS -> "loose";
@@ -1356,6 +1356,14 @@ final class NodeEditor {
             case REPEAT -> (n.inputs.containsKey("count") ? "" : n.count + " x ") + (n.feedback ? "feedback" : "merged");
             case RANDOM -> n.inputs.containsKey("min") || n.inputs.containsKey("max") ? ""
                     : Vec3d.fmt(n.mathA) + " to " + Vec3d.fmt(n.value) + (n.randomInteger ? " int" : "");
+            case SET_PROPERTY -> {
+                String id = n.inputs.containsKey("block") || n.block.isBlank() ? "" : "→ " + n.block.replace("minecraft:", "");
+                String props = n.properties == null || n.properties.isBlank() ? "" : n.properties;
+                yield id.isEmpty() ? props : props.isEmpty() ? id : id + " · " + props;
+            }
+            case STAIR_FLIGHT -> n.stairSteps + " x " + n.stairWidth + " · "
+                    + (n.stairFacing == null || n.stairFacing.isBlank() ? "east" : n.stairFacing)
+                    + (n.stairSolid ? "" : " · open");
             default -> "";
         };
         return detail.isEmpty() ? op : op + " · " + detail;
@@ -1769,7 +1777,7 @@ final class NodeEditor {
     }
 
     private static final List<Map.Entry<String, List<Op>>> CATEGORIES = List.of(
-            Map.entry("Generate", List.of(Op.BLOCK, Op.SHAPE)),
+            Map.entry("Generate", List.of(Op.BLOCK, Op.SHAPE, Op.STAIR_FLIGHT)),
             Map.entry("Input", List.of(Op.NUMBER, Op.BLOCK_STATE)),
             Map.entry("Geometry", List.of(Op.EDIT, Op.TRANSFORM, Op.MIRROR, Op.ARRAY, Op.ALIGN_TOP, Op.MERGE, Op.CUT, Op.CLIP, Op.ASSIGN_ROLE, Op.SHELL, Op.INSTANCE)),
             Map.entry("Measure", List.of(Op.BOUNDS)),
@@ -1778,7 +1786,7 @@ final class NodeEditor {
             Map.entry("Points", List.of(Op.SURFACE, Op.MASK, Op.SCATTER, Op.FILTER_POINTS)),
             Map.entry("Field", List.of(Op.NOISE, Op.FIELD_MATH, Op.FIELD_REMAP, Op.SAMPLE_FIELD, Op.PAINT_BY_FIELD)),
             Map.entry("Curve", List.of(Op.CURVE, Op.CURVE_LINE, Op.CURVE_CIRCLE, Op.CURVE_INSTANCE, Op.CURVE_POINTS, Op.CURVE_BLOCKS, Op.CURVE_TRIM, Op.CURVE_MEASURE, Op.CURVE_SAMPLE)),
-            Map.entry("Groups", List.of(Op.GROUP, Op.BLAST, Op.REPLACE)),
+            Map.entry("Groups", List.of(Op.GROUP, Op.BLAST, Op.REPLACE, Op.SET_PROPERTY)),
             Map.entry("Utility", List.of(Op.SWITCH, Op.NULL, Op.OBJECT_MERGE, Op.DOT, Op.PYTHON)),
             Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.REPEAT, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT, Op.BLOCK_STATE_INPUT, Op.CURVE_INPUT, Op.FIELD_INPUT)));
 

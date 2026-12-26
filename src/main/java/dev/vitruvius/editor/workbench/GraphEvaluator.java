@@ -70,11 +70,18 @@ public final class GraphEvaluator {
         Geometry load(String path);
         default UnaryOperator<String> blockRotation(GridRotation rotation) { return state -> state; }
         default void completeBlock(Geometry geometry, Cell anchor, boolean beds, boolean doors) {}
+        default void completeBlock(Geometry geometry, Cell anchor, boolean beds, boolean doors, boolean chests) {
+            completeBlock(geometry, anchor, beds, doors);
+        }
         default void connectNeighbors(Geometry geometry) {}
         /** A block state mirrored across axis 0 (X), 1 (Y) or 2 (Z): stairs, doors and logs turn to match. */
         default UnaryOperator<String> blockMirror(int axis) { return state -> state; }
         /** {@code block} with the properties of {@code from} that it also has (facing, half...), for Replace. */
         default String withProperties(String block, String from) { return block; }
+        /** Sets properties and/or swaps block ID while optionally keeping compatible properties. */
+        default String setProperties(String state, String targetBlock, String properties, boolean keepProperties) {
+            return BlockPropertyOps.applyHeadless(state, targetBlock, properties, keepProperties);
+        }
         /** Builds block entity data for a block placed by a BLOCK node (for example, waxed sign text), or null. */
         default Object blockEntity(String state, String signText, String signColor, boolean signGlow) { return null; }
         /**
@@ -441,6 +448,8 @@ public final class GraphEvaluator {
                 case "x" -> n.vector.x();
                 case "y" -> n.vector.y();
                 case "z" -> n.vector.z();
+                case "steps" -> (double) n.stairSteps;
+                case "width" -> (double) n.stairWidth;
                 default -> n.value;
             };
             case VECTOR -> switch (key) {
@@ -676,13 +685,7 @@ public final class GraphEvaluator {
         return present;
     }
     /** "stone_bricks[...]" to "minecraft:stone_bricks"; null for a blank filter. */
-    static String blockId(String state) {
-        if (state == null || state.isBlank()) return null;
-        String id = state.strip();
-        int props = id.indexOf('[');
-        if (props >= 0) id = id.substring(0,props);
-        return id.contains(":") ? id : "minecraft:" + id;
-    }
+    static String blockId(String state) { return BlockPropertyOps.blockId(state); }
     /** A stable random number in [0, 1) for a position and seed, the same in every evaluation. */
     static double chance(long seed, Vec3i p) {
         long h = seed * 0x9E3779B97F4A7C15L + p.x() * 0xC2B2AE3D27D4EB4FL + p.y() * 0x165667B19E3779F9L + p.z() * 0x27D4EB2F165667C5L;
@@ -936,11 +939,27 @@ public final class GraphEvaluator {
                     if (share < 1 && chance(seed,p) >= share) continue;
                     String state = !n.keepProperties || to.contains("[") ? to
                             : states.computeIfAbsent(old.state(), from -> sources.withProperties(to,from));
-                    // put() drops group membership: keep the replaced block in its groups
-                    List<Set<Vec3i>> in = new ArrayList<>();
-                    for (Set<Vec3i> g : result.groups.values()) if (g.contains(p)) in.add(g);
-                    result.put(p,new Cell(state,null));
-                    for (Set<Vec3i> g : in) g.add(p);
+                    putPreservingGroups(result, p, new Cell(state, null));
+                }
+                Diagnostic warning = BlockPropertyOps.replaceKeepPropsWarning(n, origin(n), to);
+                if (warning != null) result.notes.add(warning);
+            }
+            case SET_PROPERTY -> {
+                Geometry source = geo(n, "geometry");
+                overlay(result, source, Vec3i.ZERO);
+                String targetBlock = (String) input(n, "block", n.block);
+                String props = n.properties == null ? "" : n.properties;
+                BlockPropertyOps.parseProperties(props);
+                String match = blockId(n.match);
+                Map<String, String> states = new HashMap<>();
+                for (Vec3i p : selection(source, n.group)) {
+                    Cell old = result.blocks.get(p);
+                    if (old == null || (match != null && !match.equals(blockId(old.state())))) continue;
+                    String state = states.computeIfAbsent(old.state(),
+                            from -> sources.setProperties(from, targetBlock, props, n.keepProperties));
+                    boolean keepBe = targetBlock == null || targetBlock.isBlank()
+                            || Objects.equals(blockId(targetBlock), blockId(old.state()));
+                    putPreservingGroups(result, p, new Cell(state, keepBe ? old.blockEntity() : null));
                 }
             }
             case PYTHON -> {
@@ -1012,7 +1031,16 @@ public final class GraphEvaluator {
                         ? sources.blockEntity(state, n.signText, n.signColor, n.signGlow) : null;
                 Cell block = new Cell(state,be);
                 result.put(Vec3i.ZERO,block);
-                if (n.completeBeds || !n.singleDoorHalf) sources.completeBlock(result,block,n.completeBeds,!n.singleDoorHalf);
+                if (n.completeBeds || !n.singleDoorHalf || n.completeChests)
+                    sources.completeBlock(result,block,n.completeBeds,!n.singleDoorHalf,n.completeChests);
+            }
+            case STAIR_FLIGHT -> {
+                int steps = intNumber(n, "steps", n.stairSteps);
+                int width = intNumber(n, "width", n.stairWidth);
+                String tread = (String) input(n, "block", n.block);
+                String fill = (String) input(n, "fill", n.fill);
+                StairFlightGenerator.generate(result, steps, width, n.stairFacing, n.stairSolid,
+                        n.stairLandingStart, n.stairLandingEnd, tread, fill, this::budget);
             }
             case SHAPE -> {
                 Vec3i size = vec3i(n, "size", n.vector);
@@ -1388,6 +1416,14 @@ public final class GraphEvaluator {
         Vec3i center = new Vec3i((min.x() + max.x() - 1) / 2, (min.y() + max.y() - 1) / 2, (min.z() + max.z() - 1) / 2);
         return keep.test(center) ? box : null;
     }
+    /** Replaces {@code p} without dropping any group memberships that {@link Geometry#put} clears. */
+    private static void putPreservingGroups(Geometry result, Vec3i p, Cell cell) {
+        List<Set<Vec3i>> in = new ArrayList<>();
+        for (Set<Vec3i> g : result.groups.values()) if (g.contains(p)) in.add(g);
+        result.put(p, cell);
+        for (Set<Vec3i> g : in) g.add(p);
+    }
+
     private static BlockSlot shapeSlot(String state) {
         return state.isBlank() ? BlockSlot.air() : BlockSlot.single(state);
     }
