@@ -61,6 +61,9 @@ public final class WorkbenchWindow {
                               Map<String,Map<String,Object>> readouts) {}
     /** Geometry of the templated nodes, drawn see-through in the preview; null when none. */
     private GraphEvaluator.Geometry ghost;
+    /** Optional read-only snapshot of nearby Minecraft world blocks for contextual editing in the workbench. */
+    private GraphEvaluator.Geometry worldRef;
+    private boolean showWorldRef;
     private Map<String,GraphEvaluator.NodeStats> nodeStats=Map.of();
     private Map<String,Field.Image> fieldImages=Map.of();
     private Map<String,Map<String,Object>> assemblyReadouts=Map.of();
@@ -838,11 +841,18 @@ public final class WorkbenchWindow {
                 ImGui.endCombo();
             }
         }
+        toolbarItem("World ref",ImGui.getFrameHeight());
+        if (ImGui.checkbox("World ref",showWorldRef)) {
+            showWorldRef=!showWorldRef;
+            worldRef=showWorldRef?captureWorldRef(session):null;
+        }
+        Ui.tooltip("Show a translucent reference snapshot of nearby Minecraft world blocks around the active assembly or player.");
         viewportTools(session);
         float problems=annotations.open()?Math.min(ImGui.getContentRegionAvailY()*.32f,150*Ui.s()):0;
         view.stale=failure!=null && preview!=null;
         ImGui.beginChild("##solid",0,problems>0?-problems:0,true,ImGuiWindowFlags.NoScrollbar|ImGuiWindowFlags.NoScrollWithMouse);
-        SolidView.Hit hit=view.draw(preview,ghost,Math.max(1,ImGui.getContentRegionAvailX()),Math.max(1,ImGui.getContentRegionAvailY()-ImGui.getFrameHeightWithSpacing()));
+        GraphEvaluator.Geometry viewGhost=combinedGhost();
+        SolidView.Hit hit=view.draw(preview,viewGhost,Math.max(1,ImGui.getContentRegionAvailX()),Math.max(1,ImGui.getContentRegionAvailY()-ImGui.getFrameHeightWithSpacing()));
         if (!ImGui.isMouseDown(0)) { strokeActive=false; painted.clear(); }
         if (hit!=null && !overlay.consumed && ImGui.isMouseClicked(0) && selected.op==Op.EDIT && !tool.equals("Inspect")) strokeActive=true;
         if (hit!=null && strokeActive) paint(hit);
@@ -857,6 +867,48 @@ public final class WorkbenchWindow {
         else overlay.clearPreview();
         ImGui.endChild();
     }
+    /** Combines templated node ghosts with the optional world context reference without mutating either. */
+    private GraphEvaluator.Geometry combinedGhost() {
+        if (!showWorldRef || worldRef == null || worldRef.blocks.isEmpty()) return ghost;
+        if (ghost == null || ghost.blocks.isEmpty()) return worldRef;
+        GraphEvaluator.Geometry merged = new GraphEvaluator.Geometry();
+        merged.blocks.putAll(worldRef.blocks);
+        merged.blocks.putAll(ghost.blocks);
+        return merged;
+    }
+
+    private static GraphEvaluator.Geometry captureWorldRef(EditorSession session) {
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc == null || mc.level == null) return null;
+        Vec3i origin = Vec3i.ZERO;
+        if (session != null && session.selection.active() != null
+                && session.scene().byId(session.selection.active()) instanceof dev.vitruvius.editor.core.Node active) {
+            origin = session.scene().worldTransform(active).pos();
+        } else if (mc.player != null) {
+            var bp = mc.player.blockPosition();
+            origin = new Vec3i(bp.getX(), bp.getY(), bp.getZ());
+        }
+        GraphEvaluator.Geometry out = new GraphEvaluator.Geometry();
+        int r = 14, minY = mc.level.getMinY(), maxY = mc.level.getMaxY();
+        var mpos = new net.minecraft.core.BlockPos.MutableBlockPos();
+        int count = 0, limit = 8192;
+        for (int dy = -6; dy <= 12 && count < limit; dy++) {
+            int wy = origin.y() + dy;
+            if (wy < minY || wy >= maxY) continue;
+            for (int dz = -r; dz <= r && count < limit; dz++) {
+                for (int dx = -r; dx <= r && count < limit; dx++) {
+                    mpos.set(origin.x() + dx, wy, origin.z() + dz);
+                    var st = mc.level.getBlockState(mpos);
+                    if (st.isAir()) continue;
+                    out.blocks.put(new Vec3i(dx, dy, dz),
+                            new GraphEvaluator.Cell(dev.vitruvius.shape.mc.BlockParsing.format(st), null));
+                    count++;
+                }
+            }
+        }
+        return out;
+    }
+
     /** Splines, handles and findings: what the viewport shows besides blocks. */
     private void viewportTools(EditorSession session) {
         toolbarItem("Edit Spline");
@@ -1714,25 +1766,46 @@ public final class WorkbenchWindow {
     private void drawPalette(Node n) {
         ImGui.separatorText("Palette");
         ImGui.textDisabled("Each block gets the last entry its value reaches. Blank keeps the block.");
+        if (!n.paint.isEmpty()) {
+            float barW = Math.max(80f, ImGui.getContentRegionAvailX());
+            float barH = 14f * Ui.s();
+            float bx = ImGui.getCursorScreenPosX(), by = ImGui.getCursorScreenPosY();
+            var dl = ImGui.getWindowDrawList();
+            List<PaintStop> sorted = new ArrayList<>(n.paint);
+            sorted.sort(Comparator.comparingDouble(PaintStop::at));
+            double lo = Math.min(0.0, sorted.getFirst().at()), hi = Math.max(1.0, sorted.getLast().at());
+            double span = Math.max(1e-6, hi - lo);
+            dl.addRectFilled(bx, by, bx + barW, by + barH, Ui.c(MubTheme.SURFACE));
+            for (int i = 0; i < sorted.size(); i++) {
+                double a = (sorted.get(i).at() - lo) / span;
+                double b = i + 1 < sorted.size() ? (sorted.get(i + 1).at() - lo) / span : 1.0;
+                float x0 = bx + (float) Math.clamp(a, 0, 1) * barW;
+                float x1 = bx + (float) Math.clamp(b, 0, 1) * barW;
+                String blk = sorted.get(i).block();
+                int rgb = blk == null || blk.isBlank() ? 0x3A3F47 : PreviewImage.color(blk);
+                dl.addRectFilled(x0, by, Math.max(x0 + 1, x1), by + barH, Ui.c(rgb));
+                dl.addLine(x0, by, x0, by + barH, Ui.c(MubTheme.BG), 1f);
+            }
+            dl.addRect(bx, by, bx + barW, by + barH, Ui.c(MubTheme.LINE));
+            ImGui.dummy(barW, barH + 2f * Ui.s());
+        }
         for (int i=0;i<n.paint.size();i++) {
             int index=i;
             PaintStop stop=n.paint.get(i);
             ImGui.pushID("stop"+i);
             float[] at={(float)stop.at()};
-            ImGui.setNextItemWidth(70*Ui.s());
+            ImGui.setNextItemWidth(62*Ui.s());
             boolean dragged=ImGui.dragFloat("##at",at,0.01f,-Float.MAX_VALUE,Float.MAX_VALUE,"%.2f");
             if (ImGui.isItemActivated()) numericEdited=false;
             if (dragged && Float.isFinite(at[0])) numericChange(()->n.paint.set(index,new PaintStop(at[0],n.paint.get(index).block())));
             if (ImGui.isItemDeactivated()) numericEdited=false;
             ImGui.sameLine();
-            float browseWidth=ImGui.calcTextSizeX(BlockBrowser.BUTTON_LABEL)+2*ImGui.getStyle().getFramePaddingX()+ImGui.getStyle().getItemSpacingX();
             float removeWidth=ImGui.getFrameHeight()+ImGui.getStyle().getItemSpacingX();
-            ImGui.setNextItemWidth(Math.max(60,ImGui.getContentRegionAvailX()-browseWidth-removeWidth));
-            ImString block=new ImString(stop.block(),256);
-            if (ImGui.inputTextWithHint("##block","keep",block))
-                edit("Palette block",()->n.paint.set(index,new PaintStop(n.paint.get(index).at(),block.get().trim())));
-            ImGui.sameLine();
-            blockBrowser.draw(stop.block(),id->edit("Palette block",()->n.paint.set(index,new PaintStop(n.paint.get(index).at(),id))));
+            dev.vitruvius.editor.view.BlockSelector.SHARED.drawField(
+                    "paint-"+n.id+"-"+i, stop.block(),
+                    dev.vitruvius.editor.view.BlockSelector.Options.OPTIONAL_KEEP,
+                    removeWidth,
+                    val -> edit("Palette block", () -> n.paint.set(index, new PaintStop(n.paint.get(index).at(), val))));
             ImGui.sameLine();
             if (ImGui.button("x")) { edit("Remove palette entry",()->n.paint.remove(index)); ImGui.popID(); break; }
             ImGui.popID();
@@ -2023,8 +2096,10 @@ public final class WorkbenchWindow {
             if (n.path.endsWith(".lasm") && ImGui.button("Enter assembly")) openLinked(n);
         }
         if (n.op==Op.EDIT) {
-            ImString b=new ImString(brush,256);
-            if (ImGui.inputText(parameterField("Brush block",0),b)) brush=b.get();
+            parameterLabel("Brush block");
+            dev.vitruvius.editor.view.BlockSelector.SHARED.drawField(
+                    "edit-brush-"+n.id, brush, dev.vitruvius.editor.view.BlockSelector.Options.SINGLE,
+                    val -> brush = val);
             if (parameterCombo("Tool",tool)) {
                 for (String m:List.of("Inspect","Add","Replace","Erase")) if (ImGui.selectable(m)) {tool=m; if (!flag.equals(n.id)) { flag=n.id; changed=true; fitOnPreviewArrival=true; }}
                 ImGui.endCombo();
@@ -2034,7 +2109,8 @@ public final class WorkbenchWindow {
     }
 
     private void drawMask(Node n) {
-        string("Blocks",n.pattern==null?"":n.pattern,v->n.pattern=v);
+        blockField("Blocks", "mask-pattern", n.pattern==null?"":n.pattern, v->n.pattern=v, null, n,
+                dev.vitruvius.editor.view.BlockSelector.Options.PATTERN);
         Ui.tooltip("Blocks to pick, separated by commas: dirt, grass_block, *_log.\nAdd state properties to pick by orientation: oak_log[axis=y], *_stairs[facing=north].\nLeave blank for every block.");
         if (ImGui.checkbox("Exclude these blocks",n.invertMask)) edit("Exclude blocks",()->n.invertMask=!n.invertMask);
         Ui.tooltip("Pick every block except the ones listed.");
@@ -2049,7 +2125,7 @@ public final class WorkbenchWindow {
         }
     }
 
-    static String parameterField(String label,float trailingWidth) {
+    static void parameterLabel(String label) {
         int marker=label.indexOf("##");
         String caption=marker<0?label:label.substring(0,marker);
         float scale=Ui.s();
@@ -2062,6 +2138,11 @@ public final class WorkbenchWindow {
             ImGui.sameLine(0,0);
             ImGui.setCursorPosX(fieldX);
         } else ImGui.textWrapped(caption);
+    }
+
+    static String parameterField(String label,float trailingWidth) {
+        parameterLabel(label);
+        float scale=Ui.s();
         float fieldWidth=ImGui.getContentRegionAvailX();
         if (fieldWidth-trailingWidth>=100*scale) fieldWidth-=trailingWidth;
         ImGui.setNextItemWidth(Math.clamp(fieldWidth,1,360*scale));
@@ -2090,15 +2171,16 @@ public final class WorkbenchWindow {
         blockField(label,"block",node.block,v->node.block=v,reference,node);
     }
     private void blockField(String label,String idSuffix,String current,java.util.function.Consumer<String> setter,String reference,Node node) {
+        blockField(label,idSuffix,current,setter,reference,node,dev.vitruvius.editor.view.BlockSelector.Options.SINGLE);
+    }
+    private void blockField(String label,String idSuffix,String current,java.util.function.Consumer<String> setter,String reference,Node node,
+                            dev.vitruvius.editor.view.BlockSelector.Options options) {
         String cur=current==null?"":current;
-        String browse=BlockBrowser.BUTTON_LABEL;
-        float browseWidth=ImGui.calcTextSizeX(browse)+2*ImGui.getStyle().getFramePaddingX()+ImGui.getStyle().getItemSpacingX();
-        string(label,cur,setter,browseWidth);
+        parameterLabel(label);
+        dev.vitruvius.editor.view.BlockSelector.SHARED.drawField(
+                (node!=null?node.id:"wb")+"-"+idSuffix, cur, options,
+                id->edit("Choose block",()->setter.accept(id)));
         if (reference!=null && node!=null) refMenu(node,reference);
-        toolbarItem(browse);
-        ImGui.pushID((node!=null?node.id:"")+"-"+idSuffix);
-        blockBrowser.draw(cur,id->edit("Choose block",()->setter.accept(id)));
-        ImGui.popID();
     }
     private void mathModeScalar(Node n) {
         if (!parameterCombo("Operation",NodeMath.label(n.math))) return;
@@ -2367,6 +2449,31 @@ public final class WorkbenchWindow {
             number("Step (0 = auto)", ui.step, v -> ui.step = Math.max(0.0, v));
             Ui.tooltip("Scrub/slider step increment. Set 0 for automatic stepping.");
         }
+        if (n.op == Op.NUMBER_INPUT) {
+            ParamUiSpec.Widget curWidget = ui.widget == null ? ParamUiSpec.Widget.AUTO : ui.widget;
+            if (parameterCombo("Widget", curWidget.label)) {
+                for (ParamUiSpec.Widget opt : ParamUiSpec.Widget.values()) {
+                    if (ImGui.selectable(opt.label, opt == curWidget)) edit("Parameter widget", () -> ui.widget = opt);
+                }
+                ImGui.endCombo();
+            }
+            if (curWidget == ParamUiSpec.Widget.CHOICE || (ui.choices != null && !ui.choices.isEmpty())) {
+                String joined = String.join(", ", ui.choices == null ? List.of() : ui.choices);
+                string("Choices (comma)", joined, v -> {
+                    List<String> list = new ArrayList<>();
+                    for (String part : v.split(",")) {
+                        String t = part.strip();
+                        if (!t.isEmpty()) list.add(t);
+                    }
+                    ui.choices = list;
+                });
+                Ui.tooltip("Dropdown labels mapped to 0, 1, 2…");
+            }
+        }
+        string("Visible when", ui.visibleWhen, v -> ui.visibleWhen = v);
+        Ui.tooltip("Condition against sibling input names/IDs, e.g. hasRoof=1 or !flat && mode!=0");
+        string("Enabled when", ui.enabledWhen, v -> ui.enabledWhen = v);
+        Ui.tooltip("Disable parameter unless this condition is true.");
     }
 
     private void drawVectorInput(Node port, String label) {
@@ -2402,32 +2509,42 @@ public final class WorkbenchWindow {
     private void drawNumericInput(AssemblyGraph owner, Node input, String label) {
         var control = PythonNode.exposedControl(owner, input);
         ParamUiSpec ui = input.paramUi;
-        if (control != null && control.type() == PythonNode.ParamType.CHOICE && !control.choices().isEmpty()) {
-            int current = Math.clamp((int) Math.round(input.value), 0, control.choices().size() - 1);
-            if (parameterCombo(label, control.choices().get(current))) {
-                for (int i = 0; i < control.choices().size(); i++) {
+        ParamUiSpec.Widget widget = ui != null && ui.widget != null ? ui.widget : ParamUiSpec.Widget.AUTO;
+        List<String> choices = ui != null && ui.choices != null && !ui.choices.isEmpty()
+                ? ui.choices : (control != null ? control.choices() : List.of());
+        boolean isChoice = (widget == ParamUiSpec.Widget.CHOICE && !choices.isEmpty())
+                || (widget == ParamUiSpec.Widget.AUTO && control != null && control.type() == PythonNode.ParamType.CHOICE && !choices.isEmpty());
+        boolean isBool = widget == ParamUiSpec.Widget.TOGGLE
+                || (widget == ParamUiSpec.Widget.AUTO && control != null && control.type() == PythonNode.ParamType.BOOL);
+        boolean isSeed = widget == ParamUiSpec.Widget.SEED;
+        if (isChoice) {
+            int current = Math.clamp((int) Math.round(input.value), 0, choices.size() - 1);
+            if (parameterCombo(label, choices.get(current))) {
+                for (int i = 0; i < choices.size(); i++) {
                     int choice = i;
-                    if (ImGui.selectable(control.choices().get(i) + "##" + i, current == i))
+                    if (ImGui.selectable(choices.get(i) + "##" + i, current == i))
                         edit("Set " + input.name, () -> input.value = choice);
                 }
                 ImGui.endCombo();
             }
             if (ui != null && !ui.tooltip.isBlank()) Ui.tooltip(ui.tooltip);
-        } else if (control != null && control.type() == PythonNode.ParamType.BOOL) {
+        } else if (isBool) {
             if (ImGui.checkbox(label, input.value != 0))
                 edit("Set " + input.name, () -> input.value = input.value == 0 ? 1 : 0);
             if (ui != null && !ui.tooltip.isBlank()) Ui.tooltip(ui.tooltip);
         } else {
-            boolean isInt = input.integer || (control != null && control.type() == PythonNode.ParamType.INT);
+            boolean isInt = input.integer || isSeed || widget == ParamUiSpec.Widget.COLOR
+                    || (control != null && control.type() == PythonNode.ParamType.INT);
             String unit = ui != null ? ui.unit.strip() : "";
-            float unitW = unit.isEmpty() ? 0 : ImGui.calcTextSizeX(unit) + ImGui.getStyle().getItemSpacingX();
+            float rollW = isSeed ? 42 * Ui.s() + ImGui.getStyle().getItemSpacingX() : 0f;
+            float unitW = (unit.isEmpty() ? 0 : ImGui.calcTextSizeX(unit) + ImGui.getStyle().getItemSpacingX()) + rollW;
             Double min = ui != null && ui.min != null ? ui.min : (control != null ? control.min() : null);
             Double max = ui != null && ui.max != null ? ui.max : (control != null ? control.max() : null);
             double curVal = ui != null ? ui.clamp(input.value, isInt) : (isInt ? Math.rint(input.value) : input.value);
             if (isInt) {
                 int[] field = {(int) Math.round(curVal)};
                 boolean edited;
-                if (min != null && max != null && Math.ceil(min) <= Math.floor(max)) {
+                if (!isSeed && min != null && max != null && Math.ceil(min) <= Math.floor(max)) {
                     edited = ImGui.sliderInt(parameterField(label, unitW), field, (int) Math.ceil(min), (int) Math.floor(max));
                 } else {
                     float speed = ui != null && ui.step > 0 ? Math.max(0.1f, (float) ui.step) : 0.2f;
@@ -2444,6 +2561,14 @@ public final class WorkbenchWindow {
                     if (finalNext != curVal) numericChange(() -> input.value = finalNext);
                 }
                 if (ImGui.isItemDeactivated()) numericEdited = false;
+                if (isSeed) {
+                    ImGui.sameLine();
+                    if (ImGui.button("Roll##seed_" + input.id)) {
+                        int next = ThreadLocalRandom.current().nextInt(1, 100_000);
+                        edit("Roll seed", () -> input.value = next);
+                    }
+                    Ui.tooltip("Generate a random seed.");
+                }
             } else {
                 float[] field = {(float) curVal};
                 boolean edited;
@@ -2512,11 +2637,10 @@ public final class WorkbenchWindow {
             }
             case BLOCK -> {
                 String cur = stored != null ? stored : p.defaultValue();
-                String browse = BlockBrowser.BUTTON_LABEL;
-                float browseW = ImGui.calcTextSizeX(browse) + 2 * ImGui.getStyle().getFramePaddingX() + ImGui.getStyle().getItemSpacingX();
-                string(p.label(), cur, v -> n.pyParams.put(p.name(), v), browseW);
-                toolbarItem(browse);
-                blockBrowser.draw(cur, id -> edit(p.label(), () -> n.pyParams.put(p.name(), id)));
+                parameterLabel(p.label());
+                dev.vitruvius.editor.view.BlockSelector.SHARED.drawField(
+                        "py-" + n.id + "-" + p.name(), cur, dev.vitruvius.editor.view.BlockSelector.Options.SINGLE,
+                        id -> edit(p.label(), () -> n.pyParams.put(p.name(), id)));
             }
         }
         ImGui.popID();
@@ -2557,7 +2681,7 @@ public final class WorkbenchWindow {
             }
             case GROUP -> {
                 string("Group name",n.group,v->n.group=v);
-                string("Only block",n.match,v->n.match=v);
+                blockField("Only block","match",n.match,v->n.match=v,null,n,dev.vitruvius.editor.view.BlockSelector.Options.OPTIONAL_SINGLE);
                 Ui.tooltip("Select only this block, such as stone_bricks (properties are ignored). Leave empty for any block.");
                 if (ImGui.checkbox("Only inside a box",n.useBox)) edit("Group box",()->n.useBox=!n.useBox);
                 if (n.useBox) {
@@ -2574,7 +2698,7 @@ public final class WorkbenchWindow {
                 if (ImGui.checkbox("Keep only the group",n.keepOnly)) edit("Blast mode",()->n.keepOnly=!n.keepOnly);
             }
             case REPLACE -> {
-                string("Replace block",n.match,v->n.match=v);
+                blockField("Replace block","match",n.match,v->n.match=v,null,n,dev.vitruvius.editor.view.BlockSelector.Options.OPTIONAL_SINGLE);
                 Ui.tooltip("The block to replace, such as stone_bricks. Empty replaces every block.");
                 if (free(n,"block")) blockState("With block",n);
                 if (free(n,"percent")) { number("Percent",n.value,v->n.value=Math.clamp(v,0,100)); Ui.tooltip("Replace only this share of the blocks, picked at random by Seed: 30 % mossy bricks, say."); }
@@ -2586,10 +2710,10 @@ public final class WorkbenchWindow {
                     ImGui.textColored(Ui.c(0xE0A040),"Warning: explicit [...] properties in With block bypass Keep block properties.");
             }
             case SET_PROPERTY -> {
-                string("Only block",n.match,v->n.match=v);
+                blockField("Only block","match",n.match,v->n.match=v,null,n,dev.vitruvius.editor.view.BlockSelector.Options.OPTIONAL_SINGLE);
                 Ui.tooltip("Apply only to this block ID (properties ignored). Leave empty for every block.");
                 if (free(n,"block")) {
-                    blockState("Target block",n);
+                    blockField("Target block","block",n.block,v->n.block=v,null,n,dev.vitruvius.editor.view.BlockSelector.Options.OPTIONAL_SINGLE);
                     Ui.tooltip("Optional new block ID to swap to. Leave empty to keep each block's existing ID.");
                 }
                 string("Properties",n.properties==null?"":n.properties,v->n.properties=v);

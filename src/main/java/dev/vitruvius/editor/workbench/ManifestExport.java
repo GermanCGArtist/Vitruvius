@@ -279,6 +279,7 @@ public final class ManifestExport {
                 case NUMBER_INPUT -> port.integer ? "integer" : "number";
                 case VECTOR_INPUT -> "vector";
                 case BLOCK_STATE_INPUT -> "block_state";
+                case CURVE_INPUT -> "curve";
                 default -> port.type().name().toLowerCase(Locale.ROOT);
             };
             p.addProperty("type", typeName);
@@ -313,6 +314,7 @@ public final class ManifestExport {
             case NUMBER_INPUT -> port.integer ? (double) Math.round(port.value) : port.value;
             case VECTOR_INPUT -> port.vector != null ? port.vector : Vec3d.ZERO;
             case BLOCK_STATE_INPUT -> port.block != null ? port.block : "";
+            case CURVE_INPUT -> Curve.EMPTY;
             default -> null;
         };
     }
@@ -332,6 +334,21 @@ public final class ManifestExport {
                 obj.add(key, arr);
             }
             case BLOCK_STATE_INPUT -> obj.addProperty(key, val != null ? val.toString() : "");
+            case CURVE_INPUT -> {
+                Curve c = val instanceof Curve curve ? curve : Curve.EMPTY;
+                JsonObject co = new JsonObject();
+                JsonArray pts = new JsonArray();
+                for (Vec3d pt : c.points()) {
+                    JsonArray pa = new JsonArray();
+                    pa.add(numberJson(pt.x(), false));
+                    pa.add(numberJson(pt.y(), false));
+                    pa.add(numberJson(pt.z(), false));
+                    pts.add(pa);
+                }
+                co.add("points", pts);
+                co.addProperty("closed", c.closed());
+                obj.add(key, co);
+            }
             default -> {}
         }
     }

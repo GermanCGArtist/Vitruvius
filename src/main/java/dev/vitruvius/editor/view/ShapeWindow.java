@@ -651,14 +651,11 @@ public final class ShapeWindow {
         ImGui.setNextItemWidth(110 * sc);
         ImGui.combo("##" + id + "mode", st.mode, MODE_NAMES);
         PatternMode mode = PatternMode.values()[st.mode.get()];
-        ImGui.sameLine();
-        if (ImGui.button("Hand##" + id)) {
-            String held = BlockParsing.fromMainHand();
-            if (held != null) st.blocks.set(held);
-        }
-        Ui.tooltip("Use the block in your main hand");
-        ImGui.setNextItemWidth(-1);
-        ImGui.inputTextWithHint("##" + id + "blocks", mode == PatternMode.SINGLE ? hint : "2+ blocks: stone,andesite", st.blocks);
+        BlockSelector.Options opts = new BlockSelector.Options(
+                true, false, true, true, true, false, mode != PatternMode.SINGLE,
+                mode == PatternMode.SINGLE ? hint : "2+ blocks: stone,andesite"
+        );
+        BlockSelector.SHARED.drawField("shape-" + id, st.blocks.get(), opts, val -> st.blocks.set(val));
         switch (mode) {
             case CHECKER, BRICK -> {
                 ImGui.setNextItemWidth(60 * sc);

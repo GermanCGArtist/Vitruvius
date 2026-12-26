@@ -1,16 +1,29 @@
 package dev.vitruvius.editor.workbench;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 /**
  * UI and constraint metadata for HDA input nodes ({@code NUMBER_INPUT}, {@code VECTOR_INPUT},
- * {@code BLOCK_STATE_INPUT}). Exposed via {@link GraphOps#NESTED} as {@code paramUi.<field>}.
+ * {@code BLOCK_STATE_INPUT}, {@code CURVE_INPUT}). Exposed via {@link GraphOps#NESTED} as {@code paramUi.<field>}.
  */
 public final class ParamUiSpec implements Cloneable {
+    public enum Widget {
+        AUTO("Auto"), SLIDER("Slider"), TOGGLE("Toggle (bool)"), CHOICE("Choice dropdown"), SEED("Seed + Roll"), COLOR("Dye color (0-15)");
+        public final String label;
+        Widget(String label) { this.label = label; }
+    }
+
     public Double min, max;
     public double step = 0;
     public String folder = "", tooltip = "", unit = "";
     public boolean readOnly;
+    public Widget widget = Widget.AUTO;
+    public List<String> choices = new ArrayList<>();
+    public String visibleWhen = "", enabledWhen = "", placeholder = "";
 
     public ParamUiSpec() {}
 
@@ -18,18 +31,21 @@ public final class ParamUiSpec implements Cloneable {
     public static boolean supports(AssemblyGraph.Op op) {
         return op == AssemblyGraph.Op.NUMBER_INPUT
                 || op == AssemblyGraph.Op.VECTOR_INPUT
-                || op == AssemblyGraph.Op.BLOCK_STATE_INPUT;
+                || op == AssemblyGraph.Op.BLOCK_STATE_INPUT
+                || op == AssemblyGraph.Op.CURVE_INPUT;
     }
 
     public ParamUiSpec copy() {
         try {
-            return (ParamUiSpec) clone();
+            ParamUiSpec c = (ParamUiSpec) clone();
+            c.choices = choices == null ? new ArrayList<>() : new ArrayList<>(choices);
+            return c;
         } catch (CloneNotSupportedException e) {
             throw new AssertionError(e);
         }
     }
 
-    /** Repairs null strings, non-finite limits/steps, negative steps, and inverted min/max bounds. */
+    /** Repairs null strings/lists/enum, non-finite limits/steps, negative steps, and inverted min/max bounds. */
     public void repair() {
         if (min != null && !Double.isFinite(min)) min = null;
         if (max != null && !Double.isFinite(max)) max = null;
@@ -42,6 +58,13 @@ public final class ParamUiSpec implements Cloneable {
         if (folder == null) folder = "";
         if (tooltip == null) tooltip = "";
         if (unit == null) unit = "";
+        if (widget == null) widget = Widget.AUTO;
+        if (choices == null) choices = new ArrayList<>();
+        else choices = new ArrayList<>(choices);
+        choices.removeIf(Objects::isNull);
+        if (visibleWhen == null) visibleWhen = "";
+        if (enabledWhen == null) enabledWhen = "";
+        if (placeholder == null) placeholder = "";
     }
 
     /** Clamps {@code value} to {@code [min, max]} and rounds when {@code integer} is true. */
@@ -76,6 +99,100 @@ public final class ParamUiSpec implements Cloneable {
         return clamp(v, integer);
     }
 
+    /**
+     * Evaluates a lightweight visibility/enable condition expression against sibling input values.
+     * Supports {@code flag}, {@code !flag}, {@code key=val}, {@code key!=val}, numeric comparisons
+     * ({@code >}, {@code <}, {@code >=}, {@code <=}), and {@code &&} / {@code ||}.
+     */
+    public static boolean evaluateCondition(String expr, Map<String, Object> values) {
+        if (expr == null || expr.isBlank()) return true;
+        if (values == null || values.isEmpty()) return true;
+        for (String orPart : expr.split("\\|\\|")) {
+            boolean allTrue = true;
+            for (String andPart : orPart.split("&&")) {
+                if (!evalAtom(andPart.strip(), values)) {
+                    allTrue = false;
+                    break;
+                }
+            }
+            if (allTrue) return true;
+        }
+        return false;
+    }
+
+    private static boolean evalAtom(String atom, Map<String, Object> values) {
+        if (atom.isEmpty()) return true;
+        if (atom.startsWith("!")) return !evalAtom(atom.substring(1).strip(), values);
+        String[] ops = {"!=", ">=", "<=", "==", "=", ">", "<"};
+        for (String op : ops) {
+            int idx = atom.indexOf(op);
+            if (idx > 0) {
+                String key = atom.substring(0, idx).strip();
+                String rhs = atom.substring(idx + op.length()).strip();
+                if (!values.containsKey(key)) key = findKeyIgnoreCase(values, key);
+                if (key == null) return true;
+                Object lhs = values.get(key);
+                return compare(lhs, op, rhs);
+            }
+        }
+        String key = values.containsKey(atom) ? atom : findKeyIgnoreCase(values, atom);
+        if (key == null) return true;
+        Object val = values.get(key);
+        return switch (val) {
+            case null -> false;
+            case Boolean b -> b;
+            case Number n -> Math.abs(n.doubleValue()) > 1e-9;
+            case String s -> !s.isBlank() && !s.equalsIgnoreCase("false") && !s.equals("0");
+            default -> true;
+        };
+    }
+
+    private static String findKeyIgnoreCase(Map<String, Object> values, String target) {
+        for (String k : values.keySet()) {
+            if (k.equalsIgnoreCase(target)) return k;
+        }
+        return null;
+    }
+
+    private static boolean compare(Object lhs, String op, String rhs) {
+        if (rhs.equalsIgnoreCase("true")) rhs = "1";
+        else if (rhs.equalsIgnoreCase("false")) rhs = "0";
+        Double ln = toDouble(lhs);
+        Double rn = tryParseDouble(rhs);
+        if (ln != null && rn != null) {
+            return switch (op) {
+                case "=", "==" -> Math.abs(ln - rn) < 1e-9;
+                case "!=" -> Math.abs(ln - rn) >= 1e-9;
+                case ">" -> ln > rn;
+                case "<" -> ln < rn;
+                case ">=" -> ln >= rn;
+                case "<=" -> ln <= rn;
+                default -> true;
+            };
+        }
+        String ls = lhs == null ? "" : lhs.toString().strip().toLowerCase(Locale.ROOT);
+        String rs = rhs.toLowerCase(Locale.ROOT);
+        return switch (op) {
+            case "=", "==" -> ls.equals(rs);
+            case "!=" -> !ls.equals(rs);
+            default -> false;
+        };
+    }
+
+    private static Double toDouble(Object o) {
+        return switch (o) {
+            case Number n -> n.doubleValue();
+            case Boolean b -> b ? 1.0 : 0.0;
+            case String s -> tryParseDouble(s.strip());
+            case null, default -> null;
+        };
+    }
+
+    private static Double tryParseDouble(String s) {
+        try { return Double.parseDouble(s); }
+        catch (NumberFormatException e) { return null; }
+    }
+
     private static double normZero(double v) {
         return v == 0.0 ? 0.0 : v;
     }
@@ -86,6 +203,7 @@ public final class ParamUiSpec implements Cloneable {
         String text = switch (val) {
             case Number num -> formatNumber(num.doubleValue(), port.integer);
             case Vec3d v -> formatNumber(v.x(), false) + ", " + formatNumber(v.y(), false) + ", " + formatNumber(v.z(), false);
+            case Curve c -> c.points().size() + " pts";
             case null -> "";
             default -> val.toString();
         };
@@ -100,7 +218,7 @@ public final class ParamUiSpec implements Cloneable {
         if (!Double.isFinite(d)) return "0";
         double v = d == 0.0 ? 0.0 : d;
         if (integer || (v == Math.rint(v) && Math.abs(v) < 1e15)) return Long.toString(Math.round(v));
-        String s = String.format(java.util.Locale.ROOT, "%.4f", v);
+        String s = String.format(Locale.ROOT, "%.4f", v);
         int dot = s.indexOf('.');
         if (dot >= 0) {
             int end = s.length();
@@ -121,11 +239,16 @@ public final class ParamUiSpec implements Cloneable {
                 && Objects.equals(max, other.max)
                 && Objects.equals(folder, other.folder)
                 && Objects.equals(tooltip, other.tooltip)
-                && Objects.equals(unit, other.unit);
+                && Objects.equals(unit, other.unit)
+                && widget == other.widget
+                && Objects.equals(choices, other.choices)
+                && Objects.equals(visibleWhen, other.visibleWhen)
+                && Objects.equals(enabledWhen, other.enabledWhen)
+                && Objects.equals(placeholder, other.placeholder);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(min, max, step, folder, tooltip, unit, readOnly);
+        return Objects.hash(min, max, step, folder, tooltip, unit, readOnly, widget, choices, visibleWhen, enabledWhen, placeholder);
     }
 }

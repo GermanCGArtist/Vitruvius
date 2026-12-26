@@ -213,7 +213,7 @@ public final class EditorActions {
     public static boolean handles(String id) {
         if (id.startsWith("move.to:") || id.startsWith("add.ext:") || id.startsWith("ext.sel:")) return true;
         return switch (id) {
-            case "add.schematic", "add.shape", "add.folder", "select.all", "select.none", "select.contents", "frame.all", "frame",
+            case "add.schematic", "add.shape", "add.curve_asset", "add.folder", "select.all", "select.none", "select.contents", "frame.all", "frame",
                  "show.hidden", "undo", "redo", "duplicate", "dup.linked", "rename", "t.rot.cw", "t.rot.ccw", "t.mirror",
                  "t.mirrorz", "mod.array", "mod.boolean", "mod.realise", "mod.apply", "front.front", "front.forward", "front.backward",
                  "front.back", "assembly.create", "hide", "lock", "unlock", "add.empty", "parent.set", "parent.clear", "instance.add", "instance.realise", "instance.source", "cursor.sel", "cursor.origin", "cursor.player", "cursor.view", "sel.cursor", "cursor.place", "t.clear.loc", "t.clear.rot", "select.same.file", "select.same.parent", "select.same.kind", "select.same.folder", "plan.show", "delete", "asm.makelocal", "asm.breakup", "part.select.owner",
@@ -696,6 +696,9 @@ public final class EditorActions {
                 return true;
             case "add.shape":
                 host.requestAddShape(addParent().id());
+                return true;
+            case "add.curve_asset":
+                if (host.session() != null) host.session().curveEdit.startCreateAsset(host.session());
                 return true;
             case "proj.push":
                 return single(ProjectNode.class).map(p -> {

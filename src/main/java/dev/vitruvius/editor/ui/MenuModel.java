@@ -174,6 +174,7 @@ public final class MenuModel {
         List<Item> out = new ArrayList<>();
         out.add(item("add.schematic", "Schematic…", "", "object", canAdd, whyNot));
         out.add(item("add.assembly", "Assembly (.lasm)…", "", "assembly", canAdd, whyNot));
+        out.add(item("add.curve_asset", "Curve asset (draw on world)…", "", "assembly", canAdd, whyNot));
         out.add(item("add.link", "Link project as assembly…", "", "link", canAdd, whyNot));
         for (dev.vitruvius.api.SceneObjectType t : dev.vitruvius.api.ObjectTypes.all()) {      // objects of other mods (API 2)
             out.add(item("add.ext:" + t.id(), t.displayName(), "", "areas", canAdd, whyNot));

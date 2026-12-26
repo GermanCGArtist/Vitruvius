@@ -19,18 +19,21 @@ import java.util.List;
 import java.util.Map;
 
 /** Projects the visible block model faces with their original vertex UVs. */
-final class BlockModelIcon {
+public final class BlockModelIcon {
     private static final float AXIS = (float)Math.sqrt(.5);
     private static final float TILT = .5f;
     private static final float VERTICAL = (float)Math.sqrt(1-TILT*TILT);
     private static final int[] VISIBLE_FACES = {1,3,5};
+    private static final int MAX_CACHE = 1024;
 
     private record Face(float[] xy, float depth, ThumbnailMesh.Quad quad) {}
     private record Icon(List<Face> faces, float centerX, float centerY, float size) {}
-    private final Map<String,Icon> icons = new HashMap<>();
+    private final Map<String,Icon> icons = new java.util.LinkedHashMap<>(128, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Icon> eldest) { return size() > MAX_CACHE; }
+    };
     private long texture;
 
-    void draw(ImDrawList draw, String block, float x, float y, float side) {
+    public void draw(ImDrawList draw, String block, float x, float y, float side) {
         long atlas = BlockIcons.atlas();
         if (atlas != texture) {
             texture = atlas;

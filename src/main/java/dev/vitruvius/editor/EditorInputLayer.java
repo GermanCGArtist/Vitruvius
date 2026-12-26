@@ -123,9 +123,12 @@ public final class EditorInputLayer implements UiLayer {
         ContextMenus.draw(s);
         dev.vitruvius.editor.view.PieMenu.draw();
 
-        if ((++frame & 1) == 0) Picking.updateHover(mc, LiskovUiHost.imguiWantsMouse() || s.gizmo.owningMouse() || s.boxEdit.owningMouse());
+        if ((++frame & 1) == 0) Picking.updateHover(mc, LiskovUiHost.imguiWantsMouse() || s.gizmo.owningMouse() || s.boxEdit.owningMouse() || s.curveEdit.owningMouse() || s.handleEdit.owningMouse());
         WorldOverlay.drawTags();
         WorldOverlay.drawOverlapLabels();
+        WorldOverlay.drawPickerHud(s);
+        s.curveEdit.drawHud(s);
+        s.handleEdit.drawLabels();
         Toasts.draw(s);
         s.popupOpen = ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopupId | imgui.flag.ImGuiPopupFlags.AnyPopupLevel);
         EditorUiTest.frame(s);
@@ -185,6 +188,16 @@ public final class EditorInputLayer implements UiLayer {
             return;
         }
         if (s.popupOpen) return;                                          // menus own arrows, Enter and Esc
+        if (s.blockSampleCallback != null && key == GLFW.GLFW_KEY_ESCAPE) {
+            s.cancelBlockSample();
+            return;
+        }
+        if (s.assetPointOwner != null && key == GLFW.GLFW_KEY_ESCAPE) {
+            s.assetPointOwner = null;
+            s.assetPointControl = null;
+            return;
+        }
+        if (s.curveEdit.onKey(s, key)) return;
         boolean layerRepeat = key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN
                 || key == GLFW.GLFW_KEY_LEFT_BRACKET || key == GLFW.GLFW_KEY_RIGHT_BRACKET;
         if (action == GLFW.GLFW_REPEAT && !s.gizmo.typedActive() && !s.boxEdit.typedActive() && !layerRepeat) return;
@@ -227,7 +240,22 @@ public final class EditorInputLayer implements UiLayer {
             }
             return;
         }
+        if (s != null && !overUi && !EditorCamera.get().isNavigating()) {
+            if (s.curveEdit.active() && s.curveEdit.onMouseButton(s, mc, button, action)) {
+                Picking.cancelPress();
+                return;
+            }
+            if (s.handleEdit.onMouseButton(s, mc, button, action)) {
+                Picking.cancelPress();
+                return;
+            }
+        }
         if (s != null && !overUi && action == GLFW.GLFW_PRESS && !EditorCamera.get().isNavigating()) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && s.blockSampleCallback != null) {
+                Picking.cancelPress();
+                s.sampleBlockAtCursor();
+                return;
+            }
             if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && s.libraryAssetToPlace != null) {
                 Picking.cancelPress();
                 s.confirmLibraryPlacement();
@@ -251,7 +279,8 @@ public final class EditorInputLayer implements UiLayer {
                 }
                 return;
             }
-            if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && (s.assetPointOwner != null || s.hasActivePlacement())) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && (s.blockSampleCallback != null || s.assetPointOwner != null || s.hasActivePlacement())) {
+                s.cancelBlockSample();
                 s.assetPointOwner = null;
                 s.assetPointControl = null;
                 s.assetToPlace = null;

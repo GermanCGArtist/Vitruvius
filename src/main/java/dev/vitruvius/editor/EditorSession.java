@@ -553,6 +553,13 @@ public final class EditorSession {
         return boundsEnv;
     }
 
+    /** Already-cached evaluation metadata for a linked assembly (never triggers evaluation). */
+    public LasmCache.Metadata linkedMetadata(AssemblyNode a) {
+        if (a == null || !a.isLinked()) return null;
+        Path target = linkTarget(a, null);
+        return target == null ? null : lasms.metadata(target, a);
+    }
+
     /** The size an array of this assembly works on (its parts union, without its own array), or null when nothing has a size. */
     public Vec3i assemblySize(AssemblyNode a) {
         return AssemblyBounds.frame(a, null, boundsEnv).size();
@@ -689,6 +696,37 @@ public final class EditorSession {
     }
     public UUID assetPointOwner;
     public String assetPointControl;
+    public java.util.function.Consumer<String> blockSampleCallback;
+    public String blockSampleLabel;
+    public final dev.vitruvius.editor.world.WorldCurveEditor curveEdit = new dev.vitruvius.editor.world.WorldCurveEditor();
+    public final dev.vitruvius.editor.world.WorldHandleEditor handleEdit = new dev.vitruvius.editor.world.WorldHandleEditor();
+
+    public record WorldBlockHit(Vec3i pos, Vec3i normal, String blockState, boolean fromSchematic) {}
+
+    public void startBlockSample(String label, java.util.function.Consumer<String> callback) {
+        blockSampleLabel = label;
+        blockSampleCallback = callback;
+        toast(ToastQueue.Level.INFO, "Click any block in the world or schematic to pick it (RMB/Esc cancels)");
+    }
+
+    public void cancelBlockSample() {
+        blockSampleCallback = null;
+        blockSampleLabel = null;
+    }
+
+    public boolean sampleBlockAtCursor() {
+        var cb = blockSampleCallback;
+        if (cb == null) return false;
+        WorldBlockHit hit = raycastBlockAtCursor(true);
+        cancelBlockSample();
+        if (hit != null && hit.blockState() != null && !hit.blockState().isBlank()) {
+            cb.accept(hit.blockState());
+            toast(ToastQueue.Level.INFO, "Picked " + hit.blockState());
+        } else {
+            toast(ToastQueue.Level.WARN, "No block under cursor");
+        }
+        return true;
+    }
 
     public boolean placeAsset(Path definition, Vec3i position) {
         return placeAsset(definition, position, activePlacementTransform(position));
@@ -815,22 +853,38 @@ public final class EditorSession {
         return surfaceBlockAt(dev.liskov.ui.host.LiskovUiHost.cursorX(), dev.liskov.ui.host.LiskovUiHost.cursorY());
     }
 
-    Vec3i surfaceBlockAt(double x, double y) {
+    public WorldBlockHit raycastBlockAtCursor(boolean includeSchematics) {
+        return raycastBlockAt(dev.liskov.ui.host.LiskovUiHost.cursorX(), dev.liskov.ui.host.LiskovUiHost.cursorY(), includeSchematics);
+    }
+
+    public WorldBlockHit raycastBlockAt(double x, double y, boolean includeSchematics) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.level == null) return spawnBlock();
+        if (mc == null || mc.level == null) return null;
         double[] ray = dev.vitruvius.editor.mc.Picking.rayAt(mc, x, y);
         var from = new net.minecraft.world.phys.Vec3(ray[0], ray[1], ray[2]);
         var to = from.add(ray[3] * 256, ray[4] * 256, ray[5] * 256);
-        var schematic = dev.vitruvius.editor.mc.Picking.schematicSurface(from, to, false);
+        var schematic = includeSchematics ? dev.vitruvius.editor.mc.Picking.schematicSurface(from, to, false) : null;
         var hit = mc.level.clip(new net.minecraft.world.level.ClipContext(from, to, net.minecraft.world.level.ClipContext.Block.OUTLINE,
                 net.minecraft.world.level.ClipContext.Fluid.NONE, net.minecraft.world.phys.shapes.CollisionContext.empty()));
         if (hit != null && hit.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK) hit = null;
+        boolean fromSchem = false;
         if (schematic != null && (hit == null || from.distanceToSqr(schematic.getLocation()) < from.distanceToSqr(hit.getLocation()))) {
             hit = schematic;
+            fromSchem = true;
         }
-        if (hit == null) return spawnBlock();
-        var adjacent = hit.getBlockPos().relative(hit.getDirection());
-        return new Vec3i(adjacent.getX(), adjacent.getY(), adjacent.getZ());
+        if (hit == null) return null;
+        var bp = hit.getBlockPos();
+        var dir = hit.getDirection();
+        String state = fromSchem
+                ? dev.vitruvius.scene.LiveScene.shared().blockStateAt(bp.getX(), bp.getY(), bp.getZ())
+                : dev.vitruvius.shape.mc.BlockParsing.format(mc.level.getBlockState(bp));
+        return new WorldBlockHit(new Vec3i(bp.getX(), bp.getY(), bp.getZ()),
+                new Vec3i(dir.getStepX(), dir.getStepY(), dir.getStepZ()), state, fromSchem);
+    }
+
+    Vec3i surfaceBlockAt(double x, double y) {
+        WorldBlockHit hit = raycastBlockAt(x, y, true);
+        return hit == null ? spawnBlock() : hit.pos().add(hit.normal());
     }
 
     /** Where something new goes: the 3D cursor when it is set and {@link #placeAtCursor} is on, else {@link #spawnBlock()}. */

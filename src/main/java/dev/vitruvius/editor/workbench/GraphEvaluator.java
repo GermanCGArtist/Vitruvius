@@ -336,6 +336,7 @@ public final class GraphEvaluator {
                     yield portDefault(port);
                 }
                 case BLOCK_STATE -> el.isJsonPrimitive() ? el.getAsString() : portDefault(port);
+                case CURVE -> Curve.fromOverrideJson(el);
                 default -> portDefault(port);
             };
             return clampPort(port, resolved);

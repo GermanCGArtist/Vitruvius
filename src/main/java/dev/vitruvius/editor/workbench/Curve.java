@@ -1,5 +1,8 @@
 package dev.vitruvius.editor.workbench;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import dev.vitruvius.editor.core.Vec3i;
 import java.util.*;
 
@@ -203,5 +206,74 @@ public record Curve(List<Vec3d> points, boolean closed, Control control) {
             }));
         }
         return new Curve(out, full);
+    }
+
+    /** Serializable representation of a {@code CURVE_INPUT} override stored in {@code paramOverrides}. */
+    public record OverrideData(List<Vec3d> points, boolean closed, boolean smooth) {
+        public OverrideData {
+            points = points == null ? List.of() : List.copyOf(points);
+        }
+    }
+
+    /** Serializes control points, closed, and smooth flags to JSON for {@code AssemblyNode.paramOverrides}. */
+    public static JsonObject toOverrideJson(List<Vec3d> points, boolean closed, boolean smooth) {
+        JsonObject obj = new JsonObject();
+        JsonArray arr = new JsonArray();
+        for (Vec3d p : points) {
+            JsonArray pt = new JsonArray();
+            pt.add(p.x());
+            pt.add(p.y());
+            pt.add(p.z());
+            arr.add(pt);
+        }
+        obj.add("points", arr);
+        obj.addProperty("closed", closed);
+        obj.addProperty("smooth", smooth);
+        return obj;
+    }
+
+    /** Parses a {@code CURVE_INPUT} override JSON object (or bare array of {@code [x,y,z]} points). */
+    public static OverrideData parseOverride(JsonElement el) {
+        if (el == null || el.isJsonNull()) return new OverrideData(List.of(), false, false);
+        JsonArray pts = null;
+        boolean closed = false;
+        boolean smooth = false;
+        if (el.isJsonArray()) {
+            pts = el.getAsJsonArray();
+        } else if (el.isJsonObject()) {
+            JsonObject obj = el.getAsJsonObject();
+            if (obj.has("points") && obj.get("points").isJsonArray()) pts = obj.getAsJsonArray("points");
+            if (obj.has("closed") && obj.get("closed").isJsonPrimitive()) closed = obj.get("closed").getAsBoolean();
+            if (obj.has("smooth") && obj.get("smooth").isJsonPrimitive()) smooth = obj.get("smooth").getAsBoolean();
+        }
+        List<Vec3d> out = new ArrayList<>();
+        if (pts != null) {
+            for (JsonElement item : pts) {
+                if (item.isJsonArray() && item.getAsJsonArray().size() >= 3) {
+                    JsonArray a = item.getAsJsonArray();
+                    double x = a.get(0).getAsDouble(), y = a.get(1).getAsDouble(), z = a.get(2).getAsDouble();
+                    if (Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z)) out.add(new Vec3d(x, y, z));
+                } else if (item.isJsonObject()) {
+                    JsonObject o = item.getAsJsonObject();
+                    if (o.has("x") && o.has("y") && o.has("z")) {
+                        double x = o.get("x").getAsDouble(), y = o.get("y").getAsDouble(), z = o.get("z").getAsDouble();
+                        if (Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z)) out.add(new Vec3d(x, y, z));
+                    }
+                }
+            }
+        }
+        return new OverrideData(out, closed && out.size() > 2, smooth);
+    }
+
+    /** Builds a {@link Curve} (optionally Catmull-Rom smoothed) from a {@code paramOverrides} JSON element. */
+    public static Curve fromOverrideJson(JsonElement el) {
+        OverrideData data = parseOverride(el);
+        if (data.points().isEmpty()) return EMPTY;
+        List<Integer> ids = new ArrayList<>(data.points().size());
+        for (int i = 0; i < data.points().size(); i++) ids.add(i);
+        if (data.smooth() && data.points().size() >= 3) {
+            return smooth(data.points(), data.closed()).controlled(data.points(), ids, SMOOTH_STEPS, null);
+        }
+        return new Curve(data.points(), data.closed()).controlled(data.points(), ids, 1, null);
     }
 }

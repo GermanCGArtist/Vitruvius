@@ -48,7 +48,7 @@ public final class ProceduralAssets {
 
     public static boolean supported(AssemblyGraph.Node node) {
         return switch (node.op) {
-            case NUMBER_INPUT, VECTOR_INPUT, BLOCK_STATE_INPUT -> true;
+            case NUMBER_INPUT, VECTOR_INPUT, BLOCK_STATE_INPUT, CURVE_INPUT -> true;
             default -> false;
         };
     }

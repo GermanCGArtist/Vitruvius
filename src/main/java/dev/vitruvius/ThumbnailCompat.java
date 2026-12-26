@@ -33,13 +33,18 @@ public final class ThumbnailCompat {
 
     private ThumbnailCompat() {}
 
+    private static final java.util.Set<String> LOGGED_FAILURES = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private static final int MAX_LOGGED_FAILURES = 128;
+
     /** The mesh description of a block state string; a magenta cube when it cannot be parsed or modelled. */
     public static ThumbnailMesh.Block resolveBlock(String blockState) {
         try {
             BlockState state = BlockParsing.parse(blockState);
             if (state != null) return fromState(state);
         } catch (Throwable t) {
-            System.out.println("[Vitruvius] thumbnail: cannot resolve " + blockState + ": " + t);
+            if (LOGGED_FAILURES.size() < MAX_LOGGED_FAILURES && LOGGED_FAILURES.add(String.valueOf(blockState))) {
+                System.out.println("[Vitruvius] thumbnail: cannot resolve " + blockState + ": " + t);
+            }
         }
         return ThumbnailMesh.cubeBlock(MAGENTA, true);
     }

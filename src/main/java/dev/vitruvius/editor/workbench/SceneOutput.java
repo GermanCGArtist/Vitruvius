@@ -47,11 +47,28 @@ public final class SceneOutput {
         return WorkbenchFiles.toSchematic(result, assembly.name, "Vitruvius");
     }
 
+    /** Evaluated scene parts along with annotations and lightweight summary metadata. */
+    public record Result(
+            List<Node> parts,
+            int blockCount,
+            int regionCount,
+            long evalNanos,
+            Annotations notes,
+            dev.vitruvius.editor.core.Box bounds
+    ) {}
+
     public static List<Node> parts(Path file, Path base, AssemblyIo.Lasm assembly,
                                    Map<String, JsonElement> overrides) throws IOException {
+        return evaluate(file, base, assembly, overrides).parts();
+    }
+
+    public static Result evaluate(Path file, Path base, AssemblyIo.Lasm assembly,
+                                  Map<String, JsonElement> overrides) throws IOException {
         ProceduralAssets.validateSources(assembly, file.getParent());
         var sources = new WorkbenchFiles(file.getParent());
+        long start = System.nanoTime();
         var result = new GraphEvaluator(assembly.graph, sources, overrides).geometry(assembly.graph.output);
+        long evalNanos = System.nanoTime() - start;
         requirePlaceable(result);
         UUID id = UUID.randomUUID();
         List<Node> parts = new ArrayList<>();
@@ -79,6 +96,9 @@ public final class SceneOutput {
             part.setTransform(Transform.IDENTITY.withPos(origin));
             parts.add(part);
         }
-        return List.copyOf(parts);
+        Annotations notes = new Annotations();
+        notes.addAll(result.notes, Placement.IDENTITY);
+        return new Result(List.copyOf(parts), result.blocks.size(), result.regions.size(),
+                evalNanos, notes, result.bounds());
     }
 }

@@ -94,6 +94,13 @@ public final class SectionMeshBuilder {
      * Captures a {@code 16x16x16} section of schematic blocks and builds its model quads.
      * Safe to call off the render thread (block state parsing & baked quad extraction only).
      */
+    private static BlockState parseCached(Map<String, BlockState> parseCache, String stateStr) {
+        if (parseCache.containsKey(stateStr)) return parseCache.get(stateStr);
+        BlockState parsed = BlockParsing.parse(stateStr);
+        parseCache.put(stateStr, parsed);
+        return parsed;
+    }
+
     public static SectionMesh buildBlocks(int sx, int sy, int sz, LiveScene scene, LayerView layers) {
         return buildBlocks(sx, sy, sz, scene, layers, null);
     }
@@ -119,7 +126,7 @@ public final class SectionMeshBuilder {
 
         scene.forEachBlockInSection(sx, sy, sz, (wx, wy, wz, stateStr) -> {
             if (!layers.contains(wx, wy, wz)) return;
-            BlockState state = parseCache.computeIfAbsent(stateStr, BlockParsing::parse);
+            BlockState state = parseCached(parseCache, stateStr);
             if (state == null || state.isAir()) return;
             int lx = wx - baseX;
             int ly = wy - baseY;
@@ -235,7 +242,7 @@ public final class SectionMeshBuilder {
 
         scene.forEachBlockInSection(sx, sy, sz, (wx, wy, wz, stateStr) -> {
             if (!layers.contains(wx, wy, wz)) return;
-            BlockState expected = parseCache.computeIfAbsent(stateStr, BlockParsing::parse);
+            BlockState expected = parseCached(parseCache, stateStr);
             if (expected == null) return;
             int lx = wx - baseX;
             int ly = wy - baseY;
@@ -302,7 +309,7 @@ public final class SectionMeshBuilder {
                             if (layers.contains(nwx, nwy, nwz)) {
                                 String nStr = scene.blockStateAt(nwx, nwy, nwz);
                                 if (nStr != null) {
-                                    BlockState nExpected = parseCache.computeIfAbsent(nStr, BlockParsing::parse);
+                                    BlockState nExpected = parseCached(parseCache, nStr);
                                     if (nExpected != null) {
                                         nColor = classifyDiff(nExpected, neighborActual);
                                         if (nColor == color) {
@@ -374,7 +381,7 @@ public final class SectionMeshBuilder {
 
         scene.forEachBlockInSection(sx, sy, sz, (wx, wy, wz, stateStr) -> {
             if (!layers.contains(wx, wy, wz)) return;
-            BlockState expected = parseCache.computeIfAbsent(stateStr, BlockParsing::parse);
+            BlockState expected = parseCached(parseCache, stateStr);
             if (expected == null) return;
             int lx = wx - baseX;
             int ly = wy - baseY;
@@ -559,7 +566,7 @@ public final class SectionMeshBuilder {
             neighbor = grid[(nly << 8) | (nlz << 4) | nlx];
         } else {
             String s = scene.blockStateAt(nwx, nwy, nwz);
-            neighbor = s == null ? null : parseCache.computeIfAbsent(s, BlockParsing::parse);
+            neighbor = s == null ? null : parseCached(parseCache, s);
         }
         return neighbor != null && !Block.shouldRenderFace(state, neighbor, dir);
     }
@@ -661,7 +668,7 @@ public final class SectionMeshBuilder {
                     neighbor = grid[(nly << 8) | (nlz << 4) | nlx];
                 } else {
                     String s = scene.blockStateAt(nwx, nwy, nwz);
-                    neighbor = s == null ? null : parseCache.computeIfAbsent(s, BlockParsing::parse);
+                    neighbor = s == null ? null : parseCached(parseCache, s);
                 }
                 if (neighbor != null && (neighbor.isSolidRender() || !neighbor.getFluidState().isEmpty())) {
                     continue;

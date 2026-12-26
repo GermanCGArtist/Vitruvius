@@ -24,10 +24,21 @@ public final class LasmCache {
 
     public static LasmCache shared() { return SHARED; }
 
+    /** Cached evaluation metadata for a linked procedural assembly (annotations, counts, timing). */
+    public record Metadata(
+            int blockCount,
+            int regionCount,
+            long evalNanos,
+            dev.vitruvius.editor.workbench.Annotations notes,
+            dev.vitruvius.editor.core.Box bounds
+    ) {}
+
     private record Key(Path file, UUID instance) {}
-    private record Entry(Path base, long mtime, long size, Map<String, JsonElement> overrides, List<Node> parts) {}
+    private record Entry(Path base, long mtime, long size, Map<String, JsonElement> overrides, List<Node> parts, Metadata meta) {}
+    private record FailedEntry(Path base, long mtime, long size, Map<String, JsonElement> overrides, String message) {}
 
     private final Map<Key, Entry> cache = new HashMap<>();
+    private final Map<Key, FailedEntry> failures = new HashMap<>();
     private final Set<Path> reported = new HashSet<>();
     /** Why the last read of a file (or one instance of it) gave no parts. */
     private final Map<Key, String> problems = new HashMap<>();
@@ -36,6 +47,14 @@ public final class LasmCache {
     public String problem(Path file, AssemblyNode instance) {
         String own = instance == null ? null : problems.get(new Key(file, instance.id()));
         return own != null ? own : problems.get(new Key(file, null));
+    }
+
+    /** Already-cached evaluation metadata for this file and instance, or null (never triggers evaluation). */
+    public Metadata metadata(Path file, AssemblyNode instance) {
+        if (file == null) return null;
+        boolean hasOverrides = instance != null && !instance.paramOverrides().isEmpty();
+        Entry e = cache.get(new Key(file, hasOverrides ? instance.id() : null));
+        return e == null ? null : e.meta();
     }
 
     /** The parts of this .lasm, or null if it is missing or unreadable. */
@@ -56,30 +75,55 @@ public final class LasmCache {
             size = Files.size(file);
         } catch (IOException e) {
             cache.remove(key);
+            failures.remove(key);
             report(file, "cannot read " + file + ": " + e.getMessage());
             return null;
         }
         Entry e = cache.get(key);
         if (e != null && e.base.equals(base) && e.mtime == mtime && e.size == size && e.overrides.equals(overrides)) return e.parts;
+        FailedEntry f = failures.get(key);
+        if (f != null && f.base.equals(base) && f.mtime == mtime && f.size == size && f.overrides.equals(overrides)) {
+            return null;
+        }
         try {
             var assembly = AssemblyIo.read(file);
-            List<Node> parts = assembly.graph == null ? List.copyOf(assembly.nodes)
-                    : dev.vitruvius.editor.workbench.SceneOutput.parts(file, base, assembly, overrides);
-            cache.put(key, new Entry(base, mtime, size, overrides, parts));
+            List<Node> parts;
+            Metadata meta;
+            if (assembly.graph == null) {
+                parts = List.copyOf(assembly.nodes);
+                meta = null;
+            } else {
+                var eval = dev.vitruvius.editor.workbench.SceneOutput.evaluate(file, base, assembly, overrides);
+                parts = eval.parts();
+                meta = new Metadata(eval.blockCount(), eval.regionCount(), eval.evalNanos(), eval.notes(), eval.bounds());
+            }
+            cache.put(key, new Entry(base, mtime, size, overrides, parts, meta));
+            failures.remove(key);
             reported.remove(file);
             problems.remove(key);
             return parts;
         } catch (IOException | RuntimeException ex) {
             cache.remove(key);
             boolean blocked = ex instanceof dev.vitruvius.editor.workbench.SceneOutput.Blocked;
-            problems.put(key, blocked ? ex.getMessage() : "file unreadable: " + ex.getMessage());
+            String message = blocked ? ex.getMessage() : "file unreadable: " + ex.getMessage();
+            failures.put(key, new FailedEntry(base, mtime, size, overrides, message));
+            problems.put(key, message);
             report(file, (blocked ? "not placed, " : "cannot read ") + file + ": " + ex.getMessage());
             return null;
         }
     }
 
+    public void invalidate(Path file) {
+        if (file == null) return;
+        cache.keySet().removeIf(k -> k.file().equals(file));
+        failures.keySet().removeIf(k -> k.file().equals(file));
+        problems.keySet().removeIf(k -> k.file().equals(file));
+        reported.remove(file);
+    }
+
     public void clear() {
         cache.clear();
+        failures.clear();
         problems.clear();
         reported.clear();
     }

@@ -271,4 +271,31 @@ class ParamUiSpecTest {
         assertFalse(roBinding.editable());
         assertTrue(roBinding.problem.contains("read-only"));
     }
+
+    @Test void conditionsAndExtendedWidgetsWorkAndSupportCurveInputs() {
+        AssemblyGraph g = new AssemblyGraph();
+        Node curveIn = g.add(Op.CURVE_INPUT, "Route");
+        assertNotNull(curveIn.paramUi);
+        assertTrue(ParamUiSpec.supports(Op.CURVE_INPUT));
+
+        Node mode = g.add(Op.NUMBER_INPUT, "Mode");
+        mode.paramUi.widget = ParamUiSpec.Widget.CHOICE;
+        mode.paramUi.choices = List.of("Plain", "Ornate", "Ruined");
+        mode.paramUi.visibleWhen = "hasRoof=1 && !flat";
+        mode.paramUi.enabledWhen = "stories>=2 || mode!=0";
+        mode.paramUi.repair();
+        assertEquals(ParamUiSpec.Widget.CHOICE, mode.paramUi.widget);
+        assertEquals(3, mode.paramUi.choices.size());
+
+        Map<String, Object> vals = Map.of("hasRoof", 1.0, "flat", 0.0, "stories", 3.0, "mode", 0.0);
+        assertTrue(ParamUiSpec.evaluateCondition("hasRoof", vals));
+        assertTrue(ParamUiSpec.evaluateCondition("!flat", vals));
+        assertTrue(ParamUiSpec.evaluateCondition("hasRoof=1 && !flat", vals));
+        assertFalse(ParamUiSpec.evaluateCondition("hasRoof=0", vals));
+        assertTrue(ParamUiSpec.evaluateCondition("stories>=2 || mode=2", vals));
+        assertFalse(ParamUiSpec.evaluateCondition("stories>5 && mode=2", vals));
+        assertTrue(ParamUiSpec.evaluateCondition("HASROOF=1", vals));
+        assertTrue(ParamUiSpec.evaluateCondition("", vals));
+        assertTrue(ParamUiSpec.evaluateCondition("unknownKey=1", vals));
+    }
 }

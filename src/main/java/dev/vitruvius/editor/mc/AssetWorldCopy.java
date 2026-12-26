@@ -30,7 +30,47 @@ public final class AssetWorldCopy {
 
     private record Cell(String state, CompoundTag data) {}
 
+    public record DiffSummary(int total, int added, int replaced, int unchanged, int outOfBounds, String error) {}
+
     private AssetWorldCopy() {}
+
+    /** Computes a dry-run diff comparing the assembly output against the current client world. */
+    public static DiffSummary preview(EditorSession session, AssemblyNode assembly) {
+        Minecraft client = Minecraft.getInstance();
+        if (client == null || client.level == null) return new DiffSummary(0, 0, 0, 0, 0, "No world loaded");
+        try {
+            var parent = session.scene().worldTransform(assembly.parent());
+            var parts = BakeParts.collect(List.of(assembly), parent, null, session.boundsEnv());
+            Map<BlockPos, Cell> cells = collect(session, parts);
+            if (cells.isEmpty()) return new DiffSummary(0, 0, 0, 0, 0, "No visible blocks to copy");
+            int added = 0, replaced = 0, unchanged = 0, oob = 0;
+            Map<String, BlockState> states = new HashMap<>();
+            var lookup = client.level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK);
+            for (var entry : cells.entrySet()) {
+                var pos = entry.getKey();
+                if (!client.level.isInWorldBounds(pos) || !client.level.getWorldBorder().isWithinBounds(pos) || !client.level.hasChunkAt(pos)) {
+                    oob++;
+                    continue;
+                }
+                String stateKey = entry.getValue().state();
+                BlockState expected;
+                if (states.containsKey(stateKey)) {
+                    expected = states.get(stateKey);
+                } else {
+                    try { expected = net.minecraft.commands.arguments.blocks.BlockStateParser.parseForBlock(lookup, stateKey, false).blockState(); }
+                    catch (Exception e) { expected = null; }
+                    states.put(stateKey, expected);
+                }
+                BlockState actual = client.level.getBlockState(pos);
+                if (expected != null && actual.equals(expected)) unchanged++;
+                else if (actual.isAir()) added++;
+                else replaced++;
+            }
+            return new DiffSummary(cells.size(), added, replaced, unchanged, oob, null);
+        } catch (IOException | RuntimeException e) {
+            return new DiffSummary(0, 0, 0, 0, 0, e.getMessage());
+        }
+    }
 
     public static void commit(EditorSession session, AssemblyNode assembly) {
         Minecraft client = Minecraft.getInstance();

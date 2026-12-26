@@ -73,6 +73,29 @@ public final class WorldOverlay {
         Box assetGhost = s.libraryPlacementPreview();
         if (assetGhost == null) assetGhost = dev.vitruvius.editor.workbench.AssetLibraryPanel.dragGhost(s);
         if (assetGhost == null) assetGhost = dev.vitruvius.editor.assets.AssetBrowserWindow.dragGhost(s);
+        s.curveEdit.renderGizmos(s, mc);
+        s.handleEdit.renderGizmos(s, mc);
+        if (s.blockSampleCallback != null) {
+            var hit = s.raycastBlockAtCursor(true);
+            if (hit != null) {
+                var bp = hit.pos();
+                Gizmos.cuboid(new AABB(bp.x(), bp.y(), bp.z(), bp.x() + 1, bp.y() + 1, bp.z() + 1).inflate(0.015),
+                        GizmoStyle.strokeAndFill(argb(0x4DE8F0, 1f), 2.5f, argb(0x4DE8F0, 0.2f))).setAlwaysOnTop();
+            }
+        }
+        if (s.assetPointOwner != null) {
+            var at = s.surfaceBlockAtCursor();
+            AABB target = new AABB(at.x(), at.y(), at.z(), at.x() + 1, at.y() + 1, at.z() + 1).inflate(0.02);
+            Gizmos.cuboid(target, GizmoStyle.strokeAndFill(argb(0x5EE09A, 1f), 2f, argb(0x5EE09A, 0.22f))).setAlwaysOnTop();
+            double cx = at.x() + 0.5, cy = at.y() + 0.5, cz = at.z() + 0.5;
+            Gizmos.line(new Vec3(cx - 0.9, cy, cz), new Vec3(cx + 0.9, cy, cz), argb(0x5EE09A, 0.9f), 1.5f).setAlwaysOnTop();
+            Gizmos.line(new Vec3(cx, cy - 0.9, cz), new Vec3(cx, cy + 0.9, cz), argb(0x5EE09A, 0.9f), 1.5f).setAlwaysOnTop();
+            Gizmos.line(new Vec3(cx, cy, cz - 0.9), new Vec3(cx, cy, cz + 0.9), argb(0x5EE09A, 0.9f), 1.5f).setAlwaysOnTop();
+            if (s.scene().byId(s.assetPointOwner) instanceof Node owner) {
+                var ow = s.scene().worldTransform(owner).pos();
+                Gizmos.line(new Vec3(ow.x() + 0.5, ow.y() + 0.5, ow.z() + 0.5), new Vec3(cx, cy, cz), argb(0x5EE09A, 0.65f), 1.2f).setAlwaysOnTop();
+            }
+        }
         if (lines.isEmpty() && preview == null && overlaps.isEmpty() && cutters.isEmpty() && !externals && !s.boxEdit.active() && empties.isEmpty()
                 && s.cursor3d == null && slab == null && assetGhost == null) return;
         if (slab != null) ghostBox(slab, MubTheme.ACCENT, 0.55f, 1f, 0.035f);
@@ -505,6 +528,34 @@ public final class WorldOverlay {
             dl.addRectFilled(x, y, x + tw, y + tagH, MubTheme.u32(0x14161a, 0.82f), 4 * sc);
             dl.addText(x + 6 * sc, y + (tagH - fh) * 0.5f, MubTheme.u32(MubTheme.ACCENT), text);
         }
+        ImGui.popFont();
+    }
+
+    /** Floating tooltip near the cursor during block eyedropper or asset point picking. */
+    public static void drawPickerHud(EditorSession s) {
+        if (s.blockSampleCallback == null && s.assetPointOwner == null) return;
+        float sc = LiskovUiHost.scale();
+        float mx = (float) LiskovUiHost.cursorX(), my = (float) LiskovUiHost.cursorY();
+        String text;
+        int accent;
+        if (s.blockSampleCallback != null) {
+            var hit = s.raycastBlockAtCursor(true);
+            text = hit != null && hit.blockState() != null
+                    ? "Pick: " + hit.blockState() + (hit.fromSchematic() ? " (schematic)" : " (world)")
+                    : "Block eyedropper · Click a block (RMB/Esc cancels)";
+            accent = 0x4DE8F0;
+        } else {
+            var at = s.surfaceBlockAtCursor();
+            text = "Pick point: " + at.x() + ", " + at.y() + ", " + at.z() + " (RMB/Esc cancels)";
+            accent = 0x5EE09A;
+        }
+        ImDrawList dl = ImGui.getForegroundDrawList();
+        MubTheme.push(MubTheme.monoS());
+        float tw = ImGui.calcTextSizeX(text) + 14 * sc, th = ImGui.getFontSize() + 8 * sc;
+        float x = mx + 16 * sc, y = my + 16 * sc;
+        dl.addRectFilled(x, y, x + tw, y + th, MubTheme.u32(0x14161a, 0.92f), 2 * sc);
+        dl.addRect(x, y, x + tw, y + th, MubTheme.u32(accent, 0.85f), 2 * sc);
+        dl.addText(x + 7 * sc, y + 4 * sc, MubTheme.u32(accent), text);
         ImGui.popFont();
     }
 
