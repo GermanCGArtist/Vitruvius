@@ -181,6 +181,13 @@ final class SolidView {
     boolean hovered;
     /** A ground grid on y = 0 (block lines, brighter every 16 blocks like chunk borders) and the corner axis gizmo. */
     boolean grid = true, axes = true;
+    /** Symmetry overlay toggle, plane/mode, state-transform sources and cached result. */
+    boolean showSymmetry;
+    SymmetryCheck.Axis symmetryAxis = SymmetryCheck.Axis.X;
+    GraphEvaluator.Sources symmetrySources;
+    private GraphEvaluator.Geometry symmetryFor;
+    private SymmetryCheck.Axis symmetryCheckedAxis;
+    private SymmetryCheck.Result symmetryResult;
     /** The camera: orbit centre in blocks and pixels per block. It only changes when the player moves it or asks for a fit. */
     private double centerX, centerY, centerZ, pixels;
     /** Perspective view (Numpad 5, or a fly). The eye, focal length in pixels and half view extents as tangents. */
@@ -504,6 +511,7 @@ final class SolidView {
         }
         for (Curve curve : g.curves) if (overlay==null || !overlay.draws(curve)) drawCurve(dl,curve);
         if (overlay!=null) overlay.draw(dl,hit,hovered && !flying());
+        if (showSymmetry) drawSymmetryOverlay(dl, g, x, y, w);
         if (axes) drawAxes(dl,x+30,y+h-30);
         dl.popClipRect();
         return hit;
@@ -776,6 +784,82 @@ final class SolidView {
             dl.addText(ex-3.5f,ey-6.5f,Ui.c(0x11151E),names[i]);
         }
     }
+    private void drawSymmetryOverlay(ImDrawList dl, GraphEvaluator.Geometry g, float x, float y, float w) {
+        if (symmetryFor != g || symmetryCheckedAxis != symmetryAxis) {
+            symmetryResult = SymmetryCheck.check(g, symmetryAxis, SymmetryCheck.boundsCenter(g), symmetrySources);
+            symmetryFor = g;
+            symmetryCheckedAxis = symmetryAxis;
+        }
+        if (symmetryResult == null) return;
+        if (!g.blocks.isEmpty() && bounds != null) {
+            double cx = symmetryResult.pivot().x() + 0.5;
+            double cyP = symmetryResult.pivot().y() + 0.5;
+            double cz = symmetryResult.pivot().z() + 0.5;
+            double x0 = bounds.min().x() - 0.25, x1 = bounds.maxExclusive().x() + 0.25;
+            double y0 = bounds.min().y() - 0.25, y1 = bounds.maxExclusive().y() + 0.25;
+            double z0 = bounds.min().z() - 0.25, z1 = bounds.maxExclusive().z() + 0.25;
+            int planeCol = Ui.c(0x4FC3F7, 0.72f);
+            if (symmetryAxis == SymmetryCheck.Axis.X || symmetryAxis == SymmetryCheck.Axis.XZ || symmetryAxis == SymmetryCheck.Axis.ROTATE_4) {
+                drawPlaneRect(dl, cx, y0, z0, cx, y1, z0, cx, y1, z1, cx, y0, z1, planeCol);
+            }
+            if (symmetryAxis == SymmetryCheck.Axis.Z || symmetryAxis == SymmetryCheck.Axis.XZ || symmetryAxis == SymmetryCheck.Axis.ROTATE_4) {
+                drawPlaneRect(dl, x0, y0, cz, x1, y0, cz, x1, y1, cz, x0, y1, cz, planeCol);
+            }
+            if (symmetryAxis == SymmetryCheck.Axis.Y) {
+                drawPlaneRect(dl, x0, cyP, z0, x1, cyP, z0, x1, cyP, z1, x0, cyP, z1, planeCol);
+            }
+            if (symmetryAxis == SymmetryCheck.Axis.ROTATE_4) {
+                line(dl, cx, y0, cz, cx, y1, cz, Ui.c(0x4FC3F7, 0.95f), 2f);
+            }
+            int red = Ui.c(0xF04E4E, 0.95f);
+            int partnerRed = Ui.c(0xF04E4E, 0.45f);
+            for (SymmetryCheck.Mismatch m : symmetryResult.mismatches()) {
+                drawVoxelBox(dl, m.position(), red, 1.8f);
+                if (m.mirrorPosition() != null && !m.mirrorPosition().equals(m.position())) {
+                    drawVoxelBox(dl, m.mirrorPosition(), partnerRed, 1.1f);
+                }
+            }
+        }
+        int total = symmetryResult.totalMismatches();
+        String badge = g.blocks.isEmpty()
+                ? "Symmetry (" + symmetryAxis.label + "): empty"
+                : total == 0
+                ? "Symmetry (" + symmetryAxis.label + "): OK"
+                : "Symmetry (" + symmetryAxis.label + "): " + total + (total == 1 ? " mismatch" : " mismatches");
+        int badgeCol = g.blocks.isEmpty() ? Ui.c(MubTheme.DIM, 0.9f)
+                : total == 0 ? Ui.c(0x5BD66F, 1f) : Ui.c(0xF04E4E, 1f);
+        float padX = 8f, padY = 4f;
+        float tw = ImGui.calcTextSizeX(badge), th = ImGui.getTextLineHeight();
+        float rx1 = x + w - 8f, ry0 = y + 8f, rx0 = rx1 - tw - padX * 2f, ry1 = ry0 + th + padY * 2f;
+        dl.addRectFilled(rx0, ry0, rx1, ry1, Ui.c(MubTheme.BG, 0.85f), 4f);
+        dl.addRect(rx0, ry0, rx1, ry1, Ui.c(badgeCol, 0.7f), 4f, 0, 1f);
+        dl.addText(rx0 + padX, ry0 + padY, badgeCol, badge);
+    }
+
+    private void drawPlaneRect(ImDrawList dl, double x0, double y0, double z0, double x1, double y1, double z1,
+                               double x2, double y2, double z2, double x3, double y3, double z3, int color) {
+        line(dl, x0, y0, z0, x1, y1, z1, color, 1.2f);
+        line(dl, x1, y1, z1, x2, y2, z2, color, 1.2f);
+        line(dl, x2, y2, z2, x3, y3, z3, color, 1.2f);
+        line(dl, x3, y3, z3, x0, y0, z0, color, 1.2f);
+    }
+
+    private void drawVoxelBox(ImDrawList dl, Vec3i p, int color, float thickness) {
+        int x0 = p.x(), y0 = p.y(), z0 = p.z(), x1 = x0 + 1, y1 = y0 + 1, z1 = z0 + 1;
+        line(dl, x0, y0, z0, x1, y0, z0, color, thickness);
+        line(dl, x1, y0, z0, x1, y0, z1, color, thickness);
+        line(dl, x1, y0, z1, x0, y0, z1, color, thickness);
+        line(dl, x0, y0, z1, x0, y0, z0, color, thickness);
+        line(dl, x0, y1, z0, x1, y1, z0, color, thickness);
+        line(dl, x1, y1, z0, x1, y1, z1, color, thickness);
+        line(dl, x1, y1, z1, x0, y1, z1, color, thickness);
+        line(dl, x0, y1, z1, x0, y1, z0, color, thickness);
+        line(dl, x0, y0, z0, x0, y1, z0, color, thickness);
+        line(dl, x1, y0, z0, x1, y1, z0, color, thickness);
+        line(dl, x1, y0, z1, x1, y1, z1, color, thickness);
+        line(dl, x0, y0, z1, x0, y1, z1, color, thickness);
+    }
+
     private static Vec3i corner(Box b,int i) {
         return new Vec3i((i&1)==0?b.min().x():b.maxExclusive().x(),(i&2)==0?b.min().y():b.maxExclusive().y(),(i&4)==0?b.min().z():b.maxExclusive().z());
     }

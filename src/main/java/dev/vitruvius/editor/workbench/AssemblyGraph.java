@@ -15,7 +15,7 @@ public final class AssemblyGraph {
         BLOCK_STATE(Type.BLOCK_STATE), BLOCK(Type.GEOMETRY, "block"),
         SHAPE(Type.GEOMETRY, "size", "thickness", "param1", "param2", "block", "fill", "axis"),
         SOURCE(Type.GEOMETRY), EDIT(Type.GEOMETRY, "geometry"),
-        TRANSFORM(Type.GEOMETRY, "geometry", "offset", "turns", "turnsX", "turnsZ"), ARRAY(Type.GEOMETRY, "geometry", "step", "count"),
+        TRANSFORM(Type.GEOMETRY, "geometry", "offset", "turns", "turnsX", "turnsZ", "pivot"), ARRAY(Type.GEOMETRY, "geometry", "step", "count"),
         ALIGN_TOP(Type.GEOMETRY, "asset", "support"), MERGE(Type.GEOMETRY, "upper", "lower", "mask"),
         CUT(Type.GEOMETRY, "geometry", "cutter"), CLIP(Type.GEOMETRY, "geometry", "center", "direction", "distance"),
         BOUNDS(Type.VECTOR, "geometry"),
@@ -42,7 +42,7 @@ public final class AssemblyGraph {
         NULL(Type.GEOMETRY, "input"),
         /** Houdini's Mirror: reflects geometry across a plane on one axis, keeping the original by default. */
         ASSIGN_ROLE(Type.GEOMETRY, "geometry"),
-        MIRROR(Type.GEOMETRY, "geometry"),
+        MIRROR(Type.GEOMETRY, "geometry", "pivot"),
         /** Houdini's Group: names a selection of blocks (by block, box, mask geometry and a random share). */
         GROUP(Type.GEOMETRY, "geometry", "mask", "percent", "seed"),
         /** Houdini's Blast: deletes a group's blocks, or keeps only them. */
@@ -84,7 +84,9 @@ public final class AssemblyGraph {
         CURVE_SAMPLE(Type.VECTOR, "curve", "distance"),
         CURVE_TRIM(Type.CURVE, "curve", "along", "distance"),
         SET_PROPERTY(Type.GEOMETRY, "geometry", "block"),
-        STAIR_FLIGHT(Type.GEOMETRY, "steps", "width", "block", "fill");
+        STAIR_FLIGHT(Type.GEOMETRY, "steps", "width", "block", "fill"),
+        /** Places rotated or mirrored copies around a pivot in block-index space. */
+        SYMMETRY_ARRAY(Type.GEOMETRY, "geometry", "pivot");
         public final Type type;
         public final List<String> sockets;
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
@@ -95,7 +97,7 @@ public final class AssemblyGraph {
                         "radius", "along", "percent", "clearance", "scale", "octaves", "roughness", "low", "high", "threshold", "show", "minimum", "condition",
                         "steps", "width" -> Type.NUMBER;
                 case "field", "field2", "density" -> Type.FIELD;
-                case "offset", "step", "vector", "other", "third", "size", "center", "start", "end", "position", "heading" -> Type.VECTOR;
+                case "offset", "step", "vector", "other", "third", "size", "center", "start", "end", "position", "heading", "pivot" -> Type.VECTOR;
                 case "curve", "curve1" -> Type.CURVE;
                 case "surface" -> Type.SURFACE;
                 case "points" -> Type.POINTS;
@@ -133,6 +135,16 @@ public final class AssemblyGraph {
         OFF("Off"), KEEP_POSITIVE("Keep +"), KEEP_NEGATIVE("Keep -");
         public final String label;
         ClipSide(String label) { this.label = label; }
+    }
+
+    public enum SymmetryMode {
+        ROTATE_4("4-way rotate"),
+        ROTATE_2("2-way rotate (180°)"),
+        MIRROR_X("Mirror X"),
+        MIRROR_Z("Mirror Z"),
+        MIRROR_XZ("Mirror X + Z");
+        public final String label;
+        SymmetryMode(String label) { this.label = label; }
     }
 
     /** Houdini-style network box for organizing regions of nodes on the canvas. */
@@ -251,6 +263,10 @@ public final class AssemblyGraph {
         public boolean keepProperties = true;
         /** Mirror: put the plane on the geometry's far face (value is the plane otherwise); share the middle row. */
         public boolean atEdge = true, shareMiddle;
+        /** Transform, Mirror and Symmetry Array: block-index pivot; pivotCenter computes bounding-box center automatically. */
+        public Vec3d pivot = Vec3d.ZERO;
+        public boolean usePivot, pivotCenter;
+        public SymmetryMode symmetryMode = SymmetryMode.ROTATE_4;
         /** Houdini's lock: the node keeps its last result and stops recomputing while this is on (for this session). */
         public boolean frozen;
         /** Houdini's template flag: the node's geometry shows as a ghost in the preview next to the displayed node. */
@@ -346,6 +362,7 @@ public final class AssemblyGraph {
             if (bodySocket(key)) return assembly.find(key).name;
             if (op == Op.REPEAT) return "Count";
             if (op == Op.MASK) return key.equals("clearance") ? "Clearance" : "Geometry";
+            if (key.equals("pivot")) return "Pivot";
             if (op == Op.SCATTER) return switch (key) { case "surface" -> "Surface"; case "count" -> "Count"; case "seed" -> "Seed"; default -> "Min spacing"; };
             if (op == Op.RANDOM) return switch (key) { case "min" -> "Min"; case "max" -> "Max"; default -> "Seed"; };
             if (op == Op.BLOCK && key.equals("block")) return "Block state";
@@ -426,6 +443,7 @@ public final class AssemblyGraph {
             if (op == Op.RANDOM) { mathA = 0; value = 1; }
             if (op == Op.GROUP || op == Op.REPLACE) value = 100;
             if (op == Op.MIRROR) axis = 0;
+            if (op == Op.SYMMETRY_ARRAY) usePivot = true;
             if (op == Op.GROUP) group = "group1";
             if (op == Op.REPLACE) { match = "minecraft:stone_bricks"; block = "minecraft:mossy_stone_bricks"; }
             if (op == Op.SET_PROPERTY) { block = ""; properties = ""; }
@@ -616,6 +634,8 @@ public final class AssemblyGraph {
             if (n.clipX == null) n.clipX = ClipSide.OFF;
             if (n.clipY == null) n.clipY = ClipSide.KEEP_NEGATIVE;
             if (n.clipZ == null) n.clipZ = ClipSide.OFF;
+            if (n.pivot == null) n.pivot = Vec3d.ZERO;
+            if (n.symmetryMode == null) n.symmetryMode = SymmetryMode.ROTATE_4;
             if ((n.op==Op.ASSEMBLY || n.op==Op.REPEAT)!=(n.assembly!=null)) throw new IllegalArgumentException("Invalid assembly at "+n.name);
             if (n.op==Op.REPEAT && n.loopIndex!=null && n.assembly.nodes.stream()
                     .noneMatch(p->p.id.equals(n.loopIndex) && p.op==Op.NUMBER_INPUT)) n.loopIndex=null;

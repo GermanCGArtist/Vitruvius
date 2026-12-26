@@ -339,7 +339,7 @@ public final class GraphScript {
 
     private static boolean isModeParam(String key) {
         return switch (key) {
-            case "math", "vectorMath", "vectorMeasure", "fieldCombine", "clipMode",
+            case "math", "vectorMath", "vectorMeasure", "fieldCombine", "clipMode", "symmetryMode",
                     "switchType", "switchInputs", "mergeInputs", "shape", "handle.kind", "guide.kind", "check.kind" -> true;
             default -> false;
         };
@@ -653,6 +653,7 @@ public final class GraphScript {
             case VECTOR -> switch (socket) {
                 case "other", "direction", "end", "heading" -> "otherVector";
                 case "third" -> "thirdVector";
+                case "pivot" -> "pivot";
                 default -> "vector";
             };
             case BLOCK_STATE -> socket.equals("fill") ? "fill" : "block";
