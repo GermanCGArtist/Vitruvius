@@ -73,6 +73,7 @@ public final class WorkbenchWindow {
     private final ImString refPath=new ImString(512);
     private boolean gridLoaded;
     private List<Path> choices=List.of();
+    private List<Path> vgsChoices=List.of();
     private final Deque<Path> parents=new ArrayDeque<>();
     private String lastSaved;
     private long lastDiskCheckMs;
@@ -356,14 +357,25 @@ public final class WorkbenchWindow {
 
     private void loadFile(Path target) {
         try {
-            if (!target.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".lasm"))
-                throw new IOException("Choose a .lasm assembly");
-            var next=AssemblyIo.read(target);
-            ProceduralAssets.validateSources(next, target.toAbsolutePath().getParent());
-            if (next.graph==null) throw new IOException("This assembly uses the scene hierarchy. Open it in the Scene window.");
+            if (!VgsReload.isAssemblyFile(target))
+                throw new IOException("Choose a .lasm or .vgs assembly");
             String saved=Files.readString(target);
+            AssemblyIo.Lasm next;
+            String nextFlag;
+            if (VgsReload.isVgs(target)) {
+                VgsReload.Loaded loaded=VgsReload.fromScript(saved);
+                next=new AssemblyIo.Lasm(VgsReload.stripExtension(target.getFileName().toString()));
+                next.graph=loaded.graph();
+                nextFlag=loaded.outcome().display()!=null?loaded.outcome().display():next.graph.output;
+            } else {
+                next=AssemblyIo.read(target);
+                ProceduralAssets.validateSources(next, target.toAbsolutePath().getParent());
+                if (next.graph==null) throw new IOException("This assembly uses the scene hierarchy. Open it in the Scene window.");
+                nextFlag=next.graph.output;
+            }
             file=target.toAbsolutePath().normalize(); directory=file.getParent();
-            document=next; root=graph=next.graph; scope.clear(); cameras.clear(); selected=graph.find(graph.output); flag=graph.output;
+            document=next; root=graph=next.graph; scope.clear(); cameras.clear();
+            flag=nextFlag; selected=graph.find(flag);
             name.set(next.name); dirty=false; changed=true; tool="Inspect"; message="";
             lastSaved=saved;
             loadedMtime=Files.getLastModifiedTime(file);
@@ -371,7 +383,12 @@ public final class WorkbenchWindow {
             relayoutLegacy(root);
             history.reset(root); marked=false;
             reset();
-        } catch (Exception e) { message=e.getMessage(); }
+        } catch (Exception e) {
+            if (file!=null && target.toAbsolutePath().normalize().equals(file) && Files.isRegularFile(target)) {
+                try { loadedMtime=Files.getLastModifiedTime(target); } catch (IOException ignored) {}
+            }
+            message=e.getMessage();
+        }
     }
     /** Graphs saved before the vertical layout flowed left to right: lay them out top to bottom once. */
     private static void relayoutLegacy(AssemblyGraph g) {
@@ -472,7 +489,7 @@ public final class WorkbenchWindow {
             showInspector = true;
             if (layout == Layout.MODEL) layout = Layout.SPLIT;
             message = "Use Save to library to create a new asset version";
-        } else if (file==null) promptSave(link);
+        } else if (file==null || VgsReload.isVgs(file)) promptSave(link);
         else safely(()->{
             String filename=file.getFileName().toString();
             save(session,file.getParent(),filename.substring(0,filename.length()-".lasm".length()),link);
@@ -480,11 +497,23 @@ public final class WorkbenchWindow {
     }
 
     private void save(EditorSession session,Path folder,String stem,boolean link) throws IOException {
+        save(session,folder,stem,link,false);
+    }
+
+    private void save(EditorSession session,Path folder,String stem,boolean link,boolean overwrite) throws IOException {
         Path target=target(folder,stem,".lasm");
         if (target.equals(file) && ProceduralAssets.version(document) != null)
             throw new IOException("Use Save to library to create a new asset version");
-        if (Files.exists(target) && (!target.equals(file) || !Objects.equals(lastSaved,Files.readString(target))))
-            throw new IOException("Name exists or changed on disk. Save under a new name.");
+        if (Files.exists(target)) {
+            if (!target.equals(file)) {
+                if (!overwrite)
+                    throw new IOException("File already exists: "+target.getFileName()+"; pass overwrite=true or save under a new name.");
+                if (isLibraryAssetFile(target))
+                    throw new IOException("Use Save to library to create a new asset version");
+            } else if (!overwrite && !Objects.equals(lastSaved,Files.readString(target))) {
+                throw new IOException("Name exists or changed on disk. Save under a new name.");
+            }
+        }
         AssemblyGraph savedGraph=root.copy();
         savedGraph.rebaseSources(directory,target.getParent());
         GraphEdits.markVertical(savedGraph);
@@ -571,11 +600,20 @@ public final class WorkbenchWindow {
         if (message.isEmpty()) {
             nodes.panX=panX; nodes.panY=panY; nodes.zoom=zoom;
             if (prevSelected!=null) {
-                Node match=GraphOps.find(graph,prevSelected);
+                Node match=graph.nodes.stream().filter(n->n.name.equals(prevSelected)).findFirst()
+                        .orElseGet(()->graph.nodes.stream().filter(n->n.name.equalsIgnoreCase(prevSelected)).findFirst().orElse(null));
                 if (match!=null) { selected=match; nodes.select(match); }
             }
             fitOnPreviewArrival=false;
             message="Reloaded "+target.getFileName();
+        }
+    }
+
+    private static boolean isLibraryAssetFile(Path target) {
+        try {
+            return ProceduralAssets.version(AssemblyIo.read(target)) != null;
+        } catch (IOException | RuntimeException ignored) {
+            return false;
         }
     }
     private void checkDiskReload() {
@@ -957,7 +995,7 @@ public final class WorkbenchWindow {
             Ui.tooltip("Block count, size and evaluation time beside each evaluated node.");
             ImGui.separator();
             if (ImGui.menuItem("Auto-reload from disk","",autoReload)) autoReload=!autoReload;
-            Ui.tooltip("Automatically reload this .lasm when an external editor or CLI modifies it while there are no unsaved changes.");
+            Ui.tooltip("Automatically reload this .lasm or .vgs when an external editor or CLI modifies it while there are no unsaved changes.");
             if (ImGui.menuItem("Reload from disk","",false,file!=null)) reloadPreservingView();
             if (ImGui.menuItem("Graph script...")) {
                 if (scriptText.isEmpty()) scriptText.set(GraphScript.dump(graph,flag),true);
@@ -1003,7 +1041,12 @@ public final class WorkbenchWindow {
     private void toolbar(EditorSession session) {
         if (ImGui.button("Back to scene")) open=false;
         ImGui.sameLine();
-        if (ImGui.button("File")) { choices=session.listLasm(); ImGui.openPopup("Assembly file"); }
+        if (ImGui.button("File")) {
+            choices=session.listLasm();
+            Path base=file!=null?file.getParent():directory!=null?directory:session.schematicsDir();
+            vgsChoices=VgsReload.listVgs(base,4);
+            ImGui.openPopup("Assembly file");
+        }
         if (ImGui.beginPopup("Assembly file")) {
             if (ImGui.menuItem("New assembly")) requestNew(session,false);
             if (ImGui.beginMenu("New from example")) {
@@ -1018,18 +1061,19 @@ public final class WorkbenchWindow {
             if (ImGui.menuItem("Save","Ctrl S")) saveOrPrompt(session,false);
             if (ImGui.menuItem("Save as...")) promptSave(false);
             if (ImGui.beginMenu("Open assembly")) {
-                ImGui.inputTextWithHint("##open-path","Path to a .lasm file",openPath);
+                ImGui.inputTextWithHint("##open-path","Path to a .lasm or .vgs file",openPath);
                 if (ImGui.button("Open file")) safely(()->{
                     Path path=Path.of(openPath.get());
                     requestOpen((file==null?directory:file.getParent()).resolve(path));
                     ImGui.closeCurrentPopup();
                 });
                 for (Path path:choices) if (ImGui.menuItem(path.toString())) requestOpen(path);
+                for (Path path:vgsChoices) if (!choices.contains(path) && ImGui.menuItem(path.toString())) requestOpen(path);
                 ImGui.endMenu();
             }
             ImGui.separator();
             if (ImGui.menuItem("Auto-reload from disk","",autoReload)) autoReload=!autoReload;
-            Ui.tooltip("Automatically reload this .lasm when an external editor or CLI modifies it while there are no unsaved changes.");
+            Ui.tooltip("Automatically reload this .lasm or .vgs when an external editor or CLI modifies it while there are no unsaved changes.");
             if (ImGui.menuItem("Reload from disk","",false,file!=null)) reloadPreservingView();
             if (ImGui.menuItem("Graph script...")) {
                 if (scriptText.isEmpty()) scriptText.set(GraphScript.dump(graph,flag),true);
@@ -1046,7 +1090,7 @@ public final class WorkbenchWindow {
             if (ImGui.menuItem("Open sketch and palette editor")) { open=false; ShapeWindow.open(session,null); }
             ImGui.separator();
             if (ImGui.menuItem("Auto-reload from disk","",autoReload)) autoReload=!autoReload;
-            Ui.tooltip("Automatically reload this .lasm when an external editor or CLI modifies it while there are no unsaved changes.");
+            Ui.tooltip("Automatically reload this .lasm or .vgs when an external editor or CLI modifies it while there are no unsaved changes.");
             if (ImGui.menuItem("Reload from disk","",false,file!=null)) reloadPreservingView();
             if (ImGui.menuItem("Graph script...")) {
                 if (scriptText.isEmpty()) scriptText.set(GraphScript.dump(graph,flag),true);
@@ -1083,7 +1127,7 @@ public final class WorkbenchWindow {
             if (ImGui.menuItem("Refresh sources")) { changed=true; refreshLibrary(); }
             ImGui.separator();
             if (ImGui.menuItem("Auto-reload from disk","",autoReload)) autoReload=!autoReload;
-            Ui.tooltip("Automatically reload this .lasm when an external editor or CLI modifies it while there are no unsaved changes.");
+            Ui.tooltip("Automatically reload this .lasm or .vgs when an external editor or CLI modifies it while there are no unsaved changes.");
             if (ImGui.menuItem("Reload from disk","",false,file!=null)) reloadPreservingView();
             if (ImGui.menuItem("Graph script...")) {
                 if (scriptText.isEmpty()) scriptText.set(GraphScript.dump(graph,flag),true);
@@ -1359,7 +1403,7 @@ public final class WorkbenchWindow {
             if (number) ImGui.textDisabled("Math: + - * / % ^, min, max, round, floor, ceil, clamp, if, ...");
             ImGui.separator();
             if (ImGui.menuItem("Auto-reload from disk","",autoReload)) autoReload=!autoReload;
-            Ui.tooltip("Automatically reload this .lasm when an external editor or CLI modifies it while there are no unsaved changes.");
+            Ui.tooltip("Automatically reload this .lasm or .vgs when an external editor or CLI modifies it while there are no unsaved changes.");
             if (ImGui.menuItem("Reload from disk","",false,file!=null)) reloadPreservingView();
             if (ImGui.menuItem("Graph script...")) {
                 if (scriptText.isEmpty()) scriptText.set(GraphScript.dump(graph,flag),true);
@@ -1506,6 +1550,17 @@ public final class WorkbenchWindow {
                 else scriptError=err;
             }
             Ui.tooltip("Applies the script to the current graph level as one undoable step.");
+            ImGui.sameLine();
+            if (ImGui.button("Replace from script")) {
+                String text=scriptText.get();
+                String err=apply("Replace from script",()->{
+                    var outcome=VgsReload.replaceLevel(graph,text);
+                    if (outcome.display()!=null) preview(graph.find(outcome.display()));
+                });
+                if (err==null) { scriptError=""; message="Replaced level from graph script"; }
+                else scriptError=err;
+            }
+            Ui.tooltip("Clears the current graph level and rebuilds it from this script as one undoable step.");
             ImGui.sameLine();
             if (ImGui.button("Dump current level")) {
                 String dumped=GraphScript.dump(graph,flag);
@@ -2561,12 +2616,27 @@ public final class WorkbenchWindow {
             return o;
         }
         @Override public Path save(String stem) throws Exception {
+            return save(stem, false);
+        }
+        @Override public Path save(String stem, boolean overwrite) throws Exception {
             var s=session();
             if (stem==null || stem.isBlank()) {
                 if (file==null) throw new IllegalArgumentException("Never saved: give a name");
+                if (VgsReload.isVgs(file))
+                    throw new IllegalArgumentException("Open file is a .vgs script ("+file.getFileName()+"): pass name to save as .lasm");
                 String filename=file.getFileName().toString();
-                WorkbenchWindow.this.save(s,file.getParent(),filename.substring(0,filename.length()-".lasm".length()),false);
-            } else WorkbenchWindow.this.save(s,file==null?directory():file.getParent(),stem,false);
+                if (!filename.toLowerCase(Locale.ROOT).endsWith(".lasm"))
+                    throw new IllegalArgumentException("Open file is not a .lasm: pass name to save as .lasm");
+                WorkbenchWindow.this.save(s,file.getParent(),filename.substring(0,filename.length()-".lasm".length()),false,overwrite);
+            } else {
+                Path folder=file==null?directory():file.getParent();
+                String cleanStem=stem.toLowerCase(Locale.ROOT).endsWith(".lasm") && stem.length()>5
+                        ? stem.substring(0,stem.length()-5) : stem;
+                Path target=target(folder,cleanStem,".lasm");
+                if (!overwrite && Files.exists(target))
+                    throw new IllegalArgumentException("File already exists: "+target.getFileName()+"; pass overwrite=true to replace");
+                WorkbenchWindow.this.save(s,folder,cleanStem,false,overwrite);
+            }
             return file;
         }
         @Override public void open(Path target) throws Exception {

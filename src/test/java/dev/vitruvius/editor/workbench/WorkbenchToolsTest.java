@@ -3,11 +3,16 @@ package dev.vitruvius.editor.workbench;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.vitruvius.editor.core.Vec3i;
+import dev.vitruvius.editor.io.AssemblyIo;
 import dev.vitruvius.mcp.McpServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.Callable;
@@ -48,13 +53,53 @@ class WorkbenchToolsTest {
         @Override public boolean leave() { if (scope.isEmpty()) return false; scope.removeLast(); return true; }
         @Override public boolean undo() { if (undo.isEmpty()) return false; root = undo.pop(); return true; }
         @Override public boolean redo() { return false; }
-        @Override public Path directory() { return Path.of("."); }
-        @Override public String documentName() { return "Test"; }
-        @Override public Path file() { return null; }
+        Path dir = Path.of(".");
+        Path openFile;
+        String docName = "Test";
+        @Override public Path directory() { return dir; }
+        @Override public String documentName() { return docName; }
+        @Override public Path file() { return openFile; }
         @Override public boolean dirty() { return !undo.isEmpty(); }
         @Override public JsonObject previewState() { return new JsonObject(); }
-        @Override public Path save(String name) { throw new UnsupportedOperationException("no disk in tests"); }
-        @Override public void open(Path file) { throw new UnsupportedOperationException(); }
+        @Override public Path save(String name) throws Exception { return save(name, false); }
+        @Override public Path save(String name, boolean overwrite) throws Exception {
+            if (dir.equals(Path.of("."))) throw new UnsupportedOperationException("no disk in tests");
+            Path target;
+            if (name == null || name.isBlank()) {
+                if (openFile == null) throw new IllegalArgumentException("Never saved: give a name");
+                if (VgsReload.isVgs(openFile)) throw new IllegalArgumentException("Open file is a .vgs script: pass name to save as .lasm");
+                target = openFile;
+            } else {
+                String stem = name.toLowerCase(Locale.ROOT).endsWith(".lasm") ? name.substring(0, name.length() - 5) : name;
+                target = dir.resolve(stem + ".lasm").normalize();
+                if (!overwrite && Files.exists(target))
+                    throw new IllegalArgumentException("File already exists: " + target.getFileName() + "; pass overwrite=true to replace");
+            }
+            var lasm = new AssemblyIo.Lasm(docName);
+            lasm.graph = root.copy();
+            lasm.graph.validate();
+            AssemblyIo.write(lasm, target);
+            openFile = target;
+            undo.clear();
+            return target;
+        }
+        @Override public void open(Path file) throws Exception {
+            if (dir.equals(Path.of("."))) throw new UnsupportedOperationException();
+            if (VgsReload.isVgs(file)) {
+                var loaded = VgsReload.load(file);
+                root = loaded.graph();
+                docName = VgsReload.stripExtension(file.getFileName().toString());
+                flag = loaded.outcome().display() != null ? loaded.outcome().display() : root.output;
+            } else {
+                var lasm = AssemblyIo.read(file);
+                root = lasm.graph;
+                docName = lasm.name;
+                flag = root.output;
+            }
+            openFile = file.toAbsolutePath().normalize();
+            scope.clear();
+            undo.clear();
+        }
         @Override public void newDocument(boolean example) { root = example ? AssemblyGraph.shelf() : new FakeHost().root; }
         @Override public void newDocument(String name, AssemblyGraph graph) { root = graph; scope.clear(); flag = root.output; }
         @Override public boolean show() { return false; }
@@ -195,5 +240,164 @@ class WorkbenchToolsTest {
         args.addProperty("graph", json);
         var r = call("document", args.toString());
         assertFalse(r.get("isError").getAsBoolean(), text(r));
+    }
+
+    @Test void documentSaveOverwriteAndVgsListOpen(@TempDir Path dir) throws Exception {
+        host.dir = dir;
+        Path existing = dir.resolve("existing.lasm");
+        var initial = new AssemblyIo.Lasm("Existing");
+        initial.graph = host.root.copy();
+        AssemblyIo.write(initial, existing);
+
+        Path vgs = dir.resolve("sub/tower.vgs");
+        Files.createDirectories(vgs.getParent());
+        Files.writeString(vgs, "t = shape shape=box size=[2,3,2] block=minecraft:stone\noutput t\n", StandardCharsets.UTF_8);
+
+        var listed = call("document", "{\"action\":\"list\"}");
+        assertFalse(listed.get("isError").getAsBoolean(), text(listed));
+        assertTrue(text(listed).contains("existing.lasm"), text(listed));
+        assertTrue(text(listed).contains("sub/tower.vgs"), text(listed));
+
+        var refusedDefault = call("document", "{\"action\":\"save\",\"name\":\"existing\"}");
+        assertTrue(refusedDefault.get("isError").getAsBoolean(), text(refusedDefault));
+        assertTrue(text(refusedDefault).contains("overwrite=true"), text(refusedDefault));
+
+        var refusedExplicit = call("document", "{\"action\":\"save\",\"name\":\"existing\",\"overwrite\":false}");
+        assertTrue(refusedExplicit.get("isError").getAsBoolean(), text(refusedExplicit));
+
+        call("run_script", "{\"script\":\"b = block block=minecraft:gold_block\\noutput b\",\"evaluate\":false}");
+        var overwritten = call("document", "{\"action\":\"save\",\"name\":\"existing\",\"overwrite\":true}");
+        assertFalse(overwritten.get("isError").getAsBoolean(), text(overwritten));
+        var reloaded = AssemblyIo.read(existing);
+        assertNotNull(GraphOps.find(reloaded.graph, "B"));
+
+        var openedVgs = call("document", "{\"action\":\"open\",\"path\":\"sub/tower.vgs\",\"discard\":true}");
+        assertFalse(openedVgs.get("isError").getAsBoolean(), text(openedVgs));
+        assertNotNull(GraphOps.find(host.root, "T"));
+
+        // Saving without a name while a .vgs is open must never overwrite the .vgs
+        var saveOverVgs = call("document", "{\"action\":\"save\"}");
+        assertTrue(saveOverVgs.get("isError").getAsBoolean(), text(saveOverVgs));
+        assertTrue(Files.readString(vgs).contains("shape=box"));
+    }
+
+    @Test void runScriptReplaceClearsOldNodesInOneUndoStep() {
+        int beforeNodes = host.root.nodes.size();
+        assertNotNull(GraphOps.find(host.root, "Shape Generator"));
+
+        var replaced = call("run_script", "{\"script\":\"wall = shape shape=box size=[2,2,2] block=minecraft:oak_planks\\noutput wall\",\"replace\":true}");
+        assertFalse(replaced.get("isError").getAsBoolean(), text(replaced));
+        assertEquals(1, host.undo.size(), "replace=true must be a single undo step");
+        assertEquals(2, host.root.nodes.size(), "no duplicate/leftover nodes after replace");
+        assertNull(GraphOps.find(host.root, "Shape Generator"));
+        assertNotNull(GraphOps.find(host.root, "Wall"));
+
+        var undone = call("history", "{\"action\":\"undo\"}");
+        assertEquals("Undone.", text(undone));
+        assertEquals(beforeNodes, host.root.nodes.size());
+        assertNotNull(GraphOps.find(host.root, "Shape Generator"));
+    }
+
+    @Test void inspectBlocksModesAndStrictSubVolumeScoping() {
+        String setup = """
+                py = python
+                code py <<<
+                geo.clear()
+                # Inside sub-volume [1..3, 1..2, 1..3]: 4 stone at y=1, 2 oak at y=2
+                geo.set(1, 1, 1, "minecraft:stone")
+                geo.set(2, 1, 1, "minecraft:stone")
+                geo.set(1, 1, 2, "minecraft:stone")
+                geo.set(3, 1, 3, "minecraft:stone")
+                geo.set(2, 2, 2, "minecraft:oak_planks")
+                geo.set(3, 2, 3, "minecraft:oak_planks")
+                # Outside sub-volume: 10 glass blocks at x=8..9, y=0..4
+                for y in range(5):
+                    geo.set(8, y, 8, "minecraft:glass")
+                    geo.set(9, y, 9, "minecraft:glass")
+                >>>
+                output py
+                """;
+        JsonObject buildArgs = new JsonObject();
+        buildArgs.addProperty("script", setup);
+        buildArgs.addProperty("replace", true);
+        var build = call("run_script", buildArgs.toString());
+        assertFalse(build.get("isError").getAsBoolean(), text(build));
+
+        // Add a group spanning both inside and outside the sub-volume to verify group counts are strictly scoped
+        var grpRes = call("run_script", "{\"script\":\"grp = group geometry=@Py group=zone\\noutput grp\",\"evaluate\":false}");
+        assertFalse(grpRes.get("isError").getAsBoolean(), text(grpRes));
+
+        // 1. mode="bounds" without scope -> summary only, NO ASCII map
+        String boundsAll = text(call("inspect_blocks", "{\"mode\":\"bounds\"}"));
+        assertTrue(boundsAll.contains("blocks=16"), boundsAll);
+        assertTrue(boundsAll.contains("y_range=0..4"), boundsAll);
+        assertTrue(boundsAll.contains("occupied_layers=5"), boundsAll);
+        assertFalse(boundsAll.contains("Legend:"), boundsAll);
+        assertFalse(boundsAll.contains("Layer y="), boundsAll);
+
+        // 2. mode="bounds" with min/max -> strictly scoped (only 6 blocks, zero glass!)
+        String boundsScoped = text(call("inspect_blocks", "{\"mode\":\"bounds\",\"min\":[1,1,1],\"max\":[3,2,3]}"));
+        assertTrue(boundsScoped.contains("blocks=6"), boundsScoped);
+        assertTrue(boundsScoped.contains("bounds_min=1, 1, 1"), boundsScoped);
+        assertTrue(boundsScoped.contains("bounds_max=3, 2, 3"), boundsScoped);
+        assertTrue(boundsScoped.contains("y_range=1..2"), boundsScoped);
+        assertTrue(boundsScoped.contains("occupied_layers=2"), boundsScoped);
+        assertTrue(boundsScoped.contains("minecraft:stone=4"), boundsScoped);
+        assertTrue(boundsScoped.contains("minecraft:oak_planks=2"), boundsScoped);
+        assertTrue(boundsScoped.contains("groups{zone=6}"), boundsScoped);
+        assertFalse(boundsScoped.contains("minecraft:glass"), boundsScoped);
+        assertFalse(boundsScoped.contains("Legend:"), boundsScoped);
+
+        // 3. mode="counts" with reversed box -> normalized and strictly scoped
+        String countsScoped = text(call("inspect_blocks", "{\"mode\":\"counts\",\"box\":[3,2,3,1,1,1]}"));
+        assertTrue(countsScoped.contains("blocks=6"), countsScoped);
+        assertTrue(countsScoped.contains("minecraft:stone=4"), countsScoped);
+        assertTrue(countsScoped.contains("y_counts{1=4, 2=2}"), countsScoped);
+        assertFalse(countsScoped.contains("minecraft:glass"), countsScoped);
+
+        // 4. mode="layer" with min/max -> strictly scoped cross-section
+        String layerScoped = text(call("inspect_blocks", "{\"mode\":\"layer\",\"min\":[1,1,1],\"max\":[3,2,3],\"y\":1}"));
+        assertTrue(layerScoped.contains("blocks=6"), layerScoped);
+        assertTrue(layerScoped.contains("Layer y=1, x 1..3"), layerScoped);
+        assertFalse(layerScoped.contains("minecraft:glass"), layerScoped);
+
+        // 5. mode="box" with reversed coordinates
+        String boxScoped = text(call("inspect_blocks", "{\"mode\":\"box\",\"box\":[3,2,3,1,2,1]}"));
+        assertTrue(boxScoped.contains("blocks=2"), boxScoped);
+        assertTrue(boxScoped.contains("2 2 2 minecraft:oak_planks"), boxScoped);
+        assertFalse(boxScoped.contains("minecraft:stone"), boxScoped);
+
+        // 6. Unknown mode rejected cleanly
+        var badMode = call("inspect_blocks", "{\"mode\":\"bogus\"}");
+        assertTrue(badMode.get("isError").getAsBoolean(), text(badMode));
+
+        // 7. JsonNull safety + empty bounds guard
+        var nullSafe = call("inspect_blocks", "{\"mode\":\"bounds\",\"box\":null,\"y\":null,\"limit\":null}");
+        assertFalse(nullSafe.get("isError").getAsBoolean(), text(nullSafe));
+        call("run_script", "{\"script\":\"py = python\\ncode py <<<\\ngeo.clear()\\n>>>\\noutput py\",\"replace\":true}");
+        String emptyEval = text(call("preview", "{\"views\":null,\"size\":null,\"clip_y\":null}"));
+        assertFalse(emptyEval.contains("-1, -1, -1"), emptyEval);
+    }
+
+    @Test void previewCutawayArgumentsChangeRenderedImage() throws Exception {
+        call("run_script", "{\"script\":\"b = shape shape=box size=[3,4,3] block=minecraft:stone\\noutput b\",\"replace\":true}");
+        var full = call("preview", "{\"views\":[\"iso_se\"]}");
+        var clipped = call("preview", "{\"views\":[\"iso_se\"],\"clip_y\":0}");
+        var emptyClip = call("preview", "{\"views\":[\"iso_se\"],\"min_y\":100}");
+        assertFalse(full.get("isError").getAsBoolean(), text(full));
+        assertFalse(clipped.get("isError").getAsBoolean(), text(clipped));
+        assertFalse(emptyClip.get("isError").getAsBoolean(), text(emptyClip));
+
+        byte[] fullBytes = Base64.getDecoder().decode(full.getAsJsonArray("content").get(1).getAsJsonObject().get("data").getAsString());
+        byte[] clipBytes = Base64.getDecoder().decode(clipped.getAsJsonArray("content").get(1).getAsJsonObject().get("data").getAsString());
+        byte[] emptyBytes = Base64.getDecoder().decode(emptyClip.getAsJsonArray("content").get(1).getAsJsonObject().get("data").getAsString());
+        BufferedImage fullImg = ImageIO.read(new ByteArrayInputStream(fullBytes));
+        BufferedImage clipImg = ImageIO.read(new ByteArrayInputStream(clipBytes));
+        BufferedImage emptyImg = ImageIO.read(new ByteArrayInputStream(emptyBytes));
+        assertNotNull(fullImg);
+        assertNotNull(clipImg);
+        assertNotNull(emptyImg);
+        assertFalse(Arrays.equals(fullBytes, clipBytes), "clip_y=0 must change preview PNG");
+        assertEquals(64, emptyImg.getWidth());
     }
 }

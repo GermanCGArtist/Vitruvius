@@ -49,6 +49,8 @@ public final class WorkbenchTools {
         JsonObject previewState();
         /** Saves under {@code name} in the document's folder (null: the open file); returns the path. */
         Path save(String name) throws Exception;
+        /** Saves under {@code name} in the document's folder, replacing an existing file only when {@code overwrite} is true. */
+        default Path save(String name, boolean overwrite) throws Exception { return save(name); }
         void open(Path file) throws Exception;
         void newDocument(boolean example);
         /** A new document holding {@code graph}. */
@@ -103,19 +105,25 @@ public final class WorkbenchTools {
         server.add(new Tool("run_script", "Build or change the graph with a graph script, as ONE undoable step. Prefer one script per "
                 + "change over many calls. Returns a short text summary (blocks, size, errors), no image unless image=true.\n" + SCRIPT_HELP,
                 schema(str("script", "The script", true), bool("evaluate", "Evaluate and summarize the result; default true", false),
-                        bool("image", "Also render an isometric PNG (costs many tokens); default false", false)),
+                        bool("image", "Also render an isometric PNG (costs many tokens); default false", false),
+                        bool("replace", "Clear the open level first, replacing it in one undo step; default false", false)),
                 this::runScript));
         server.add(new Tool("preview", "Evaluates a node (default: the displayed one): text summary with block count, bounds, "
                 + "most used blocks, errors pinned to the failing node. Images only when 'views' is given (they cost many tokens).",
                 schema(str("node", "Node ID or name; default the displayed node", false),
                         arr("views", "Render these as PNG: iso_se, iso_sw, iso_nw, iso_ne, top, front, side", false),
                         num("size", "Longer image side in pixels, 128..1024; default 384", false),
-                        bool("detail", "Add time and blocks per node", false)), this::preview));
-        server.add(new Tool("inspect_blocks", "Exact blocks a node makes: a text map of one Y layer with a legend, "
-                + "or a list of blocks inside a box.",
+                        bool("detail", "Add time and blocks per node", false),
+                        num("clip_y", "Cutaway max Y (inclusive)", false),
+                        num("min_y", "Cutaway min Y (inclusive)", false),
+                        num("max_y", "Cutaway max Y (inclusive)", false)), this::preview));
+        server.add(new Tool("inspect_blocks", "Exact blocks a node makes: Y layer map (layer), block list (box), sub-volume summary (bounds), or counts (counts).",
                 schema(str("node", "Node ID or name; default the displayed node", false),
+                        str("mode", "layer, box, bounds or counts; default layer unless box or min/max given", false),
                         num("y", "Layer to map; default the lowest layer", false),
-                        arr("box", "List the blocks in [minX,minY,minZ,maxX,maxY,maxZ] instead of a map", false),
+                        arr("box", "Sub-volume [minX,minY,minZ,maxX,maxY,maxZ]", false),
+                        arr("min", "Sub-volume min [x,y,z]", false),
+                        arr("max", "Sub-volume max [x,y,z]", false),
                         num("limit", "Most blocks to list; default 400", false)), this::inspectBlocks));
         server.add(new Tool("level", "Moves between graph levels: 'enter' a group node (assembly or repeat) to edit its subnet, or 'up' to leave. "
                 + "Scripts and get_graph work on the open level.",
@@ -127,14 +135,15 @@ public final class WorkbenchTools {
                     case "redo" -> host().redo() ? "Redone." : "Nothing to redo.";
                     default -> throw new IllegalArgumentException("action is undo or redo");
                 }))));
-        server.add(new Tool("document", "Documents: action show (open the workbench so the player can watch), list (.lasm files), "
+        server.add(new Tool("document", "Documents: action show (open the workbench so the player can watch), list (.lasm/.vgs files), "
                 + "new, open, save, get (whole graph JSON, large) or set (replace the graph with JSON).",
                 schema(str("action", "show, list, new, open, save, get or set", true),
                         str("path", "open: file as list gives it", false),
                         str("name", "save: file name without .lasm; needed when never saved", false),
                         str("graph", "set: graph JSON", false),
                         str("example", "new: start from an example: ice_pipe, tower, wall, tree (viewport handles and validation) or shelving", false),
-                        bool("discard", "new/open: throw away unsaved changes", false)), this::document));
+                        bool("discard", "new/open: throw away unsaved changes", false),
+                        bool("overwrite", "save: replace existing .lasm; default false", false)), this::document));
     }
 
     // ------------------------------------------------------------------ reading
@@ -231,19 +240,27 @@ public final class WorkbenchTools {
 
     private Result runScript(JsonObject a) throws Exception {
         String script = require(a, "script");
+        boolean replace = bool(a, "replace");
         GraphScript.Outcome[] outcome = new GraphScript.Outcome[1];
         String error = host().call(() -> {
-            String e = host().edit("Script", () -> {
-                outcome[0] = GraphScript.run(host().level(), script);
-                if (outcome[0].arrange()) GraphEdits.arrangeAll(host().level());
-                host().root().copy().validate();
+            String e = host().edit(replace ? "Replace from script" : "Script", () -> {
+                if (replace) {
+                    outcome[0] = VgsReload.replaceLevel(host().level(), script);
+                } else {
+                    outcome[0] = GraphScript.run(host().level(), script);
+                    if (outcome[0].arrange()) GraphEdits.arrangeAll(host().level());
+                    host().root().copy().validate();
+                }
             });
-            if (e == null && outcome[0].display() != null) host().display(host().level().find(outcome[0].display()));
+            if (e == null) {
+                if (outcome[0].display() != null) host().display(host().level().find(outcome[0].display()));
+                else if (replace && host().level().output != null) host().display(host().level().find(host().level().output));
+            }
             return e;
         });
         if (error != null) return Result.fail(error + "\nNothing was changed.");
         StringBuilder out = new StringBuilder("OK: ").append(String.join("; ", outcome[0].log()));
-        if (a.has("evaluate") && !a.get("evaluate").getAsBoolean()) return Result.ok(out.toString());
+        if (hasVal(a, "evaluate") && !a.get("evaluate").getAsBoolean()) return Result.ok(out.toString());
         Evaluated e = evaluate(snapshot(null), false);
         out.append('\n').append(flat(e.summary()));
         if (!bool(a, "image") || e.geometry() == null) return Result.ok(out.toString());
@@ -312,8 +329,11 @@ public final class WorkbenchTools {
         if (dir == null) throw new IllegalStateException("No folder yet");
         JsonArray files = new JsonArray();
         try (var walk = java.nio.file.Files.walk(dir, 6)) {
-            walk.filter(p -> p.toString().endsWith(".lasm") && java.nio.file.Files.isRegularFile(p)).limit(500)
-                    .forEach(p -> files.add(dir.relativize(p).toString().replace('\\', '/')));
+            walk.filter(p -> VgsReload.isAssemblyFile(p) && java.nio.file.Files.isRegularFile(p))
+                    .map(p -> dir.relativize(p).toString().replace('\\', '/'))
+                    .sorted(String.CASE_INSENSITIVE_ORDER)
+                    .limit(500)
+                    .forEach(files::add);
         }
         JsonObject out = new JsonObject();
         out.addProperty("folder", dir.toString());
@@ -336,7 +356,8 @@ public final class WorkbenchTools {
 
     private Result save(JsonObject a) throws Exception {
         String name = str(a, "name");
-        return Result.ok(host().call(() -> "Saved " + host().save(name)));
+        boolean overwrite = bool(a, "overwrite");
+        return Result.ok(host().call(() -> "Saved " + host().save(name, overwrite)));
     }
 
     // ------------------------------------------------------------------ evaluating
@@ -371,10 +392,12 @@ public final class WorkbenchTools {
             if (value instanceof GraphEvaluator.Geometry geo) {
                 geometry = geo;
                 o.addProperty("blocks", geo.blocks.size());
-                Box b = geo.bounds();
-                o.addProperty("bounds_min", xyz(b.min()));
-                o.addProperty("bounds_max", xyz(new Vec3i(b.maxExclusive().x() - 1, b.maxExclusive().y() - 1, b.maxExclusive().z() - 1)));
-                o.addProperty("size", xyz(new Vec3i(b.maxExclusive().x() - b.min().x(), b.maxExclusive().y() - b.min().y(), b.maxExclusive().z() - b.min().z())));
+                if (!geo.blocks.isEmpty() || !geo.regions.isEmpty() || geo.field != null) {
+                    Box b = geo.bounds();
+                    o.addProperty("bounds_min", xyz(b.min()));
+                    o.addProperty("bounds_max", xyz(new Vec3i(b.maxExclusive().x() - 1, b.maxExclusive().y() - 1, b.maxExclusive().z() - 1)));
+                    o.addProperty("size", xyz(new Vec3i(b.maxExclusive().x() - b.min().x(), b.maxExclusive().y() - b.min().y(), b.maxExclusive().z() - b.min().z())));
+                }
                 if (geo.overlaps > 0) o.addProperty("overlaps", geo.overlaps);
                 if (!geo.regions.isEmpty()) o.addProperty("regions", geo.regions.size());
                 if (!geo.notes.guides.isEmpty()) o.addProperty("guides", geo.notes.guides.size());
@@ -452,68 +475,238 @@ public final class WorkbenchTools {
         Snapshot s = snapshot(str(a, "node"));
         Evaluated e = evaluate(s, bool(a, "detail"));
         if (e.geometry() == null) return e.summary().has("error") ? Result.fail(flat(e.summary())) : Result.ok(flat(e.summary()));
-        if (!a.has("views")) return Result.ok(flat(e.summary()));
-        int size = a.has("size") ? a.get("size").getAsInt() : 384;
+        if (!hasVal(a, "views")) return Result.ok(flat(e.summary()));
         List<String> views = strings(a, "views");
+        if (views.isEmpty()) return Result.ok(flat(e.summary()));
+        int size = hasVal(a, "size") ? intVal(a, "size") : 384;
+        PreviewImage.Options opts = new PreviewImage.Options(optInt(a, "min_y"), optInt(a, "max_y"), optInt(a, "clip_y"), true);
         List<byte[]> images = new ArrayList<>();
         for (String v : views.subList(0, Math.min(views.size(), 4))) {
             PreviewImage.View view;
             try { view = PreviewImage.View.valueOf(v.trim().toUpperCase(Locale.ROOT)); }
             catch (IllegalArgumentException x) { throw new IllegalArgumentException("Unknown view " + v + "; use " + Arrays.toString(PreviewImage.View.values())); }
-            images.add(PreviewImage.render(e.geometry(), view, Math.clamp(size, 128, 1024)));
+            images.add(PreviewImage.render(e.geometry(), view, Math.clamp(size, 128, 1024), opts));
         }
         return new Result(flat(e.summary()) + "\nimages: " + String.join(", ", views) + " (iso_se looks from south-east: +X right-down, +Z left-down)", false, images);
     }
 
+    private record SubBox(Vec3i min, Vec3i max) {
+        boolean contains(Vec3i p) {
+            return p.x() >= min.x() && p.x() <= max.x()
+                    && p.y() >= min.y() && p.y() <= max.y()
+                    && p.z() >= min.z() && p.z() <= max.z();
+        }
+        static SubBox normalized(Vec3i a, Vec3i b) {
+            return new SubBox(
+                    new Vec3i(Math.min(a.x(), b.x()), Math.min(a.y(), b.y()), Math.min(a.z(), b.z())),
+                    new Vec3i(Math.max(a.x(), b.x()), Math.max(a.y(), b.y()), Math.max(a.z(), b.z())));
+        }
+    }
+
     private Result inspectBlocks(JsonObject a) throws Exception {
+        String rawMode = str(a, "mode");
+        String mode;
+        boolean hasBox = hasVal(a, "box"), hasMin = hasVal(a, "min"), hasMax = hasVal(a, "max");
+        if (hasBox && (hasMin || hasMax)) throw new IllegalArgumentException("Use box or min/max, not both");
+        if (rawMode != null && !rawMode.isBlank()) {
+            mode = rawMode.trim().toLowerCase(Locale.ROOT);
+            if (!Set.of("layer", "box", "bounds", "counts").contains(mode))
+                throw new IllegalArgumentException("Unknown mode '" + rawMode + "'; use layer, box, bounds, or counts");
+        } else {
+            mode = (hasBox || hasMin || hasMax) ? "box" : "layer";
+        }
+        int[] rawBox = hasBox ? intArray(a, "box", 6) : null;
+        int[] rawMin = hasMin ? intArray(a, "min", 3) : null;
+        int[] rawMax = hasMax ? intArray(a, "max", 3) : null;
+        int limit = hasVal(a, "limit") ? Math.clamp(intVal(a, "limit"), 1, 5000) : 400;
+        Integer requestedY = optInt(a, "y");
+
         Snapshot s = snapshot(str(a, "node"));
         Evaluated e = evaluate(s, false);
         GraphEvaluator.Geometry geo = e.geometry();
-        if (geo == null || geo.blocks.isEmpty()) return Result.ok(flat(e.summary()));
-        int limit = a.has("limit") ? Math.clamp(a.get("limit").getAsInt(), 1, 5000) : 400;
-        StringBuilder out = new StringBuilder();
-        out.append(flat(e.summary())).append('\n');
-        if (a.has("box")) {
-            JsonArray box = a.getAsJsonArray("box");
-            if (box.size() != 6) throw new IllegalArgumentException("box is [minX,minY,minZ,maxX,maxY,maxZ]");
-            int[] b = new int[6];
-            for (int i = 0; i < 6; i++) b[i] = box.get(i).getAsInt();
-            int listed = 0;
-            List<Vec3i> sorted = new ArrayList<>(geo.blocks.keySet());
+        if (geo == null) return Result.ok(flat(e.summary()));
+
+        SubBox scope = resolveScope(geo, rawBox, rawMin, rawMax);
+        if (mode.equals("bounds") || mode.equals("counts")) {
+            return Result.ok(flat(inspectSummary(s.nodeName(), geo, mode, scope, limit)));
+        }
+        if (geo.blocks.isEmpty() && scope == null) return Result.ok(flat(e.summary()));
+
+        if (mode.equals("box")) {
+            SubBox box;
+            if (scope != null) box = scope;
+            else {
+                Box b = geo.bounds();
+                box = new SubBox(b.min(), new Vec3i(b.maxExclusive().x() - 1, b.maxExclusive().y() - 1, b.maxExclusive().z() - 1));
+            }
+            List<Vec3i> sorted = new ArrayList<>();
+            for (Vec3i p : geo.blocks.keySet()) {
+                if (!box.contains(p)) continue;
+                if (requestedY != null && p.y() != requestedY) continue;
+                sorted.add(p);
+            }
             sorted.sort(Comparator.comparingInt(Vec3i::y).thenComparingInt(Vec3i::z).thenComparingInt(Vec3i::x));
+            StringBuilder out = new StringBuilder();
+            if (scope != null) {
+                out.append("node=").append(s.nodeName())
+                        .append(", scope_min=").append(xyz(box.min()))
+                        .append(", scope_max=").append(xyz(box.max()))
+                        .append(", blocks=").append(sorted.size()).append('\n');
+            } else {
+                out.append(flat(e.summary())).append('\n');
+            }
+            int listed = 0;
             for (Vec3i p : sorted) {
-                if (p.x() < b[0] || p.y() < b[1] || p.z() < b[2] || p.x() > b[3] || p.y() > b[4] || p.z() > b[5]) continue;
                 if (listed++ >= limit) { out.append("... more blocks, raise limit or shrink the box\n"); break; }
                 out.append(p.x()).append(' ').append(p.y()).append(' ').append(p.z()).append(' ').append(geo.blocks.get(p).state()).append('\n');
             }
             if (listed == 0) out.append("No blocks in that box.\n");
             return Result.ok(out.toString());
         }
-        Box bounds = geo.bounds();
-        int y = a.has("y") ? a.get("y").getAsInt() : bounds.min().y();
-        int x0 = bounds.min().x(), z0 = bounds.min().z();
-        int w = Math.min(160, bounds.maxExclusive().x() - x0), d = Math.min(160, bounds.maxExclusive().z() - z0);
+
+        // mode == "layer"
+        Box bounds = geo.blocks.isEmpty() ? null : geo.bounds();
+        int y = requestedY != null ? requestedY : (scope != null ? scope.min().y() : bounds.min().y());
+        int x0 = scope != null ? scope.min().x() : bounds.min().x();
+        int z0 = scope != null ? scope.min().z() : bounds.min().z();
+        int w = scope != null ? Math.min(160, scope.max().x() - x0 + 1) : Math.min(160, bounds.maxExclusive().x() - x0);
+        int d = scope != null ? Math.min(160, scope.max().z() - z0 + 1) : Math.min(160, bounds.maxExclusive().z() - z0);
+        StringBuilder out = new StringBuilder();
+        if (scope != null) {
+            int scopedBlocks = 0;
+            for (Vec3i p : geo.blocks.keySet()) if (scope.contains(p)) scopedBlocks++;
+            out.append("node=").append(s.nodeName())
+                    .append(", scope_min=").append(xyz(scope.min()))
+                    .append(", scope_max=").append(xyz(scope.max()))
+                    .append(", blocks=").append(scopedBlocks).append('\n');
+        } else {
+            out.append(flat(e.summary())).append('\n');
+        }
         Map<String,Character> legend = new LinkedHashMap<>();
         String symbols = "#ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789%&*+=$";
         out.append("Layer y=").append(y).append(", x ").append(x0).append("..").append(x0 + w - 1)
                 .append(" left to right, z ").append(z0).append("..").append(z0 + d - 1).append(" top to bottom (north up). '.' is empty.\n");
-        for (int z = z0; z < z0 + d; z++) {
-            for (int x = x0; x < x0 + w; x++) {
-                var cell = geo.blocks.get(new Vec3i(x, y, z));
-                if (cell == null) { out.append('.'); continue; }
-                Character c = legend.get(cell.state());
-                if (c == null) {
-                    c = legend.size() < symbols.length() ? symbols.charAt(legend.size()) : '?';
-                    legend.put(cell.state(), c);
+        boolean yInScope = scope == null || (y >= scope.min().y() && y <= scope.max().y());
+        if (yInScope) {
+            for (int z = z0; z < z0 + d; z++) {
+                for (int x = x0; x < x0 + w; x++) {
+                    var cell = geo.blocks.get(new Vec3i(x, y, z));
+                    if (cell == null) { out.append('.'); continue; }
+                    Character c = legend.get(cell.state());
+                    if (c == null) {
+                        c = legend.size() < symbols.length() ? symbols.charAt(legend.size()) : '?';
+                        legend.put(cell.state(), c);
+                    }
+                    out.append(c);
                 }
-                out.append(c);
+                out.append('\n');
             }
-            out.append('\n');
         }
         out.append("Legend:\n");
         legend.forEach((state, c) -> out.append(c).append(" = ").append(state).append('\n'));
-        if (legend.isEmpty()) out.append("(no blocks on this layer; layers ").append(bounds.min().y()).append("..").append(bounds.maxExclusive().y() - 1).append(")\n");
+        if (legend.isEmpty()) {
+            int loY = scope != null ? scope.min().y() : bounds.min().y();
+            int hiY = scope != null ? scope.max().y() : bounds.maxExclusive().y() - 1;
+            out.append("(no blocks on this layer; layers ").append(loY).append("..").append(hiY).append(")\n");
+        }
         return Result.ok(out.toString());
+    }
+
+    private static SubBox resolveScope(GraphEvaluator.Geometry geo, int[] rawBox, int[] rawMin, int[] rawMax) {
+        if (rawBox != null) {
+            return SubBox.normalized(new Vec3i(rawBox[0], rawBox[1], rawBox[2]), new Vec3i(rawBox[3], rawBox[4], rawBox[5]));
+        }
+        if (rawMin == null && rawMax == null) return null;
+        Box b = (!geo.blocks.isEmpty() || !geo.regions.isEmpty() || geo.field != null) ? geo.bounds() : null;
+        Vec3i lo = rawMin != null ? new Vec3i(rawMin[0], rawMin[1], rawMin[2])
+                : b != null ? b.min() : new Vec3i(Integer.MIN_VALUE / 2, Integer.MIN_VALUE / 2, Integer.MIN_VALUE / 2);
+        Vec3i hi = rawMax != null ? new Vec3i(rawMax[0], rawMax[1], rawMax[2])
+                : b != null ? new Vec3i(b.maxExclusive().x() - 1, b.maxExclusive().y() - 1, b.maxExclusive().z() - 1)
+                : new Vec3i(Integer.MAX_VALUE / 2, Integer.MAX_VALUE / 2, Integer.MAX_VALUE / 2);
+        return SubBox.normalized(lo, hi);
+    }
+
+    private static JsonObject inspectSummary(String nodeName, GraphEvaluator.Geometry geo, String mode, SubBox scope, int limit) {
+        int count = 0;
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        Map<String, Integer> counts = new HashMap<>();
+        Map<Integer, Integer> yCounts = new TreeMap<>();
+        for (var entry : geo.blocks.entrySet()) {
+            Vec3i p = entry.getKey();
+            if (scope != null && !scope.contains(p)) continue;
+            count++;
+            minX = Math.min(minX, p.x()); minY = Math.min(minY, p.y()); minZ = Math.min(minZ, p.z());
+            maxX = Math.max(maxX, p.x()); maxY = Math.max(maxY, p.y()); maxZ = Math.max(maxZ, p.z());
+            counts.merge(entry.getValue().state(), 1, Integer::sum);
+            yCounts.merge(p.y(), 1, Integer::sum);
+        }
+        JsonObject o = new JsonObject();
+        o.addProperty("node", nodeName);
+        o.addProperty("mode", mode);
+        if (scope != null) {
+            o.addProperty("scope_min", xyz(scope.min()));
+            o.addProperty("scope_max", xyz(scope.max()));
+        }
+        o.addProperty("blocks", count);
+        if (count > 0) {
+            o.addProperty("bounds_min", xyz(new Vec3i(minX, minY, minZ)));
+            o.addProperty("bounds_max", xyz(new Vec3i(maxX, maxY, maxZ)));
+            o.addProperty("size", xyz(new Vec3i(maxX - minX + 1, maxY - minY + 1, maxZ - minZ + 1)));
+            o.addProperty("y_range", minY + ".." + maxY);
+            o.addProperty("occupied_layers", yCounts.size());
+        }
+        o.addProperty("unique_blocks", counts.size());
+        if (!counts.isEmpty()) {
+            JsonObject palette = new JsonObject();
+            int cap = mode.equals("counts") ? limit : Math.min(limit, 32);
+            counts.entrySet().stream()
+                    .sorted(Map.Entry.<String, Integer>comparingByValue().reversed().thenComparing(Map.Entry::getKey))
+                    .limit(cap)
+                    .forEach(en -> palette.addProperty(en.getKey(), en.getValue()));
+            o.add(mode.equals("counts") ? "counts" : "palette", palette);
+        }
+        if (mode.equals("counts") && !yCounts.isEmpty()) {
+            JsonObject perY = new JsonObject();
+            yCounts.forEach((yy, cnt) -> perY.addProperty(Integer.toString(yy), cnt));
+            o.add("y_counts", perY);
+        }
+        if (!geo.groups.isEmpty()) {
+            JsonObject groups = new JsonObject();
+            geo.groups.forEach((k, positions) -> {
+                int inGroup = 0;
+                for (Vec3i p : positions) {
+                    if ((scope == null || scope.contains(p)) && geo.blocks.containsKey(p)) inGroup++;
+                }
+                if (inGroup > 0) groups.addProperty(k, inGroup);
+            });
+            if (!groups.isEmpty()) o.add("groups", groups);
+        }
+        if (!geo.regions.isEmpty()) {
+            if (scope == null) o.addProperty("regions", geo.regions.size());
+            else {
+                Box sb = new Box(scope.min(), new Vec3i(scope.max().x() + 1, scope.max().y() + 1, scope.max().z() + 1));
+                long regCount = geo.regions.stream().filter(r -> r.box().intersect(sb).isPresent()).count();
+                if (regCount > 0) o.addProperty("regions", regCount);
+            }
+        }
+        if (scope == null || geo.overlaps == 0) o.addProperty("overlaps", geo.overlaps);
+        else o.addProperty("geometry_overlaps", geo.overlaps);
+        return o;
+    }
+
+    private static int[] intArray(JsonObject a, String key, int expectedLen) {
+        if (!hasVal(a, key) || !a.get(key).isJsonArray())
+            throw new IllegalArgumentException(key + " must be an array of " + expectedLen + " integers");
+        JsonArray arr = a.getAsJsonArray(key);
+        if (arr.size() != expectedLen)
+            throw new IllegalArgumentException(key + " must have " + expectedLen + " numbers");
+        int[] out = new int[expectedLen];
+        for (int i = 0; i < expectedLen; i++) {
+            try { out[i] = (int) Math.round(arr.get(i).getAsDouble()); }
+            catch (RuntimeException e) { throw new IllegalArgumentException(key + "[" + i + "] must be a number"); }
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------ helpers
@@ -521,8 +714,24 @@ public final class WorkbenchTools {
     private static String xyz(Vec3i v) { return v.x() + ", " + v.y() + ", " + v.z(); }
     private static double round(double v) { return Math.round(v * 1000) / 1000.0; }
 
+    private static boolean hasVal(JsonObject a, String key) {
+        return a != null && a.has(key) && !a.get(key).isJsonNull();
+    }
+
+    private static Integer optInt(JsonObject a, String key) {
+        if (!hasVal(a, key)) return null;
+        try { return (int) Math.round(a.get(key).getAsDouble()); }
+        catch (RuntimeException e) { throw new IllegalArgumentException(key + " must be a number"); }
+    }
+
+    private static int intVal(JsonObject a, String key) {
+        Integer v = optInt(a, key);
+        if (v == null) throw new IllegalArgumentException(key + " must be a number");
+        return v;
+    }
+
     private static String str(JsonObject a, String key) {
-        return a.has(key) && !a.get(key).isJsonNull() ? a.get(key).getAsString() : null;
+        return hasVal(a, key) ? a.get(key).getAsString() : null;
     }
 
     private static String require(JsonObject a, String key) {
@@ -532,11 +741,11 @@ public final class WorkbenchTools {
     }
 
     private static boolean bool(JsonObject a, String key) {
-        return a.has(key) && !a.get(key).isJsonNull() && a.get(key).getAsBoolean();
+        return hasVal(a, key) && a.get(key).getAsBoolean();
     }
 
     private static List<String> strings(JsonObject a, String key) {
-        if (!a.has(key) || !a.get(key).isJsonArray()) throw new IllegalArgumentException(key + " must be a list");
+        if (!hasVal(a, key) || !a.get(key).isJsonArray()) throw new IllegalArgumentException(key + " must be a list");
         List<String> out = new ArrayList<>();
         for (JsonElement e : a.getAsJsonArray(key)) out.add(e.getAsString());
         return out;
@@ -571,7 +780,7 @@ public final class WorkbenchTools {
     private static Prop arr(String name, String description, boolean required) {
         Prop p = prop(name, "array", description, required);
         JsonObject items = new JsonObject();
-        items.addProperty("type", name.equals("box") ? "number" : "string");
+        items.addProperty("type", name.equals("box") || name.equals("min") || name.equals("max") ? "number" : "string");
         p.schema().add("items", items);
         return p;
     }
