@@ -62,7 +62,9 @@ public final class Annotations {
         public enum Kind {
             CURVE("Validate Curve"), SEGMENT_LENGTH("Validate Segment Length"), ORTHOGONAL("Validate Orthogonal"), OVERLAP("Detect Overlap"),
             SELF_INTERSECTION("Detect Self Intersection"), CLEARANCE("Check Clearance"), BOUNDS("Check Bounds"), BLOCK_SUPPORT("Check Block Support"),
-            CONNECTION("Validate Connection"), REPORT_WARNING("Report Warning"), REPORT_ERROR("Report Error");
+            CONNECTION("Validate Connection"), REPORT_WARNING("Report Warning"), REPORT_ERROR("Report Error"),
+            HEADROOM("Check Headroom"), FLOATING_BLOCKS("Check Floating Blocks"),
+            MERGE_OVERLAPS("Check Merge Overlaps"), BOT_SAFETY("Manhattan Bot Safety");
             public final String label;
             Kind(String label) { this.label = label; }
             public boolean curve() { return ordinal() <= CLEARANCE.ordinal(); }

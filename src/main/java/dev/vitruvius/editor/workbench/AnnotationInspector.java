@@ -350,6 +350,8 @@ final class AnnotationInspector {
         if (!s.kind.report()) combo("Severity", s.severity, Diagnostic.Severity.values(), AnnotationInspector::pretty, v -> s.severity = v);
         if (s.kind == CheckSpec.Kind.SEGMENT_LENGTH || s.kind == CheckSpec.Kind.CLEARANCE)
             if (WorkbenchWindow.free(n, "minimum")) w.number(s.kind == CheckSpec.Kind.CLEARANCE ? "Clearance" : "Minimum length", n.value, v -> n.value = Math.max(0, v));
+        if (s.kind == CheckSpec.Kind.HEADROOM || s.kind == CheckSpec.Kind.BOT_SAFETY)
+            if (WorkbenchWindow.free(n, "minimum")) w.integer("Minimum headroom", (int) Math.round(n.value), v -> n.value = Math.clamp(v, 1, 16));
         if (s.kind == CheckSpec.Kind.BOUNDS) {
             if (WorkbenchWindow.free(n, "position")) w.vector3d("From", n.vector, v -> n.vector = v);
             if (WorkbenchWindow.free(n, "end")) w.vector3d("To", n.otherVector, v -> n.otherVector = v);

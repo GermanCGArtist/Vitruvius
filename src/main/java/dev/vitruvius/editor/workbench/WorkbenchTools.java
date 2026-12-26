@@ -376,6 +376,17 @@ public final class WorkbenchTools {
                 o.addProperty("bounds_max", xyz(new Vec3i(b.maxExclusive().x() - 1, b.maxExclusive().y() - 1, b.maxExclusive().z() - 1)));
                 o.addProperty("size", xyz(new Vec3i(b.maxExclusive().x() - b.min().x(), b.maxExclusive().y() - b.min().y(), b.maxExclusive().z() - b.min().z())));
                 if (geo.overlaps > 0) o.addProperty("overlaps", geo.overlaps);
+                if (!geo.overlapPositions.isEmpty()) {
+                    JsonArray ops = new JsonArray();
+                    geo.overlapPositions.stream().limit(32).forEach(p -> ops.add(p.x() + "," + p.y() + "," + p.z()));
+                    o.add("overlap_positions", ops);
+                }
+                if (!geo.overlapNodes.isEmpty()) {
+                    JsonObject on = new JsonObject();
+                    geo.overlapNodes.entrySet().stream().limit(16)
+                            .forEach(e -> on.addProperty(e.getKey().x() + "," + e.getKey().y() + "," + e.getKey().z(), e.getValue()));
+                    o.add("overlap_nodes", on);
+                }
                 if (!geo.regions.isEmpty()) o.addProperty("regions", geo.regions.size());
                 if (!geo.notes.guides.isEmpty()) o.addProperty("guides", geo.notes.guides.size());
                 if (!geo.notes.handles.isEmpty()) {

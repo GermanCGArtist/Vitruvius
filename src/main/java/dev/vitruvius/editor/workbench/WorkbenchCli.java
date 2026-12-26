@@ -226,7 +226,17 @@ public final class WorkbenchCli {
                         + ", size=[" + b.size().x() + "," + b.size().y() + "," + b.size().z() + "]");
             }
             if (!geo.regions.isEmpty()) out.print(", regions=" + geo.regions.size());
+            if (geo.overlaps > 0) out.print(", overlaps=" + geo.overlaps);
             out.println();
+            if (!geo.overlapPositions.isEmpty()) {
+                StringJoiner j = new StringJoiner(", ");
+                geo.overlapPositions.stream().limit(32).forEach(p -> {
+                    String who = geo.overlapNodes.get(p);
+                    j.add(p.x() + "," + p.y() + "," + p.z() + (who == null ? "" : " (" + who + ")"));
+                });
+                if (geo.overlapPositions.size() > 32) j.add("+" + (geo.overlapPositions.size() - 32) + " more");
+                out.println("overlap_positions: [" + j + "]");
+            }
             Map<String,Integer> counts = new HashMap<>();
             for (var cell : geo.blocks.values()) counts.merge(cell.state(), 1, Integer::sum);
             if (!counts.isEmpty()) {

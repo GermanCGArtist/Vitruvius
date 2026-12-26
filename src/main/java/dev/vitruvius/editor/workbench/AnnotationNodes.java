@@ -78,6 +78,10 @@ final class AnnotationNodes {
             case CONNECTION -> connections(here, geometry, s.role);
             case REPORT_WARNING, REPORT_ERROR -> condition == 0 ? List.of() : List.of(finding(here, "report", Severity.ERROR,
                     s.title.isBlank() ? n.name : s.title, s.message, List.of(lo), List.of(), s.suggestion));
+            case HEADROOM -> StructuralValidator.headroom(here, geometry, minimum);
+            case FLOATING_BLOCKS -> StructuralValidator.floatingBlocks(here, geometry);
+            case MERGE_OVERLAPS -> StructuralValidator.mergeOverlaps(here, geometry);
+            case BOT_SAFETY -> StructuralValidator.botSafety(here, geometry, minimum);
         };
         Severity want = s.kind == Annotations.CheckSpec.Kind.REPORT_ERROR ? Severity.ERROR : s.kind == Annotations.CheckSpec.Kind.REPORT_WARNING ? Severity.WARNING : s.severity;
         if (want == Severity.ERROR) return found;
