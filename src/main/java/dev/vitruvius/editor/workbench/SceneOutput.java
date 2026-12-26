@@ -18,6 +18,16 @@ import java.util.*;
 public final class SceneOutput {
     private SceneOutput() {}
 
+    /** The assembly evaluates, but its own checks say it must not be placed. */
+    public static final class Blocked extends IOException {
+        Blocked(String why) { super(why); }
+    }
+    /** Stops geometry with blocking validation problems on its way into the world or a file. */
+    static void requirePlaceable(GraphEvaluator.Geometry geometry) throws Blocked {
+        String why = Diagnostic.blockReason(geometry);
+        if (why != null) throw new Blocked(why);
+    }
+
     /**
      * Evaluates a procedural assembly graph in memory with optional per-instance parameter overrides.
      */
@@ -32,6 +42,7 @@ public final class SceneOutput {
         };
         GraphEvaluator.Geometry result = new GraphEvaluator(assembly.graph, sources, paramOverrides)
                 .geometry(assembly.graph.output);
+        requirePlaceable(result);
         if (result.blocks.isEmpty()) return null;
         return WorkbenchFiles.toSchematic(result, assembly.name, "Vitruvius");
     }
@@ -41,6 +52,7 @@ public final class SceneOutput {
         ProceduralAssets.validateSources(assembly, file.getParent());
         var sources = new WorkbenchFiles(file.getParent());
         var result = new GraphEvaluator(assembly.graph, sources, overrides).geometry(assembly.graph.output);
+        requirePlaceable(result);
         UUID id = UUID.randomUUID();
         List<Node> parts = new ArrayList<>();
         if (!result.regions.isEmpty()) {

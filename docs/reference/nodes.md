@@ -31,6 +31,9 @@ This guide covers nodes available in alpha.84 of Vitruvius's **Assembly Workbenc
 | [Vector](#vector) | [Vector math](#vector-math), [Vector measure](#vector-measure), [Separate XYZ](#separate-xyz), [Combine XYZ](#combine-xyz), [Component](#component) |
 | [Points](#points) | [Surface](#surface), [Scatter](#scatter) |
 | [Curve](#curve) | [Curve](#curve-1), [Curve line](#curve-line), [Curve circle](#curve-circle), [Instance on curve](#instance-on-curve), [Curve to points](#curve-to-points), [Curve to blocks](#curve-to-blocks) |
+| [Interaction / Handles](#interaction-guides-and-validation) | Axis, Position, Rotation, Scale, Radius, Curve, Toggle, Direction, Choice and Connection Handle, Merge Handles, Transform Handles, Handle Switch, Handle Output |
+| [Guides](#interaction-guides-and-validation) | One node per guide kind |
+| [Validation](#interaction-guides-and-validation) | Validate Curve, Segment Length, Orthogonal, Detect Overlap and others, Report Warning, Report Error, Merge Diagnostics, Validation Gate |
 | [Utility](#utility) | [Switch](#switch) |
 | [Assembly & Subnets](#assembly--subnets) | [Assembly](#assembly), [Repeat](#repeat), [Subnet Input Nodes](#subnet-input-nodes), [Source](#source), [Output](#output) |
 
@@ -562,6 +565,17 @@ Voxelizes a `Curve` by filling every block the curve passes through.
 
 **Parameters:**
 - **Connect panes, bars, fences, and walls**: Recalculates neighbor block connections on the output.
+
+---
+
+## Interaction, guides and validation
+
+How to use these is in [Handles, spline editing and checks](../user-guide/viewport-handles.md).
+
+- **Handles** (`HANDLE`): one operator, with an Add menu entry per kind. Binding, mapping, limits, snapping and look are in Parameters. Merge Handles and Handle Output are `HANDLE_OUTPUT`; Transform Handles and Handle Switch are the ordinary Transform and Switch, which carry handles along with geometry.
+- **Guides** (`GUIDE`): a line, arrow, label, marker, box, ring or dimension over the model.
+- **Validation** (`VALIDATE`): checks a curve or geometry and passes it on with its findings. **Validation Gate** (`VALIDATION_GATE`) passes geometry only while there is no blocking error.
+- **Curve tools**: **Curve measure**, **Curve sample** and **Curve trim** read a curve's length, a position along it, and a part of it. A trimmed curve keeps the numbers of its control points.
 
 ---
 

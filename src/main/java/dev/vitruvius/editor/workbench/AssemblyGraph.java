@@ -69,7 +69,20 @@ public final class AssemblyGraph {
         PAINT_BY_FIELD(Type.GEOMETRY, "geometry", "field"),
         FIELD_INPUT(Type.FIELD),
         /** Houdini's Python SOP: a script (Python subset, see {@link PythonNode}) that edits a copy of its first input. */
-        PYTHON(Type.GEOMETRY, "geometry", "geometry2", "seed", "a", "b", "c");
+        PYTHON(Type.GEOMETRY, "geometry", "geometry2", "curve1", "seed", "a", "b", "c"),
+        /** Draws a line, arrow, label... over the model ({@link Guide}); the geometry passes through. */
+        GUIDE(Type.GEOMETRY, "geometry", "curve", "position", "end", "radius", "show"),
+        /** Puts a handle in the viewport that edits a parameter ({@link Handle}); the geometry passes through. */
+        HANDLE(Type.GEOMETRY, "geometry", "curve", "position", "heading", "radius", "show"),
+        /** The first input's blocks with the handles, guides and findings of all inputs. */
+        HANDLE_OUTPUT(Type.GEOMETRY, "geometry", "in1", "in2", "in3", "in4"),
+        /** Checks a curve or geometry and reports what is wrong ({@link Diagnostic}); the geometry passes through. */
+        VALIDATE(Type.GEOMETRY, "geometry", "curve", "support", "position", "end", "minimum", "condition"),
+        /** Decides which findings stop placement, baking and export. The preview stays visible. */
+        VALIDATION_GATE(Type.GEOMETRY, "geometry"),
+        CURVE_MEASURE(Type.NUMBER, "curve", "index"),
+        CURVE_SAMPLE(Type.VECTOR, "curve", "distance"),
+        CURVE_TRIM(Type.CURVE, "curve", "along", "distance");
         public final Type type;
         public final List<String> sockets;
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
@@ -77,10 +90,10 @@ public final class AssemblyGraph {
             return switch (socket) {
                 case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ", "min", "max",
                         "thickness", "param1", "param2", "axis", "direction", "distance", "index", "spacing",
-                        "radius", "along", "percent", "clearance", "scale", "octaves", "roughness", "low", "high", "threshold" -> Type.NUMBER;
+                        "radius", "along", "percent", "clearance", "scale", "octaves", "roughness", "low", "high", "threshold", "show", "minimum", "condition" -> Type.NUMBER;
                 case "field", "field2", "density" -> Type.FIELD;
-                case "offset", "step", "vector", "other", "third", "size", "center", "start", "end" -> Type.VECTOR;
-                case "curve" -> Type.CURVE;
+                case "offset", "step", "vector", "other", "third", "size", "center", "start", "end", "position", "heading" -> Type.VECTOR;
+                case "curve", "curve1" -> Type.CURVE;
                 case "surface" -> Type.SURFACE;
                 case "points" -> Type.POINTS;
                 case "block", "fill" -> Type.BLOCK_STATE;
@@ -189,6 +202,12 @@ public final class AssemblyGraph {
         /** Switch and Null: the type it passes through. Switch: how many inputs it has. */
         public Type switchType = Type.GEOMETRY;
         public int switchInputs = 2;
+        /** Curve: point IDs, tangents, routing and snapping; Curve handle: the rules for the curve it exposes. Null elsewhere. */
+        public SplineSpec spline;
+        /** Handle, Guide and the validation nodes: their settings. Null elsewhere. */
+        public Handle.Spec handle;
+        public Guide.Spec guide;
+        public Annotations.CheckSpec check;
         /** Curve: control points, Catmull-Rom smoothing and closing; Instance on curve: turn copies along the curve. */
         public List<Vec3d> curvePoints = new ArrayList<>();
         public boolean curveSmooth, curveClosed, curveAlign = true;
@@ -286,7 +305,8 @@ public final class AssemblyGraph {
                 case PYTHON -> {
                     List<PythonNode.Param> params = PythonNode.parseParams(code);
                     if (params.isEmpty()) yield op.sockets;
-                    List<String> keys = new ArrayList<>(List.of("geometry", "geometry2", "seed"));
+                    List<String> keys = new ArrayList<>(List.of("geometry", "geometry2", "curve1", "seed"));
+                    if (params.stream().anyMatch(p -> p.name().equals("curve1"))) keys.remove("curve1");   // a script older than the socket
                     for (PythonNode.Param p : params) keys.add(p.name());
                     yield keys;
                 }
@@ -302,6 +322,7 @@ public final class AssemblyGraph {
                 if (key.equals("geometry") || key.equals("geometry2")) return Type.GEOMETRY;
                 if (key.equals("seed") || key.equals("a") || key.equals("b") || key.equals("c")) return Type.NUMBER;
                 for (PythonNode.Param p : PythonNode.parseParams(code)) if (p.name().equals(key)) return p.socketType();
+                if (key.equals("curve1")) return Type.CURVE;
             }
             return op.input(key);
         }
@@ -321,6 +342,17 @@ public final class AssemblyGraph {
             if (op == Op.GROUP && key.equals("mask")) return "Mask";
             if (op == Op.CURVE_INSTANCE || op == Op.CURVE_POINTS)
                 return switch (key) { case "spacing" -> "Spacing"; case "along" -> "Start offset"; case "asset" -> "Asset"; case "curve" -> "Curve"; default -> key; };
+            String own = switch (op) {
+                case GUIDE -> switch (key) { case "position" -> "Position"; case "end" -> "End / axis"; case "radius" -> "Radius"; case "show" -> "Show"; case "curve" -> "Curve"; default -> "Geometry"; };
+                case HANDLE -> switch (key) { case "position" -> "Position"; case "heading" -> "Direction"; case "radius" -> "Radius"; case "show" -> "Show"; case "curve" -> "Curve"; default -> "Geometry"; };
+                case HANDLE_OUTPUT -> key.equals("geometry") ? "Geometry" : "Handles " + key.substring(2);
+                case VALIDATE -> switch (key) { case "position" -> "Position / min corner"; case "end" -> "Max corner"; case "minimum" -> "Minimum"; case "condition" -> "Condition"; case "curve" -> "Curve"; case "support" -> "Support"; default -> "Geometry"; };
+                case CURVE_MEASURE -> key.equals("index") ? "Index" : "Curve";
+                case CURVE_SAMPLE -> key.equals("distance") ? "Distance / index" : "Curve";
+                case CURVE_TRIM -> switch (key) { case "along" -> "Start"; case "distance" -> "Length"; default -> "Curve"; };
+                default -> null;
+            };
+            if (own != null) return own;
             if (op == Op.CURVE_LINE) return key.equals("start") ? "Start" : "End";
             if (op == Op.CURVE_CIRCLE) return key.equals("center") ? "Center" : "Radius";
             if (op == Op.CURVE_BLOCKS && key.equals("block")) return "Block state";
@@ -330,6 +362,7 @@ public final class AssemblyGraph {
                 if (key.equals("geometry2")) return "Input 2";
                 if (key.equals("seed")) return "Seed";
                 for (PythonNode.Param p : PythonNode.parseParams(code)) if (p.name().equals(key)) return p.label();
+                if (key.equals("curve1")) return "Curve 1";
                 return key.toUpperCase(Locale.ROOT);
             }
             switch (op) {
@@ -371,7 +404,18 @@ public final class AssemblyGraph {
             if (op == Op.PYTHON) { code = PythonNode.DEFAULT_CODE; mathA = 0; value = 0; mathC = 0; }
             switch (op) {
                 case CURVE -> curvePoints = new ArrayList<>(List.of(new Vec3d(0,0,0), new Vec3d(8,0,0), new Vec3d(8,0,8), new Vec3d(16,0,8)));
+                default -> {}
+            }
+            if (op == Op.CURVE) spline = new SplineSpec();
+            switch (op) {
                 case CURVE_LINE -> otherVector = new Vec3d(16,0,0);
+                case GUIDE -> { guide = new Guide.Spec(); otherVector = new Vec3d(8,0,0); value = 4; }
+                case HANDLE -> { handle = new Handle.Spec(); spline = new SplineSpec(); otherVector = new Vec3d(1,0,0); value = 4; }
+                case VALIDATE -> { check = new Annotations.CheckSpec(); value = 2; otherVector = new Vec3d(16,16,16); }
+                case VALIDATION_GATE -> check = new Annotations.CheckSpec();
+                case CURVE_MEASURE -> { measure = "length"; value = 0; }
+                case CURVE_SAMPLE -> { measure = "position"; value = 0; }
+                case CURVE_TRIM -> value = 16;
                 case CURVE_CIRCLE -> { value = 8; mathC = 360; }
                 case CURVE_POINTS, CURVE_INSTANCE -> value = 2;
                 case CURVE_BLOCKS -> block = "minecraft:stone_bricks";
@@ -404,6 +448,11 @@ public final class AssemblyGraph {
                 copy.inputs = new LinkedHashMap<>(inputs);
                 copy.refs = refs == null ? new LinkedHashMap<>() : new LinkedHashMap<>(refs);
                 copy.curvePoints = curvePoints == null ? new ArrayList<>() : new ArrayList<>(curvePoints);
+                copy.spline = spline == null ? null : spline.copy();
+                copy.handle = handle == null ? null : handle.copy();
+                copy.guide = guide == null ? null : guide.copy();
+                copy.check = check == null ? null : check.copy();
+                copy.pyParams = pyParams == null ? new LinkedHashMap<>() : new LinkedHashMap<>(pyParams);
                 copy.edits = new ArrayList<>(edits);
                 copy.paint = paint == null ? new ArrayList<>() : new ArrayList<>(paint);
                 copy.assembly = assembly == null ? null : assembly.copy();
@@ -510,6 +559,15 @@ public final class AssemblyGraph {
             if (n.otherVector == null) n.otherVector = Vec3d.ZERO;
             if (n.refs == null) n.refs = new LinkedHashMap<>();
             if (n.curvePoints == null) n.curvePoints = new ArrayList<>();
+            n.curvePoints.removeIf(Objects::isNull);
+            if (n.op == Op.CURVE && n.spline == null) n.spline = SplineSpec.legacy();
+            if (n.op == Op.HANDLE) { if (n.handle == null) n.handle = new Handle.Spec(); if (n.spline == null) n.spline = new SplineSpec(); }
+            if (n.op == Op.GUIDE && n.guide == null) n.guide = new Guide.Spec();
+            if ((n.op == Op.VALIDATE || n.op == Op.VALIDATION_GATE) && n.check == null) n.check = new Annotations.CheckSpec();
+            if (n.spline != null) n.spline.repair();
+            if (n.handle != null) n.handle.repair();
+            if (n.guide != null) n.guide.repair();
+            if (n.check != null) n.check.repair();
             if (n.op == Op.MASK && n.pattern == null) n.pattern = "";
             n.faces &= BlockMask.ALL_FACES;
             if (n.switchType == null) n.switchType = Type.GEOMETRY;

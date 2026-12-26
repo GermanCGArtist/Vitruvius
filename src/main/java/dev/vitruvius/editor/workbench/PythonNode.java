@@ -49,6 +49,12 @@ public final class PythonNode {
             geo.blocks() -> [(x, y, z, block), ...]   geo.bounds() -> (minx, miny, minz, maxx, maxy, maxz) or None
             geo.merge(other, dx=0, dy=0, dz=0)   geo.copy()   new_geo()   geo.group(name) -> [(x, y, z)]
             geo.add_to_group(name, x, y, z) (set and fill keep a block's groups)   noise(x, y, z, scale=16, seed=0) -> 0..1   hash(x, y, z, seed) -> 0..1
+            curve1: the curve wired into Curve 1, or None: .points .segments .cells .length .at(d) .trim(start, end)
+            guides.line/arrow/label/point/box/ring/dimension(...) draw over the model; they are never blocks.
+            handles.axis("length", position=(9, 0, 0), axis="x", parameter="length", snap=1, minimum=4) edits a # @param in the viewport.
+            Also handles.position, radius, rotation, scale, toggle, direction, choice, connection, curve(id, curve=curve1).
+            validation.error("id", "Title", "Why", points=[2, 3], suggestion="What to do") blocks placement; also warning, info,
+            require(condition, "id", "Title"), curve(curve1, checks=["duplicates", "retrace"]), is_valid().
             print(...) shows under the code.
             Optional first line: # @parallel 16 workers=4
             Each task starts with empty geo. Use task_index (0..15), task_count and task_seed.
@@ -348,18 +354,28 @@ public final class PythonNode {
 
     public static Result run(String code, Geometry input1, Geometry input2, double a, double b, double c, int seed,
                              Map<String, Object> extraParams, BooleanSupplier cancelled, String nodeId) {
+        return run(code, input1, input2, a, b, c, seed, extraParams, cancelled, nodeId, Context.NONE);
+    }
+
+    /** What a script knows about its place: the curve wired into it and which node it is, for the handles it declares. */
+    record Context(Curve curve, Origin origin) {
+        static final Context NONE = new Context(Curve.EMPTY, new Origin(List.of(), ""));
+    }
+
+    static Result run(String code, Geometry input1, Geometry input2, double a, double b, double c, int seed,
+                      Map<String, Object> extraParams, BooleanSupplier cancelled, String nodeId, Context context) {
         var plan = PythonTasks.parse(code);
         if (plan == null)
-            return execute(code, input1, input2, a, b, c, seed, extraParams, cancelled, nodeId, 0, 1, false);
+            return execute(code, input1, input2, a, b, c, seed, extraParams, cancelled, nodeId, 0, 1, false, context);
         if (nodeId != null) PRINTED.remove(nodeId);
         Result result = plan.run(input1, cancelled, (index, stop) ->
-                execute(code, input1, input2, a, b, c, seed, extraParams, stop, null, index, plan.count(), true));
+                execute(code, input1, input2, a, b, c, seed, extraParams, stop, null, index, plan.count(), true, context));
         if (nodeId != null && !result.printed().isEmpty()) PRINTED.put(nodeId, result.printed());
         return result;
     }
 
     private static Result execute(String code, Geometry input1, Geometry input2, double a, double b, double c,
-                                  int seed, Map<String, Object> extraParams, BooleanSupplier cancelled, String nodeId, int index, int count, boolean partitioned) {
+                                  int seed, Map<String, Object> extraParams, BooleanSupplier cancelled, String nodeId, int index, int count, boolean partitioned, Context context) {
         int taskSeed = seed + index * 0x9e3779b9;
         PyScript py = new PyScript(BUDGET / count, taskSeed, cancelled);
         py.set("task_index", (long) index).set("task_count", (long) count).set("task_seed", (long) taskSeed);
@@ -368,6 +384,12 @@ public final class PythonNode {
         py.set("geo", geo);
         py.set("geo1", new GeoObject(input1, true, py));
         py.set("geo2", new GeoObject(input2, true, py));
+        Curve curve = context.curve().points().isEmpty() ? null : context.curve();
+        py.set("curve1", curve == null ? null : new PythonAnnotations.CurveObject(curve, py));
+        // a control named like one of these wins, as in scripts written before they existed
+        py.set("guides", new PythonAnnotations.Guides(out.notes, context.origin(), py, new int[1]));
+        py.set("handles", new PythonAnnotations.Handles(out.notes, context.origin(), py, curve));
+        py.set("validation", new PythonAnnotations.Validation(out.notes, context.origin(), py, curve));
         py.set("a", whole(a)).set("b", whole(b)).set("c", whole(c)).set("seed", (long) seed);
         for (Param p : parseParams(code)) {
             Object val = extraParams != null ? extraParams.get(p.name()) : null;
@@ -439,6 +461,7 @@ public final class PythonNode {
         out.curves.addAll(source.curves);
         out.overlaps = source.overlaps;
         source.groups.forEach((k, v) -> out.groups.put(k, new LinkedHashSet<>(v)));
+        out.notes.addAll(source.notes, Placement.IDENTITY);
         return out;
     }
 
@@ -612,6 +635,7 @@ public final class PythonNode {
                         Vec3i p = e.getKey();
                         put(new Vec3i(p.x() + dx, p.y() + dy, p.z() + dz), e.getValue().state(), false);
                     }
+                    g.notes.addAll(other.g.notes, Placement.of(p -> p.add(delta)));
                     return null;
                 };
                 case "group" -> (Builtin) (a, k) -> {

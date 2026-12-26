@@ -115,7 +115,7 @@ To move through a large build, hold the right mouse button and fly, as in the sc
 
 ## Curves
 
-- **Curve** draws a path through points you edit in Parameters (Add point, Insert after, Remove), optionally **Smooth** (Catmull-Rom) and **Closed**. **Curve line** runs from Start to End; **Curve circle** takes a center, radius, axis and arc angle.
+- **Curve** draws a path through points you edit in Parameters (Add point, Insert after, Remove) or [in the viewport](viewport-handles.md#spline-edit-mode), optionally **Smooth** (Catmull-Rom) and **Closed**. **Curve line** runs from Start to End; **Curve circle** takes a center, radius, axis and arc angle.
 - **Instance on curve** places copies of an asset every **Spacing** blocks along the curve, from **Start offset**. With **Align to curve**, each copy turns in quarter turns about Y so the asset's +X follows the curve. Use **Transform** to set the asset's origin first.
 - **Curve to points** resamples a curve into points for **Instance**, and **Curve to blocks** fills every block the curve passes through (rails, paths, walls).
 - Flag a curve node to see it as a green guide line in the viewport; Instance on curve and Curve to blocks show their curve with the result.
@@ -123,6 +123,8 @@ To move through a large build, hold the right mouse button and fly, as in the sc
 ## Viewport
 
 Use **Fit** above the viewport to bring the entire model back into view. Use **Frame all** above the graph to show every node. The two controls work independently.
+
+Guides, handles, spline edit mode and findings are described in [Handles, spline editing and checks](viewport-handles.md).
 
 The viewport draws a ground grid on y = 0 with a line per block (coarser when zoomed out) and brighter lines every 16 blocks, the X axis in red and the Z axis in blue, plus a small axis gizmo. Toggle them with **Grid** and **Axes** above the viewport.
 
@@ -217,6 +219,8 @@ The language covers numbers, strings, lists, tuples, dicts, `if/elif/else`, `for
 `import random`, and the usual built-ins (`range`, `len`, `min`, `max`, `sum`, `sorted`, `enumerate`, `zip`...). There
 are no classes, `try`, or other modules. Errors show on the node with their line; `print()` output shows under the
 code.
+
+Scripts can also declare guides, handles and checks: see the [Python reference](../reference/python-handles.md).
 
 ### Code editor features
 

@@ -126,6 +126,11 @@ public final class EditorUiTest {
                     case "local" -> nextCase();
                     case "workspaces" -> workspaceCases();
                     case "advanced" -> advancedCases();
+                    case "splines" -> {
+                        doStep("a project to place into", () -> session.projects().newProject("Splines", Vec3i.ZERO));
+                        dev.vitruvius.editor.workbench.SplineUiTest.add(s, EditorKeys.lookup(), (label, ready) -> waitFor(label, () -> { caseLabel = label; return ready.getAsBoolean(); }));
+                        doStep("spline pass", EditorUiTest::pass);
+                    }
                     case "recoveryWrite" -> prepareRecovery();
                     case "recoveryRead" -> verifyRecovery();
                     case "publish" -> publishCase();

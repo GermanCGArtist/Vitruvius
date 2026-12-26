@@ -145,6 +145,17 @@ public final class GraphOps {
             else n.refs.put(param, value.getAsString());
             return;
         }
+        if (key.equals("bind") || key.startsWith("bind.")) {
+            if (n.handle == null) throw new IllegalArgumentException(n.name + " is not a Handle node: it binds no parameter");
+            String channel = key.equals("bind") ? "value" : key.substring(5);
+            String path = value.isJsonNull() ? "" : value.getAsString();
+            if (path.isBlank()) n.handle.binds.removeIf(b -> b.channel().equals(channel));
+            else {
+                Handle.Binding old = n.handle.bind(channel);
+                n.handle.bind(new Handle.Binding(channel, path, old == null ? null : old.mapping()));
+            }
+            return;
+        }
         String socket = FIELDS.containsKey(key) && !n.sockets().contains(key) ? null : socket(n, key);
         if (socket != null) { setSocketValue(n, socket, value); return; }
         setParams(n, single(key, value));
@@ -174,13 +185,13 @@ public final class GraphOps {
                 case "count", "seed", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2", "axis", "octaves", "roughness" -> socket;
                 case "a" -> n.op == Op.MATH || n.op == Op.PYTHON ? "mathA" : null;
                 case "min", "along", "low" -> "mathA";
-                case "c", "high" -> "mathC";
+                case "c", "high", "show", "condition" -> "mathC";
                 case "scale" -> "noiseScale";
                 case "x", "y", "z" -> "vector." + socket;
                 default -> "value";
             };
             case VECTOR -> switch (socket) {
-                case "other", "direction", "end" -> "otherVector";
+                case "other", "direction", "end", "heading" -> "otherVector";
                 case "third" -> "thirdVector";
                 case "vector" -> n.op == Op.COMPONENT ? null : "vector";
                 default -> "vector";
@@ -208,6 +219,83 @@ public final class GraphOps {
 
     /** Sets parameter fields from a JSON object of field name to value (see {@link #paramNames()}). */
     public static void setParams(Node n, JsonObject patch) {
+        JsonObject flat = new JsonObject(), nested = new JsonObject();
+        for (var e : patch.entrySet()) {
+            if (e.getKey().contains(".")) nested.add(e.getKey(), e.getValue());
+            else if (NESTED.contains(e.getKey()) && e.getValue().isJsonObject())
+                for (var inner : e.getValue().getAsJsonObject().entrySet()) nested.add(e.getKey() + "." + inner.getKey(), inner.getValue());
+            else flat.add(e.getKey(), e.getValue());
+        }
+        setFlat(n, flat);
+        for (var e : nested.entrySet()) setNested(n, e.getKey(), e.getValue());
+    }
+
+    /** Settings grouped in an object of their own: a parameter of one is written {@code handle.snap} or {@code spline.routing}. */
+    static final Set<String> NESTED = Set.of("spline", "handle", "guide", "check");
+
+    private static void setNested(Node n, String key, JsonElement value) {
+        int dot = key.indexOf('.');
+        String outer = key.substring(0, dot), inner = key.substring(dot + 1);
+        Field holder = FIELDS.get(outer);
+        if (!NESTED.contains(outer) || holder == null) throw new IllegalArgumentException("Unknown parameter '" + key + "' on " + n.name + " (" + n.op + ")");
+        try {
+            Object spec = holder.get(n);
+            if (spec == null) throw new IllegalArgumentException(n.name + " (" + n.op + ") has no " + outer + " settings");
+            Field f;
+            try { f = spec.getClass().getField(inner); }
+            catch (NoSuchFieldException e) {
+                throw new IllegalArgumentException("Unknown parameter '" + key + "'. " + outer + " has " + Arrays.stream(spec.getClass().getFields()).map(Field::getName).toList());
+            }
+            JsonElement clean = f.getType() == int.class && !(value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()) ? flags(f, value) : normalize(f, value);
+            Object parsed;
+            try { parsed = AssemblyGraph.JSON.fromJson(clean, f.getGenericType()); }
+            catch (RuntimeException e) { throw new IllegalArgumentException("Bad value for " + key + " on " + n.name + ": " + e.getMessage()); }
+            if (parsed == null) throw new IllegalArgumentException(key + " needs a value");
+            f.set(spec, parsed);
+            if (n.handle != null && spec == n.handle) {
+                if (inner.equals("minimum")) n.handle.limitMin = true;
+                if (inner.equals("maximum")) n.handle.limitMax = true;
+                n.handle.repair();
+            }
+            if (spec == n.spline) n.spline.repair();
+        } catch (IllegalAccessException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /** A set of options as names, such as {@code ["grid", "corner"]} for spline.targets or "xz" for handle.axes. */
+    private static JsonElement flags(Field f, JsonElement value) {
+        Enum<?>[] names = switch (f.getName()) {
+            case "targets" -> SplineOptions.Snap.values();
+            case "allowed" -> SplineOptions.Allow.values();
+            case "shown" -> SplineOptions.Show.values();
+            case "types" -> SplineOptions.SplineType.values();
+            default -> null;
+        };
+        if (f.getName().equals("axes") && value.isJsonPrimitive()) {
+            int mask = 0;
+            for (char c : value.getAsString().toLowerCase(Locale.ROOT).toCharArray()) {
+                int axis = "xyz".indexOf(c);
+                if (axis < 0) throw new IllegalArgumentException("axes is some of xyz, not " + value);
+                mask |= 1 << axis;
+            }
+            return new JsonPrimitive(mask);
+        }
+        if (names == null) return normalize(f, value);
+        JsonArray list = new JsonArray();
+        if (value.isJsonArray()) list = value.getAsJsonArray(); else list.add(value);
+        int mask = 0;
+        for (JsonElement e : list) {
+            String want = e.getAsString().trim().toUpperCase(Locale.ROOT).replace(' ', '_').replace('-', '_');
+            Enum<?> found = Arrays.stream(names).filter(x -> x.name().equals(want)).findFirst().orElse(null);
+            if (found == null) throw new IllegalArgumentException(f.getName() + " takes " + Arrays.toString(names) + ", not " + e);
+            mask |= 1 << found.ordinal();
+        }
+        return new JsonPrimitive(mask);
+    }
+
+    private static void setFlat(Node n, JsonObject patch) {
+        if (patch.isEmpty()) return;
         JsonObject current = AssemblyGraph.JSON.toJsonTree(withoutAssembly(n)).getAsJsonObject();
         for (var e : patch.entrySet()) {
             String key = e.getKey();
@@ -300,6 +388,11 @@ public final class GraphOps {
         JsonObject mine = params(n), fresh = params(new Node(n.op, n.name));
         JsonObject out = new JsonObject();
         for (var e : mine.entrySet()) if (!Objects.equals(e.getValue(), fresh.get(e.getKey()))) out.add(e.getKey(), e.getValue());
+        // setting a limit switches it on: say so when it is off
+        for (String limit : List.of("Min", "Max")) {
+            String on = "handle.limit" + limit;
+            if (out.has("handle." + limit.toLowerCase(Locale.ROOT) + "imum") && !out.has(on)) out.add(on, mine.get(on));
+        }
         return out;
     }
 
@@ -309,6 +402,15 @@ public final class GraphOps {
         JsonObject out = new JsonObject();
         for (var e : all.entrySet()) {
             if (STRUCTURAL.contains(e.getKey()) || e.getKey().equals("name")) continue;
+            if (NESTED.contains(e.getKey())) {
+                boolean tangents = e.getKey().equals("spline") && !n.spline.tangents.isEmpty();
+                for (var inner : e.getValue().getAsJsonObject().entrySet()) {
+                    // point IDs only matter to what refers to them
+                    if (!tangents && e.getKey().equals("spline") && Set.of("ids", "nextId", "tangents").contains(inner.getKey())) continue;
+                    out.add(e.getKey() + "." + inner.getKey(), inner.getValue());
+                }
+                continue;
+            }
             out.add(e.getKey(), compact(e.getValue()));
         }
         return out;

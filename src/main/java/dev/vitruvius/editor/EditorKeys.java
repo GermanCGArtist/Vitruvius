@@ -41,6 +41,10 @@ final class EditorKeys {
             reg.register(new dev.liskov.ui.shortcut.ShortcutRegistry.ShortcutSpec(PREFIX + b.id(), "vitruvius", "Vitruvius",
                     "Assembly workbench · " + b.category(), b.label(), "In the assembly workbench's node graph: " + b.label(), b.key(), b.mods(), true, null));
         }
+        for (Keymap.Binding b : Keymap.SPLINE_DEFAULTS) {
+            reg.register(new dev.liskov.ui.shortcut.ShortcutRegistry.ShortcutSpec(PREFIX + b.id(), "vitruvius", "Vitruvius",
+                    "Assembly workbench · " + b.category(), b.label(), "In spline edit mode, over the workbench viewport: " + b.label(), b.key(), b.mods(), true, null));
+        }
         return (id, key, mods) -> reg.matches(PREFIX + id, key, Keymap.normalize(mods));
     }
 }

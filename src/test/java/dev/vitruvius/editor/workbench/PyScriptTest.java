@@ -193,7 +193,7 @@ class PyScriptTest {
                     geo.set(0, height, 0, "minecraft:moss_carpet")
                 print(form, height, scale, cap, mat, seed)
                 """;
-        assertEquals(java.util.List.of("geometry", "geometry2", "seed", "form", "height", "scale", "cap", "mat"), py.sockets());
+        assertEquals(java.util.List.of("geometry", "geometry2", "curve1", "seed", "form", "height", "scale", "cap", "mat"), py.sockets());
         assertEquals(Type.NUMBER, py.inputType("form"));
         assertEquals(Type.NUMBER, py.inputType("seed"));
         assertEquals(Type.BLOCK_STATE, py.inputType("mat"));

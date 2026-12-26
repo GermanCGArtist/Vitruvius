@@ -21,6 +21,65 @@ import java.util.*;
  */
 final class SolidView {
     record Hit(Vec3i block, Vec3i normal) {}
+    /** Draws guides, handles, spline points and findings over the model, with this view's camera. */
+    interface Overlay {
+        void draw(ImDrawList dl, Hit hit, boolean hovered);
+        /** True for a curve the overlay draws itself. */
+        boolean draws(Curve curve);
+    }
+    Overlay overlay;
+    /** The model shown is the last one that worked, not the current graph: it is dimmed. */
+    boolean stale;
+    /** A short right click, without flying: a context menu. True for one frame. */
+    boolean rightClick;
+
+    // ------------------------------------------------------------------ the camera, for the overlay (whole coordinates are block centres)
+
+    float sx(Vec3d p) { return px(p.x()+.5,p.y()+.5,p.z()+.5); }
+    float sy(Vec3d p) { return py(p.x()+.5,p.y()+.5,p.z()+.5); }
+    void stroke(ImDrawList dl,Vec3d a,Vec3d b,int color,float thickness) { line(dl,a.x()+.5,a.y()+.5,a.z()+.5,b.x()+.5,b.y()+.5,b.z()+.5,color,thickness); }
+    /** The way the camera looks. */
+    Vec3d forward() { return new Vec3d(-sy*cp,-sp,-cy*cp); }
+    HandleMath.Ray ray(float mx,float my) {
+        Vec3d right=new Vec3d(cy,0,-sy), up=new Vec3d(-sy*sp,cp,-cy*sp), half=new Vec3d(.5,.5,.5);
+        if (perspective) return new HandleMath.Ray(new Vec3d(eyeX,eyeY,eyeZ).sub(half),forward().scale(focal).add(right.scale(mx-midX)).add(up.scale(midY-my)).normalize());
+        Vec3d at=new Vec3d(centerX,centerY,centerZ).add(right.scale((mx-midX)/scale)).add(up.scale((midY-my)/scale));
+        return new HandleMath.Ray(at.sub(forward().scale(4096)).sub(half),forward());
+    }
+    /** Blocks per pixel at a point. */
+    double unit(Vec3d p) { return perspective ? Math.max(FaceSet.NEAR,camZ(p.x()+.5,p.y()+.5,p.z()+.5))/focal : 1/Math.max(scale,1e-6); }
+    /** Whether no block stands between a point and the viewer; the block that holds the point does not count. */
+    boolean sees(Vec3d p) {
+        if (previous==null || bounds==null || previous.blocks.isEmpty()) return true;
+        double[] at={p.x()+.5,p.y()+.5,p.z()+.5};
+        Vec3d to=perspective ? new Vec3d(eyeX-at[0],eyeY-at[1],eyeZ-at[2]) : forward().scale(-1);
+        double reach=perspective ? to.length() : Double.MAX_VALUE;
+        to=to.normalize();
+        int[] cell=new int[3], step=new int[3];
+        double[] next=new double[3], each=new double[3];
+        for (int i=0;i<3;i++) {
+            double d=to.get(i);
+            cell[i]=(int)Math.floor(at[i]);
+            step[i]=d>0?1:-1;
+            each[i]=Math.abs(d)<1e-9?Double.MAX_VALUE:1/Math.abs(d);
+            next[i]=Math.abs(d)<1e-9?Double.MAX_VALUE:(d>0?cell[i]+1-at[i]:at[i]-cell[i])*each[i];
+        }
+        for (int n=0;n<512;n++) {
+            int i=next[0]<next[1]?next[0]<next[2]?0:2:next[1]<next[2]?1:2;
+            if (next[i]>reach) return true;
+            cell[i]+=step[i]; next[i]+=each[i];
+            if (step[i]>0 ? cell[i]>=bounds.maxExclusive().get(i) : cell[i]<bounds.min().get(i)) return true;
+            if (previous.blocks.containsKey(new Vec3i(cell[0],cell[1],cell[2]))) return false;
+        }
+        return true;
+    }
+    /** Centres the view on a point, close enough to see it. */
+    void focus(Vec3d p) { centerX=p.x()+.5; centerY=p.y()+.5; centerZ=p.z()+.5; pixels=Math.max(pixels,18); projectionDirty=true; }
+    float left() { return midX-lastW/2; }
+    float top() { return midY-lastH/2; }
+    float width() { return lastW; }
+    float height() { return lastH; }
+
     private final Map<String,ThumbnailMesh.Block> models = new HashMap<>();
     private double yaw=.65, pitch=.48, cy,sy,cp,sp,scale,ox,oy;
     private GraphEvaluator.Geometry previous;
@@ -221,6 +280,7 @@ final class SolidView {
         // while captured ImGui sees no mouse, so the host's own button state says when the right button is let go
         if (flying) down = LiskovUiHost.isMouseDown(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
         if (!down) {
+            rightClick = flyPending;
             stopFly();
             return;
         }
@@ -302,6 +362,7 @@ final class SolidView {
             projectionDirty=true;
         }
         cy=Math.cos(yaw); sy=Math.sin(yaw); cp=Math.cos(pitch); sp=Math.sin(pitch);
+        rightClick=false;
         fly(active && ImGui.isMouseDown(1), hovered && ImGui.isMouseClicked(1));
         if (pan && pixels>0) {
             // screen right is (cy,0,-sy), screen up is (-sy*sp,cp,-cy*sp): the model follows the pointer
@@ -412,6 +473,7 @@ final class SolidView {
         }
         if (hitFace>=0) hit=new Hit(new Vec3i(exposed.x[hitFace],exposed.y[hitFace],exposed.z[hitFace]),normal(hitFace));
         if (usingAtlas) dl.popTextureID();
+        if (stale) dl.addRectFilled(x,y,x+w,y+h,Ui.c(MubTheme.BG,.6f));
         if (ghost!=null) drawGhost(dl,ghost);
         else { ghostProjection=null; ghostQuads=List.of(); }
         fieldHover = null;
@@ -429,7 +491,8 @@ final class SolidView {
             float tx=px(p.x(),p.y(),p.z()), ty=py(p.x(),p.y(),p.z());
             if (!Float.isNaN(tx)) dl.addText(tx,ty,Ui.c(MubTheme.WARN),r.metadata().get("role").getAsString());
         }
-        for (Curve curve : g.curves) drawCurve(dl,curve);
+        for (Curve curve : g.curves) if (overlay==null || !overlay.draws(curve)) drawCurve(dl,curve);
+        if (overlay!=null) overlay.draw(dl,hit,hovered && !flying());
         if (axes) drawAxes(dl,x+30,y+h-30);
         dl.popClipRect();
         return hit;

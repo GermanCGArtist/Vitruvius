@@ -113,6 +113,32 @@ public final class Keymap {
             new Binding("node.group.edit", "Node editor", "Enter / leave assembly node", KEY_TAB, 0),
             new Binding("node.group.exit", "Node editor", "Leave assembly node", KEY_TAB, CTRL));
 
+    /** Keys of spline edit mode. They apply only while the pointer is over the workbench viewport and that mode is on. */
+    public static final List<Binding> SPLINE_DEFAULTS = List.of(
+            new Binding("spline.edit", "Spline", "Enter / leave spline edit mode", KEY_TAB, 0),
+            new Binding("spline.move", "Spline", "Move", KEY_G, 0),
+            new Binding("spline.extrude", "Spline", "Extrude", KEY_E, 0),
+            new Binding("spline.duplicate", "Spline", "Duplicate points", KEY_D, SHIFT),
+            new Binding("spline.rotate", "Spline", "Rotate", KEY_R, 0),
+            new Binding("spline.scale", "Spline", "Scale", KEY_S, 0),
+            new Binding("spline.draw", "Spline", "Draw more points", KEY_D, 0),
+            new Binding("spline.insert", "Spline", "Insert a point after the active one", KEY_W, 0),
+            new Binding("spline.delete", "Spline", "Delete points", KEY_X, 0),
+            new Binding("spline.delete.alt", "Spline", "Delete points (second key)", KEY_DELETE, 0),
+            new Binding("spline.dissolve", "Spline", "Dissolve redundant points", KEY_X, CTRL),
+            new Binding("spline.all", "Spline", "Select all", KEY_A, 0),
+            new Binding("spline.none", "Spline", "Select none", KEY_A, ALT),
+            new Binding("spline.box", "Spline", "Box select", KEY_B, 0),
+            new Binding("spline.mode", "Spline", "Points / segments / whole spline", KEY_M, 0),
+            new Binding("spline.close", "Spline", "Close / open the spline", KEY_C, ALT),
+            new Binding("spline.reverse", "Spline", "Reverse direction", KEY_R, SHIFT),
+            new Binding("spline.xray", "Spline", "See points through blocks", KEY_Z, ALT),
+            new Binding("spline.focus", "Spline", "Look at the active point", KEY_F, 0),
+            new Binding("spline.axis.x", "Spline", "During an operation: X axis (Shift: lock X)", KEY_X, 0),
+            new Binding("spline.axis.y", "Spline", "During an operation: Y axis (Shift: lock Y)", KEY_Y, 0),
+            new Binding("spline.axis.z", "Spline", "During an operation: Z axis (Shift: lock Z)", KEY_Z, 0),
+            new Binding("spline.plane", "Spline", "While drawing: next construction plane", KEY_P, 0));
+
     /** Whether a key with modifiers is bound to an id (Liskov's registry, or the defaults). */
     public interface Lookup {
         boolean matches(String id, int key, int mods);
@@ -122,6 +148,7 @@ public final class Keymap {
     public static final Lookup DEFAULT_LOOKUP = (id, key, mods) -> {
         for (Binding b : DEFAULTS) if (b.id().equals(id) && b.key() == key && b.mods() == normalize(mods)) return true;
         for (Binding b : NODE_DEFAULTS) if (b.id().equals(id) && b.key() == key && b.mods() == normalize(mods)) return true;
+        for (Binding b : SPLINE_DEFAULTS) if (b.id().equals(id) && b.key() == key && b.mods() == normalize(mods)) return true;
         return false;
     };
 

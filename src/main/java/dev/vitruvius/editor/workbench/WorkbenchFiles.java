@@ -319,6 +319,7 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
     }
 
     public static void bake(Geometry g, Path file) throws IOException {
+        SceneOutput.requirePlaceable(g);
         String name = file.getFileName().toString().replaceFirst("\\.litematic$", "");
         Schematic schematic = toSchematic(g, name, Compat.playerName(), true);
         SchematicIo.writeLitematic(schematic, file);

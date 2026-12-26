@@ -136,3 +136,7 @@ While a typed transform is running:
 | `Ctrl` / `Shift` click | Placement list | Multi-select / range. |
 | `Shift` + **Delete** | Placement list folder | Delete a folder. |
 | Right click | Placement list | Pick a color. |
+
+## Workbench viewport
+
+Handles and spline edit mode have their own keys: see [Handles, spline editing and checks](../user-guide/viewport-handles.md#spline-edit-mode). They apply only while the pointer is over the Workbench viewport.

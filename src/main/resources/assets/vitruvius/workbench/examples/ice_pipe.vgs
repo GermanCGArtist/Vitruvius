@@ -1,0 +1,279 @@
+# An item pipe: water over ice, with soul sand elevators. The route is a Curve node; everything else is an input of the assembly.
+route = curve curvePoints=[[0,0,0],[28,0,0],[28,0,11],[28,10,11],[28,10,-5]] spline.routing=orthogonal_3d spline.diagonal=preserve
+ice_pipe = assembly name="Ice pipe"
+enter ice_pipe fresh
+  route = curve_input name="Route"
+  length = number_input name="Length" value=1024 integer=true
+  reverse = number_input name="Reverse flow" value=0
+  roof = number_input name="Roof" value=1
+  open_inlet = number_input name="Open inlet" value=0
+  open_outlet = number_input name="Open outlet" value=1
+  wall = block_state_input name="Wall block" block=minecraft:light_gray_concrete
+  floor = block_state_input name="Floor block" block=minecraft:packed_ice
+  roof_block = block_state_input name="Roof block" block=minecraft:glass
+  sign = block_state_input name="Sign block" block=minecraft:oak_wall_sign
+  show_flow = number_input name="Show flow arrows" value=1
+  show_route = number_input name="Show route" value=1
+  show_points = number_input name="Show control points" value=1
+  show_length = number_input name="Show length handle" value=1
+  show_direction = number_input name="Show direction handle" value=1
+  show_connections = number_input name="Show connection points" value=1
+  show_validation = number_input name="Show validation guides" value=1
+  build = python name="Build pipe"
+code build <<<
+# Ice pipe: builds the pipe along curve1, checks its water mechanics, and declares its handles.
+# @param length int "Length" 1024 4 1024
+# @param reverse bool "Reverse flow" false
+# @param roof bool "Roof" true
+# @param open_inlet bool "Open inlet" false
+# @param open_outlet bool "Open outlet" true
+# @param wall block "Wall block" "minecraft:light_gray_concrete"
+# @param floor block "Floor block" "minecraft:packed_ice"
+# @param roof_block block "Roof block" "minecraft:glass"
+# @param sign block "Sign block" "minecraft:oak_wall_sign"
+# @param show_flow bool "Show flow arrows" true
+# @param show_route bool "Show route" true
+# @param show_points bool "Show control points" true
+# @param show_length bool "Show length handle" true
+# @param show_direction bool "Show direction handle" true
+# @param show_connections bool "Show connection points" true
+# @param show_validation bool "Show validation guides" true
+
+# Water runs 7 blocks from a source. After that a sign holds the next source back, and items slide past it on the ice.
+FLOW = 7
+SIDES = [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)]
+FACING = {(1, 0, 0): "east", (-1, 0, 0): "west", (0, 0, 1): "south", (0, 0, -1): "north"}
+
+def add(p, d):
+    return (p[0] + d[0], p[1] + d[1], p[2] + d[2])
+
+def sub(p, q):
+    return (p[0] - q[0], p[1] - q[1], p[2] - q[2])
+
+def blocks(n):
+    return "1 block" if n == 1 else f"{n} blocks"
+
+def straight(step, i):
+    return 0 < i < len(step) and step[i][1] == 0 and step[i - 1] == step[i]
+
+def leads(owner, k):
+    """The segment that runs from cell k - 1 to cell k."""
+    return owner[k] if not reverse else owner[k - 1]
+
+def plan(cells, owner):
+    """Where water starts, where signs stand and what is wrong, for cells in flow order."""
+    n = len(cells)
+    step = [sub(cells[i + 1], cells[i]) for i in range(n - 1)]
+    source, signs, column, falling, level, problems = {}, {}, {}, {}, {}, []
+
+    start = 0                                  # where the water that reaches the next cells begins
+    source[0] = True
+    i = 0
+    while i < n - 1:
+        if step[i][1] > 0:                     # an elevator: water sources over soul sand, held back by a sign
+            top = i
+            while top < n - 1 and step[top][1] > 0:
+                top += 1
+            if i > 0:
+                if i - 1 in signs or i == 1:
+                    signs[i - 1] = True
+                    source.pop(i - 1, None)
+                else:
+                    problems.append(("elevator_entry", leads(owner, i)))
+            for k in range(i, top + 1):
+                column[k] = True
+            start = i = top
+            continue
+        if step[i][1] < 0:                     # a drop: falling water spreads again at the bottom like a source
+            bottom = i
+            while bottom < n - 1 and step[bottom][1] < 0:
+                bottom += 1
+                falling[bottom] = True
+            start = i = bottom
+            continue
+        end = i                                # a level run up to the next elevator, drop or the end
+        while end < n - 1 and step[end][1] == 0:
+            end += 1
+        lift = end < n - 1 and step[end][1] > 0
+        while True:
+            if lift and end - 1 <= start + FLOW + 1 and end - 1 > start and straight(step, end - 1):
+                signs[end - 1] = True
+                break
+            if not lift and end <= start + FLOW:
+                break
+            if lift and end == 1:
+                break
+            at = min(start + FLOW + 1, end - 1)
+            while at > start and (not straight(step, at) or lift and at == end - 2):
+                at -= 1
+            if at <= start or lift and at >= end - 1:
+                if lift:
+                    problems.append(("elevator_entry", leads(owner, end)))
+                else:
+                    problems.append(("reset", leads(owner, min(n - 1, start + 1))))
+                break
+            signs[at] = True
+            source[at + 1] = True
+            start = at + 1
+        i = end
+
+    distance = None
+    for k in range(n):                         # how far the water has run at each cell
+        if k in source or k in falling or k in column:
+            distance = 0
+        elif k in signs:
+            distance = None
+        elif distance is not None:
+            distance += 1
+            if distance > FLOW:
+                distance = None
+        if distance:
+            level[k] = distance
+    return source, signs, column, falling, level, problems
+
+def build(cells, plan_result):
+    source, signs, column, falling, level, problems = plan_result
+    inside = {c: True for c in cells}
+    n = len(cells)
+    ends = {}
+    if n > 1:
+        if open_inlet:
+            ends[add(cells[0], sub(cells[0], cells[1]))] = True
+        if open_outlet:
+            ends[add(cells[n - 1], sub(cells[n - 1], cells[n - 2]))] = True
+    for c in cells:
+        for d in SIDES:
+            p = add(c, d)
+            if p not in inside and p not in ends:
+                geo.set(p[0], p[1], p[2], wall)
+    if roof:
+        for c in cells:
+            p = add(c, (0, 1, 0))
+            if p not in inside and p not in ends:
+                geo.set(p[0], p[1], p[2], roof_block)
+    for k, c in enumerate(cells):
+        p = add(c, (0, -1, 0))
+        if p not in inside and p not in ends:
+            geo.set(p[0], p[1], p[2], "minecraft:soul_sand" if k in column else floor)
+    for k, c in enumerate(cells):
+        x, y, z = c
+        if k in column:
+            geo.set(x, y, z, "minecraft:bubble_column[drag=false]")
+        elif k in signs:
+            along = sub(cells[k + 1], c) if k < n - 1 else sub(c, cells[k - 1])
+            hung = False
+            for side in SIDES:                 # on a side wall, so that items pass
+                behind = add(c, side)
+                if side[0] * along[0] + side[2] * along[2] == 0 and behind not in inside:
+                    geo.set(x, y, z, f"{sign}[facing={FACING[(-side[0], 0, -side[2])]}]")
+                    hung = True
+                    break
+            if not hung:
+                validation.error("sign_wall", "A sign has no wall to hang on", "Both sides of this block are open.", position=c,
+                                 suggestion="Move the neighbouring run one block away.")
+        elif k in source:
+            geo.set(x, y, z, "minecraft:water")
+        elif k in falling:
+            geo.set(x, y, z, "minecraft:water[level=8]")
+        elif k in level:
+            geo.set(x, y, z, f"minecraft:water[level={level[k]}]")
+
+def check_ends(path, total):
+    """Length may end anywhere on a level run, but not halfway up or down."""
+    if path.length >= total:
+        return True
+    last = path.segments[-1]
+    full = curve1.segments[last.index]
+    if not full.vertical:
+        return True
+    more = int(full.distance + full.length - path.length) + (1 if last.index < len(curve1.segments) - 1 else 0)
+    if more <= 0:
+        return True
+    where = "an elevator" if (full.direction[1] > 0) != reverse else "a drop"
+    validation.error("length_end", f"Length ends inside {where}", f"It stops {blocks(int(path.length - full.distance))} into segment {full.label}.",
+                     segment=full.index, suggestion=f"Extend Length by {blocks(more)} to finish it, or shorten it to {blocks(int(full.distance))}.",
+                     fix={"kind": "set_parameter", "parameter": "length", "amount": int(path.length) + more, "label": f"Extend Length by {blocks(more)}"})
+    return False
+
+def report(problems):
+    seen = {}
+    for kind, index in problems:
+        if (kind, index) in seen:
+            continue
+        seen[(kind, index)] = True
+        s = curve1.segments[index]
+        need = max(1, 2 - int(s.length))
+        fix = {"kind": "extend_segment", "points": [s.first, s.last], "amount": need, "label": f"Extend by {blocks(need)}"}
+        if kind == "elevator_entry":
+            validation.error(f"entry{s.index}", "No room for the sign before the elevator",
+                             f"Segment {s.label} has no straight block in front of the shaft, so the column would push the water back.",
+                             segment=index, suggestion=f"Extend the segment by {blocks(need)}.", fix=fix)
+        else:
+            validation.error(f"reset{s.index}", f"Segment {s.label} is too short for a water reset",
+                             "The water runs out here, and a sign with a new source needs one straight block.",
+                             segment=index, suggestion=f"Extend the segment by {blocks(need)}.", fix=fix)
+
+if curve1 is None or len(curve1.points) < 2:
+    validation.error("no_route", "The pipe has no route", "Its Route input needs a curve with at least two points.",
+                     suggestion="Connect a Curve node to Route, or draw one in the viewport.")
+else:
+    total = curve1.length
+    path = curve1.trim(0, length)
+    sound = validation.curve(path, checks=["duplicates", "retrace", "overlap", "crossing", "diagonal", "grid"], clearance=2)
+    cells, owner = [], []
+    for c, o in zip(path.cells, path.owners):
+        if not cells or cells[-1] != c:
+            cells.append(c)
+            owner.append(o)
+    if reverse:
+        cells.reverse()
+        owner.reverse()
+    result = plan(cells, owner)
+    build(cells, result)
+    if sound and check_ends(path, total):
+        report(result[5])
+    if path.length < total:
+        validation.info("trimmed", f"Length leaves out {blocks(int(total - path.length))} of the route", "The rest of the curve is kept but not built.")
+    first, last = path.at(0), path.at(path.length)
+
+    # what the viewport shows; none of it becomes blocks
+    points = path.path
+    if reverse:
+        points = list(reversed(points))
+    if show_route:
+        guides.line(points, id="route", color="#4DF0A0", width=2)
+    if show_flow and len(points) > 1:
+        guides.arrow(points=points, id="flow", color="#4DE8F0", spacing=6, flow=True, width=2)
+    if show_validation:
+        for k in result[1]:
+            guides.point(cells[k], id=f"reset{k}", color="#8FB8D8", size=0.5)
+    handles.curve("route", curve=curve1, parameter="route", spline_type="orthogonal", snap=1, diagonal="preserve", visible=show_points,
+                  label="Route", tooltip="Click a point to edit it. Tab opens spline editing.")
+    if show_length:
+        handles.axis("length", along=curve1, position=last, parameter="length", minimum=4, maximum=max(4, int(total)), snap=1, color="#4DF0A0",
+                     label="Length (trims the pipe)", tooltip="Drag along the route. The curve itself stays.")
+    if show_direction and len(cells) > 1:
+        d = sub(cells[1], cells[0])
+        inlet = cells[0]
+        handles.toggle("direction", (inlet[0], inlet[1] + 2, inlet[2]), "reverse", icon="arrow", axis=d, color="#4DE8F0",
+                       label="Flow direction", tooltip="Click to reverse the flow.")
+    if show_points:
+        for s in curve1.segments:
+            if s.vertical:
+                x, y, z = s.end
+                handles.axis(f"lift{curve1.ids[s.last]}", (x, y + 1, z), "y", curve=curve1, points=[s.last], color="#8BC34A", size=0.8, priority=-1,
+                             label=f"Height of segment {s.label}", tooltip="Moves this level. Level runs stay level.")
+    if show_connections and len(cells) > 1:
+        n = len(cells)
+        handles.connection("inlet", cells[0], direction=sub(cells[0], cells[1]), connection_type="item_pipe", role="input", color="#4DF0A0", label="Inlet")
+        handles.connection("outlet", cells[n - 1], direction=sub(cells[n - 1], cells[n - 2]), connection_type="item_pipe", role="output", color="#FF9F43", label="Outlet")
+>>>
+  set build curve1=route length=length reverse=reverse roof=roof open_inlet=open_inlet open_outlet=open_outlet
+  set build wall=wall floor=floor roof_block=roof_block sign=sign
+  set build show_flow=show_flow show_route=show_route show_points=show_points show_length=show_length
+  set build show_direction=show_direction show_connections=show_connections show_validation=show_validation
+  output build
+leave
+set ice_pipe Route=route
+output ice_pipe
+arrange

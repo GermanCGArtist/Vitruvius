@@ -7,7 +7,7 @@ param(
     [string] $Malilib,
     [string] $Litematica,
     [ValidateSet('Standalone', 'Compatibility')] [string] $Profile = 'Standalone',
-    [ValidateSet('Local', 'Share', 'Workspaces', 'Advanced', 'Recovery')] [string] $Suite = 'Local',
+    [ValidateSet('Local', 'Share', 'Workspaces', 'Advanced', 'Recovery', 'Splines')] [string] $Suite = 'Local',
     [ValidateRange(1, 2000)] [int] $Limit = 2000,
     [switch] $Screenshots,
     [ValidateSet('default', 'opengl', 'vulkan')] [string] $Backend = 'default',
@@ -90,6 +90,12 @@ if ($Suite -eq 'Local') {
         name = 'vitruvius-ui-advanced'
         timeout_secs = 420
         instances = @((Client 'VitUiAdvanced' 'advanced' 'VITUI PASS advanced'))
+    }
+} elseif ($Suite -eq 'Splines') {
+    $job = @{
+        name = 'vitruvius-ui-splines'
+        timeout_secs = 420
+        instances = @((Client 'VitUiSplines' 'splines' 'VITUI PASS splines'))
     }
 } elseif ($Suite -eq 'Recovery') {
     $job = @{

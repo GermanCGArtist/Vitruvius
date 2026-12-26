@@ -149,6 +149,11 @@ final class NodeEditor {
             case FILTER_POINTS -> 0xBA7E96;
             case PAINT_BY_FIELD -> 0x7A90AD;
             case PYTHON -> 0xC9B458;
+            case GUIDE, HANDLE, HANDLE_OUTPUT -> 0x5FC2A0;
+            case VALIDATE, VALIDATION_GATE -> 0xD19A5B;
+            case CURVE_MEASURE -> 0x9BA3B0;
+            case CURVE_SAMPLE -> 0x8B96C9;
+            case CURVE_TRIM -> 0x8FB86A;
         };
     }
 
@@ -439,7 +444,7 @@ final class NodeEditor {
             return true;
         }
         if (is(keys, key, mods, "node.group.edit")) {
-            if (w.inSubnet() || w.active() != null && w.active().assembly != null) w.toggleGroup();
+            if (w.inSubnet() || w.active() != null && (w.active().assembly != null || w.active().op == Op.CURVE)) w.toggleGroup();
             else addMenu(null, null, null);
             return true;
         }
@@ -1288,6 +1293,12 @@ final class NodeEditor {
             case PAINT_BY_FIELD -> "brush";
             case FIELD_INPUT -> "input";
             case PYTHON -> "python";
+            case GUIDE -> "arrange";
+            case HANDLE, HANDLE_OUTPUT -> "cursor";
+            case VALIDATE, VALIDATION_GATE -> "flag";
+            case CURVE_MEASURE -> "number";
+            case CURVE_SAMPLE -> "vector";
+            case CURVE_TRIM -> "clip";
         };
     }
 
@@ -1334,6 +1345,12 @@ final class NodeEditor {
             case FILTER_POINTS -> n.fieldChance ? "chance" : n.inputs.containsKey("threshold") ? "" : "≥ " + Vec3d.fmt(n.value);
             case PAINT_BY_FIELD -> n.paint.size() + " entries";
             case PYTHON -> PythonNode.summary(n.code);
+            case GUIDE -> n.guide == null ? "" : n.guide.kind.label.toLowerCase(Locale.ROOT);
+            case HANDLE -> n.handle == null ? "" : n.handle.kind.label.toLowerCase(Locale.ROOT)
+                    + (n.handle.binds.isEmpty() && n.handle.kind != Handle.Kind.CURVE && n.handle.kind != Handle.Kind.CONNECTION ? " · not bound" : "");
+            case VALIDATE -> n.check == null ? "" : n.check.kind.label.toLowerCase(Locale.ROOT);
+            case VALIDATION_GATE -> n.check == null ? "" : "stops on " + n.check.gate.label.toLowerCase(Locale.ROOT);
+            case CURVE_MEASURE, CURVE_SAMPLE -> n.measure.replace('_', ' ');
             case EDIT -> n.edits.size() + " strokes";
             case ASSEMBLY -> n.assembly.nodes.size() + " nodes";
             case REPEAT -> (n.inputs.containsKey("count") ? "" : n.count + " x ") + (n.feedback ? "feedback" : "merged");
@@ -1760,7 +1777,7 @@ final class NodeEditor {
             Map.entry("Vector", List.of(Op.VECTOR_MATH, Op.VECTOR_MEASURE, Op.SEPARATE_XYZ, Op.VECTOR, Op.COMPONENT)),
             Map.entry("Points", List.of(Op.SURFACE, Op.MASK, Op.SCATTER, Op.FILTER_POINTS)),
             Map.entry("Field", List.of(Op.NOISE, Op.FIELD_MATH, Op.FIELD_REMAP, Op.SAMPLE_FIELD, Op.PAINT_BY_FIELD)),
-            Map.entry("Curve", List.of(Op.CURVE, Op.CURVE_LINE, Op.CURVE_CIRCLE, Op.CURVE_INSTANCE, Op.CURVE_POINTS, Op.CURVE_BLOCKS)),
+            Map.entry("Curve", List.of(Op.CURVE, Op.CURVE_LINE, Op.CURVE_CIRCLE, Op.CURVE_INSTANCE, Op.CURVE_POINTS, Op.CURVE_BLOCKS, Op.CURVE_TRIM, Op.CURVE_MEASURE, Op.CURVE_SAMPLE)),
             Map.entry("Groups", List.of(Op.GROUP, Op.BLAST, Op.REPLACE)),
             Map.entry("Utility", List.of(Op.SWITCH, Op.NULL, Op.OBJECT_MERGE, Op.DOT, Op.PYTHON)),
             Map.entry("Assembly", List.of(Op.ASSEMBLY, Op.REPEAT, Op.GEOMETRY_INPUT, Op.NUMBER_INPUT, Op.VECTOR_INPUT, Op.SURFACE_INPUT, Op.POINTS_INPUT, Op.BLOCK_STATE_INPUT, Op.CURVE_INPUT, Op.FIELD_INPUT)));
@@ -1771,6 +1788,10 @@ final class NodeEditor {
         if (addFrom != null) { Node from = node(addFrom); return from != null && GraphEdits.accepts(op, from.type()); }
         if (addInto != null) { Node to = node(addInto); return to != null && (op == Op.SWITCH || op == Op.NULL || op == Op.DOT || op.type == to.inputType(addSocket)) && op != Op.OUTPUT; }
         return true;
+    }
+
+    private void presetItems(String category) {
+        for (NodePresets p : NodePresets.in(category)) if (offered(p.op()) && ImGui.menuItem(p.label())) add(p.op(), p::apply);
     }
 
     private void addPopup() {
@@ -1792,6 +1813,12 @@ final class NodeEditor {
                     if ((op == Op.NUMBER || op == Op.NUMBER_INPUT) && ImGui.menuItem(op == Op.NUMBER ? "Integer" : "Integer input"))
                         add(op, n -> { n.integer = true; n.name = op == Op.NUMBER ? "Integer" : "Integer input"; });
                 }
+                presetItems(category.getKey());
+                ImGui.endMenu();
+            }
+            for (String category : NodePresets.categories()) {
+                if (NodePresets.in(category).stream().noneMatch(p -> offered(p.op())) || !ImGui.beginMenu(category)) continue;
+                presetItems(category);
                 ImGui.endMenu();
             }
             if (showAssets && ImGui.menuItem("Sticky note")) addNote();
@@ -1809,6 +1836,7 @@ final class NodeEditor {
                 entries.add(new CommandSearch.Entry(WorkbenchWindow.title(op), searchContext, "", () -> add(op, null)));
             }
         }
+        for (NodePresets p : NodePresets.ALL) if (offered(p.op())) entries.add(new CommandSearch.Entry(p.label(), p.category(), "", () -> add(p.op(), p::apply)));
         for (Op op : List.of(Op.NUMBER, Op.NUMBER_INPUT)) if (offered(op)) {
             String lbl = op == Op.NUMBER ? "Integer" : "Integer input";
             entries.add(new CommandSearch.Entry(lbl, "Input Int Whole number", "", () -> add(op, n -> { n.integer = true; n.name = lbl; })));

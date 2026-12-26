@@ -82,6 +82,7 @@ record PythonTasks(int count, int workers) {
         if (out.regions.size() + part.regions.size() > GraphEvaluator.LIMIT)
             throw new IllegalArgumentException("Too many role boxes in combined Python output");
         out.regions.addAll(part.regions);
+        out.notes.addAll(part.notes,Placement.IDENTITY);
         for (var entry : part.blocks.entrySet()) {
             if ((visited++ & 4095) == 0) check(stop);
             if (out.blocks.size() >= GraphEvaluator.LIMIT && !out.blocks.containsKey(entry.getKey()))

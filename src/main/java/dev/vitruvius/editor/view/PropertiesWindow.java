@@ -519,6 +519,7 @@ public final class PropertiesWindow {
         if (a.isLinked() && ImGui.button("Open procedural workbench")) s.workbench.openFile(s.linkTarget(a,null));
         var linkedParts = a.isLinked() ? s.linkedParts(a, null) : null;
         ImGui.text("Parts: " + (a.isLinked() ? (linkedParts == null ? "(file unreadable)" : String.valueOf(linkedParts.parts().size())) : String.valueOf(a.children().size())));
+        if (a.isLinked() && linkedParts == null && s.linkProblem(a) != null) ImGui.textWrapped(s.linkProblem(a));
         if (a.isLinked()) {
             ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(Ui.LINK));
             ImGui.textWrapped(((AssemblyNode.Link) a.source()).path());

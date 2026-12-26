@@ -26,6 +26,10 @@ Use `-Suite Advanced` for overlapping projects, selection scope, placement on in
 graph, and Planning and Verify fixtures. Use `-Suite Recovery` to dock a panel, restart the same disposable client profile,
 then exercise reset and restore through the Windows menu.
 
+Use `-Suite Splines` for the Workbench viewport: it lays out an ice pipe with the keyboard, drags the gizmo and the handles,
+checks cancel, undo, nesting, saving, validation and placement in the world, and logs the time the overlay takes per frame.
+A failed check is logged as `VITUI WRONG` and the run goes on; the last step fails if there was one.
+
 ## Redesign verification
 
 The offline build and all 924 unit tests passed. The ten-case Local smoke passed in standalone mode and again

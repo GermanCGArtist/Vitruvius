@@ -7,14 +7,75 @@ import java.util.*;
  * A polyline in block space, the workbench's curve primitive. Smooth curves are tessellated when they are made, so every
  * curve is a list of points; a point at whole coordinates runs through the centre of that block.
  */
-public record Curve(List<Vec3d> points, boolean closed) {
+public record Curve(List<Vec3d> points, boolean closed, Control control) {
     public static final Curve EMPTY = new Curve(List.of(), false);
     /** Segments per control span of a smoothed curve. */
     static final int SMOOTH_STEPS = 10;
 
+    /**
+     * The control points a curve was made from, in order, with IDs that stay with a point when others are inserted or
+     * removed. {@code spans} names the control span each segment of the finished curve belongs to, so a validator can
+     * tell which control points a sampled segment came from. {@code source} is the Curve node, when there is one.
+     */
+    public record Control(List<Vec3d> points, List<Integer> ids, boolean closed, List<Integer> spans, Origin source) {
+        public Control {
+            points = List.copyOf(points);
+            ids = List.copyOf(ids);
+            spans = List.copyOf(spans);
+            if (ids.size() != points.size()) throw new IllegalArgumentException("Curve point IDs do not match its points");
+        }
+    }
+
     public Curve {
         points = List.copyOf(points);
         closed = closed && points.size() > 2;
+        if (control != null && control.spans.size() != segments(points.size(), closed)) control = null;
+    }
+
+    public Curve(List<Vec3d> points, boolean closed) { this(points, closed, null); }
+
+    private static int segments(int points, boolean closed) { return points < 2 ? 0 : closed ? points : points - 1; }
+
+    /** The same path, knowing the control points it was drawn with ({@code steps} segments per control span). */
+    public Curve controlled(List<Vec3d> control, List<Integer> ids, int steps, Origin source) {
+        List<Integer> spans = new ArrayList<>();
+        for (int i = 0; i < segments(); i++) spans.add(i / steps);
+        return new Curve(points, closed, new Control(control, ids, closed, spans, source));
+    }
+
+    /** The part from {@code start} to {@code end} blocks along the curve; the control points it came from are kept. */
+    public Curve trim(double start, double end) {
+        double total = length(), from = Math.clamp(start, 0, total), to = Math.clamp(end, from, total);
+        if (from <= 0 && to >= total && !closed) return this;
+        List<Vec3d> out = new ArrayList<>();
+        List<Integer> spans = new ArrayList<>();
+        double at = 0;
+        for (int i = 0; i < segments(); i++) {
+            Vec3d a = points.get(i), b = end(i);
+            double length = a.distance(b), next = at + length;
+            if (length > 0 && next > from && at < to) {
+                Vec3d p = a.add(b.sub(a).scale(Math.max(0, from - at) / length)), q = a.add(b.sub(a).scale(Math.min(length, to - at) / length));
+                if (out.isEmpty()) out.add(p);
+                out.add(q);
+                spans.add(control == null ? i : control.spans.get(i));
+            }
+            at = next;
+        }
+        if (out.isEmpty() && !points.isEmpty()) out.add(at(from));
+        return new Curve(out, false, control == null ? null : new Control(control.points, control.ids, control.closed, spans, control.source));
+    }
+
+    /** The position {@code distance} blocks along the curve, held to its ends. */
+    public Vec3d at(double distance) {
+        if (points.isEmpty()) return Vec3d.ZERO;
+        double left = Math.max(0, distance);
+        for (int i = 0; i < segments(); i++) {
+            Vec3d a = points.get(i), b = end(i);
+            double length = a.distance(b);
+            if (left <= length && length > 0) return a.add(b.sub(a).scale(left / length));
+            left -= length;
+        }
+        return closed ? points.getFirst() : points.getLast();
     }
 
     /** A sample along the curve: where it is and the direction the curve runs there. */
@@ -27,8 +88,8 @@ public record Curve(List<Vec3d> points, boolean closed) {
         }
     }
 
-    private int segments() { return points.size() < 2 ? 0 : closed ? points.size() : points.size() - 1; }
-    private Vec3d end(int segment) { return points.get((segment + 1) % points.size()); }
+    int segments() { return segments(points.size(), closed); }
+    Vec3d end(int segment) { return points.get((segment + 1) % points.size()); }
 
     public double length() {
         double total = 0;
@@ -95,6 +156,24 @@ public record Curve(List<Vec3d> points, boolean closed) {
         }
         if (!closed) out.add(control.getLast());
         return new Curve(out, closed);
+    }
+
+    /** A cubic Bezier spline; {@code in} and {@code out} are each point's tangent handles relative to the point. */
+    public static Curve bezier(List<Vec3d> control, List<Vec3d> in, List<Vec3d> out, boolean closed) {
+        int n = control.size();
+        if (n < 2) return new Curve(control, closed);
+        List<Vec3d> path = new ArrayList<>();
+        int spans = segments(n, closed && n > 2);
+        for (int i = 0; i < spans; i++) {
+            int j = (i + 1) % n;
+            Vec3d a = control.get(i), b = a.add(out.get(i)), d = control.get(j), c = d.add(in.get(j));
+            for (int s = 0; s < SMOOTH_STEPS; s++) {
+                double t = (double) s / SMOOTH_STEPS, u = 1 - t;
+                path.add(a.scale(u*u*u).add(b.scale(3*u*u*t)).add(c.scale(3*u*t*t)).add(d.scale(t*t*t)));
+            }
+        }
+        if (!(closed && n > 2)) path.add(control.getLast());
+        return new Curve(path, closed);
     }
 
     private static Vec3d catmullRom(Vec3d p0, Vec3d p1, Vec3d p2, Vec3d p3, double t) {

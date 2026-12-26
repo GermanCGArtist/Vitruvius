@@ -29,6 +29,14 @@ public final class LasmCache {
 
     private final Map<Key, Entry> cache = new HashMap<>();
     private final Set<Path> reported = new HashSet<>();
+    /** Why the last read of a file (or one instance of it) gave no parts. */
+    private final Map<Key, String> problems = new HashMap<>();
+
+    /** Why {@link #parts} returned null for this file and instance, or null. */
+    public String problem(Path file, AssemblyNode instance) {
+        String own = instance == null ? null : problems.get(new Key(file, instance.id()));
+        return own != null ? own : problems.get(new Key(file, null));
+    }
 
     /** The parts of this .lasm, or null if it is missing or unreadable. */
     public List<Node> parts(Path file) {
@@ -59,16 +67,20 @@ public final class LasmCache {
                     : dev.vitruvius.editor.workbench.SceneOutput.parts(file, base, assembly, overrides);
             cache.put(key, new Entry(base, mtime, size, overrides, parts));
             reported.remove(file);
+            problems.remove(key);
             return parts;
         } catch (IOException | RuntimeException ex) {
             cache.remove(key);
-            report(file, "cannot read " + file + ": " + ex.getMessage());
+            boolean blocked = ex instanceof dev.vitruvius.editor.workbench.SceneOutput.Blocked;
+            problems.put(key, blocked ? ex.getMessage() : "file unreadable: " + ex.getMessage());
+            report(file, (blocked ? "not placed, " : "cannot read ") + file + ": " + ex.getMessage());
             return null;
         }
     }
 
     public void clear() {
         cache.clear();
+        problems.clear();
         reported.clear();
     }
 

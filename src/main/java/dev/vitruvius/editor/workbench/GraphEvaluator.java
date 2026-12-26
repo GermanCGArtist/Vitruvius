@@ -35,6 +35,8 @@ public final class GraphEvaluator {
         /** A flagged field node's preview: drawn in the viewport as a flat (or lifted) image, never placed as blocks. */
         public Field.Image field;
         public double fieldRelief;
+        /** Guides, handles and findings about this geometry: shown in the workbench, never placed, baked or exported. */
+        public final Annotations notes = new Annotations();
         public int overlaps;
         /** Houdini-style named groups of block positions; a group only counts positions that still hold a block. */
         public final Map<String,Set<Vec3i>> groups = new LinkedHashMap<>();
@@ -137,11 +139,20 @@ public final class GraphEvaluator {
     final List<String> computed = new ArrayList<>();
     /** Budget used so far, reused results included. */
     int work() { return work[0]; }
+    /** The assembly node this evaluator is inside of; null at the root. */
+    private String inside;
+    /** Where a node of this evaluator's graph sits in the whole document. */
+    Origin origin(Node n) {
+        List<String> path = new ArrayList<>();
+        for (GraphEvaluator e = this; e.parent != null; e = e.parent) path.addFirst(e.inside);
+        return new Origin(path, n.id);
+    }
     /** The evaluator of an assembly node's insides; one per node, so references into it share its results. */
     public GraphEvaluator child(Node node) {
         GraphEvaluator known = children.get(node.id);
         if (known != null) return known;
         var child=new GraphEvaluator(node.assembly,sources,this);
+        child.inside=node.id;
         child.parameter=port->{
             Object value;
             try { value=input(node,port.id,null,()->child.portDefault(port)); }
@@ -203,6 +214,7 @@ public final class GraphEvaluator {
     /** One pass of a Repeat body: the index port gets {@code index}, a fed-back port gets {@code carried}. */
     private GraphEvaluator iteration(Node node, int index, Node feedbackPort, Geometry carried) {
         var body=new GraphEvaluator(node.assembly,sources,this);
+        body.inside=node.id;
         body.work=work;
         body.parameter=port->{
             if (port.id.equals(node.loopIndex)) return (double)index;
@@ -417,7 +429,7 @@ public final class GraphEvaluator {
                 case "axis" -> (double) n.axis;
                 case "a" -> n.op == Op.MATH || n.op == Op.PYTHON ? n.mathA : 0.0;
                 case "min" -> n.mathA;
-                case "c" -> n.mathC;
+                case "c", "show", "condition" -> n.mathC;
                 case "along" -> n.mathA;
                 case "scale" -> n.noiseScale;
                 case "octaves" -> (double) n.octaves;
@@ -430,7 +442,7 @@ public final class GraphEvaluator {
                 default -> n.value;
             };
             case VECTOR -> switch (key) {
-                case "other", "direction", "end" -> n.otherVector;
+                case "other", "direction", "end", "heading" -> n.otherVector;
                 case "third" -> n.thirdVector;
                 case "vector" -> n.op == Op.COMPONENT ? Vec3d.ZERO : n.vector;
                 default -> n.vector;
@@ -610,6 +622,8 @@ public final class GraphEvaluator {
             Vec3i target = move.apply(p);
             if (includes.test(target)) dest.erase(target);
         }
+        if (!source.notes.isEmpty())
+            dest.notes.addAll(source.notes, offset.equals(Vec3i.ZERO) && rotateState == null ? Placement.IDENTITY : Placement.of(move));
         if (copyRegions) for (Region r : source.regions) dest.regions.add(new Region(r.metadata,r.box.transformed(move)));
     }
     record Locations(List<Vec3i> points) {}
@@ -690,6 +704,7 @@ public final class GraphEvaluator {
         for (Vec3i p : source.cuts) out.erase(flip.apply(p));
         for (var g : source.groups.entrySet())
             for (Vec3i p : g.getValue()) if (source.blocks.containsKey(p)) out.group(g.getKey(),flip.apply(p));
+        if (!source.notes.isEmpty()) out.notes.addAll(source.notes,Placement.of(flip));
         return out;
     }
     private static final Vec3i[] SIDES = {new Vec3i(1,0,0),new Vec3i(-1,0,0),new Vec3i(0,0,1),new Vec3i(0,0,-1),new Vec3i(0,1,0),new Vec3i(0,-1,0)};
@@ -782,6 +797,7 @@ public final class GraphEvaluator {
         }
         return at.evaluate(target.id);
     }
+    private Curve optionalCurve(Node n) { return (Curve) input(n,"curve",null,()->null); }
     private Curve curve(Node n) { return (Curve) input(n,"curve",null); }
     private Field field(Node n, String key) { return (Field) input(n,key,null); }
     /**
@@ -816,7 +832,9 @@ public final class GraphEvaluator {
                 if (n.eachPiece) {
                     Node port = n.assembly.nodes.stream().filter(p -> p.op == Op.GEOMETRY_INPUT).findFirst()
                             .orElseThrow(() -> new IllegalArgumentException("For each piece needs a geometry input in the body"));
-                    List<Geometry> pieces = pieces((Geometry)input(n,port.id,new Geometry()));
+                    Geometry whole = (Geometry)input(n,port.id,new Geometry());
+                    result.notes.addAll(whole.notes,Placement.IDENTITY);
+                    List<Geometry> pieces = pieces(whole);
                     if (pieces.size() > MAX_ITERATIONS)
                         throw new IllegalArgumentException(pieces.size() + " pieces: at most " + MAX_ITERATIONS);
                     for (int i = 0; i < pieces.size(); i++) {
@@ -848,11 +866,21 @@ public final class GraphEvaluator {
             case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT, CURVE_INPUT, FIELD_INPUT -> {
                 return parameter == null ? portDefault(n) : parameter.apply(n);
             }
-            case SOURCE -> { return sources.load(n.path); }
+            case SOURCE -> {
+                Geometry linked = sources.load(n.path);
+                if (linked.notes.isEmpty()) return linked;
+                result = PythonNode.copy(linked);
+                result.notes.clear();
+                result.notes.addAll(linked.notes.foreign(origin(n)),Placement.IDENTITY);
+                return result;
+            }
             case BLOCK_STATE -> { return n.refs.containsKey(NodeRefs.VALUE) ? reference(n,NodeRefs.VALUE,n.refs.get(NodeRefs.VALUE)) : n.block; }
             case NULL, DOT -> { return input(n,"input",null,()->empty(n.type())); }
             case OBJECT_MERGE -> { return objectMerge(n); }
-            case ASSIGN_ROLE -> assignRole(roleMetadata(n.name,n.role),geo(n,"geometry"),result,this::checkCancelled);
+            case ASSIGN_ROLE -> {
+                assignRole(roleMetadata(n.name,n.role),geo(n,"geometry"),result,this::checkCancelled);
+                result.notes.addAll(geo(n,"geometry").notes,Placement.IDENTITY);
+            }
             case MIRROR -> {
                 Geometry source = geo(n,"geometry");
                 Geometry mirrored = mirror(n,source);
@@ -930,7 +958,8 @@ public final class GraphEvaluator {
                     }
                 }
                 var run = PythonNode.run(n.code, first, second, scalar(n,"a",n.mathA), scalar(n,"b",n.value), scalar(n,"c",n.mathC),
-                        resolvedSeed, extra, cancelled, n.id);
+                        resolvedSeed, extra, cancelled, n.id,
+                        new PythonNode.Context(n.sockets().contains("curve1") ? (Curve)input(n,"curve1",null,()->Curve.EMPTY) : Curve.EMPTY,origin(n)));
                 return run.geometry();
             }
             case SHELL -> {
@@ -946,7 +975,7 @@ public final class GraphEvaluator {
             }
             case CURVE -> {
                 if (n.curvePoints.size() > 4096) throw new IllegalArgumentException("Too many curve points");
-                return n.curveSmooth ? Curve.smooth(n.curvePoints,n.curveClosed) : new Curve(n.curvePoints,n.curveClosed);
+                return SplineData.of(n).curve(SplineSpec.type(n),origin(n));
             }
             case CURVE_LINE -> { return new Curve(List.of(vec3d(n,"start",n.vector),vec3d(n,"end",n.otherVector)),false); }
             case CURVE_CIRCLE -> { return Curve.circle(vec3d(n,"center",n.vector),scalar(n,"radius",n.value),Math.clamp(n.axis,0,2),n.mathC); }
@@ -1067,6 +1096,7 @@ public final class GraphEvaluator {
                 Geometry lower=geo(n,"lower"), upper=geo(n,"upper");
                 Geometry mask = n.inputs.containsKey("mask") ? geo(n,"mask") : null;
                 Predicate<Vec3i> includes = p -> mask == null || mask.blocks.containsKey(p) != n.invertMask;
+                if (mask != null) result.notes.addAll(mask.notes,Placement.IDENTITY);
                 overlay(result,lower,Vec3i.ZERO);
                 overlay(result,upper,Vec3i.ZERO,GridRotation.NONE,includes);
                 String winner=graph.find(n.inputs.get("upper")).name;
@@ -1077,6 +1107,7 @@ public final class GraphEvaluator {
             case CUT -> {
                 overlay(result,geo(n,"geometry"),Vec3i.ZERO);
                 Geometry cutter = geo(n,"cutter");
+                result.notes.addAll(cutter.notes,Placement.IDENTITY);
                 for (Vec3i p : cutter.blocks.keySet()) result.erase(p);
                 for (Region region : cutter.regions) {
                     Box b = region.box;
@@ -1251,6 +1282,37 @@ public final class GraphEvaluator {
                     if (s.block().isEmpty()) result.erase(s.position());
                     else result.put(s.position(),new Cell(s.block(),null));
                 }
+            }
+            case GUIDE, HANDLE, HANDLE_OUTPUT, VALIDATE, VALIDATION_GATE -> {
+                Geometry source = (Geometry)input(n,"geometry",null,Geometry::new);
+                overlay(result,source,Vec3i.ZERO);
+                result.curves.addAll(source.curves);
+                Origin here = origin(n);
+                switch (n.op) {
+                    case GUIDE -> {
+                        if (scalar(n,"show",n.mathC) != 0 && n.guide.visible)
+                            result.notes.add(AnnotationNodes.guide(n,here,optionalCurve(n),vec3d(n,"position",n.vector),vec3d(n,"end",n.otherVector),
+                                    scalar(n,"radius",n.value),source));
+                    }
+                    case HANDLE -> result.notes.add(AnnotationNodes.handle(n,here,optionalCurve(n),vec3d(n,"position",n.vector),
+                            vec3d(n,"heading",n.otherVector),scalar(n,"radius",n.value),scalar(n,"show",n.mathC) != 0));
+                    case HANDLE_OUTPUT -> { for (int i = 1; i <= 4; i++) if (n.inputs.containsKey("in"+i)) result.notes.addAll(geo(n,"in"+i).notes,Placement.IDENTITY); }
+                    case VALIDATE -> {
+                        Curve path = optionalCurve(n);
+                        if (n.check.kind.curve() && path == null) throw new SocketError("curve","Connect Curve");
+                        Geometry support = n.inputs.containsKey("support") ? geo(n,"support") : null;
+                        for (Diagnostic d : AnnotationNodes.check(n,here,path,source,support,vec3d(n,"position",n.vector),vec3d(n,"end",n.otherVector),
+                                scalar(n,"minimum",n.value),scalar(n,"condition",n.mathC),this)) result.notes.add(d);
+                    }
+                    default -> result.notes.gate(n.check.gate);
+                }
+                return result;
+            }
+            case CURVE_MEASURE -> { return AnnotationNodes.measure(curve(n),n.measure,intNumber(n,"index",n.value)); }
+            case CURVE_SAMPLE -> { return AnnotationNodes.sample(curve(n),n.measure,scalar(n,"distance",n.value)); }
+            case CURVE_TRIM -> {
+                double start = scalar(n,"along",n.mathA);
+                return curve(n).trim(start,Math.max(0,start)+Math.max(0,scalar(n,"distance",n.value)));
             }
             case OUTPUT -> { return geo(n,"geometry"); }
         }
