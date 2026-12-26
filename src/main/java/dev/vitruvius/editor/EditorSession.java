@@ -566,6 +566,20 @@ public final class EditorSession {
     }
 
     /** Links a {@code .lasm} (an absolute path) into a parent as a linked assembly; shows a refusal as a toast. */
+    /** Says so and returns true when the assembly's own validation forbids placing it. */
+    private boolean refused(Path target, Path projectDir, String name) {
+        if (lasms.parts(target, LinkPaths.baseOf(projectDir, target)) != null) return false;
+        String why = lasms.problem(target, null);
+        if (why == null || !why.contains("blocking problem")) return false;       // an unreadable file is reported by the link itself
+        toast(ToastQueue.Level.ERROR, name + " was not placed. " + why);
+        return true;
+    }
+    /** Why a linked assembly shows nothing, or null. */
+    public String linkProblem(AssemblyNode a) {
+        Path target = linkTarget(a, null);
+        return target == null ? null : lasms.problem(target, a);
+    }
+
     public boolean linkAssembly(UUID parentId, Path lasm) {
         Node parent = scene().byId(parentId);
         ProjectNode proj = parent == null ? null : scene().projectOf(parent);
@@ -576,6 +590,7 @@ public final class EditorSession {
         Path target = lasm.toAbsolutePath().normalize();
         String name = target.getFileName().toString();
         if (name.toLowerCase().endsWith(ProjectLayout.ASSEMBLY_EXT)) name = name.substring(0, name.length() - ProjectLayout.ASSEMBLY_EXT.length());
+        if (refused(target, projectDir(proj), name)) return false;
         String link = LinkPaths.relativeLink(projectDir(proj), target);
         var cmd = new dev.vitruvius.editor.ops.LinkAssembly(parentId, -1, name, link, LinkPaths.identity(target), placeBlock());
         return runLink(cmd, cmd.assemblyId(), name);
@@ -640,6 +655,7 @@ public final class EditorSession {
             var asset = dev.vitruvius.editor.io.AssemblyIo.read(definition);
             Path base = projectDir(project);
             Path pinned = dev.vitruvius.editor.workbench.ProceduralAssets.pin(definition, base);
+            if (refused(pinned, base, asset.name)) return false;
             var cmd = new dev.vitruvius.editor.ops.LinkAssembly(project.id(), -1, asset.name,
                     LinkPaths.relativeLink(base, pinned), LinkPaths.identity(pinned), position);
             boolean placed = runLink(cmd, cmd.assemblyId(), asset.name);

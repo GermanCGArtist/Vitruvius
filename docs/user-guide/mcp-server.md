@@ -60,7 +60,7 @@ every answer on each request. The cheapest way to build is one `run_script` call
 | `inspect_blocks` | Exact blocks: a text map of one layer with a legend, or the blocks in a box |
 | `level` | `enter` a group node to edit its subnet, or `up` to leave |
 | `history` | `undo` or `redo` |
-| `document` | `show` (open the workbench in the game), `list`, `new`, `open`, `save`, `get` and `set` (the whole graph as `.lasm` JSON) |
+| `document` | `show` (open the workbench in the game), `list`, `new`, `open`, `save`, `get` and `set` (the whole graph as `.lasm` JSON). `new` takes `example`: `ice_pipe`, `tower`, `wall`, `tree` or `shelving` |
 
 Images are off by default: a PNG costs far more than the text summary. Ask for one only when the shape itself matters.
 
@@ -120,4 +120,5 @@ For zero-MCP offline workflows (for example, an LLM writing scripts to disk or s
 ./gradlew workbenchCli --args="validate build.lasm"
 ./gradlew workbenchCli --args="eval build.lasm --stats"
 ./gradlew workbenchCli --args="types array"
+./gradlew workbenchCli --args="example ice_pipe pipe.lasm"
 ```

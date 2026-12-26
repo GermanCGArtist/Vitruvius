@@ -1,0 +1,34 @@
+# A wall between two points you can drag.
+wall = python
+code wall <<<
+# A battlemented wall from A to B.
+# @param ax int "Start X" 0
+# @param az int "Start Z" 0
+# @param bx int "End X" 20
+# @param bz int "End Z" 6
+# @param height int "Height" 6 1 64
+# @param thickness int "Thickness" 2 1 9
+# @param block block "Block" "minecraft:stone_bricks"
+# @param cap block "Cap" "minecraft:stone_brick_wall"
+dx, dz = bx - ax, bz - az
+steps = max(abs(dx), abs(dz), 1)
+along_x = abs(dx) >= abs(dz)
+low = -((thickness - 1) // 2)
+for i in range(steps + 1):
+    x, z = ax + round(dx * i / steps), az + round(dz * i / steps)
+    for t in range(low, low + thickness):
+        px, pz = (x, z + t) if along_x else (x + t, z)
+        geo.fill(px, 0, pz, px, height - 1, pz, block)
+        if i % 2 == 0 and t in (low, low + thickness - 1):
+            geo.set(px, height, pz, cap)
+handles.position("start", (ax, 0, az), parameter={"x": "ax", "z": "az"}, axes="xz", label="Start", color="green")
+handles.position("end", (bx, 0, bz), parameter={"x": "bx", "z": "bz"}, axes="xz", label="End", color="orange")
+mx, mz = (ax + bx) / 2, (az + bz) / 2
+handles.axis("height", (mx, height + 1, mz), "y", "height", label="Height", minimum=1, maximum=64)
+handles.axis("thickness", (mx, height / 2, mz + thickness) if along_x else (mx + thickness, height / 2, mz), "z" if along_x else "x", "thickness",
+             label="Thickness", scale=2, minimum=1, maximum=9, color="cyan")
+guides.dimension((ax, 0, az), (bx, 0, bz), id="span", color="gray")
+validation.require(ax != bx or az != bz, "span", "The wall has no length", "Start and end are at the same place.", suggestion="Drag one of them away.",
+                   position=(ax, 0, az), severity="warning")
+>>>
+output wall

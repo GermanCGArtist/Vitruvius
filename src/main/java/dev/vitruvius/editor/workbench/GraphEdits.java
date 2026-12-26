@@ -575,6 +575,12 @@ public final class GraphEdits {
                 if (replacement != null) wires.put(wire.getKey(),outputWire(replacement,sourceIndex(original)));
             }
             copy.inputs = wires;
+            // a handle copied together with what it edits edits the copy
+            if (copy.handle != null) copy.handle.binds.replaceAll(b -> {
+                int slash = b.path().indexOf('/');
+                String other = slash < 0 ? null : ids.get(b.path().substring(0, slash));
+                return other == null ? b : new Handle.Binding(b.channel(), other + b.path().substring(slash), b.mapping());
+            });
             g.nodes.add(copy);
         }
         return copies;
@@ -710,6 +716,9 @@ public final class GraphEdits {
         return out;
     }
 
+    /** The key of a handle's binding among held paths, followed by its place in the list. */
+    private static final String BIND = "#bind:";
+
     private static void walk(AssemblyGraph level, int depth, Node top, List<Held> out) {
         for (Node n : level.nodes) {
             Node t = top == null ? n : top;
@@ -724,6 +733,7 @@ public final class GraphEdits {
                 int offset = NodeRefs.EXPRESSION.length();
                 for (var path : paths) add(out, n, ref.getKey(), path.path(), depth, t, path.start() + offset, path.end() + offset);
             }
+            if (n.handle != null) for (int i = 0; i < n.handle.binds.size(); i++) add(out, n, BIND + i, n.handle.binds.get(i).path(), depth, t, -1, -1);
             if (n.assembly != null) walk(n.assembly, depth + 1, t, out);
         }
     }
@@ -742,6 +752,12 @@ public final class GraphEdits {
         edits.sort(Comparator.comparingInt((Map.Entry<Held,String> e) -> e.getKey().start()).reversed());
         for (var e : edits) {
             Held h = e.getKey();
+            if (h.key().startsWith(BIND)) {
+                int i = Integer.parseInt(h.key().substring(BIND.length()));
+                var b = h.holder().handle.binds.get(i);
+                h.holder().handle.binds.set(i, new Handle.Binding(b.channel(), e.getValue(), b.mapping()));
+                continue;
+            }
             if (h.start() < 0) { h.holder().refs.put(h.key(), e.getValue()); continue; }
             String text = h.holder().refs.get(h.key());
             h.holder().refs.put(h.key(), text.substring(0, h.start()) + NodeRefs.quote(e.getValue()) + text.substring(h.end()));
@@ -939,6 +955,9 @@ public final class GraphEdits {
             case CURVE_BLOCKS -> "curve to blocks";
             case MASK -> "block mask";
             case PYTHON -> "python";
+            case CURVE_MEASURE -> "measure curve";
+            case CURVE_SAMPLE -> "sample curve";
+            case CURVE_TRIM -> "trim curve";
             default -> op.name().replace('_',' ').toLowerCase(Locale.ROOT);
         };
     }

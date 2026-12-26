@@ -56,6 +56,7 @@ class WorkbenchToolsTest {
         @Override public Path save(String name) { throw new UnsupportedOperationException("no disk in tests"); }
         @Override public void open(Path file) { throw new UnsupportedOperationException(); }
         @Override public void newDocument(boolean example) { root = example ? AssemblyGraph.shelf() : new FakeHost().root; }
+        @Override public void newDocument(String name, AssemblyGraph graph) { root = graph; scope.clear(); flag = root.output; }
         @Override public boolean show() { return false; }
         @Override public GraphEvaluator.Sources sources(Path directory) { return path -> { throw new IllegalArgumentException("Missing source " + path); }; }
     }
@@ -72,6 +73,16 @@ class WorkbenchToolsTest {
 
     private static String text(JsonObject result) {
         return result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString();
+    }
+
+    @Test void examplesOpenAndBlockingProblemsAreReported() {
+        String good = text(call("document", "{\"action\":\"new\",\"example\":\"ice_pipe\"}")) + text(call("get_graph", "{}")) + text(call("preview", "{}"));
+        assertTrue(host.root.nodes.stream().anyMatch(n -> n.name.equals("Ice pipe")), good);
+        assertFalse(good.contains("placement_blocked"), good);
+        Node route = host.root.nodes.stream().filter(n -> n.op == Op.CURVE).findFirst().orElseThrow();
+        SplineData.of(List.of(new Vec3d(0,0,0), new Vec3d(28,0,0), new Vec3d(28,0,11), new Vec3d(28,10,11), new Vec3d(28,0,11), new Vec3d(28,0,-5))).applyTo(route);
+        String bad = text(call("preview", "{}"));
+        assertTrue(bad.contains("placement_blocked"), bad);
     }
 
     @Test void fewToolsWithShortDescriptions() {

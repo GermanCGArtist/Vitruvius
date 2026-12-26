@@ -49,14 +49,15 @@ public final class WorkbenchWindow {
     private boolean strokeActive, showInspector=true, fitOnPreviewArrival, navLoaded;
     private final Set<Vec3i> painted=new HashSet<>();
     private GraphEvaluator.Geometry preview;
-    private String previewError="";
+    private String previewError="", failure, failureTrace;
+    private Examples exampleRequest;
     private GraphEvaluator.NodeError previewNodeError;                   // the node the last evaluation failed on
     private List<String> previewErrorScope=List.of();
     private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"vitruvius-assembly-preview");t.setDaemon(true);return t;});
     private CompletableFuture<Evaluation> pending;
     /** One preview evaluation: the geometry (null when it failed) and what each node of the evaluated scope made. */
     private record Evaluation(GraphEvaluator.Geometry geometry,Map<String,GraphEvaluator.NodeStats> stats,Map<String,Field.Image> images,
-                              List<String> scope,String error,GraphEvaluator.NodeError nodeError,GraphEvaluator.Geometry ghost) {}
+                              List<String> scope,String error,GraphEvaluator.NodeError nodeError,GraphEvaluator.Geometry ghost,String trace) {}
     /** Geometry of the templated nodes, drawn see-through in the preview; null when none. */
     private GraphEvaluator.Geometry ghost;
     private Map<String,GraphEvaluator.NodeStats> nodeStats=Map.of();
@@ -112,6 +113,9 @@ public final class WorkbenchWindow {
     private enum Area { NONE, GRAPH, VIEW }
     private Area area=Area.NONE;
 
+    private final ViewportOverlay overlay=new ViewportOverlay(this,view);
+    private final AnnotationInspector annotations=new AnnotationInspector(this,overlay);
+
     { nodes.select(selected); history.reset(root); }
 
     // ------------------------------------------------------------------ for the node editor
@@ -127,6 +131,58 @@ public final class WorkbenchWindow {
     }
     boolean inSubnet() { return !scope.isEmpty(); }
     void message(String text) { message=text; }
+
+    // ------------------------------------------------------------------ for the viewport overlay and its panels
+
+    private static final GraphEvaluator.Geometry NOTHING=new GraphEvaluator.Geometry();
+    AssemblyGraph root() { return root; }
+    List<String> scopePath() { return List.copyOf(scope); }
+    GraphEvaluator.Geometry geometry() { return preview==null?NOTHING:preview; }
+    boolean isDirty() { return dirty; }
+    /** Why the graph on screen could not be evaluated, or null; the geometry shown is then the last that worked. */
+    String failure() { return failure; }
+    String failureTrace() { return failureTrace; }
+    /** An interaction begins: what came before is its own undo step. */
+    void beginChange() { history.commit(root); marked=true; dirty=true; }
+    /** The graph changed in the middle of an interaction: evaluate it, record nothing yet. */
+    void liveChange() { changed=true; dirty=true; }
+    /** The interaction is over: everything since {@link #beginChange} becomes one undo step. */
+    void endChange() { cleanGroupInputs(); history.commit(root); marked=false; dirty=true; changed=true; }
+    /** The interaction was cancelled: the graph is exactly what it was. */
+    void revertChange(boolean wasDirty) { restore(history.revert(root)); marked=false; dirty=wasDirty; changed=true; }
+    /** A Curve node without points, wired into the active node if that is waiting for a curve. */
+    Node addCurve() {
+        Node user=selected, n=graph.add(Op.CURVE,"Curve");
+        n.curvePoints=new ArrayList<>();
+        n.canvasX=user.canvasX-GraphEdits.COLUMN; n.canvasY=user.canvasY-GraphEdits.ROW;
+        user.sockets().stream().filter(s->user.inputType(s)==Type.CURVE && !user.inputs.containsKey(s)).findFirst().ifPresent(s->user.wire(s,n));
+        selected=n; nodes.select(n);
+        return n;
+    }
+    void showViewport() { if (layout==Layout.GRAPH) layout=Layout.SPLIT; }
+    /** Selects a node on this level. For one inside an assembly on this level that is the assembly, whose instance it belongs to. */
+    void reveal(Origin o) {
+        if (o==null || o.find(root)==null) return;
+        while (!(o.path().size()>=scope.size() && o.path().subList(0,scope.size()).equals(scope))) leave();
+        Node n=graph.find(o.path().size()==scope.size()?o.node():o.path().get(scope.size()));
+        selected=n; nodes.select(n); tool="Inspect"; showInspector=true; showAssetTab=false;
+    }
+    void pickBinding(Node handle,String channel) { annotations.startPick(handle,channel); message="Select the node with the parameter "+handle.name+" should edit"; }
+    void splineSettings(Node n) { annotations.splineSettings(n); }
+    void saveView() {
+        if (session==null) return;
+        session.setUiSetting("workbench.handles",String.join(",",List.of(overlay.showGuides+"",overlay.showHandles+"",overlay.selectedOnly+"",overlay.snapping+"",
+                overlay.handleSize+"",overlay.handleOpacity+"",overlay.insert.name(),overlay.showFindings+"",overlay.infos+"",annotations.panel+"")));
+    }
+    private void loadView(EditorSession session) {
+        String[] v=session.uiSetting("workbench.handles","").split(",");
+        if (v.length!=10) return;
+        try {
+            overlay.showGuides=Boolean.parseBoolean(v[0]); overlay.showHandles=Boolean.parseBoolean(v[1]); overlay.selectedOnly=Boolean.parseBoolean(v[2]);
+            overlay.snapping=Boolean.parseBoolean(v[3]); overlay.handleSize=Math.clamp(Float.parseFloat(v[4]),.4f,3); overlay.handleOpacity=Math.clamp(Float.parseFloat(v[5]),.1f,1);
+            overlay.insert=SplineEditor.Insert.valueOf(v[6]); overlay.showFindings=Boolean.parseBoolean(v[7]); overlay.infos=Boolean.parseBoolean(v[8]); annotations.panel=Boolean.parseBoolean(v[9]);
+        } catch (IllegalArgumentException ignored) { }                       // a damaged setting keeps the defaults
+    }
     void graphUpdated() { dirty=true; changed=true; }
     void showLibrary() { if (!library) toggleLibrary(); }
     void bake(Node n) { bakeDialog(n.id); }
@@ -141,6 +197,7 @@ public final class WorkbenchWindow {
         else if (n.op==Op.SOURCE && n.path.endsWith(".lasm")) openLinked(n);
     }
     void toggleGroup() {
+        if (overlay.editing() || selected!=null && selected.op==Op.CURVE) { overlay.toggle(); return; }
         if (selected!=null && selected.assembly!=null) enter(selected);
         else if (!scope.isEmpty()) leave();
     }
@@ -150,6 +207,7 @@ public final class WorkbenchWindow {
     void edit(String what,Runnable change) { apply(what,change); }
     /** {@link #edit}, returning null or why the change failed (and was undone). */
     private String apply(String what,Runnable change) {
+        if (overlay.busy()) overlay.cancel();                                // an unfinished drag must not end up in this undo step
         history.commit(root); marked=false;
         try { change.run(); cleanGroupInputs(); }
         catch (RuntimeException e) {
@@ -164,6 +222,7 @@ public final class WorkbenchWindow {
     }
     /** Records the graph for undo before a move (node positions do not change the preview). */
     void snapshot() {
+        if (overlay.busy()) overlay.cancel();
         history.commit(root); marked=true; dirty=true;
     }
     void layoutEdit(Runnable change) { snapshot(); change.run(); }
@@ -206,6 +265,11 @@ public final class WorkbenchWindow {
         for (Node n:graph.nodes) for (String src:n.inputs.values()) if (GraphEdits.outputY(graph.find(src))>n.canvasY) return false;
         return true;
     }
+    String selfTestArea() { return area+""; }
+    boolean selfTestCanUndo() { return canUndo(); }
+    ViewportOverlay selfTestOverlay() { return overlay; }
+    SolidView selfTestView() { return view; }
+    void selfTestExample(String id) { Examples e=Examples.find(id); newDocument(session!=null?session:EditorSession.get(),e.title(),e.graph()); open=true; }
     public long selfTestCollapsed() { return graph.nodes.stream().filter(n->n.collapsed).count(); }
     public int selfTestNodes() { return graph.nodes.size(); }
 
@@ -248,17 +312,20 @@ public final class WorkbenchWindow {
     }
 
     private void newAssembly(EditorSession session,boolean example) {
+        newDocument(session,example?"Shelving":"Assembly",example?AssemblyGraph.shelf():emptyGraph());
+    }
+    private void newDocument(EditorSession session,String title,AssemblyGraph next) {
         var project=session.scene().activeProject();
         directory=project==null?session.schematicsDir():session.projectDir(project);
-        root=graph=example?AssemblyGraph.shelf():emptyGraph();
-        name.set(example?"Shelving":"Assembly");
+        root=graph=next;
+        name.set(title);
         document=new AssemblyIo.Lasm(name.get()); file=null; lastSaved=null; loadedMtime=null; diskChanged=false;
         selected=graph.nodes.getFirst(); flag=graph.output; changed=true; dirty=false;
         history.reset(root); marked=false; scope.clear(); cameras.clear(); parents.clear();
         tool="Inspect"; message="";
         reset();
     }
-    private void reset() { nodes.resetDocument(); nodes.select(selected); nodes.frame(); fitOnPreviewArrival=true; }
+    private void reset() { overlay.reset(); annotations.reset(); preview=null; failure=null; nodes.resetDocument(); nodes.select(selected); nodes.frame(); fitOnPreviewArrival=true; }
     public void editSchematic(EditorSession s,Path source) {
         open=true;
         if (dirty) { message="Save your graph before opening another schematic."; return; }
@@ -348,6 +415,12 @@ public final class WorkbenchWindow {
     public void key(EditorSession s,int key,int mods,Keymap.Lookup keys) {
         lookup=keys;
         if (documentDialogOpen || saveDialogOpen || bakeId!=null) return;
+        if (overlay.busy()) {
+            if (keys.matches("undo",key,mods)) { overlay.cancel(); return; }
+            if (keys.matches("save",key,mods) || keys.matches("node.save.as",key,mods)) { message="Finish (Enter) or cancel (Escape) the edit in the viewport first"; return; }
+            this.keys.add(new int[]{key,mods});
+            return;
+        }
         if (keys.matches("undo",key,mods)) { history(false); return; }
         if (keys.matches("redo",key,mods) || keys.matches("redo.alt",key,mods)) { history(true); return; }
         if (keys.matches("node.save.as",key,mods)) { promptSave(false); return; }
@@ -361,6 +434,7 @@ public final class WorkbenchWindow {
             int[] k=keys.poll(); int key=k[0], mods=k[1];
             if (bakeId!=null) continue;                                       // the bake dialog is modal
             if (view.flying()) continue;                                      // W A S D Q E fly the viewport
+            if (overlay.key(key,mods,lookup,area==Area.VIEW)) continue;
             if (area==Area.GRAPH && nodes.key(key,mods,lookup)) continue;
             if (area==Area.VIEW) {
                 if (lookup.matches("frame.all",key,mods) || lookup.matches("frame.alt",key,mods) || lookup.matches("frame",key,mods)) { view.fit(); continue; }
@@ -456,7 +530,12 @@ public final class WorkbenchWindow {
         ImGui.endPopup();
     }
 
+    private void requestExample(EditorSession session,Examples example) {
+        if (dirty) { exampleRequest=example; newRequest=false; openRequest=null; }
+        else safely(()->newDocument(session,example.title(),example.graph()));
+    }
     private void requestNew(EditorSession session,boolean example) {
+        exampleRequest=null;
         if (dirty) { newRequest=example; openRequest=null; }
         else newAssembly(session,example);
     }
@@ -467,7 +546,8 @@ public final class WorkbenchWindow {
         if (!documentDialogOpen) return;
         ImGui.text("Discard unsaved changes to "+name.get()+"?");
         if (ImGui.button("Discard changes")) {
-            if (newRequest!=null) newAssembly(session,newRequest);
+            if (exampleRequest!=null) { Examples e=exampleRequest; exampleRequest=null; safely(()->newDocument(session,e.title(),e.graph())); }
+            else if (newRequest!=null) newAssembly(session,newRequest);
             else { loadFile(openRequest); if (!dirty) parents.clear(); }
             newRequest=null;
             openRequest=null;
@@ -477,6 +557,7 @@ public final class WorkbenchWindow {
         if (ImGui.button("Cancel") || ImGui.isKeyPressed(ImGuiKey.Escape)) {
             newRequest=null;
             openRequest=null;
+            exampleRequest=null;
             ImGui.closeCurrentPopup();
         }
         ImGui.endPopup();
@@ -514,12 +595,14 @@ public final class WorkbenchWindow {
     }
     private void refresh() {
         checkDiskReload();
+        boolean live=overlay.busy();                                          // a drag: show every finished result, then evaluate the newest state
         if (pending!=null && pending.isDone()) {
-            if (!changed) {
+            if (!changed || live) {
                 try {
                     Evaluation result=pending.join();
                     nodeStats=result.stats(); fieldImages=result.images(); statsScope=result.scope();
                     previewNodeError=result.nodeError(); previewErrorScope=result.scope();
+                    failure=result.error(); failureTrace=result.trace();
                     if (result.error()!=null) previewError=result.error();
                     else {
                         preview=result.geometry();
@@ -529,13 +612,14 @@ public final class WorkbenchWindow {
                 }
                 catch (CompletionException e) {
                     previewError=Objects.toString(e.getCause().getMessage(),e.getCause().getClass().getSimpleName());
+                    failure=previewError; failureTrace=trace(e.getCause());
                     previewNodeError=null;
                 }
                 catch (CancellationException ignored) { }
             }
             pending=null;
         }
-        if (changed && pending!=null) {
+        if (changed && pending!=null && !live) {
             pending.cancel(true);
             pendingStop.set(true);
             pending=null;
@@ -572,12 +656,15 @@ public final class WorkbenchWindow {
             nodes.trackpadNav=session.flag("nodeTrackpadNav",nodes.trackpadNav);
             nodes.invertTrackpadPan=session.flag("nodeTrackpadInvert",nodes.invertTrackpadPan);
             nodes.showInfo=session.flag("nodeInfo",nodes.showInfo);
+            loadView(session);
             navLoaded=true;
         }
         if (directory==null) {
             var project=session.scene().activeProject();
             directory=project==null?session.schematicsDir():session.projectDir(project);
         }
+        // a click elsewhere in the window ends an unfinished viewport operation before anything reacts to the click
+        if (overlay.busy() && area!=Area.VIEW && (ImGui.isMouseClicked(0) || ImGui.isMouseClicked(1))) overlay.cancel();
         runKeys();
         refresh();
         pythonEditor.tickExternalWatch(graph,(target,disk)->edit("External Python script",()->target.code=disk));
@@ -690,10 +777,13 @@ public final class WorkbenchWindow {
         if (ImGui.checkbox("Perspective",view.perspective)) view.view("view.ortho");
         Ui.tooltip("Perspective view (Numpad 5). Hold the right mouse button to fly: move the mouse to look, W A S D to move,"
                 +" Q E down / up, Shift faster, wheel sets the speed. Middle mouse still orbits, Shift + middle pans.");
-        ImGui.beginChild("##solid",0,0,true,ImGuiWindowFlags.NoScrollbar|ImGuiWindowFlags.NoScrollWithMouse);
+        viewportTools(session);
+        float problems=annotations.open()?Math.min(ImGui.getContentRegionAvailY()*.32f,150*Ui.s()):0;
+        view.stale=failure!=null && preview!=null;
+        ImGui.beginChild("##solid",0,problems>0?-problems:0,true,ImGuiWindowFlags.NoScrollbar|ImGuiWindowFlags.NoScrollWithMouse);
         SolidView.Hit hit=view.draw(preview,ghost,Math.max(1,ImGui.getContentRegionAvailX()),Math.max(1,ImGui.getContentRegionAvailY()-ImGui.getFrameHeightWithSpacing()));
         if (!ImGui.isMouseDown(0)) { strokeActive=false; painted.clear(); }
-        if (hit!=null && ImGui.isMouseClicked(0) && selected.op==Op.EDIT && !tool.equals("Inspect")) strokeActive=true;
+        if (hit!=null && !overlay.consumed && ImGui.isMouseClicked(0) && selected.op==Op.EDIT && !tool.equals("Inspect")) strokeActive=true;
         if (hit!=null && strokeActive) paint(hit);
         String status=view.flyStatus()!=null?view.flyStatus():!previewError.isEmpty()?previewError:preview==null?"Evaluating...":preview.field!=null?fieldStatus(preview):hit!=null && preview.blocks.containsKey(hit.block())?
                 hit.block()+"   "+preview.blocks.get(hit.block()).state()+winner(hit.block()):
@@ -701,7 +791,41 @@ public final class WorkbenchWindow {
                         +(pending!=null?"   /   updating...":"");
         ImGui.textDisabled(status);
         ImGui.endChild();
+        overlay.popups();
+        if (problems>0) { ImGui.beginChild("##problems",0,0,false); annotations.panel(); ImGui.endChild(); }
+        else overlay.clearPreview();
         ImGui.endChild();
+    }
+    /** Splines, handles and findings: what the viewport shows besides blocks. */
+    private void viewportTools(EditorSession session) {
+        toolbarItem("Edit Spline");
+        if (Ui.button("Edit Spline",overlay.editing(),true,0,"Edit the selected Curve node, or the asset's own route, in the viewport (Tab)") && !overlay.toggle())
+            message="Select a Curve node, or an asset with a curve handle";
+        toolbarItem("Create Spline");
+        if (ImGui.button("Create Spline")) overlay.create();
+        Ui.tooltip("Add a Curve node and draw its points with clicks. Enter finishes, Escape cancels.");
+        toolbarItem("Handles");
+        if (ImGui.button("Handles")) ImGui.openPopup("##handle-view");
+        if (ImGui.beginPopup("##handle-view")) {
+            if (ImGui.checkbox("Show Guides",overlay.showGuides)) { overlay.showGuides=!overlay.showGuides; saveView(); }
+            if (ImGui.checkbox("Show Handles",overlay.showHandles)) { overlay.showHandles=!overlay.showHandles; saveView(); }
+            if (ImGui.checkbox("Show Selected Handles Only",overlay.selectedOnly)) { overlay.selectedOnly=!overlay.selectedOnly; saveView(); }
+            if (ImGui.checkbox("Enable Handle Snapping",overlay.snapping)) { overlay.snapping=!overlay.snapping; saveView(); }
+            Ui.tooltip("Hold Ctrl while dragging for the opposite.");
+            float[] size={overlay.handleSize}, opacity={overlay.handleOpacity};
+            ImGui.setNextItemWidth(140*Ui.s());
+            if (ImGui.sliderFloat("Handle Size",size,.4f,3,"%.1f")) { overlay.handleSize=size[0]; saveView(); }
+            ImGui.setNextItemWidth(140*Ui.s());
+            if (ImGui.sliderFloat("Handle Opacity",opacity,.1f,1,"%.1f")) { overlay.handleOpacity=opacity[0]; saveView(); }
+            ImGui.separator();
+            if (ImGui.checkbox("Show Problems",overlay.showFindings)) { overlay.showFindings=!overlay.showFindings; saveView(); }
+            if (ImGui.checkbox("Show Information too",overlay.infos)) { overlay.infos=!overlay.infos; saveView(); }
+            ImGui.endPopup();
+        }
+        String summary=annotations.summary();
+        toolbarItem(summary);
+        if (Ui.button(summary+"###problems",annotations.open(),true,0,"Show or hide the list of problems")) { annotations.panel=!annotations.panel; saveView(); }
+        overlay.toolbar();
     }
 
     private void drawWorkspace(EditorSession session, float width, float h, boolean bottomInspector) {
@@ -855,7 +979,7 @@ public final class WorkbenchWindow {
         }
     }
 
-    private static void toolbarItem(String label) {
+    static void toolbarItem(String label) {
         toolbarItem(label,2*ImGui.getStyle().getFramePaddingX());
     }
 
@@ -882,7 +1006,11 @@ public final class WorkbenchWindow {
         if (ImGui.button("File")) { choices=session.listLasm(); ImGui.openPopup("Assembly file"); }
         if (ImGui.beginPopup("Assembly file")) {
             if (ImGui.menuItem("New assembly")) requestNew(session,false);
-            if (ImGui.menuItem("New shelf example")) requestNew(session,true);
+            if (ImGui.beginMenu("New from example")) {
+                if (ImGui.menuItem("Shelving")) requestNew(session,true);
+                for (Examples e:Examples.ALL) { if (ImGui.menuItem(e.title())) requestExample(session,e); Ui.tooltip(e.about()); }
+                ImGui.endMenu();
+            }
             if (ImGui.menuItem("New scene project")) {
                 open=false; session.showScene=true; session.windowsHidden=false; session.newProjectRequest=true;
             }
@@ -1185,7 +1313,7 @@ public final class WorkbenchWindow {
         return out;
     }
     /** True when a parameter takes its local setting: no wire and no reference. */
-    private static boolean free(Node n,String key) { return !n.inputs.containsKey(key) && !n.refs.containsKey(key); }
+    static boolean free(Node n,String key) { return !n.inputs.containsKey(key) && !n.refs.containsKey(key); }
 
     /**
      * Houdini's parameter menu on the item just drawn: Copy Parameter, Paste Relative References, and the reference
@@ -1196,6 +1324,7 @@ public final class WorkbenchWindow {
         String ref=n.refs.get(key);
         if (ImGui.beginPopupContextItem("##ref-"+key)) {
             ImGui.textDisabled(NodeRefs.label(n,key));
+            annotations.menu(n,key);
             if (ImGui.menuItem("Copy parameter")) {
                 paramClip=new ParamCopy(List.copyOf(scope),n.id,key,NodeRefs.paramType(n,key),n.name+" / "+NodeRefs.label(n,key));
                 message="Copied "+paramClip.label()+". Right-click another parameter: Paste relative reference.";
@@ -1251,6 +1380,12 @@ public final class WorkbenchWindow {
             if (ImGui.isItemHovered()) ImGui.setTooltip("Relative reference: follows "+NodeRefs.describe(levels(),ref)+"\nRight-click the field above to change or delete it.");
         }
     }
+    private static String trace(Throwable e) {
+        var out=new java.io.StringWriter();
+        e.printStackTrace(new java.io.PrintWriter(out));
+        String text=out.toString().replace("\t","    ").replace("\r","");
+        return text.length()>6000?text.substring(0,6000)+"...":text;
+    }
     /** Like evaluate, but keeps what each node of the innermost scope made, also when the evaluation fails. */
     private static Evaluation evaluateWithStats(AssemblyGraph graph,List<String> scope,Path dir,String id,
                                                 java.util.function.BooleanSupplier cancelled,EvaluationCache cache) {
@@ -1259,12 +1394,12 @@ public final class WorkbenchWindow {
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
         try {
             var shown=previewGeometry(evaluator.evaluate(id),graph,id);
-            return new Evaluation(shown,Map.copyOf(evaluator.stats()),Map.copyOf(evaluator.fieldImages()),scope,null,null,templates(evaluator,graph,id));
+            return new Evaluation(shown,Map.copyOf(evaluator.stats()),Map.copyOf(evaluator.fieldImages()),scope,null,null,templates(evaluator,graph,id),null);
         }
         catch (RuntimeException e) {
             // a node failure in the shown graph gets a badge; one in an enclosing graph has no node on screen to badge
             var nodeError=e instanceof GraphEvaluator.NodeError ne && ne.graph==graph?ne:null;
-            return new Evaluation(null,Map.copyOf(evaluator.stats()),Map.copyOf(evaluator.fieldImages()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError,null);
+            return new Evaluation(null,Map.copyOf(evaluator.stats()),Map.copyOf(evaluator.fieldImages()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError,null,trace(e));
         }
     }
     /** Houdini's template flag: the templated nodes of the shown level merged into one ghost; failing ones are left out. */
@@ -1329,6 +1464,9 @@ public final class WorkbenchWindow {
         if (!ImGui.beginPopupModal("Bake output")) return;
         ImGui.text("Source   "+(bakeId.equals(root.output)?root:graph).find(bakeId).name);
         ImGui.text(bakeResult.blocks.size()+" blocks   /   "+bakeResult.regions.size()+" role boxes");
+        String blocked=Diagnostic.blockReason(bakeResult);
+        if (blocked!=null) ImGui.textWrapped("This cannot be exported yet. "+blocked);
+        ImGui.beginDisabled(blocked!=null);
         ImGui.inputText("File name",exportName);
         bakeFolder.draw("Export folder");
         if (ImGui.button("Write .litematic")) safely(()->{
@@ -1339,12 +1477,14 @@ public final class WorkbenchWindow {
         ImGui.sameLine();
         if (ImGui.button("Write .heavymatic")) safely(()->{
             var geometry=bakeResult;
+            SceneOutput.requirePlaceable(geometry);
             if (geometry.regions.isEmpty()) throw new IOException("No role boxes. Connect Assign Role after your block geometry.");
             Path p=target(bakeFolder.path(),exportName.get(),".heavymatic");
             Files.createDirectories(p.getParent());
             Files.writeString(p,WorkbenchFiles.regionsJson(geometry,exportName.get()),StandardOpenOption.CREATE_NEW);
             message="Wrote "+p; bakeId=null; ImGui.closeCurrentPopup();
         });
+        ImGui.endDisabled();
         if (ImGui.button("Close")) { bakeId=null; ImGui.closeCurrentPopup(); }
         ImGui.textWrapped(message); ImGui.endPopup();
     }
@@ -1561,6 +1701,7 @@ public final class WorkbenchWindow {
         if (nodes.picked.size()>1) title+="   ·   "+nodes.picked.size()+" selected";
         panelTitle(Ui.fitMiddle(title,ImGui.getContentRegionAvailX()));
         ImGui.separator();
+        annotations.offerParameters(n);
         string("Name",n.name,v->n.name=v);
         if (n.assembly!=null) {
             if (ImGui.button(n.op==Op.REPEAT?"Edit loop body (Tab)":"Enter assembly (Tab)")) { enter(n); return; }
@@ -1670,7 +1811,7 @@ public final class WorkbenchWindow {
         if (n.op==Op.ADD || n.op==Op.MULTIPLY || n.op==Op.SUBTRACT || n.op==Op.DIVIDE)
             number("Value",n.value,v->n.value=v);
         if (n.op==Op.VECTOR_INPUT && n.refs.containsKey(NodeRefs.VALUE)) { ImGui.textDisabled("Value"); refMenu(n,NodeRefs.VALUE); }
-        if (n.op==Op.CURVE) drawCurve(n);
+        annotations.draw(n);
         drawFieldSettings(n);
         if (n.type()==Type.FIELD) drawFieldPreview(n);
         if (n.op==Op.CURVE_LINE) {
@@ -1808,7 +1949,7 @@ public final class WorkbenchWindow {
         }
     }
 
-    private static String parameterField(String label,float trailingWidth) {
+    static String parameterField(String label,float trailingWidth) {
         int marker=label.indexOf("##");
         String caption=marker<0?label:label.substring(0,marker);
         float scale=Ui.s();
@@ -1827,11 +1968,11 @@ public final class WorkbenchWindow {
         return "##"+label;
     }
 
-    private static boolean parameterCombo(String label,String current) {
+    static boolean parameterCombo(String label,String current) {
         return ImGui.beginCombo(parameterField(label,0),current);
     }
 
-    private void string(String label,String current,java.util.function.Consumer<String> setter) {
+    void string(String label,String current,java.util.function.Consumer<String> setter) {
         string(label,current,setter,0);
     }
     private void string(String label,String current,java.util.function.Consumer<String> setter,float trailingWidth) {
@@ -2203,32 +2344,6 @@ public final class WorkbenchWindow {
             Ui.tooltip("Index of the input passed through (0 is the leftmost). Wire or reference it to switch procedurally.");
         }
     }
-    private void drawCurve(Node n) {
-        if (ImGui.checkbox("Smooth",n.curveSmooth)) edit("Smooth curve",()->n.curveSmooth=!n.curveSmooth);
-        Ui.tooltip("Catmull-Rom spline through the points instead of straight segments.");
-        ImGui.sameLine();
-        if (ImGui.checkbox("Closed",n.curveClosed)) edit("Close curve",()->n.curveClosed=!n.curveClosed);
-        ImGui.textDisabled(n.curvePoints.size()+" points");
-        for (int i=0;i<n.curvePoints.size();i++) {
-            int index=i;
-            ImGui.pushID("pt"+i);
-            vector3d("Point "+i,n.curvePoints.get(i),v->n.curvePoints.set(index,v));
-            if (ImGui.smallButton("Insert after")) edit("Insert point",()->{
-                Vec3d here=n.curvePoints.get(index);
-                Vec3d next=index+1<n.curvePoints.size()?n.curvePoints.get(index+1):here.add(here.sub(index>0?n.curvePoints.get(index-1):here.sub(new Vec3d(4,0,0))));
-                n.curvePoints.add(index+1,Vec3d.of(here.add(next).scale(.5).toVec3i()));
-            });
-            ImGui.sameLine();
-            if (n.curvePoints.size()>2 && ImGui.smallButton("Remove")) edit("Remove point",()->n.curvePoints.remove(index));
-            ImGui.popID();
-        }
-        if (ImGui.button("Add point")) edit("Add point",()->{
-            List<Vec3d> p=n.curvePoints;
-            Vec3d last=p.isEmpty()?Vec3d.ZERO:p.getLast();
-            Vec3d step=p.size()<2?new Vec3d(8,0,0):last.sub(p.get(p.size()-2));
-            p.add(last.add(step));
-        });
-    }
     private void presetDir(String label,Vec3d dir,Node n) {
         if (ImGui.smallButton(label+"##clipdir")) edit("Clip direction",()->n.otherVector=dir);
     }
@@ -2290,7 +2405,7 @@ public final class WorkbenchWindow {
         }
     }
 
-    private void number(String label,double value,java.util.function.DoubleConsumer setter) {
+    void number(String label,double value,java.util.function.DoubleConsumer setter) {
         float[] field={(float)value};
         boolean edited=ImGui.dragFloat(parameterField(label,0),field,0.05f,-Float.MAX_VALUE,Float.MAX_VALUE,"%.4g");
         if (ImGui.isItemActivated()) numericEdited=false;
@@ -2299,7 +2414,7 @@ public final class WorkbenchWindow {
         if (ImGui.isItemHovered()) ImGui.setTooltip("Drag left or right. Ctrl-click to type.");
     }
 
-    private void vector3d(String label,Vec3d value,java.util.function.Consumer<Vec3d> setter) {
+    void vector3d(String label,Vec3d value,java.util.function.Consumer<Vec3d> setter) {
         ImGui.text(label.split("##",2)[0]);
         ImGui.pushID(label);
         for (int axis=0;axis<3;axis++) {
@@ -2309,7 +2424,7 @@ public final class WorkbenchWindow {
         ImGui.popID();
     }
 
-    private void integer(String label,int value,java.util.function.IntConsumer setter) {
+    void integer(String label,int value,java.util.function.IntConsumer setter) {
         int[] field={value};
         boolean edited=ImGui.dragInt(parameterField(label,0),field,0.2f);
         if (ImGui.isItemActivated()) numericEdited=false;
@@ -2328,6 +2443,12 @@ public final class WorkbenchWindow {
         ImGui.popID();
     }
 
+    /** Reports the item just drawn as a value that is dragged: one undo step however far it goes. */
+    void numericItem(boolean edited,Runnable change) {
+        if (ImGui.isItemActivated()) numericEdited=false;
+        if (edited) numericChange(change);
+        if (ImGui.isItemDeactivated()) numericEdited=false;
+    }
     private void numericChange(Runnable change) {
         if (!numericEdited) snapshot();
         numericEdited=true;
@@ -2436,6 +2557,7 @@ public final class WorkbenchWindow {
             open=true;
         }
         @Override public void newDocument(boolean example) { newAssembly(session(),example); open=true; }
+        @Override public void newDocument(String title,AssemblyGraph graph) { WorkbenchWindow.this.newDocument(session(),title,graph); open=true; }
         @Override public boolean show() {
             var mc=net.minecraft.client.Minecraft.getInstance();
             if (!dev.vitruvius.editor.EditorMode.isActive()) dev.vitruvius.editor.EditorMode.enter(mc);

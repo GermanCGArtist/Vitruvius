@@ -59,4 +59,12 @@ class WorkbenchCliTest {
         String err = runCli("x = nope", 1, "run", "-");
         assertTrue(err.contains("ERROR:"), err);
     }
+
+    @Test void examplesEvaluateWithTheirHandles(@TempDir Path dir) {
+        Path file = dir.resolve("pipe.lasm");
+        runCli("", 0, "example", "ice_pipe", file.toString());
+        assertTrue(Files.isRegularFile(file));
+        String out = runCli("", 0, "eval", file.toString());
+        assertTrue(out.contains("handles"), out);
+    }
 }

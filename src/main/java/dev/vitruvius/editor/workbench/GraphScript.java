@@ -253,7 +253,7 @@ public final class GraphScript {
     private static boolean isModeParam(String key) {
         return switch (key) {
             case "math", "vectorMath", "vectorMeasure", "fieldCombine", "clipMode",
-                    "switchType", "switchInputs", "shape" -> true;
+                    "switchType", "switchInputs", "shape", "handle.kind", "guide.kind", "check.kind" -> true;
             default -> false;
         };
     }
@@ -359,8 +359,19 @@ public final class GraphScript {
             Set<String> coveredFields = new HashSet<>();
             List<String> bodyAssigns = new ArrayList<>();
 
+            StringBuilder afterCode = new StringBuilder();
             if (n.assembly == null) {
                 for (String s : n.sockets()) {
+                    // a script's own controls are sockets only once its code is there
+                    if (n.op == Op.PYTHON && !Op.PYTHON.sockets.contains(s)) {
+                        String from = n.inputs.get(s), source = from == null ? null : varById.get(AssemblyGraph.sourceId(from));
+                        if (source != null) {
+                            String ref = source + (AssemblyGraph.sourceIndex(from) > 0 ? "#" + AssemblyGraph.sourceIndex(from) : "");
+                            if (emittedIds.contains(AssemblyGraph.sourceId(from))) afterCode.append(' ').append(s).append('=').append(ref);
+                            else deferred.add(indent + "connect " + ref + " -> " + var + "." + s);
+                        } else if (n.refs.containsKey(s)) afterCode.append(" ref.").append(s).append('=').append(quote(namedRef(levels, n.refs.get(s))));
+                        continue;
+                    }
                     String wire = n.inputs.get(s);
                     if (wire != null) {
                         String srcId = AssemblyGraph.sourceId(wire);
@@ -370,12 +381,12 @@ public final class GraphScript {
                             if (emittedIds.contains(srcId)) out.append(' ').append(s).append('=').append(ref);
                             else deferred.add(indent + "connect " + ref + " -> " + var + "." + s);
                             String f = socketField(n, s);
-                            if (f != null) coveredFields.add(f);
+                            if (f != null && !half(n, s)) coveredFields.add(f);
                         }
                     } else if (n.refs.containsKey(s)) {
                         out.append(" ref.").append(s).append('=').append(quote(namedRef(levels, n.refs.get(s))));
                         String f = socketField(n, s);
-                        if (f != null) coveredFields.add(f);
+                        if (f != null && !half(n, s)) coveredFields.add(f);
                     }
                 }
             }
@@ -391,6 +402,15 @@ public final class GraphScript {
             }
 
             JsonObject changed = GraphOps.changedParams(n);
+            if (n.handle != null && changed.has("handle.binds")) {
+                // names instead of IDs, which the script's new nodes will not have
+                List<Handle.Binding> named = n.handle.binds.stream().map(b -> new Handle.Binding(b.channel(), NodeRefs.named(levels, b.path()), b.mapping())).toList();
+                Set<String> channels = new HashSet<>();
+                if (named.stream().allMatch(b -> channels.add(b.channel()) && b.mapping().equals(HandleMapping.DIRECT))) {
+                    changed.remove("handle.binds");
+                    for (var b : named) out.append(b.channel().equals("value") ? " bind=" : " bind." + b.channel() + "=").append(quote(b.path()));
+                } else changed.add("handle.binds", AssemblyGraph.JSON.toJsonTree(named));
+            }
             for (var e : changed.entrySet()) {
                 String field = e.getKey();
                 if (field.equals("code") && n.op == Op.PYTHON) continue;
@@ -408,6 +428,7 @@ public final class GraphScript {
                     if (!code.endsWith("\n")) out.append('\n');
                 }
                 out.append(indent).append(">>>\n");
+                if (!afterCode.isEmpty()) out.append(indent).append("set ").append(var).append(afterCode).append('\n');
             }
 
             if (n.assembly != null) {
@@ -525,19 +546,23 @@ public final class GraphScript {
         };
     }
 
+    /** A component of a vector whose other components still use the node's own values. */
+    private static boolean half(Node n, String socket) {
+        return List.of("x", "y", "z").contains(socket) && !List.of("x", "y", "z").stream().allMatch(c -> n.inputs.containsKey(c) || n.refs.containsKey(c));
+    }
     private static String socketField(Node n, String socket) {
         return switch (n.inputType(socket)) {
             case NUMBER -> switch (socket) {
                 case "count", "seed", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2", "axis", "octaves", "roughness" -> socket;
                 case "a" -> n.op == Op.MATH || n.op == Op.PYTHON ? "mathA" : null;
                 case "min", "along", "low" -> "mathA";
-                case "c", "high" -> "mathC";
+                case "c", "high", "show", "condition" -> "mathC";
                 case "scale" -> "noiseScale";
                 case "x", "y", "z" -> "vector";
                 default -> "value";
             };
             case VECTOR -> switch (socket) {
-                case "other", "direction", "end" -> "otherVector";
+                case "other", "direction", "end", "heading" -> "otherVector";
                 case "third" -> "thirdVector";
                 default -> "vector";
             };
@@ -554,6 +579,10 @@ public final class GraphScript {
             case CLIP -> field.equals("vector") ? "center" : field.equals("otherVector") ? "direction" : field.equals("value") ? "distance" : field;
             case CURVE_LINE -> field.equals("vector") ? "start" : field.equals("otherVector") ? "end" : field;
             case CURVE_CIRCLE -> field.equals("vector") ? "center" : field.equals("value") ? "radius" : field;
+            case GUIDE, HANDLE -> switch (field) { case "vector" -> "position"; case "otherVector" -> n.op == Op.GUIDE ? "end" : "heading";
+                case "value" -> "radius"; case "mathC" -> "show"; default -> field; };
+            case VALIDATE -> switch (field) { case "vector" -> "position"; case "otherVector" -> "end"; case "value" -> "minimum"; case "mathC" -> "condition"; default -> field; };
+            case CURVE_SAMPLE, CURVE_TRIM -> field.equals("value") ? "distance" : field.equals("mathA") ? "along" : field;
             case CURVE_POINTS, CURVE_INSTANCE -> field.equals("value") ? "spacing" : field.equals("mathA") ? "along" : field;
             case NOISE -> field.equals("vector") ? "offset" : field.equals("noiseScale") ? "scale" : field;
             case MATH -> field.equals("mathA") ? "a" : field.equals("value") ? "b" : field.equals("mathC") ? "c" : field;

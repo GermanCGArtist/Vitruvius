@@ -8,6 +8,8 @@
 | [Placement folders](user-guide/placement-folders.md) | Folders and colours in Litematica's own placement list. |
 | [Shape generator](user-guide/shape-generator.md) | Building shapes from blocks in the editor. |
 | [Assembly Workbench](user-guide/assembly-workbench.md) | Procedural assemblies, solid preview, block painting and baking. |
+| [Handles, spline editing and checks](user-guide/viewport-handles.md) | Editing an assembly in its viewport, and what blocks placement. |
+| [Python reference](reference/python-handles.md) | Curves, guides, handles and validation in Python nodes. |
 | [Keyboard and mouse reference](reference/controls.md) | Every shortcut in one place. |
 
 ## Reference

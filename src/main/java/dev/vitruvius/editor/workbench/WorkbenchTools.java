@@ -51,6 +51,8 @@ public final class WorkbenchTools {
         Path save(String name) throws Exception;
         void open(Path file) throws Exception;
         void newDocument(boolean example);
+        /** A new document holding {@code graph}. */
+        default void newDocument(String name, AssemblyGraph graph) { throw new UnsupportedOperationException("Examples are not available here"); }
         /** Shows the workbench (enters the editor if needed); false when it cannot be shown now. */
         boolean show();
         GraphEvaluator.Sources sources(Path directory);
@@ -131,7 +133,7 @@ public final class WorkbenchTools {
                         str("path", "open: file as list gives it", false),
                         str("name", "save: file name without .lasm; needed when never saved", false),
                         str("graph", "set: graph JSON", false),
-                        bool("example", "new: start from the shelving example", false),
+                        str("example", "new: start from an example: ice_pipe, tower, wall, tree (viewport handles and validation) or shelving", false),
                         bool("discard", "new/open: throw away unsaved changes", false)), this::document));
     }
 
@@ -297,7 +299,10 @@ public final class WorkbenchTools {
         return Result.ok(host().call(() -> {
             if (host().dirty() && !bool(a, "discard"))
                 throw new IllegalStateException("The document has unsaved changes: save first, or pass discard=true");
-            host().newDocument(bool(a, "example"));
+            String example = str(a, "example");
+            if (example == null || example.equalsIgnoreCase("false")) host().newDocument(false);
+            else if (example.equalsIgnoreCase("true") || example.equalsIgnoreCase("shelving")) host().newDocument(true);
+            else { Examples e = Examples.find(example); host().newDocument(e.title(), e.graph()); }
             return "New assembly: " + host().documentName();
         }));
     }
@@ -372,6 +377,21 @@ public final class WorkbenchTools {
                 o.addProperty("size", xyz(new Vec3i(b.maxExclusive().x() - b.min().x(), b.maxExclusive().y() - b.min().y(), b.maxExclusive().z() - b.min().z())));
                 if (geo.overlaps > 0) o.addProperty("overlaps", geo.overlaps);
                 if (!geo.regions.isEmpty()) o.addProperty("regions", geo.regions.size());
+                if (!geo.notes.guides.isEmpty()) o.addProperty("guides", geo.notes.guides.size());
+                if (!geo.notes.handles.isEmpty()) {
+                    JsonArray handles = new JsonArray();
+                    geo.notes.handles.stream().limit(40).forEach(h -> {
+                        String why = new HandleDrag(s.root(), h).problem();
+                        handles.add(h.id + " " + h.kind.name().toLowerCase(Locale.ROOT) + (why == null ? "" : " (disabled: " + why + ")"));
+                    });
+                    o.add("handles", handles);
+                }
+                if (!geo.notes.diagnostics.isEmpty()) {
+                    JsonArray problems = new JsonArray();
+                    Diagnostic.lines(geo, s.root()).stream().limit(40).forEach(problems::add);
+                    o.add("problems", problems);
+                    o.addProperty("placement_blocked", Diagnostic.blockReason(geo) != null);
+                }
                 Map<String,Integer> counts = new HashMap<>();
                 for (var cell : geo.blocks.values()) counts.merge(cell.state(), 1, Integer::sum);
                 JsonObject top = new JsonObject();

@@ -43,6 +43,7 @@ public final class WorkbenchCli {
                 case "run" -> cmdRun(args, in, out);
                 case "eval" -> cmdEval(args, out);
                 case "types" -> cmdTypes(args, out);
+                case "example" -> cmdExample(args, out);
                 default -> {
                     err.println("Unknown command: " + args[0]);
                     printUsage(err);
@@ -66,7 +67,19 @@ public final class WorkbenchCli {
                   dump <file.lasm>
                   run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y]
                   eval <file.lasm> [--node name] [--stats] [--slice y]
-                  types [type]""");
+                  types [type]
+                  example [name] [out.lasm]     list the examples, print one as a script, or write it""");
+    }
+
+    private static int cmdExample(String[] args, PrintStream out) throws IOException {
+        if (args.length < 2) { for (Examples e : Examples.ALL) out.println(e.id() + ": " + e.about()); return 0; }
+        Examples e = Examples.find(args[1]);
+        if (args.length < 3) { out.print(e.script()); return 0; }
+        var lasm = new AssemblyIo.Lasm(e.title());
+        lasm.graph = e.graph();
+        AssemblyIo.write(lasm, Path.of(args[2]));
+        out.println("Wrote " + args[2]);
+        return 0;
     }
 
     private static int cmdValidate(String[] args, PrintStream out) throws IOException {
@@ -222,6 +235,8 @@ public final class WorkbenchCli {
                         .forEach(e -> j.add(e.getKey() + "=" + e.getValue()));
                 out.println("most_used: " + j);
             }
+            if (!geo.notes.guides.isEmpty() || !geo.notes.handles.isEmpty()) out.println("guides=" + geo.notes.guides.size() + ", handles=" + geo.notes.handles.size());
+            Diagnostic.lines(geo, graph).forEach(out::println);
             if (sliceY != null) printSlice(geo, sliceY, out);
         } else if (value instanceof Curve curve) {
             out.println(", curve=" + curve.points().size() + " points, length=" + Math.round(curve.length() * 1000) / 1000.0);
