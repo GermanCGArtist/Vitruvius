@@ -71,6 +71,7 @@ public final class WorldOverlay {
         }
         Box slab = layerSlab(mc);
         Box assetGhost = s.libraryPlacementPreview();
+        if (assetGhost == null) assetGhost = dev.vitruvius.editor.workbench.AssetLibraryPanel.dragGhost(s);
         if (assetGhost == null) assetGhost = dev.vitruvius.editor.assets.AssetBrowserWindow.dragGhost(s);
         if (lines.isEmpty() && preview == null && overlaps.isEmpty() && cutters.isEmpty() && !externals && !s.boxEdit.active() && empties.isEmpty()
                 && s.cursor3d == null && slab == null && assetGhost == null) return;

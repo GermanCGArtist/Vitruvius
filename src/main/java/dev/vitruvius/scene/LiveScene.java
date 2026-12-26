@@ -1,6 +1,7 @@
 package dev.vitruvius.scene;
 
 import dev.vitruvius.editor.core.*;
+import dev.vitruvius.editor.workbench.SignTextData;
 import dev.vitruvius.schematic.BlockPaletteGrid;
 import dev.vitruvius.schematic.SchematicRegion;
 import net.minecraft.nbt.CompoundTag;
@@ -28,9 +29,13 @@ public final class LiveScene {
         return SHARED;
     }
 
+    /** A parsed sign face located inside a {@code 16x16x16} section along with its owning node ID. */
+    public record SectionSign(SignTextData.Label label, UUID ownerId) {}
+
     private final Map<String, LivePlacement> placements = new LinkedHashMap<>();
     private final SectionGrid grid = new SectionGrid();
     private final Map<Long, BitSet> dimmedSections = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<Long, Set<UUID>> sectionOwners = new java.util.concurrent.ConcurrentHashMap<>();
     private Set<UUID> foregroundOwners;
 
     /** Restricts emphasis in the editor while keeping the composed world and surface queries intact. */
@@ -52,6 +57,51 @@ public final class LiveScene {
     public BitSet dimmedBlocks(int sx, int sy, int sz) {
         BitSet bits = dimmedSections.get(SectionGrid.sectionKey(sx, sy, sz));
         return bits == null ? new BitSet() : (BitSet) bits.clone();
+    }
+
+    /** Returns the immutable set of {@code ownerId}s contributing at least one non-air block to section {@code (sx,sy,sz)}. */
+    public Set<UUID> ownerIdsInSection(int sx, int sy, int sz) {
+        Set<UUID> owners = sectionOwners.get(SectionGrid.sectionKey(sx, sy, sz));
+        return owners == null ? Set.of() : owners;
+    }
+
+    /**
+     * Extracts all visible signs with text located inside section {@code (sx,sy,sz)}, using the
+     * evaluated transformed block state so rotated and mirrored signs face the right direction.
+     */
+    public synchronized List<SectionSign> signLabelsInSection(int sx, int sy, int sz) {
+        if (!renderingEnabled) return List.of();
+        int baseX = sx << 4, baseY = sy << 4, baseZ = sz << 4;
+        Box secBox = new Box(new Vec3i(baseX, baseY, baseZ), new Vec3i(baseX + 16, baseY + 16, baseZ + 16));
+        List<LivePlacement> activeSorted = activePlacements();
+        List<SectionSign> out = null;
+        Set<Vec3i> seen = null;
+        for (LivePlacement p : activeSorted) {
+            if (!p.worldBox().intersect(secBox).isPresent()) continue;
+            for (SchematicRegion region : p.schematic().regions().values()) {
+                if (p.disabledRegions().contains(region.name())) continue;
+                List<CompoundTag> bes = region.blockEntities();
+                if (bes.isEmpty()) continue;
+                for (CompoundTag be : bes) {
+                    int lx = be.getIntOr("x", 0) + region.posX();
+                    int ly = be.getIntOr("y", 0) + region.posY();
+                    int lz = be.getIntOr("z", 0) + region.posZ();
+                    Vec3i w = p.transform().apply(new Vec3i(lx, ly, lz));
+                    if ((w.x() >> 4) != sx || (w.y() >> 4) != sy || (w.z() >> 4) != sz) continue;
+                    if (seen != null && seen.contains(w)) continue;
+                    if (isCutByBooleans(w.x(), w.y(), w.z(), p)) continue;
+                    String state = p.rawBlockAt(w.x(), w.y(), w.z());
+                    if (BlockPaletteGrid.isAir(state)) continue;
+                    SignTextData.Label label = SignTextData.extract(w, state, be);
+                    if (label == null) continue;
+                    if (seen == null) seen = new HashSet<>();
+                    seen.add(w);
+                    if (out == null) out = new ArrayList<>();
+                    out.add(new SectionSign(label, p.ownerId()));
+                }
+            }
+        }
+        return out == null ? List.of() : List.copyOf(out);
     }
     private final AtomicLong version = new AtomicLong(1L);
     private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
@@ -158,6 +208,7 @@ public final class LiveScene {
             placements.clear();
             grid.clear();
             dimmedSections.clear();
+            sectionOwners.clear();
             foregroundOwners = null;
             version.incrementAndGet();
         }
@@ -305,6 +356,7 @@ public final class LiveScene {
         }
         if (candidates.isEmpty()) {
             dimmedSections.remove(key);
+            sectionOwners.remove(key);
             grid.setSection(key, null);
             return;
         }
@@ -321,6 +373,7 @@ public final class LiveScene {
 
         BitSet dimmed = null;
         String[] result = null;
+        Set<UUID> owners = null;
         for (int ly = 0; ly < 16; ly++) {
             int wy = baseY + ly;
             for (int lz = 0; lz < 16; lz++) {
@@ -333,6 +386,8 @@ public final class LiveScene {
                         if (BlockPaletteGrid.isAir(raw) || isCutByBooleans(wx, wy, wz, placement)) continue;
                         if (result == null) result = new String[4096];
                         result[voxel] = raw;
+                        if (owners == null) owners = new HashSet<>();
+                        owners.add(placement.ownerId());
                         if (foregroundOwners != null && !foregroundOwners.contains(placement.ownerId())) {
                             if (dimmed == null) dimmed = new BitSet(4096);
                             dimmed.set(voxel);
@@ -344,6 +399,8 @@ public final class LiveScene {
         }
         if (dimmed == null) dimmedSections.remove(key);
         else dimmedSections.put(key, dimmed);
+        if (owners == null) sectionOwners.remove(key);
+        else sectionOwners.put(key, Set.copyOf(owners));
         grid.setSection(key, result);
     }
 
@@ -395,6 +452,8 @@ public final class LiveScene {
 
         if (dimmed == null) dimmedSections.remove(key);
         else dimmedSections.put(key, dimmed);
+        if (result == null) sectionOwners.remove(key);
+        else sectionOwners.put(key, Set.of(p.ownerId()));
         grid.setSection(key, result);
     }
 

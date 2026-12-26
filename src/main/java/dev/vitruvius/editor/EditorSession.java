@@ -598,18 +598,61 @@ public final class EditorSession {
 
     public Path assetToPlace;
     public String libraryAssetToPlace;
+    public boolean needProjectForAssetPopup;
     private Transform libraryPlacement = Transform.IDENTITY;
 
+    /** Resets the shared placement/drag rotation and mirror to identity. */
+    public void resetPlacementTransform() {
+        libraryPlacement = Transform.IDENTITY;
+    }
+
+    /** Current placement transform (rotation + mirror) anchored at {@code at}. */
+    public Transform activePlacementTransform(Vec3i at) {
+        return libraryPlacement.withPos(at == null ? Vec3i.ZERO : at).canonical();
+    }
+
+    /** Current placement rotation/mirror with zero position. */
+    public Transform activePlacementOrientation() {
+        return libraryPlacement;
+    }
+
+    /** File currently being placed or dragged (HDA or schematic), or {@code null}. */
+    public Path activeGhostFile() {
+        Path hdaDrag = dev.vitruvius.editor.workbench.AssetLibraryPanel.draggingFile();
+        if (hdaDrag != null) return hdaDrag;
+        Path assetDrag = dev.vitruvius.editor.assets.AssetBrowserWindow.draggingFile(this);
+        if (assetDrag != null) return assetDrag;
+        if (libraryAssetToPlace != null) return schematicsDir().resolve(libraryAssetToPlace);
+        return assetToPlace;
+    }
+
+    /** True when any placement click-mode or tile drag is currently active. */
+    public boolean hasActivePlacement() {
+        return libraryAssetToPlace != null
+                || assetToPlace != null
+                || dev.vitruvius.editor.workbench.AssetLibraryPanel.isDragging()
+                || dev.vitruvius.editor.assets.AssetBrowserWindow.isDragging();
+    }
+
     public void beginLibraryPlacement(String path) {
+        assetToPlace = null;
         libraryAssetToPlace = path;
         libraryPlacement = Transform.IDENTITY;
+        dev.vitruvius.render.GhostPreviewCache.shared().getOrRequest(schematicsDir().resolve(path));
         workspaces.request(dev.vitruvius.editor.view.Workspaces.Kind.LAYOUT);
     }
 
     public boolean libraryPlacementKey(int key) {
-        if (libraryAssetToPlace == null) return false;
+        if (!hasActivePlacement()) return false;
         switch (key) {
-            case org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE -> libraryAssetToPlace = null;
+            case org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE -> {
+                libraryAssetToPlace = null;
+                assetToPlace = null;
+                needProjectForAssetPopup = false;
+                dev.vitruvius.editor.workbench.AssetLibraryPanel.cancelDrag();
+                dev.vitruvius.editor.assets.AssetBrowserWindow.cancelDrag();
+                libraryPlacement = Transform.IDENTITY;
+            }
             case org.lwjgl.glfw.GLFW.GLFW_KEY_R -> {
                 libraryPlacement = new Transform(Vec3i.ZERO, libraryPlacement.rot().rotate(1),
                         libraryPlacement.mirror());
@@ -626,8 +669,10 @@ public final class EditorSession {
     }
 
     public Box libraryPlacementPreview() {
-        if (libraryAssetToPlace == null) return null;
-        Vec3i size = sizeOfFile(schematicsDir().resolve(libraryAssetToPlace));
+        Path file = libraryAssetToPlace != null ? schematicsDir().resolve(libraryAssetToPlace) : assetToPlace;
+        if (file == null) return null;
+        Vec3i size = dev.vitruvius.render.GhostPreviewCache.shared().knownSize(file);
+        if (size == null && libraryAssetToPlace != null) size = sizeOfFile(file);
         if (size == null) size = new Vec3i(1, 1, 1);
         return new Box(Vec3i.ZERO, size).transformed(libraryPlacementAtCursor());
     }
@@ -646,6 +691,10 @@ public final class EditorSession {
     public String assetPointControl;
 
     public boolean placeAsset(Path definition, Vec3i position) {
+        return placeAsset(definition, position, activePlacementTransform(position));
+    }
+
+    public boolean placeAsset(Path definition, Vec3i position, Transform transform) {
         ProjectNode project = scene().activeProject();
         if (project == null) {
             toast(ToastQueue.Level.WARN, "Create or open a project to place an asset");
@@ -656,8 +705,9 @@ public final class EditorSession {
             Path base = projectDir(project);
             Path pinned = dev.vitruvius.editor.workbench.ProceduralAssets.pin(definition, base);
             if (refused(pinned, base, asset.name)) return false;
+            Transform placement = (transform == null ? Transform.IDENTITY.withPos(position) : transform.withPos(position)).canonical();
             var cmd = new dev.vitruvius.editor.ops.LinkAssembly(project.id(), -1, asset.name,
-                    LinkPaths.relativeLink(base, pinned), LinkPaths.identity(pinned), position);
+                    LinkPaths.relativeLink(base, pinned), LinkPaths.identity(pinned), placement);
             boolean placed = runLink(cmd, cmd.assemblyId(), asset.name);
             if (placed) showProperties = true;
             return placed;
@@ -665,6 +715,27 @@ public final class EditorSession {
             toast(ToastQueue.Level.ERROR, "Cannot place asset: " + e.getMessage());
             return false;
         }
+    }
+
+    /** Creates a new project and immediately places the pending {@link #assetToPlace} into it. */
+    public boolean createProjectAndPlaceAsset(String projectName) {
+        Path definition = assetToPlace;
+        needProjectForAssetPopup = false;
+        String name = projectName == null || projectName.isBlank() ? "New project" : projectName.strip();
+        ProjectNode project = pm.newProject(name);
+        if (project == null) {
+            toast(ToastQueue.Level.ERROR, "Could not create project \"" + name + "\"");
+            return false;
+        }
+        showProject(project, false);
+        if (definition == null) return true;
+        Vec3i pos = surfaceBlockAtCursor();
+        boolean placed = placeAsset(definition, pos, activePlacementTransform(pos));
+        if (placed) {
+            assetToPlace = null;
+            libraryPlacement = Transform.IDENTITY;
+        }
+        return placed;
     }
 
     public void updateAsset(AssemblyNode assembly, Path next) {
@@ -1350,6 +1421,10 @@ public final class EditorSession {
                 dev.vitruvius.editor.view.ContextMenus.openItems(this, dev.vitruvius.editor.ui.MenuModel.groupedItems());
             }
             case "local" -> toggleLocalView();
+            case "t.mirror" -> {
+                if (!sel || selectionLocked()) return false;
+                gizmo.startTypedMirror();
+            }
             case "frame", "frame.alt" -> actions.run("frame");
             default -> actions.run(id);       // the ids that are editor actions too (hide, select.all, front.*, t.*, rename, ...)
         }

@@ -3,9 +3,15 @@ package dev.vitruvius.editor.workbench;
 import dev.vitruvius.editor.EditorSession;
 import dev.vitruvius.editor.assets.AssetBrowserWindow;
 import dev.vitruvius.editor.assets.ThumbFile;
+import dev.vitruvius.editor.core.Box;
+import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.io.AssemblyIo;
 import dev.vitruvius.editor.view.Ui;
+import dev.vitruvius.render.GhostPreviewCache;
+import imgui.ImDrawList;
 import imgui.ImGui;
+import imgui.flag.ImGuiDragDropFlags;
+import imgui.flag.ImGuiHoveredFlags;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -16,6 +22,47 @@ import java.util.Locale;
 
 public final class AssetLibraryPanel {
     private record Entry(Path file, String name, long revision) {}
+
+    private static volatile Entry dragging;
+
+    /** True while an HDA tile is being dragged from the Asset Library panel. */
+    public static boolean isDragging() {
+        return dragging != null;
+    }
+
+    /** File path currently being dragged from the Asset Library panel, or {@code null}. */
+    public static Path draggingFile() {
+        Entry d = dragging;
+        return d == null ? null : d.file();
+    }
+
+    /** Cancels an active HDA drag without placing it. */
+    public static void cancelDrag() {
+        dragging = null;
+    }
+
+    /** World bounding box preview for an active HDA drag, or {@code null}. */
+    public static Box dragGhost(EditorSession s) {
+        Entry d = dragging;
+        if (d == null || ImGui.isWindowHovered(ImGuiHoveredFlags.AnyWindow)) return null;
+        Vec3i size = GhostPreviewCache.shared().knownSize(d.file());
+        if (size == null) size = new Vec3i(1, 1, 1);
+        return new Box(Vec3i.ZERO, size).transformed(s.activePlacementTransform(s.surfaceBlockAtCursor()));
+    }
+
+    /** Completes an active HDA drag when the mouse button is released (safe across workspace switches). */
+    public static void tickDrag(EditorSession s) {
+        Entry d = dragging;
+        if (d == null || ImGui.isMouseDown(0)) return;
+        dragging = null;
+        if (ImGui.isWindowHovered(ImGuiHoveredFlags.AnyWindow)) return;
+        var transform = s.activePlacementTransform(s.surfaceBlockAtCursor());
+        boolean placed = s.placeAsset(d.file(), transform.pos(), transform);
+        if (!placed && s.scene().activeProject() == null) {
+            s.assetToPlace = d.file();
+            s.needProjectForAssetPopup = true;
+        }
+    }
 
     private boolean server;
     private List<Entry> entries = List.of();
@@ -42,7 +89,7 @@ public final class AssetLibraryPanel {
             }
         }
         if (!authoring && session.assetToPlace != null) {
-            ImGui.textWrapped("Click the viewport to place the asset.");
+            ImGui.textWrapped("Click the viewport to place the asset (R rotate · M mirror · Esc cancel).");
             ImGui.sameLine();
             if (ImGui.smallButton("Cancel placement")) session.assetToPlace = null;
         }
@@ -56,27 +103,70 @@ public final class AssetLibraryPanel {
         else if (entries.isEmpty()) ImGui.textWrapped("Save an asset from the Assembly Creator to add it here.");
         String query = search.get().strip().toLowerCase(Locale.ROOT);
         var thumbnails = AssetBrowserWindow.cache(session);
+        float sc = Ui.s();
+        float thumbSize = 38 * sc;
+        ImDrawList dl = ImGui.getWindowDrawList();
         for (var entry : entries) {
             if (!entry.name().toLowerCase(Locale.ROOT).contains(query)) continue;
             ImGui.pushID(entry.file().toString());
             var image = thumbnails.remote(entry.file() + "#" + entry.revision(), () -> thumbnail(entry));
             long texture = thumbnails.texture(image);
+
+            float cardX = ImGui.getCursorScreenPosX();
+            float cardY = ImGui.getCursorScreenPosY();
+            float cardW = Math.max(thumbSize + 80 * sc, ImGui.getContentRegionAvailX());
+            float rowH = Math.max(thumbSize, ImGui.getFontSize() + 8 * sc);
+            ImGui.invisibleButton("##hda-tile", cardW, rowH);
+            boolean hot = ImGui.isItemHovered();
+            dl.addRectFilled(cardX, cardY, cardX + cardW, cardY + rowH,
+                    Ui.c(hot ? dev.liskov.ui.theme.MubTheme.SURFACE : dev.liskov.ui.theme.MubTheme.BG, hot ? 0.9f : 0.45f), 0f);
+            dl.addRect(cardX, cardY, cardX + cardW, cardY + rowH,
+                    Ui.c(hot ? dev.liskov.ui.theme.MubTheme.ACCENT : dev.liskov.ui.theme.MubTheme.LINE), 0f, 0, 1f);
+            float tx = cardX + 4 * sc;
             if (texture != 0) {
-                float size = 38 * Ui.s();
-                ImGui.image(texture, size, size);
-                ImGui.sameLine();
+                float ty = cardY + (rowH - thumbSize) * 0.5f;
+                dl.addImage(texture, tx, ty, tx + thumbSize, ty + thumbSize);
+                tx += thumbSize + 6 * sc;
             }
-            ImGui.beginGroup();
-            ImGui.textUnformatted(entry.name());
+            dl.addText(tx, cardY + (rowH - ImGui.getFontSize()) * 0.5f,
+                    Ui.c(hot ? dev.liskov.ui.theme.MubTheme.FG : dev.liskov.ui.theme.MubTheme.DIM), entry.name());
+
+            if (!authoring && ImGui.beginDragDropSource(ImGuiDragDropFlags.SourceNoHoldToOpenOthers)) {
+                ImGui.setDragDropPayload("VIT_HDA", entry.file().toString());
+                Vec3i known = GhostPreviewCache.shared().knownSize(entry.file());
+                String dims = known != null ? "\n" + known.x() + "×" + known.y() + "×" + known.z() : "";
+                ImGui.text("Place " + entry.name() + dims + "\nR rotate · M mirror · Esc cancel");
+                ImGui.endDragDropSource();
+                Entry prev = dragging;
+                if (prev == null || !prev.file().equals(entry.file())) {
+                    dragging = entry;
+                    session.resetPlacementTransform();
+                    GhostPreviewCache.shared().getOrRequest(entry.file());
+                    if (session.workspaces.active() != dev.vitruvius.editor.view.Workspaces.Kind.LAYOUT) {
+                        session.workspaces.request(dev.vitruvius.editor.view.Workspaces.Kind.LAYOUT);
+                    }
+                }
+            }
+            if (hot && !authoring) {
+                Vec3i known = GhostPreviewCache.shared().knownSize(entry.file());
+                String tip = entry.name() + (known != null ? " (" + known.x() + "×" + known.y() + "×" + known.z() + ")" : "")
+                        + "\nDrag into the viewport to place (R rotate · M mirror · Esc cancel)";
+                ImGui.setTooltip(tip);
+            }
+
             if (ImGui.smallButton("Open in Creator")) session.workbench.openFile(entry.file());
+            ImGui.sameLine();
             if (ImGui.smallButton("Place in viewport")) {
                 session.assetPointOwner = null;
                 session.assetPointControl = null;
+                session.libraryAssetToPlace = null;
+                session.resetPlacementTransform();
                 session.assetToPlace = entry.file();
+                GhostPreviewCache.shared().getOrRequest(entry.file());
                 session.workspaces.request(dev.vitruvius.editor.view.Workspaces.Kind.LAYOUT);
                 session.toast(dev.vitruvius.editor.ui.ToastQueue.Level.INFO, "Click the viewport to place " + entry.name());
             }
-            ImGui.endGroup();
+            ImGui.spacing();
             ImGui.popID();
         }
     }

@@ -29,7 +29,7 @@ public class LinkAssembly extends BaseCommand {
     private final String name;
     private final String linkPath;
     private final String linkedIdentity;
-    private final Vec3i pos;
+    private final Transform transform;
     private final UUID newId = Ids.newId();
 
     /**
@@ -37,17 +37,25 @@ public class LinkAssembly extends BaseCommand {
      * @param index position among the parent's children, negative = the end
      */
     public LinkAssembly(UUID parentId, int index, String name, String linkPath, String linkedIdentity, Vec3i pos) {
-        this(parentId, index, name, linkPath, linkedIdentity, pos, "Link assembly");
+        this(parentId, index, name, linkPath, linkedIdentity, Transform.IDENTITY.withPos(pos == null ? Vec3i.ZERO : pos), "Link assembly");
+    }
+
+    public LinkAssembly(UUID parentId, int index, String name, String linkPath, String linkedIdentity, Transform transform) {
+        this(parentId, index, name, linkPath, linkedIdentity, transform, "Link assembly");
     }
 
     LinkAssembly(UUID parentId, int index, String name, String linkPath, String linkedIdentity, Vec3i pos, String verb) {
+        this(parentId, index, name, linkPath, linkedIdentity, Transform.IDENTITY.withPos(pos == null ? Vec3i.ZERO : pos), verb);
+    }
+
+    LinkAssembly(UUID parentId, int index, String name, String linkPath, String linkedIdentity, Transform transform, String verb) {
         super(verb);
         this.parentId = parentId;
         this.index = index;
         this.name = name == null || name.isBlank() ? "Assembly" : name.strip();
         this.linkPath = linkPath;
         this.linkedIdentity = linkedIdentity;
-        this.pos = pos;
+        this.transform = (transform == null ? Transform.IDENTITY : transform).canonical();
     }
 
     /** The id the new assembly gets (stable across redo). */
@@ -79,8 +87,7 @@ public class LinkAssembly extends BaseCommand {
         remember(parent);
         AssemblyNode a = new AssemblyNode(newId, Nodes.uniqueSiblingName(parent, name));
         a.setSource(new AssemblyNode.Link(linkPath));
-        Vec3i at = pos == null ? Vec3i.ZERO : pos;
-        a.setTransform(Transform.IDENTITY.withPos(Nodes.inverse(ctx.scene().worldTransform(parent)).apply(at)));
+        a.setTransform(Nodes.inverse(ctx.scene().worldTransform(parent)).then(transform));
         a.setFront(FrontOrder.nextBack(ctx.scene().frontOwnersInWorld(ctx.worldOf(parent))));
         setLabel("Link " + a.name());
         parent.addChild(index < 0 ? parent.children().size() : Math.min(index, parent.children().size()), a);

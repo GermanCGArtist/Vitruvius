@@ -95,12 +95,30 @@ public final class AssetBrowserWindow {
         return dragging;
     }
 
-    /** Where a drag would put the file now: the box at the surface under the pointer, or null. */
+    /** True while a schematic tile is being dragged from the browser. */
+    public static boolean isDragging() {
+        return dragging != null;
+    }
+
+    /** Absolute path of the schematic currently being dragged from the browser, or {@code null}. */
+    public static Path draggingFile(EditorSession s) {
+        String rel = dragging;
+        return rel == null ? null : s.schematicsDir().resolve(rel);
+    }
+
+    /** Cancels an active tile drag without placing it. */
+    public static void cancelDrag() {
+        dragging = null;
+        dragSize = null;
+    }
+
+    /** Where a drag would put the file now: the transformed box at the surface under the pointer, or null. */
     public static Box dragGhost(EditorSession s) {
         if (dragging == null || ImGui.isWindowHovered(ImGuiHoveredFlags.AnyWindow)) return null;
         Vec3i at = s.surfaceBlockAtCursor();
-        Vec3i size = dragSize != null ? dragSize : new Vec3i(1, 1, 1);
-        return new Box(at, at.add(size));
+        Vec3i size = dragSize != null ? dragSize : dev.vitruvius.render.GhostPreviewCache.shared().knownSize(draggingFile(s));
+        if (size == null) size = new Vec3i(1, 1, 1);
+        return new Box(Vec3i.ZERO, size).transformed(s.activePlacementTransform(at));
     }
 
     public static void draw(EditorSession s) {
@@ -279,16 +297,27 @@ public final class AssetBrowserWindow {
             else if (inspect && rel.equals(previewPath)) PREVIEW_OPEN.set(true);
             if (ImGui.beginDragDropSource(ImGuiDragDropFlags.SourceNoHoldToOpenOthers)) {
                 ImGui.setDragDropPayload("VIT_ASSET", rel);
-                ImGui.text("Place " + label);
+                var info = e == null ? null : e.info();
+                String dims = info != null ? "\n" + info.sizeText() : "";
+                ImGui.text("Place " + label + dims + "\nR rotate · M mirror · Esc cancel");
                 ImGui.endDragDropSource();
                 if (dragging == null || !dragging.equals(rel)) {
                     dragging = rel;
-                    var info = e == null ? null : e.info();
                     dragSize = info == null ? null : new Vec3i(Math.max(1, info.sizeX()), Math.max(1, info.sizeY()), Math.max(1, info.sizeZ()));
+                    s.resetPlacementTransform();
+                    dev.vitruvius.render.GhostPreviewCache.shared().getOrRequest(p);
+                    if (s.workspaces.active() != dev.vitruvius.editor.view.Workspaces.Kind.LAYOUT) {
+                        s.workspaces.request(dev.vitruvius.editor.view.Workspaces.Kind.LAYOUT);
+                    }
                 }
             }
             ImGui.popID();
         }
+    }
+
+    /** Completes an active browser drag when LMB is released (called every frame so workspace switching never orphans it). */
+    public static void tickDrag(EditorSession s) {
+        endDrag(s);
     }
 
     /** The mouse let go of a dragged tile: over the 3D view it places the file there. */
@@ -296,8 +325,9 @@ public final class AssetBrowserWindow {
         if (dragging == null || ImGui.isMouseDown(0)) return;
         String rel = dragging;
         dragging = null;
+        dragSize = null;
         if (ImGui.isWindowHovered(ImGuiHoveredFlags.AnyWindow)) return;     // dropped on a window: nothing
-        dropAt(s, rel, s.surfaceBlockAtCursor());
+        AssetPlacer.place(s, rel, s.activePlacementTransform(s.surfaceBlockAtCursor()));
     }
 
     /** Places a browser file at a block (the drop; also for the self-test). */

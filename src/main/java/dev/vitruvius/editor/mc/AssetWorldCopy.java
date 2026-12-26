@@ -76,6 +76,7 @@ public final class AssetWorldCopy {
                             tag.putInt("z", pos.getZ());
                             entity.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tag));
                             entity.setChanged();
+                            level.sendBlockUpdated(pos, entity.getBlockState(), entity.getBlockState(), Block.UPDATE_CLIENTS);
                         }
                     }
                     notify(client, session, ToastQueue.Level.INFO, "Copied " + cells.size() + " asset blocks into the world");

@@ -30,6 +30,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
@@ -90,6 +91,8 @@ public final class SectionMeshCache {
         public GpuLayer cutout;
         public GpuLayer translucent;
         public GpuLayer diffs;
+        public volatile Set<UUID> ownerIds = Set.of();
+        public volatile List<LiveScene.SectionSign> signs = List.of();
 
         GpuSection(long key, int sx, int sy, int sz) {
             this.key = key;
@@ -136,7 +139,9 @@ public final class SectionMeshCache {
 
     private record PendingBlockUpload(
             long key, int sx, int sy, int sz,
-            CpuLayer solid, CpuLayer cutout, CpuLayer translucent
+            CpuLayer solid, CpuLayer cutout, CpuLayer translucent,
+            Set<UUID> ownerIds,
+            List<LiveScene.SectionSign> signs
     ) {}
 
     private record PendingDiffUpload(long key, int sx, int sy, int sz, CpuLayer diff) {}
@@ -375,6 +380,8 @@ public final class SectionMeshCache {
                         uploadLayer(device, "cutout", p.sx(), p.sy(), p.sz(), p.cutout()),
                         uploadLayer(device, "translucent", p.sx(), p.sy(), p.sz(), p.translucent())
                 );
+                sec.ownerIds = p.ownerIds();
+                sec.signs = p.signs();
                 meshBatchDone++;
                 if (showDiffs) {
                     dirtyDiffs.add(p.key());
@@ -444,7 +451,9 @@ public final class SectionMeshCache {
                 CpuLayer solid = packQuads(sx, sy, sz, built.solid(), blockFormat);
                 CpuLayer cutout = packQuads(sx, sy, sz, built.cutout(), blockFormat);
                 CpuLayer translucent = packQuads(sx, sy, sz, built.translucent(), blockFormat);
-                pendingUploads.add(new PendingBlockUpload(key, sx, sy, sz, solid, cutout, translucent));
+                Set<UUID> owners = scene.ownerIdsInSection(sx, sy, sz);
+                List<LiveScene.SectionSign> signs = scene.signLabelsInSection(sx, sy, sz);
+                pendingUploads.add(new PendingBlockUpload(key, sx, sy, sz, solid, cutout, translucent, owners, signs));
             } catch (Throwable t) {
                 System.out.println("[Vitruvius] section VBO build failed: " + t);
             } finally {
@@ -564,7 +573,7 @@ public final class SectionMeshCache {
         }
     }
 
-    private static CpuLayer packQuads(int sx, int sy, int sz, List<SectionMeshBuilder.Quad> quads, VertexFormat format) {
+    static CpuLayer packQuads(int sx, int sy, int sz, List<SectionMeshBuilder.Quad> quads, VertexFormat format) {
         if (quads.isEmpty()) return CpuLayer.EMPTY;
         float ox = sx << 4;
         float oy = sy << 4;
@@ -670,7 +679,7 @@ public final class SectionMeshCache {
         bb.addVertex(x3, y3, z3).setColor(argb);
     }
 
-    private static GpuLayer uploadLayer(GpuDevice device, String kind, int sx, int sy, int sz, CpuLayer cpu) {
+    static GpuLayer uploadLayer(GpuDevice device, String kind, int sx, int sy, int sz, CpuLayer cpu) {
         if (cpu == null || cpu.isEmpty()) return null;
         ByteBuffer direct = MemoryUtil.memAlloc(cpu.bytes().length);
         try {

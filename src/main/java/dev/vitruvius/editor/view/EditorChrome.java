@@ -595,7 +595,9 @@ public final class EditorChrome {
     private static final List<Hint> HINTS_BOX = List.of(Hint.of("select", "drag"), Hint.of("add", "Shift"), Hint.of("subtract", "Ctrl"), Hint.of("cancel", "Esc"));
 
     private static List<Hint> hintsFor(EditorSession s) {
-        if (s != null && s.libraryAssetToPlace != null) return List.of(Hint.of("place", "click"),
+        if (s != null && s.hasActivePlacement()) return List.of(
+                Hint.of("place", (dev.vitruvius.editor.assets.AssetBrowserWindow.isDragging()
+                        || dev.vitruvius.editor.workbench.AssetLibraryPanel.isDragging()) ? "release" : "click"),
                 Hint.of("rotate", "R"), Hint.of("mirror", "M"), Hint.of("cancel", "Esc"));
         if (s != null && s.eyedropping()) return List.of(Hint.of("pick the cutter", "click"), Hint.of("cancel", "Esc"));
         if (EditorCamera.get().isFlying()) return HINTS_FLY;

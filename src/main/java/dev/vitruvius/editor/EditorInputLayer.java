@@ -117,6 +117,9 @@ public final class EditorInputLayer implements UiLayer {
             s.addMenuRequest = false;
             ContextMenus.openAdd(s);
         }
+        dev.vitruvius.editor.assets.AssetBrowserWindow.tickDrag(s);
+        dev.vitruvius.editor.workbench.AssetLibraryPanel.tickDrag(s);
+        drawAssetProjectPopup(s);
         ContextMenus.draw(s);
         dev.vitruvius.editor.view.PieMenu.draw();
 
@@ -238,14 +241,25 @@ public final class EditorInputLayer implements UiLayer {
             if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && s.assetToPlace != null) {
                 Picking.cancelPress();
                 var definition = s.assetToPlace;
-                s.assetToPlace = null;
-                s.placeAsset(definition, s.surfaceBlockAtCursor());
+                var at = s.surfaceBlockAtCursor();
+                var transform = s.activePlacementTransform(at);
+                if (s.placeAsset(definition, at, transform)) {
+                    s.assetToPlace = null;
+                    s.resetPlacementTransform();
+                } else if (s.scene().activeProject() == null) {
+                    s.needProjectForAssetPopup = true;
+                }
                 return;
             }
-            if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && (s.assetPointOwner != null || s.assetToPlace != null)) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && (s.assetPointOwner != null || s.hasActivePlacement())) {
                 s.assetPointOwner = null;
                 s.assetPointControl = null;
                 s.assetToPlace = null;
+                s.libraryAssetToPlace = null;
+                s.needProjectForAssetPopup = false;
+                dev.vitruvius.editor.workbench.AssetLibraryPanel.cancelDrag();
+                dev.vitruvius.editor.assets.AssetBrowserWindow.cancelDrag();
+                s.resetPlacementTransform();
                 return;
             }
         }
@@ -288,6 +302,30 @@ public final class EditorInputLayer implements UiLayer {
     @Override
     public void onMouseMove(double x, double y) {
         EditorCamera.get().onMouseMove(Minecraft.getInstance(), x, y);
+    }
+
+    private static final imgui.type.ImString NEW_ASSET_PROJECT = new imgui.type.ImString("New project", 64);
+
+    private static void drawAssetProjectPopup(EditorSession s) {
+        if (s.needProjectForAssetPopup) {
+            NEW_ASSET_PROJECT.set("New project");
+            ImGui.openPopup("Create project to place##asset");
+            s.needProjectForAssetPopup = false;
+        }
+        if (ImGui.beginPopupModal("Create project to place##asset", imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
+            ImGui.textWrapped("Assembly assets live inside a project. Create a project now and place the asset?");
+            ImGui.setNextItemWidth(240f);
+            ImGui.inputText("Project name##asset-proj", NEW_ASSET_PROJECT);
+            if (ImGui.button("Create & place")) {
+                s.createProjectAndPlaceAsset(NEW_ASSET_PROJECT.get());
+                ImGui.closeCurrentPopup();
+            }
+            ImGui.sameLine();
+            if (ImGui.button("Cancel")) {
+                ImGui.closeCurrentPopup();
+            }
+            ImGui.endPopup();
+        }
     }
 
     @Override

@@ -7,7 +7,10 @@ import dev.vitruvius.editor.EditorSession;
 import dev.vitruvius.editor.EditorSession.Tool;
 import dev.vitruvius.editor.cam.EditorCamera;
 import dev.vitruvius.editor.core.Box;
+import dev.vitruvius.editor.core.Mirror;
 import dev.vitruvius.editor.core.Node;
+import dev.vitruvius.editor.core.Rot;
+import dev.vitruvius.editor.core.Transform;
 import dev.vitruvius.editor.core.Vec3i;
 import dev.vitruvius.editor.gizmo.AxisProjection;
 import dev.vitruvius.editor.gizmo.BoxSelect;
@@ -18,9 +21,11 @@ import dev.vitruvius.editor.gizmo.GizmoLayout.Part;
 import dev.vitruvius.editor.gizmo.TurnMath;
 import dev.vitruvius.editor.gizmo.TypedTransform;
 import dev.vitruvius.editor.mc.Picking;
+import dev.vitruvius.editor.ops.Command;
 import dev.vitruvius.editor.ops.Duplicate;
 import dev.vitruvius.editor.ops.LinkedDuplicate;
 import dev.vitruvius.editor.ops.Locks;
+import dev.vitruvius.editor.ops.MirrorX;
 import dev.vitruvius.editor.ops.Move;
 import dev.vitruvius.editor.ops.Rotate;
 import dev.vitruvius.editor.pick.ViewMath;
@@ -50,10 +55,17 @@ import java.util.UUID;
  * {@code dev.vitruvius.editor.gizmo} (pure, unit-tested); this class is the glue to Minecraft and ImGui.
  */
 public final class Gizmo {
-    private enum Mode { IDLE, AXIS, PLANE, RING, TYPED, BOX }
+    private enum Mode { IDLE, AXIS, PLANE, RING, TYPED, MIRROR, BOX }
+
+    /** Transform parameters for rendering real persistent GPU section meshes as a live ghost preview. */
+    public record GhostTransform(Set<UUID> ownerIds, Vec3i pivot, Vec3i delta, Rot rot, Mirror mirror) {}
 
     /** What the world overlay draws for the running gesture. */
-    public record Preview(List<Box> before, List<Box> after, double[] from, double[] to, FaceSnap.Face face, boolean copy) {}
+    public record Preview(List<Box> before, List<Box> after, double[] from, double[] to, FaceSnap.Face face, boolean copy, GhostTransform ghost) {
+        public Preview(List<Box> before, List<Box> after, double[] from, double[] to, FaceSnap.Face face, boolean copy) {
+            this(before, after, from, to, face, copy, null);
+        }
+    }
 
     /**
      * What the HUD pill shows. {@code chips} is the lit axis mask of a typed move, or -1 for no chips; {@code typed}
@@ -99,6 +111,9 @@ public final class Gizmo {
     // typed transform
     private TypedTransform typed;
     private int copyKind;               // 0 move, 1 duplicate, 2 linked duplicate
+    private Mirror typedMirror = Mirror.NONE;
+    private boolean mirrorZ;
+    private Set<UUID> gOwners = Set.of();
 
     // box select
     private boolean armed, pending, boxActive;
@@ -154,7 +169,7 @@ public final class Gizmo {
         return switch (mode) {
             case AXIS, PLANE -> Hint.DRAG_MOVE;
             case RING -> Hint.DRAG_RING;
-            case TYPED -> Hint.TYPED;
+            case TYPED, MIRROR -> Hint.TYPED;
             case BOX -> Hint.BOX;
             default -> armed ? Hint.BOX : ringHover ? Hint.HOVER_RING : hover != Part.NONE ? Hint.HOVER_AXIS : Hint.NONE;
         };
@@ -236,6 +251,16 @@ public final class Gizmo {
         gUnion = union;
         gPivot = s.pivotOf(ids);
         gTargets = targets(wb, ids);
+        Set<UUID> owners = new HashSet<>();
+        for (UUID id : ids) {
+            Node n = s.scene().byId(id);
+            if (n == null) continue;
+            for (Node x : n.subtree()) {
+                owners.add(x.id());
+                owners.add(s.scene().ownerOf(x).id());
+            }
+        }
+        gOwners = Set.copyOf(owners);
         return true;
     }
 
@@ -265,6 +290,9 @@ public final class Gizmo {
         pending = false;
         boxActive = false;
         typed = null;
+        typedMirror = Mirror.NONE;
+        mirrorZ = false;
+        gOwners = Set.of();
         delta = Vec3i.ZERO;
         quarter = 0;
         snapX = snapZ = null;
@@ -278,6 +306,7 @@ public final class Gizmo {
         if (modal()) cancel();
         if (!snapshot(true)) return;
         this.copyKind = copyKind;
+        typedMirror = Mirror.NONE;
         typed = TypedTransform.move(TypedTransform.X);
         mode = Mode.TYPED;
     }
@@ -287,8 +316,20 @@ public final class Gizmo {
         if (modal()) cancel();
         if (!snapshot(true)) return;
         copyKind = 0;
+        typedMirror = Mirror.NONE;
         typed = TypedTransform.rotate();
         mode = Mode.TYPED;
+    }
+
+    /** Ctrl+M: live mirror ghost preview about the pivot (X or Z; M toggles, Enter commits, Esc/RMB cancels). */
+    public void startTypedMirror() {
+        if (modal()) cancel();
+        if (!snapshot(true)) return;
+        copyKind = 0;
+        typed = null;
+        typedMirror = Mirror.FRONT_BACK;
+        mirrorZ = false;
+        mode = Mode.MIRROR;
     }
 
     /** B: the next left drag is a box select. */
@@ -307,14 +348,33 @@ public final class Gizmo {
     }
 
     private void commit() {
+        if (mode == Mode.MIRROR) {
+            List<UUID> ids = gIds;
+            Vec3i pivot = gPivot;
+            Mirror m = typedMirror;
+            boolean z = mirrorZ;
+            cancel();
+            if (m != Mirror.NONE) {
+                List<Command> cmds = z
+                        ? List.of(new MirrorX(ids, pivot), new Rotate(ids, pivot, 2))
+                        : List.of(new MirrorX(ids, pivot));
+                s.actions.transaction(z ? "Mirror Z" : "Mirror X", cmds);
+            }
+            return;
+        }
         TypedTransform t = typed;
         if (t == null) return;
         List<UUID> ids = gIds;
+        Vec3i pivot = gPivot;
+        Mirror m = typedMirror;
         if (t.kind() == TypedTransform.Kind.ROTATE) {
             int q = t.quarterTurns();
             cancel();
-            if (Math.floorMod(q, 4) != 0) {
-                s.actions.transaction(label("Rotate"), List.of(new Rotate(ids, gPivot, q)));
+            List<Command> cmds = new ArrayList<>();
+            if (m != Mirror.NONE) cmds.add(new MirrorX(ids, pivot));
+            if (Math.floorMod(q, 4) != 0) cmds.add(new Rotate(ids, pivot, q));
+            if (!cmds.isEmpty()) {
+                s.actions.transaction(label(m != Mirror.NONE ? "Mirror & Rotate" : "Rotate"), cmds);
             }
             return;
         }
@@ -327,8 +387,13 @@ public final class Gizmo {
                 List<UUID> created = dup.createdIds();
                 if (!created.isEmpty()) s.selection.setAll(created);
             }
-        } else if (d.x() != 0 || d.y() != 0 || d.z() != 0) {
-            s.actions.transaction(label("Move"), List.of(new Move(ids, d)));
+        } else {
+            List<Command> cmds = new ArrayList<>();
+            if (m != Mirror.NONE) cmds.add(new MirrorX(ids, pivot));
+            if (d.x() != 0 || d.y() != 0 || d.z() != 0) cmds.add(new Move(ids, d));
+            if (!cmds.isEmpty()) {
+                s.actions.transaction(label(m != Mirror.NONE ? "Mirror & Move" : "Move"), cmds);
+            }
         }
     }
 
@@ -357,7 +422,7 @@ public final class Gizmo {
             s.eyedropPick(Picking.pickAt(s, mc, ec[0], ec[1]).owner());
             return true;
         }
-        if (mode == Mode.TYPED || mode == Mode.AXIS || mode == Mode.PLANE || mode == Mode.RING) return true;
+        if (mode == Mode.TYPED || mode == Mode.MIRROR || mode == Mode.AXIS || mode == Mode.PLANE || mode == Mode.RING) return true;
         double[] c = cursor(mc);
         if (armed) {
             armed = false;
@@ -516,6 +581,17 @@ public final class Gizmo {
             cancel();
             return;
         }
+        if (mode == Mode.MIRROR) {
+            switch (key) {
+                case GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER -> commit();
+                case GLFW.GLFW_KEY_X -> { typedMirror = Mirror.FRONT_BACK; mirrorZ = false; }
+                case GLFW.GLFW_KEY_Z -> { typedMirror = Mirror.LEFT_RIGHT; mirrorZ = true; }
+                case GLFW.GLFW_KEY_M -> typedMirror = typedMirror == Mirror.NONE
+                        ? (mirrorZ ? Mirror.LEFT_RIGHT : Mirror.FRONT_BACK) : Mirror.NONE;
+                default -> { }
+            }
+            return;
+        }
         if (mode == Mode.TYPED && typed != null) {
             typedKey(key, mods);
             return;
@@ -553,6 +629,11 @@ public final class Gizmo {
             case GLFW.GLFW_KEY_X -> typed.setAxis(TypedTransform.X, shift);
             case GLFW.GLFW_KEY_Y -> typed.setAxis(TypedTransform.Y, shift);
             case GLFW.GLFW_KEY_Z -> typed.setAxis(TypedTransform.Z, shift);
+            case GLFW.GLFW_KEY_M -> {
+                if (copyKind == 0) {
+                    typedMirror = typedMirror == Mirror.NONE ? Mirror.FRONT_BACK : Mirror.NONE;
+                }
+            }
             default -> { }
         }
     }
@@ -595,7 +676,7 @@ public final class Gizmo {
             if (modal()) cancel();
             return;
         }
-        if ((mode == Mode.AXIS || mode == Mode.PLANE || mode == Mode.RING || mode == Mode.TYPED) && !stillValid()) cancel();
+        if ((mode == Mode.AXIS || mode == Mode.PLANE || mode == Mode.RING || mode == Mode.TYPED || mode == Mode.MIRROR) && !stillValid()) cancel();
         EditorCamera cam = EditorCamera.get();
         double[] c = cursor(mc);
         hover = Part.NONE;
@@ -744,35 +825,78 @@ public final class Gizmo {
             }
             case TYPED -> {
                 if (typed.kind() == TypedTransform.Kind.ROTATE) {
-                    preview = rotatePreview(quarter);
+                    preview = rotatePreview(quarter, typedMirror);
                     String t = typed.text(0);
-                    hud = new Hud("Rotate Y", -1, true, (t.isEmpty() ? "0" : t) + "°", "snaps to 90°", null);
+                    String verb = typedMirror != Mirror.NONE ? "Mirror & Rotate Y" : "Rotate Y";
+                    hud = new Hud(verb, -1, true, (t.isEmpty() ? "0" : t) + "°", "snaps to 90°", null);
                 } else {
-                    preview = movePreview(null);
+                    preview = movePreview(null, typedMirror);
                     String amount = typed.isPlane() ? typed.shown(0) + ", " + typed.shown(1) : typed.shown(0);
-                    String verb = copyKind == 0 ? "Move" : copyKind == 1 ? "Duplicate" : "Linked duplicate";
+                    String verb = copyKind == 0 ? (typedMirror != Mirror.NONE ? "Mirror & Move" : "Move")
+                            : copyKind == 1 ? "Duplicate" : "Linked duplicate";
                     hud = new Hud(verb, typed.mask(), true, amount, "blocks", null);
                 }
+            }
+            case MIRROR -> {
+                preview = mirrorPreview(typedMirror);
+                String axis = typedMirror == Mirror.NONE ? "Off" : mirrorZ ? "Z" : "X";
+                hud = new Hud("Mirror", -1, false, axis, "X/Z axis · Enter apply · Esc cancel", null);
             }
             default -> { }
         }
     }
 
     private Preview movePreview(FaceSnap.Face face) {
+        return movePreview(face, Mirror.NONE);
+    }
+
+    private Preview movePreview(FaceSnap.Face face, Mirror mirror) {
         List<Box> after = new ArrayList<>();
-        for (int i = 0; i < gBoxes.size(); i++) after.add(TurnMath.moved(gBoxes.get(i), i < gMasks.size() ? Locks.clamp(gMasks.get(i), delta) : delta));
+        for (int i = 0; i < gBoxes.size(); i++) {
+            Vec3i d = i < gMasks.size() ? Locks.clamp(gMasks.get(i), delta) : delta;
+            Box b = gBoxes.get(i);
+            if (mirror != Mirror.NONE) {
+                Transform m = new Transform(Vec3i.ZERO, Rot.NONE, mirror);
+                Transform aboutPivot = m.withPos(gPivot.sub(m.applyVector(gPivot)));
+                b = b.transformed(aboutPivot);
+            }
+            after.add(TurnMath.moved(b, d));
+        }
         double[] from = centre(gPivot);
         double[] to = {from[0] + delta.x(), from[1] + delta.y(), from[2] + delta.z()};
-        return new Preview(gBoxes, after, from, to, face, copyKind != 0);
+        GhostTransform ghost = gOwners.isEmpty() ? null : new GhostTransform(gOwners, gPivot, delta, Rot.NONE, mirror);
+        return new Preview(gBoxes, after, from, to, face, copyKind != 0, ghost);
     }
 
     private Preview rotatePreview(int q) {
+        return rotatePreview(q, Mirror.NONE);
+    }
+
+    private Preview rotatePreview(int q, Mirror mirror) {
         List<Box> after = new ArrayList<>();
         for (int i = 0; i < gBoxes.size(); i++) {
             boolean fixed = i < gMasks.size() && (gMasks.get(i) & Node.LOCK_ROT) != 0;
-            after.add(fixed ? gBoxes.get(i) : TurnMath.rotated(gBoxes.get(i), gPivot, q));
+            Box b = gBoxes.get(i);
+            if (!fixed && mirror != Mirror.NONE) {
+                Transform m = new Transform(Vec3i.ZERO, Rot.NONE, mirror);
+                Transform aboutPivot = m.withPos(gPivot.sub(m.applyVector(gPivot)));
+                b = b.transformed(aboutPivot);
+            }
+            after.add(fixed ? b : TurnMath.rotated(b, gPivot, q));
         }
-        return new Preview(gBoxes, after, null, null, null, false);
+        GhostTransform ghost = gOwners.isEmpty() ? null : new GhostTransform(gOwners, gPivot, Vec3i.ZERO, Rot.NONE.rotate(q), mirror);
+        return new Preview(gBoxes, after, null, null, null, false, ghost);
+    }
+
+    private Preview mirrorPreview(Mirror mirror) {
+        List<Box> after = new ArrayList<>();
+        Transform m = new Transform(Vec3i.ZERO, Rot.NONE, mirror);
+        Transform aboutPivot = m.withPos(gPivot.sub(m.applyVector(gPivot)));
+        for (Box b : gBoxes) {
+            after.add(mirror == Mirror.NONE ? b : b.transformed(aboutPivot));
+        }
+        GhostTransform ghost = gOwners.isEmpty() ? null : new GhostTransform(gOwners, gPivot, Vec3i.ZERO, Rot.NONE, mirror);
+        return new Preview(gBoxes, after, null, null, null, false, ghost);
     }
 
     private static String signed(int v) {
