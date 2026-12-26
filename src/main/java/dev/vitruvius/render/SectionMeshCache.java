@@ -165,6 +165,7 @@ public final class SectionMeshCache {
 
     private volatile long lastSceneVersion = -1L;
     private volatile LayerView lastLayerView;
+    private volatile boolean lastShowDiffs;
     private volatile boolean pendingClear;
 
     private volatile int meshBatchTotal;
@@ -183,6 +184,7 @@ public final class SectionMeshCache {
         diffBatchTotal = 0;
         diffBatchDone = 0;
         lastSceneVersion = -1L;
+        lastShowDiffs = false;
     }
 
     public void invalidateSection(long sectionKey) {
@@ -274,8 +276,14 @@ public final class SectionMeshCache {
 
         LayerView layers = layerState.read();
         boolean layersChanged = !layers.equals(lastLayerView);
+        boolean diffsEnabledNow = showDiffs && !lastShowDiffs;
+        lastShowDiffs = showDiffs;
         long sceneVer = scene.version();
         boolean sceneChanged = sceneVer != lastSceneVersion;
+
+        if (diffsEnabledNow) {
+            dirtyDiffs.addAll(sections.keySet());
+        }
 
         if (layersChanged || sceneChanged) {
             Set<Long> populated = scene.populatedSections();

@@ -152,6 +152,11 @@ public final class VitruviusWorldRenderer {
             int maxSec = level.getMaxSectionY();
             for (int sy = minSec; sy <= maxSec; sy++) {
                 CACHE.invalidateWorldSection(cx, sy, cz);
+                // Neighbor sections need border-face diff culling refreshed once this chunk loads.
+                CACHE.invalidateDiffSection(cx - 1, sy, cz);
+                CACHE.invalidateDiffSection(cx + 1, sy, cz);
+                CACHE.invalidateDiffSection(cx, sy, cz - 1);
+                CACHE.invalidateDiffSection(cx, sy, cz + 1);
             }
         });
 

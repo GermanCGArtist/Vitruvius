@@ -166,6 +166,23 @@ public final class GhostPreviewCache {
         knownSizes.clear();
     }
 
+    /** Canonical collision-free cache key for a mixed-section moving-owner subset. */
+    static String mixedSectionKey(long sceneVersion, int sx, int sy, int sz, Set<UUID> movingOwners) {
+        StringBuilder sb = new StringBuilder(64);
+        sb.append(sceneVersion).append(':').append(sx).append(',').append(sy).append(',').append(sz).append(':');
+        if (movingOwners != null && !movingOwners.isEmpty()) {
+            List<String> ids = new ArrayList<>(movingOwners.size());
+            for (UUID id : movingOwners) {
+                if (id != null) ids.add(id.toString());
+            }
+            ids.sort(String::compareTo);
+            for (int i = 0; i < ids.size(); i++) {
+                if (i > 0) sb.append(',');
+                sb.append(ids.get(i));
+            }
+        }
+        return sb.toString();
+    }
     /** Clears cached mixed boundary sections (e.g. when a gizmo drag ends or scene changes). */
     public void clearMixed() {
         pendingMixed.clear();
@@ -207,7 +224,7 @@ public final class GhostPreviewCache {
             mixedSections.clear();
             pendingMixed.clear();
         }
-        String key = sver + ":" + sx + "," + sy + "," + sz + ":" + movingOwners.hashCode();
+        String key = mixedSectionKey(sver, sx, sy, sz, movingOwners);
         MixedSection cached = mixedSections.get(key);
         if (cached != null) return cached.section;
         if (inFlightMixed.add(key)) {

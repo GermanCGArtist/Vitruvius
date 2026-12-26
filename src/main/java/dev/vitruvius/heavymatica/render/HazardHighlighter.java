@@ -278,7 +278,8 @@ public final class HazardHighlighter {
         int n = Math.min(boxes.length, isLava.length);
         for (int i = 0; i < n; i++) {
             if (frustum != null && !frustum.isVisible(boxes[i])) continue;
-            Gizmos.cuboid(boxes[i], isLava[i] ? LAVA : WATER);
+            // Water/lava hazards sit behind opaque ground or water surfaces inside un-cut DIG pits.
+            Gizmos.cuboid(boxes[i], isLava[i] ? LAVA : WATER).setAlwaysOnTop();
         }
     }
 }

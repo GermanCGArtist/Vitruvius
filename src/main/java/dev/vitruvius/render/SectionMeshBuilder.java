@@ -201,6 +201,15 @@ public final class SectionMeshBuilder {
         );
     }
 
+    /** Classifies the world-vs-schematic mismatch color ({@code 0} when matching). */
+    public static int classifyDiff(BlockState expected, BlockState actual) {
+        if (expected == null || actual == null) return 0;
+        if (expected.isAir()) return actual.isAir() ? 0 : DIFF_EXTRA;
+        if (actual.isAir()) return DIFF_MISSING;
+        if (actual.getBlock() != expected.getBlock()) return DIFF_WRONG_BLOCK;
+        return actual.equals(expected) ? 0 : DIFF_WRONG_STATE;
+    }
+
     /**
      * Computes world-diff overlays for a section by comparing {@link LiveScene} against a thread-safe
      * {@code 18x18x18} padded world snapshot (index {@code ((y+1)*18 + (z+1))*18 + (x+1)} for
@@ -234,28 +243,12 @@ public final class SectionMeshBuilder {
             if ((lx | ly | lz) < 0 || lx >= 16 || ly >= 16 || lz >= 16) return;
 
             BlockState actual = paddedWorld[((ly + 1) * 18 + (lz + 1)) * 18 + (lx + 1)];
-            if (actual == null) return;
+            int diff = classifyDiff(expected, actual);
+            if (diff == 0) return;
             int idx = (ly << 8) | (lz << 4) | lx;
-
-            if (expected.isAir()) {
-                if (!actual.isAir()) {
-                    diffGrid[idx] = DIFF_EXTRA;
-                    diffShapeState[idx] = actual;
-                    any[0] = true;
-                }
-            } else if (actual.isAir()) {
-                diffGrid[idx] = DIFF_MISSING;
-                diffShapeState[idx] = expected;
-                any[0] = true;
-            } else if (actual.getBlock() != expected.getBlock()) {
-                diffGrid[idx] = DIFF_WRONG_BLOCK;
-                diffShapeState[idx] = expected;
-                any[0] = true;
-            } else if (!actual.equals(expected)) {
-                diffGrid[idx] = DIFF_WRONG_STATE;
-                diffShapeState[idx] = expected;
-                any[0] = true;
-            }
+            diffGrid[idx] = diff;
+            diffShapeState[idx] = diff == DIFF_EXTRA ? actual : expected;
+            any[0] = true;
         });
 
         if (!any[0]) return List.of();
@@ -284,6 +277,9 @@ public final class SectionMeshBuilder {
                     int idx = (ly << 8) | (lz << 4) | lx;
                     int color = diffGrid[idx];
                     if (color == 0) continue;
+                    int wx = baseX + lx;
+                    int wy = baseY + ly;
+                    int wz = baseZ + lz;
 
                     for (int d = 0; d < 6; d++) {
                         Direction dir = DIRS[d];
@@ -291,20 +287,40 @@ public final class SectionMeshBuilder {
                         int ny = ly + dir.getStepY();
                         int nz = lz + dir.getStepZ();
                         boolean inBounds = nx >= 0 && ny >= 0 && nz >= 0 && nx < 16 && ny < 16 && nz < 16;
-                        int nIdx = inBounds ? ((ny << 8) | (nz << 4) | nx) : -1;
-                        int nColor = inBounds ? diffGrid[nIdx] : 0;
-                        blockedBySameFull[d] = inBounds && nColor == color && fullCubeDiff[nIdx];
-                        if (!inBounds || nColor == 0) {
-                            BlockState neighborActual = paddedWorld[((ny + 1) * 18 + (nz + 1)) * 18 + (nx + 1)];
+                        BlockState neighborActual = paddedWorld[((ny + 1) * 18 + (nz + 1)) * 18 + (nx + 1)];
+                        int nColor = 0;
+                        boolean nFull = false;
+                        if (inBounds) {
+                            int nIdx = (ny << 8) | (nz << 4) | nx;
+                            nColor = diffGrid[nIdx];
+                            nFull = nColor != 0 && fullCubeDiff[nIdx];
+                        } else if (neighborActual != null) {
+                            // Cull matching full-cube diff faces seamlessly across 16x16x16 section seams.
+                            int nwx = wx + dir.getStepX();
+                            int nwy = wy + dir.getStepY();
+                            int nwz = wz + dir.getStepZ();
+                            if (layers.contains(nwx, nwy, nwz)) {
+                                String nStr = scene.blockStateAt(nwx, nwy, nwz);
+                                if (nStr != null) {
+                                    BlockState nExpected = parseCache.computeIfAbsent(nStr, BlockParsing::parse);
+                                    if (nExpected != null) {
+                                        nColor = classifyDiff(nExpected, neighborActual);
+                                        if (nColor == color) {
+                                            BlockState nShapeState = nColor == DIFF_EXTRA ? neighborActual : nExpected;
+                                            VoxelShape nShape = safeShape(nShapeState, EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+                                            nFull = !nShape.isEmpty() && Block.isShapeFullBlock(nShape);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        blockedBySameFull[d] = nColor == color && nFull;
+                        if (nColor == 0) {
                             blockedBySolidWorld[d] = neighborActual != null && neighborActual.isSolidRender();
                         } else {
                             blockedBySolidWorld[d] = false;
                         }
                     }
-
-                    int wx = baseX + lx;
-                    int wy = baseY + ly;
-                    int wz = baseZ + lz;
                     if (fullCubeDiff[idx]) {
                         int mask = computeFullBoxFaceMask(blockedBySameFull, blockedBySolidWorld);
                         if (mask != 0) {
@@ -370,25 +386,11 @@ public final class SectionMeshBuilder {
             int idx = (ly << 8) | (lz << 4) | lx;
             worldOpaque[idx] = (byte) (actual.isSolidRender() ? 1 : 2);
 
-            if (expected.isAir()) {
-                if (!actual.isAir()) {
-                    diffGrid[idx] = DIFF_EXTRA;
-                    diffShapeState[idx] = actual;
-                    any[0] = true;
-                }
-            } else if (actual.isAir()) {
-                diffGrid[idx] = DIFF_MISSING;
-                diffShapeState[idx] = expected;
-                any[0] = true;
-            } else if (actual.getBlock() != expected.getBlock()) {
-                diffGrid[idx] = DIFF_WRONG_BLOCK;
-                diffShapeState[idx] = expected;
-                any[0] = true;
-            } else if (!actual.equals(expected)) {
-                diffGrid[idx] = DIFF_WRONG_STATE;
-                diffShapeState[idx] = expected;
-                any[0] = true;
-            }
+            int diff = classifyDiff(expected, actual);
+            if (diff == 0) return;
+            diffGrid[idx] = diff;
+            diffShapeState[idx] = diff == DIFF_EXTRA ? actual : expected;
+            any[0] = true;
         });
 
         if (!any[0]) return List.of();
