@@ -558,6 +558,11 @@ public final class PropertiesWindow {
     private static java.nio.file.Path cachedLasmPath;
     private static long cachedLasmMtime;
     private static dev.vitruvius.editor.io.AssemblyIo.Lasm cachedLasm;
+    private static UUID cachedReadoutNode;
+    private static java.nio.file.Path cachedReadoutPath;
+    private static long cachedReadoutMtime;
+    private static java.util.Map<String, com.google.gson.JsonElement> cachedReadoutOverrides;
+    private static java.util.Map<String, Object> cachedReadouts = java.util.Map.of();
 
     private static dev.vitruvius.editor.io.AssemblyIo.Lasm cachedLasm(java.nio.file.Path file) {
         if (file == null || !java.nio.file.Files.isRegularFile(file)) return null;
@@ -604,86 +609,209 @@ public final class PropertiesWindow {
         }
         if (inputs.isEmpty()) return;
         Ui.section("Assembly Parameters");
+        java.util.Map<String, Object> readouts = resolveAssemblyReadouts(a, file, lasm, inputs);
+        List<dev.vitruvius.editor.workbench.AssemblyGraph.Node> ungrouped = new java.util.ArrayList<>();
+        java.util.Map<String, List<dev.vitruvius.editor.workbench.AssemblyGraph.Node>> folders = new java.util.LinkedHashMap<>();
         for (var gn : inputs) {
-            String key = gn.id;
-            com.google.gson.JsonElement ov = a.paramOverrides().get(key);
-            boolean hasOverride = ov != null && !ov.isJsonNull();
-            ImGui.pushID("hda_" + key);
-            ImGui.text(gn.name != null && !gn.name.isBlank() ? gn.name : key);
-            switch (gn.op) {
-                case NUMBER_INPUT -> {
-                    var control = dev.vitruvius.editor.workbench.PythonNode.exposedControl(lasm.graph, gn);
-                    double value = hasOverride && ov.isJsonPrimitive() && ov.getAsJsonPrimitive().isNumber()
-                            ? ov.getAsDouble() : gn.value;
-                    ImGui.setNextItemWidth(-42 * Ui.s());
-                    if (control != null && control.type() == dev.vitruvius.editor.workbench.PythonNode.ParamType.CHOICE
-                            && !control.choices().isEmpty()) {
-                        int current = Math.clamp((int) Math.round(value), 0, control.choices().size() - 1);
-                        if (ImGui.beginCombo("##v", control.choices().get(current))) {
-                            for (int i = 0; i < control.choices().size(); i++) {
-                                if (ImGui.selectable(control.choices().get(i) + "##" + i, current == i))
-                                    s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(i));
-                            }
-                            ImGui.endCombo();
-                        }
-                    } else if (control != null && control.type() == dev.vitruvius.editor.workbench.PythonNode.ParamType.BOOL) {
-                        if (ImGui.checkbox("##v", value != 0))
-                            s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(value == 0 ? 1 : 0));
-                    } else if (gn.integer || control != null
-                            && control.type() == dev.vitruvius.editor.workbench.PythonNode.ParamType.INT) {
-                        int[] buffer = {(int) Math.round(value)};
-                        if (ImGui.dragInt("##v", buffer, 0.2f))
-                            s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(buffer[0]));
-                    } else {
-                        float[] buffer = {(float) value};
-                        if (ImGui.dragFloat("##v", buffer, 0.05f, -Float.MAX_VALUE, Float.MAX_VALUE, "%.4g")
-                                && Float.isFinite(buffer[0]))
-                            s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(buffer[0]));
-                    }
-                }
-                case VECTOR_INPUT -> {
-                    dev.vitruvius.editor.workbench.Vec3d def = gn.vector != null ? gn.vector : dev.vitruvius.editor.workbench.Vec3d.ZERO;
-                    float[] buf = {(float) def.x(), (float) def.y(), (float) def.z()};
-                    if (hasOverride && ov.isJsonArray() && ov.getAsJsonArray().size() >= 3) {
-                        var arr = ov.getAsJsonArray();
-                        buf[0] = arr.get(0).getAsFloat();
-                        buf[1] = arr.get(1).getAsFloat();
-                        buf[2] = arr.get(2).getAsFloat();
-                    }
-                    ImGui.setNextItemWidth(-42 * Ui.s());
-                    if (ImGui.dragFloat3("##v", buf, 0.05f, -Float.MAX_VALUE, Float.MAX_VALUE, "%.4g")
-                            && Float.isFinite(buf[0]) && Float.isFinite(buf[1]) && Float.isFinite(buf[2])) {
-                        var arr = new com.google.gson.JsonArray();
-                        arr.add((double) buf[0]);
-                        arr.add((double) buf[1]);
-                        arr.add((double) buf[2]);
-                        s.setAssetControl(a, key, arr);
-                    }
-                }
-                case BLOCK_STATE_INPUT -> {
-                    String val = hasOverride && ov.isJsonPrimitive() ? ov.getAsString() : (gn.block != null ? gn.block : "minecraft:stone");
-                    imgui.type.ImString buf = new imgui.type.ImString(val, 256);
-                    ImGui.setNextItemWidth(-42 * Ui.s());
-                    if (ImGui.inputText("##v", buf, imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue) && !buf.get().equals(val)) {
-                        s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(buf.get().trim()));
-                    }
-                }
-                default -> {}
-            }
-            if (gn.op == dev.vitruvius.editor.workbench.AssemblyGraph.Op.VECTOR_INPUT) {
-                boolean picking = a.id().equals(s.assetPointOwner) && key.equals(s.assetPointControl);
-                if (ImGui.smallButton(picking ? "Cancel picking" : "Pick point in viewport")) {
-                    s.assetPointOwner = picking ? null : a.id();
-                    s.assetPointControl = picking ? null : key;
-                }
-                if (picking) Ui.smallDim("Click a surface in the viewport.");
-            }
-            if (hasOverride) {
-                ImGui.sameLine();
-                if (ImGui.smallButton("Reset")) s.setAssetControl(a, key, null);
-            }
-            ImGui.popID();
+            String folder = gn.paramUi != null ? gn.paramUi.folder.strip() : "";
+            if (folder.isEmpty()) ungrouped.add(gn);
+            else folders.computeIfAbsent(folder, ignored -> new java.util.ArrayList<>()).add(gn);
         }
+        for (var gn : ungrouped) drawAssemblyParameter(s, a, lasm, gn, readouts);
+        for (var entry : folders.entrySet()) {
+            String folder = entry.getKey();
+            if (ImGui.collapsingHeader(folder + "##hda_folder_" + a.id(), imgui.flag.ImGuiTreeNodeFlags.DefaultOpen)) {
+                for (var gn : entry.getValue()) drawAssemblyParameter(s, a, lasm, gn, readouts);
+            }
+        }
+    }
+
+    private static java.util.Map<String, Object> resolveAssemblyReadouts(
+            AssemblyNode a, java.nio.file.Path file, dev.vitruvius.editor.io.AssemblyIo.Lasm lasm,
+            List<dev.vitruvius.editor.workbench.AssemblyGraph.Node> inputs) {
+        boolean anyReadOnly = false;
+        for (var gn : inputs) {
+            if (gn.paramUi != null && gn.paramUi.readOnly) { anyReadOnly = true; break; }
+        }
+        if (!anyReadOnly) return java.util.Map.of();
+        var overrides = a.paramOverrides();
+        if (a.id().equals(cachedReadoutNode) && java.util.Objects.equals(file, cachedReadoutPath)
+                && cachedLasmMtime == cachedReadoutMtime && java.util.Objects.equals(overrides, cachedReadoutOverrides)) {
+            return cachedReadouts;
+        }
+        java.util.Map<String, Object> out = new java.util.HashMap<>();
+        long deadline = System.nanoTime() + 100_000_000L;
+        try {
+            var dir = file != null ? file.getParent() : null;
+            dev.vitruvius.editor.workbench.GraphEvaluator.Sources src = dir != null
+                    ? new dev.vitruvius.editor.workbench.WorkbenchFiles(dir)
+                    : path -> new dev.vitruvius.editor.workbench.GraphEvaluator.Geometry();
+            var eval = new dev.vitruvius.editor.workbench.GraphEvaluator(lasm.graph, src, overrides)
+                    .cancelWhen(() -> System.nanoTime() > deadline);
+            for (var gn : inputs) {
+                if (gn.paramUi == null || !gn.paramUi.readOnly) continue;
+                try { out.put(gn.id, eval.evaluate(gn.id)); }
+                catch (RuntimeException ignored) { }
+            }
+        } catch (RuntimeException ignored) { }
+        cachedReadoutNode = a.id();
+        cachedReadoutPath = file;
+        cachedReadoutMtime = cachedLasmMtime;
+        cachedReadoutOverrides = new java.util.LinkedHashMap<>(overrides);
+        cachedReadouts = java.util.Map.copyOf(out);
+        return cachedReadouts;
+    }
+
+    private static void drawAssemblyParameter(
+            EditorSession s, AssemblyNode a, dev.vitruvius.editor.io.AssemblyIo.Lasm lasm,
+            dev.vitruvius.editor.workbench.AssemblyGraph.Node gn, java.util.Map<String, Object> readouts) {
+        String key = gn.id;
+        var ui = gn.paramUi;
+        String label = gn.name != null && !gn.name.isBlank() ? gn.name : key;
+        String unit = ui != null ? ui.unit.strip() : "";
+        String tooltip = ui != null ? ui.tooltip : "";
+        com.google.gson.JsonElement ov = a.paramOverrides().get(key);
+        boolean hasOverride = ov != null && !ov.isJsonNull();
+        ImGui.pushID("hda_" + key);
+
+        if (ui != null && ui.readOnly) {
+            ImGui.text(label);
+            if (!tooltip.isBlank()) Ui.tooltip(tooltip);
+            Object val = readouts.containsKey(key) ? readouts.get(key) : switch (gn.op) {
+                case NUMBER_INPUT -> ui.clamp(gn.value, gn.integer);
+                case VECTOR_INPUT -> ui.clamp(gn.vector);
+                case BLOCK_STATE_INPUT -> gn.block;
+                default -> gn.value;
+            };
+            String text = dev.vitruvius.editor.workbench.ParamUiSpec.formatReadout(gn, val);
+            ImGui.beginDisabled();
+            ImGui.setNextItemWidth(-1);
+            ImString ro = new ImString(text, 256);
+            ImGui.inputText("##v", ro, ImGuiInputTextFlags.ReadOnly);
+            ImGui.endDisabled();
+            if (!tooltip.isBlank()) Ui.tooltip(tooltip);
+            ImGui.popID();
+            return;
+        }
+
+        ImGui.text(label);
+        if (!tooltip.isBlank()) Ui.tooltip(tooltip);
+        if (!unit.isEmpty()) {
+            ImGui.sameLine();
+            Ui.smallDim("(" + unit + ")");
+        }
+        switch (gn.op) {
+            case NUMBER_INPUT -> {
+                var control = dev.vitruvius.editor.workbench.PythonNode.exposedControl(lasm.graph, gn);
+                double raw = hasOverride && ov.isJsonPrimitive() && ov.getAsJsonPrimitive().isNumber()
+                        ? ov.getAsDouble() : gn.value;
+                boolean isInt = gn.integer || (control != null && control.type() == dev.vitruvius.editor.workbench.PythonNode.ParamType.INT);
+                double value = ui != null ? ui.clamp(raw, isInt) : raw;
+                Double min = ui != null && ui.min != null ? ui.min : (control != null ? control.min() : null);
+                Double max = ui != null && ui.max != null ? ui.max : (control != null ? control.max() : null);
+                ImGui.setNextItemWidth(-42 * Ui.s());
+                if (control != null && control.type() == dev.vitruvius.editor.workbench.PythonNode.ParamType.CHOICE
+                        && !control.choices().isEmpty()) {
+                    int current = Math.clamp((int) Math.round(value), 0, control.choices().size() - 1);
+                    if (ImGui.beginCombo("##v", control.choices().get(current))) {
+                        for (int i = 0; i < control.choices().size(); i++) {
+                            if (ImGui.selectable(control.choices().get(i) + "##" + i, current == i))
+                                s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(i));
+                        }
+                        ImGui.endCombo();
+                    }
+                } else if (control != null && control.type() == dev.vitruvius.editor.workbench.PythonNode.ParamType.BOOL) {
+                    if (ImGui.checkbox("##v", value != 0))
+                        s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(value == 0 ? 1 : 0));
+                } else if (isInt) {
+                    int cur = (int) Math.round(value);
+                    int[] buffer = {cur};
+                    boolean edited;
+                    if (min != null && max != null && Math.ceil(min) <= Math.floor(max)) {
+                        edited = ImGui.sliderInt("##v", buffer, (int) Math.ceil(min), (int) Math.floor(max));
+                    } else {
+                        float speed = ui != null && ui.step > 0 ? Math.max(0.1f, (float) ui.step) : 0.2f;
+                        int lo = min != null ? (int) Math.ceil(min) : Integer.MIN_VALUE;
+                        int hi = max != null ? (int) Math.floor(max) : Integer.MAX_VALUE;
+                        edited = ImGui.dragInt("##v", buffer, speed, lo, hi);
+                    }
+                    if (edited) {
+                        double next = ui != null ? ui.snap(buffer[0], true) : buffer[0];
+                        if (min != null) next = Math.max(Math.ceil(min), next);
+                        if (max != null) next = Math.min(Math.floor(max), next);
+                        int finalNext = (int) Math.round(next);
+                        if (finalNext != cur) s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(finalNext));
+                    }
+                } else {
+                    float[] buffer = {(float) value};
+                    boolean edited;
+                    if (min != null && max != null && min <= max) {
+                        edited = ImGui.sliderFloat("##v", buffer, min.floatValue(), max.floatValue(), "%.4g");
+                    } else {
+                        float speed = ui != null && ui.step > 0 ? (float) ui.step : 0.05f;
+                        float lo = min != null ? min.floatValue() : -Float.MAX_VALUE;
+                        float hi = max != null ? max.floatValue() : Float.MAX_VALUE;
+                        edited = ImGui.dragFloat("##v", buffer, speed, lo, hi, "%.4g");
+                    }
+                    if (edited && Float.isFinite(buffer[0])) {
+                        double next = ui != null ? ui.snap(buffer[0], false) : buffer[0];
+                        if (min != null) next = Math.max(min, next);
+                        if (max != null) next = Math.min(max, next);
+                        if (next != value) s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(next));
+                    }
+                }
+            }
+            case VECTOR_INPUT -> {
+                dev.vitruvius.editor.workbench.Vec3d def = gn.vector != null ? gn.vector : dev.vitruvius.editor.workbench.Vec3d.ZERO;
+                float[] buf = {(float) def.x(), (float) def.y(), (float) def.z()};
+                if (hasOverride && ov.isJsonArray() && ov.getAsJsonArray().size() >= 3) {
+                    var arr = ov.getAsJsonArray();
+                    buf[0] = arr.get(0).getAsFloat();
+                    buf[1] = arr.get(1).getAsFloat();
+                    buf[2] = arr.get(2).getAsFloat();
+                }
+                if (ui != null) {
+                    buf[0] = (float) ui.clamp(buf[0], false);
+                    buf[1] = (float) ui.clamp(buf[1], false);
+                    buf[2] = (float) ui.clamp(buf[2], false);
+                }
+                float lo = ui != null && ui.min != null ? ui.min.floatValue() : -Float.MAX_VALUE;
+                float hi = ui != null && ui.max != null ? ui.max.floatValue() : Float.MAX_VALUE;
+                float speed = ui != null && ui.step > 0 ? (float) ui.step : 0.05f;
+                ImGui.setNextItemWidth(-42 * Ui.s());
+                if (ImGui.dragFloat3("##v", buf, speed, lo, hi, "%.4g")
+                        && Float.isFinite(buf[0]) && Float.isFinite(buf[1]) && Float.isFinite(buf[2])) {
+                    var arr = new com.google.gson.JsonArray();
+                    arr.add(ui != null ? ui.snap(buf[0], false) : (double) buf[0]);
+                    arr.add(ui != null ? ui.snap(buf[1], false) : (double) buf[1]);
+                    arr.add(ui != null ? ui.snap(buf[2], false) : (double) buf[2]);
+                    s.setAssetControl(a, key, arr);
+                }
+            }
+            case BLOCK_STATE_INPUT -> {
+                String val = hasOverride && ov.isJsonPrimitive() ? ov.getAsString() : (gn.block != null ? gn.block : "minecraft:stone");
+                imgui.type.ImString buf = new imgui.type.ImString(val, 256);
+                ImGui.setNextItemWidth(-42 * Ui.s());
+                if (ImGui.inputText("##v", buf, imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue) && !buf.get().equals(val)) {
+                    s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(buf.get().trim()));
+                }
+            }
+            default -> {}
+        }
+        if (!tooltip.isBlank()) Ui.tooltip(tooltip);
+        if (gn.op == dev.vitruvius.editor.workbench.AssemblyGraph.Op.VECTOR_INPUT) {
+            boolean picking = a.id().equals(s.assetPointOwner) && key.equals(s.assetPointControl);
+            if (ImGui.smallButton(picking ? "Cancel picking" : "Pick point in viewport")) {
+                s.assetPointOwner = picking ? null : a.id();
+                s.assetPointControl = picking ? null : key;
+            }
+            if (picking) Ui.smallDim("Click a surface in the viewport.");
+        }
+        if (hasOverride) {
+            ImGui.sameLine();
+            if (ImGui.smallButton("Reset")) s.setAssetControl(a, key, null);
+        }
+        ImGui.popID();
     }
 
     private static void areaBody(EditorSession s, ExternalNode e, boolean locked) {

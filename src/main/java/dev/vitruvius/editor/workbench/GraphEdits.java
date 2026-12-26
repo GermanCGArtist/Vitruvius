@@ -597,6 +597,7 @@ public final class GraphEdits {
     static void promote(Node node) {
         if (!canPromote(node)) throw new IllegalArgumentException("Select an unwired constant");
         node.op = parameterOp(node.type());
+        if (ParamUiSpec.supports(node.op) && node.paramUi == null) node.paramUi = new ParamUiSpec();
     }
 
     /** Sockets that only take whole numbers: a Value made for them is an Integer, like Houdini's int parameters. */

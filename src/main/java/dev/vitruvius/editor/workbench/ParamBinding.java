@@ -120,6 +120,7 @@ public final class ParamBinding {
         if (SWITCHES.contains(key)) return new ParamBinding(at, node, key, -1, Kind.BOOL, List.of(), null, null, null);
         boolean own = NodeRefs.VALUE.equals(key) && NodeRefs.hasValue(node);
         if (!own && !node.sockets().contains(key)) return broken(at, node.name + " has no parameter " + key);
+        if (own && node.paramUi != null && node.paramUi.readOnly) return broken(at, node.name + " is read-only");
         Type type = NodeRefs.paramType(node, key);
         if (c >= 0 && type != Type.VECTOR) return broken(at, node.name + " / " + NodeRefs.label(node, key) + " is not a vector");
         String suffix = c < 0 ? "" : "." + "xyz".charAt(c);
@@ -190,17 +191,34 @@ public final class ParamBinding {
     }
 
     private static ParamBinding typed(Origin at, Node node, String key, int c, Type type) {
-        if (type == Type.VECTOR) return new ParamBinding(at, node, key, c, c < 0 ? Kind.VECTOR : Kind.NUMBER, List.of(), null, null, null);
+        Double uiMin = node.paramUi != null ? node.paramUi.min : null;
+        Double uiMax = node.paramUi != null ? node.paramUi.max : null;
+        if (type == Type.VECTOR) return new ParamBinding(at, node, key, c, c < 0 ? Kind.VECTOR : Kind.NUMBER, List.of(), uiMin, uiMax, null);
         if (type == Type.BLOCK_STATE) return new ParamBinding(at, node, key, -1, Kind.BLOCK, List.of(), null, null, null);
         if (type != Type.NUMBER) return broken(at, node.name + " / " + NodeRefs.label(node, key) + " has no value of its own");
         PythonNode.Param p = PythonNode.socketControl(node, key);
         if (p == null && node.op == Op.NUMBER_INPUT) p = control(at, node);
         if (p != null) {
             Kind kind = switch (p.type()) { case INT -> Kind.INTEGER; case BOOL -> Kind.BOOL; case CHOICE -> Kind.CHOICE; case BLOCK -> Kind.BLOCK; default -> Kind.NUMBER; };
-            return new ParamBinding(at, node, key, -1, kind, p.choices(), p.min(), p.max(), null);
+            Double low = tightenMin(p.min(), uiMin);
+            Double high = tightenMax(p.max(), uiMax);
+            if (low != null && high != null && low > high) { low = p.min(); high = p.max(); }
+            return new ParamBinding(at, node, key, -1, kind, p.choices(), low, high, null);
         }
         boolean whole = node.integer && node.op != Op.PYTHON || Set.of("count", "seed", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2", "axis", "octaves").contains(key);
-        return new ParamBinding(at, node, key, -1, whole ? Kind.INTEGER : Kind.NUMBER, List.of(), null, null, null);
+        return new ParamBinding(at, node, key, -1, whole ? Kind.INTEGER : Kind.NUMBER, List.of(), uiMin, uiMax, null);
+    }
+
+    private static Double tightenMin(Double pyMin, Double uiMin) {
+        if (pyMin == null) return uiMin;
+        if (uiMin == null) return pyMin;
+        return Math.max(pyMin, uiMin);
+    }
+
+    private static Double tightenMax(Double pyMax, Double uiMax) {
+        if (pyMax == null) return uiMax;
+        if (uiMax == null) return pyMax;
+        return Math.min(pyMax, uiMax);
     }
     /** An assembly input that feeds a script's parameter behaves like that parameter. Set by resolve() only for its own graph. */
     private static PythonNode.Param control(Origin at, Node input) {

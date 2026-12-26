@@ -212,6 +212,8 @@ public final class AssemblyGraph {
         public Handle.Spec handle;
         public Guide.Spec guide;
         public Annotations.CheckSpec check;
+        /** HDA input UI metadata (min, max, step, folder, tooltip, unit, readOnly). Null outside input nodes. */
+        public ParamUiSpec paramUi;
         /** Curve: control points, Catmull-Rom smoothing and closing; Instance on curve: turn copies along the curve. */
         public List<Vec3d> curvePoints = new ArrayList<>();
         public boolean curveSmooth, curveClosed, curveAlign = true;
@@ -411,6 +413,7 @@ public final class AssemblyGraph {
                 default -> {}
             }
             if (op == Op.CURVE) spline = new SplineSpec();
+            if (ParamUiSpec.supports(op)) paramUi = new ParamUiSpec();
             switch (op) {
                 case CURVE_LINE -> otherVector = new Vec3d(16,0,0);
                 case GUIDE -> { guide = new Guide.Spec(); otherVector = new Vec3d(8,0,0); value = 4; }
@@ -456,6 +459,7 @@ public final class AssemblyGraph {
                 copy.handle = handle == null ? null : handle.copy();
                 copy.guide = guide == null ? null : guide.copy();
                 copy.check = check == null ? null : check.copy();
+                copy.paramUi = paramUi == null ? null : paramUi.copy();
                 copy.pyParams = pyParams == null ? new LinkedHashMap<>() : new LinkedHashMap<>(pyParams);
                 copy.edits = new ArrayList<>(edits);
                 copy.paint = paint == null ? new ArrayList<>() : new ArrayList<>(paint);
@@ -572,6 +576,12 @@ public final class AssemblyGraph {
             if (n.handle != null) n.handle.repair();
             if (n.guide != null) n.guide.repair();
             if (n.check != null) n.check.repair();
+            if (ParamUiSpec.supports(n.op)) {
+                if (n.paramUi == null) n.paramUi = new ParamUiSpec();
+                n.paramUi.repair();
+            } else {
+                n.paramUi = null;
+            }
             if (n.op == Op.MASK && n.pattern == null) n.pattern = "";
             n.faces &= BlockMask.ALL_FACES;
             if (n.switchType == null) n.switchType = Type.GEOMETRY;
