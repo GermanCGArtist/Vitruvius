@@ -1,0 +1,550 @@
+# ==============================================================================
+# DAM GENERATOR — HDA v1 (PURE NATIVE VITRUVIUS NODES, ZERO PYTHON)
+#
+# Replicates the stepped embankment designs from basic_dam_side_a 2 and
+# basic_dam_corner_a as a fully parametric, mirrorable Liskov/Vitruvius HDA:
+#   - Mode 0: Straight (mirrored around Center_Width, expandable Length)
+#   - Mode 1: 90° Turn (outer chamfered corner + gap + trimmed inner corner
+#             + asymmetric Leg_A_Length (+X) and Leg_B_Length (+Z))
+#   - Mode 2: Straight + End Caps (outer corners capping both ends)
+#   - Mode 3: Standalone Outer Corner (Image 2 notch, sharp, or rounded)
+#   - Mode 4: Standalone Inner Corner (two Image 1 slopes joined at 90°,
+#             unseen buried blocks saved via exact disjoint L-layers)
+#   - Mode 5: Straight + Filled End Caps (bridge abutment filling across
+#             Center_Width with configurable road/rail cutout or optional
+#             Cutout_Geometry schematic input)
+#   - Enderman security: Backing_Thickness stone-brick shell directly beneath
+#             every surface step (clipped at y=0, default 3 matching Image 1)
+#   - Safe weathering: Surface blocks are tagged with group "dam_surface"
+#             so Surface_Mix_Block never alters Backing_Block even if identical
+# ==============================================================================
+
+# Root-level exposed HDA controls (visible when opened directly & exported in manifest)
+top_mode      = number_input      name="Mode"                integer=true value=0  paramUi.min=0  paramUi.max=5     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="0=Straight, 1=90 deg Turn, 2=Straight+Open Caps, 3=Outer Corner, 4=Inner Corner, 5=Filled End Caps (Abutment)."
+top_cap_ends  = number_input      name="Cap_Ends"            integer=true value=0  paramUi.min=0  paramUi.max=2     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="For Mode 5: 0=Both ends capped, 1=Start (-X) only, 2=End (+X) only."
+top_mirror    = number_input      name="Mirror"              integer=true value=1  paramUi.min=0  paramUi.max=1     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="1=Mirror embankment across Center_Width (Modes 0 and 2), 0=Single side."
+top_length    = number_input      name="Length"              integer=true value=16 paramUi.min=1  paramUi.max=256   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Straight segment length (Modes 0, 2, and 5)."
+top_leg_a     = number_input      name="Leg_A_Length"        integer=true value=8  paramUi.min=0  paramUi.max=128   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Approach leg length along +X in 90 deg Turn mode."
+top_leg_b     = number_input      name="Leg_B_Length"        integer=true value=8  paramUi.min=0  paramUi.max=128   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Approach leg length along +Z in 90 deg Turn mode."
+top_width     = number_input      name="Center_Width"        integer=true value=5  paramUi.min=0  paramUi.max=64    paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Corridor gap width between mirrored embankments (road/railway)."
+top_deck      = number_input      name="Fill_Center_Deck"    integer=true value=0  paramUi.min=0  paramUi.max=1     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="0=Open air gap, 1=Fill flat top deck at crest height with stone-brick backing."
+
+top_cut_on    = number_input      name="Cutout_Enable"       integer=true value=1  paramUi.min=0  paramUi.max=1     paramUi.step=1 paramUi.folder="Cutout"    paramUi.tooltip="For Mode 5: 1=Carve road/bridge cutout from filled end cap(s), 0=Solid filled cap."
+top_cut_w     = number_input      name="Cutout_Width"        integer=true value=0  paramUi.min=0  paramUi.max=64    paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Cutout width along Z (0 = auto-match Center_Width)."
+top_cut_h     = number_input      name="Cutout_Height"       integer=true value=3  paramUi.min=1  paramUi.max=32    paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Cutout height downward from crest minus Cutout_Top_Inset."
+top_cut_top   = number_input      name="Cutout_Top_Inset"    integer=true value=0  paramUi.min=0  paramUi.max=32    paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Blocks kept above cutout (0=open top road/bridge, 1+=tunnel/culvert portal)."
+top_cut_offz  = number_input      name="Cutout_Offset_Z"     integer=true value=0  paramUi.min=-32 paramUi.max=32   paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Shift cutout off-center along Z."
+top_cut_dep   = number_input      name="Cutout_Depth"        integer=true value=0  paramUi.min=0  paramUi.max=64    paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Cutout depth inward from toe (0 = full end-cap depth D)."
+
+top_height    = number_input      name="Height"              integer=true value=8  paramUi.min=2  paramUi.max=32    paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Embankment height (8 matches reference screenshots)."
+top_run       = number_input      name="Step_Run"            integer=true value=1  paramUi.min=1  paramUi.max=4     paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Horizontal blocks per vertical step (1 = 45 deg slope)."
+top_shoulder  = number_input      name="Shoulder_Width"      integer=true value=0  paramUi.min=0  paramUi.max=16    paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Extra flat top row between slope crest and center gap."
+top_bevel     = number_input      name="Corner_Bevel"        integer=true value=1  paramUi.min=0  paramUi.max=2     paramUi.step=1 paramUi.folder="Profile"   paramUi.tooltip="Outer corner style: 0=Sharp square, 1=Screenshot 1-block notch, 2=Rounded quarter-cone."
+top_backing   = number_input      name="Backing_Thickness"   integer=true value=3  paramUi.min=0  paramUi.max=32    paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Enderman-security backing layers beneath each step, clipped at y=0 (3 matches Image 1)."
+
+top_surface   = block_state_input name="Surface_Block"       block="minecraft:coarse_dirt"  paramUi.folder="Materials" paramUi.tooltip="Outer stepped embankment face and optional deck surface."
+top_back_blk  = block_state_input name="Backing_Block"       block="minecraft:stone_bricks" paramUi.folder="Materials" paramUi.tooltip="Enderman-security shell placed underneath surface blocks."
+top_mix_blk   = block_state_input name="Surface_Mix_Block"   block="minecraft:dirt"         paramUi.folder="Materials" paramUi.tooltip="Optional weathering block randomly blended onto surface."
+top_mix_pct   = number_input      name="Surface_Mix_Percent" integer=true value=0  paramUi.min=0  paramUi.max=100   paramUi.step=1 paramUi.folder="Materials" paramUi.unit="%" paramUi.tooltip="Percentage of surface blocks replaced with Surface_Mix_Block."
+top_seed      = number_input      name="Seed"                integer=true value=42 paramUi.min=0  paramUi.max=99999 paramUi.step=1 paramUi.folder="Materials" paramUi.tooltip="Deterministic seed for surface weathering variation."
+
+hda = assembly name="Dam_Generator_HDA"
+enter hda fresh
+
+  # ----------------------------------------------------------------------------
+  # 1. EXPOSED HDA PARAMETERS (24 controls + optional Cutout_Geometry socket)
+  # ----------------------------------------------------------------------------
+  p_mode     = number_input      name="Mode"                integer=true value=0  paramUi.min=0  paramUi.max=5     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="0=Straight, 1=90 deg Turn, 2=Straight+Open Caps, 3=Outer Corner, 4=Inner Corner, 5=Filled End Caps (Abutment)."
+  p_cap_ends = number_input      name="Cap_Ends"            integer=true value=0  paramUi.min=0  paramUi.max=2     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="For Mode 5: 0=Both ends capped, 1=Start (-X) only, 2=End (+X) only."
+  p_mirror   = number_input      name="Mirror"              integer=true value=1  paramUi.min=0  paramUi.max=1     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="1=Mirror embankment across Center_Width (Modes 0 and 2), 0=Single side."
+  p_length   = number_input      name="Length"              integer=true value=16 paramUi.min=1  paramUi.max=256   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Straight segment length (Modes 0, 2, and 5)."
+  p_leg_a    = number_input      name="Leg_A_Length"        integer=true value=8  paramUi.min=0  paramUi.max=128   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Approach leg length along +X in 90 deg Turn mode."
+  p_leg_b    = number_input      name="Leg_B_Length"        integer=true value=8  paramUi.min=0  paramUi.max=128   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Approach leg length along +Z in 90 deg Turn mode."
+  p_width    = number_input      name="Center_Width"        integer=true value=5  paramUi.min=0  paramUi.max=64    paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Corridor gap width between mirrored embankments (road/railway)."
+  p_deck     = number_input      name="Fill_Center_Deck"    integer=true value=0  paramUi.min=0  paramUi.max=1     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="0=Open air gap, 1=Fill flat top deck at crest height with stone-brick backing."
+
+  p_cut_on   = number_input      name="Cutout_Enable"       integer=true value=1  paramUi.min=0  paramUi.max=1     paramUi.step=1 paramUi.folder="Cutout"    paramUi.tooltip="For Mode 5: 1=Carve road/bridge cutout from filled end cap(s), 0=Solid filled cap."
+  p_cut_w    = number_input      name="Cutout_Width"        integer=true value=0  paramUi.min=0  paramUi.max=64    paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Cutout width along Z (0 = auto-match Center_Width)."
+  p_cut_h    = number_input      name="Cutout_Height"       integer=true value=3  paramUi.min=1  paramUi.max=32    paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Cutout height downward from crest minus Cutout_Top_Inset."
+  p_cut_top  = number_input      name="Cutout_Top_Inset"    integer=true value=0  paramUi.min=0  paramUi.max=32    paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Blocks kept above cutout (0=open top road/bridge, 1+=tunnel/culvert portal)."
+  p_cut_offz = number_input      name="Cutout_Offset_Z"     integer=true value=0  paramUi.min=-32 paramUi.max=32   paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Shift cutout off-center along Z."
+  p_cut_dep  = number_input      name="Cutout_Depth"        integer=true value=0  paramUi.min=0  paramUi.max=64    paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Cutout depth inward from toe (0 = full end-cap depth D)."
+  p_cut_geo  = geometry_input    name="Cutout_Geometry"
+
+  p_height   = number_input      name="Height"              integer=true value=8  paramUi.min=2  paramUi.max=32    paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Embankment height (8 matches reference screenshots)."
+  p_run      = number_input      name="Step_Run"            integer=true value=1  paramUi.min=1  paramUi.max=4     paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Horizontal blocks per vertical step (1 = 45 deg slope)."
+  p_shoulder = number_input      name="Shoulder_Width"      integer=true value=0  paramUi.min=0  paramUi.max=16    paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Extra flat top row between slope crest and center gap."
+  p_bevel    = number_input      name="Corner_Bevel"        integer=true value=1  paramUi.min=0  paramUi.max=2     paramUi.step=1 paramUi.folder="Profile"   paramUi.tooltip="Outer corner style: 0=Sharp square, 1=Screenshot 1-block notch, 2=Rounded quarter-cone."
+  p_backing  = number_input      name="Backing_Thickness"   integer=true value=3  paramUi.min=0  paramUi.max=32    paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Enderman-security backing layers beneath each step, clipped at y=0 (3 matches Image 1)."
+
+  p_surface  = block_state_input name="Surface_Block"       block="minecraft:coarse_dirt"  paramUi.folder="Materials" paramUi.tooltip="Outer stepped embankment face and optional deck surface."
+  p_back_blk = block_state_input name="Backing_Block"       block="minecraft:stone_bricks" paramUi.folder="Materials" paramUi.tooltip="Enderman-security shell placed underneath surface blocks."
+  p_mix_blk  = block_state_input name="Surface_Mix_Block"   block="minecraft:dirt"         paramUi.folder="Materials" paramUi.tooltip="Optional weathering block randomly blended onto surface."
+  p_mix_pct  = number_input      name="Surface_Mix_Percent" integer=true value=0  paramUi.min=0  paramUi.max=100   paramUi.step=1 paramUi.folder="Materials" paramUi.unit="%" paramUi.tooltip="Percentage of surface blocks replaced with Surface_Mix_Block."
+  p_seed     = number_input      name="Seed"                integer=true value=42 paramUi.min=0  paramUi.max=99999 paramUi.step=1 paramUi.folder="Materials" paramUi.tooltip="Deterministic seed for surface weathering variation."
+
+  # ----------------------------------------------------------------------------
+  # 3. SUB_STRAIGHT_SLICE — 1-wide YZ profile at x=0 (low at z=0, high at z=D-1)
+  # ----------------------------------------------------------------------------
+  sub_slice = assembly name="Sub_Straight_Slice"
+  enter sub_slice fresh
+    ss_h    = number_input      name="Height"            integer=true value=8
+    ss_r    = number_input      name="Step_Run"          integer=true value=1
+    ss_sw   = number_input      name="Shoulder_Width"    integer=true value=0
+    ss_thk  = number_input      name="Backing_Thickness" integer=true value=3
+    ss_surf = block_state_input name="Surface_Block"     block="minecraft:coarse_dirt"
+    ss_bblk = block_state_input name="Backing_Block"     block="minecraft:stone_bricks"
+
+    rep_sl = repeat name="Slice_Layers" count=ss_h feedback=false
+    enter rep_sl fresh
+      ly   = number_input      name="LoopY"          integer=true value=0
+      rh   = number_input      name="Height"         integer=true value=8
+      rr   = number_input      name="Step_Run"       integer=true value=1
+      rsw  = number_input      name="Shoulder_Width" integer=true value=0
+      rsrf = block_state_input name="Surface_Block"  block="minecraft:coarse_dirt"
+      loop_index ly
+
+      sz_z = math      name="Step_Z_Len"  math=ADD ref.a="=if(ch(\"LoopY/value\") == ch(\"Height/value\") - 1, ch(\"Shoulder_Width/value\") + 1, ch(\"Step_Run/value\"))" b=0
+      posz = math      name="Step_Z_Pos"  math=ADD ref.a="=ch(\"LoopY/value\") * ch(\"Step_Run/value\")" b=0
+      sz_v = vector    name="Step_Size"   x=1 y=1 z=sz_z
+      of_v = vector    name="Step_Offset" x=0 y=ly z=posz
+      bx   = shape     name="Step_Box"    shape=BOX size=sz_v block=rsrf fill=rsrf
+      mv   = transform name="Step_Place"  geometry=bx offset=of_v
+      output mv
+      arrange
+    leave
+    connect ss_h    -> rep_sl.Height
+    connect ss_r    -> rep_sl.Step_Run
+    connect ss_sw   -> rep_sl.Shoulder_Width
+    connect ss_surf -> rep_sl.Surface_Block
+
+    ss_grp  = group     name="Tag_Slice_Surface" geometry=rep_sl group="dam_surface" percent=100
+    ss_rep  = replace   name="Slice_To_Backing"  geometry=rep_sl match="" block=ss_bblk percent=100 keepProperties=false
+    ss_arr  = array     name="Slice_Back_Layers" geometry=ss_rep step=[0,-1,0] count=ss_thk
+    ss_dwn  = transform name="Slice_Back_Down"   geometry=ss_arr offset=[0,-1,0]
+    ss_clp  = clip      name="Slice_Clip_Y0"     geometry=ss_dwn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
+    ss_out  = merge     name="Slice_With_Back"   upper=ss_grp lower=ss_clp
+    output ss_out
+    arrange
+  leave
+  connect p_height   -> sub_slice.Height
+  connect p_run      -> sub_slice.Step_Run
+  connect p_shoulder -> sub_slice.Shoulder_Width
+  connect p_backing  -> sub_slice.Backing_Thickness
+  connect p_surface  -> sub_slice.Surface_Block
+  connect p_back_blk -> sub_slice.Backing_Block
+
+  # Oriented single-block-thick straight slices:
+  #   D = (H - 1) * R + 1 + Sw
+  d_off_m1 = math   name="D_Minus_1" math=ADD ref.a="=(ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + ch(\"Shoulder_Width/value\")" b=0
+  v_flipz  = vector name="FlipZ_Off" x=0 y=0 z=d_off_m1
+  v_flipx  = vector name="FlipX_Off" x=d_off_m1 y=0 z=0
+
+  # Along +X, low at z=0, high at z=D-1 (Outer side A)
+  slice_x_lo0 = null      name="Slice_X_LowZ0"  input=sub_slice
+  # Along +X, high at z=0, low at z=D-1 (Inner/Mirrored side A)
+  slice_x_hi0 = transform name="Slice_X_HighZ0" geometry=sub_slice turns=2 offset=v_flipz
+  # Along +Z, low at x=0, high at x=D-1 (Outer side B)
+  slice_z_lo0 = transform name="Slice_Z_LowX0"  geometry=sub_slice turns=3 offset=[0,0,0]
+  # Along +Z, high at x=0, low at x=D-1 (Inner side B)
+  slice_z_hi0 = transform name="Slice_Z_HighX0" geometry=sub_slice turns=1 offset=v_flipx
+
+  # ----------------------------------------------------------------------------
+  # 4. SUB_OUTER_CORNER — Exact Image 2 chamfered outer corner (Bevel 0/1/2)
+  #    Occupies [0..D-1, 0..H-1, 0..D-1], low at (0,0), crest at (D-1,D-1).
+  #    Computes exact exposed terrace F(y) \ F(y+1) per tier, then adds backing.
+  # ----------------------------------------------------------------------------
+  sub_outer = assembly name="Sub_Outer_Corner"
+  enter sub_outer fresh
+    oc_h    = number_input      name="Height"            integer=true value=8
+    oc_r    = number_input      name="Step_Run"          integer=true value=1
+    oc_sw   = number_input      name="Shoulder_Width"    integer=true value=0
+    oc_bev  = number_input      name="Corner_Bevel"      integer=true value=1
+    oc_thk  = number_input      name="Backing_Thickness" integer=true value=3
+    oc_surf = block_state_input name="Surface_Block"     block="minecraft:coarse_dirt"
+    oc_bblk = block_state_input name="Backing_Block"     block="minecraft:stone_bricks"
+
+    rep_oc = repeat name="Outer_Layers" count=oc_h feedback=false
+    enter rep_oc fresh
+      ly   = number_input      name="LoopY"          integer=true value=0
+      rh   = number_input      name="Height"         integer=true value=8
+      rr   = number_input      name="Step_Run"       integer=true value=1
+      rsw  = number_input      name="Shoulder_Width" integer=true value=0
+      rbev = number_input      name="Corner_Bevel"   integer=true value=1
+      rsrf = block_state_input name="Surface_Block"  block="minecraft:coarse_dirt"
+      loop_index ly
+
+      # --- Current tier footprint F(ly) ---
+      c_lo   = math      name="Cur_Lo"     math=ADD ref.a="=ch(\"LoopY/value\") * ch(\"Step_Run/value\")" b=0
+      c_s    = math      name="Slope_S"    math=ADD ref.a="=(ch(\"Height/value\") - 1) * ch(\"Step_Run/value\")" b=0
+      c_side = math      name="Cur_Side"   math=ADD ref.a="=max(1, (ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\") - ch(\"LoopY/value\") * ch(\"Step_Run/value\"))" b=0
+      c_sw1  = math      name="Sw_Plus_1"  math=ADD ref.a="=ch(\"Shoulder_Width/value\") + 1" b=0
+      c_cdia = math      name="Cur_CylD"   math=ADD ref.a="=max(1, 2 * max(0, (ch(\"Height/value\") - 1 - ch(\"LoopY/value\")) * ch(\"Step_Run/value\")) + 1)" b=0
+      c_svec = vector    name="Cur_BoxSz"  x=c_side y=1 z=c_side
+      c_ovec = vector    name="Cur_Off"    x=c_lo y=ly z=c_lo
+
+      c_box  = shape     name="Cur_Sharp_B" shape=BOX size=c_svec block=rsrf fill=rsrf
+      c_shp  = transform name="Cur_Sharp"   geometry=c_box offset=c_ovec
+
+      # Bevel 1: cut single tip block (lo, ly, lo)
+      c_tip  = shape     name="Cur_Tip_1"   shape=BOX size=[1,1,1] block=rsrf fill=rsrf
+      c_tipp = transform name="Cur_Tip_Pos" geometry=c_tip offset=c_ovec
+      c_ntch = cut       name="Cur_Notch"   geometry=c_shp cutter=c_tipp
+
+      # Bevel 2: rounded quarter-circle centered at (S, ly, S) + straight shoulder arms
+      c_csz  = vector    name="Cur_CylSz"   x=c_cdia y=1 z=c_cdia
+      c_cyl  = shape     name="Cur_Cyl"     shape=CYLINDER axis=1 size=c_csz block=rsrf fill=rsrf
+      c_cylp = transform name="Cur_Cyl_Pos" geometry=c_cyl offset=c_ovec
+      c_clpv = vector    name="Clip_S_Vec"  x=c_s y=0 z=c_s
+      c_quad = clip      name="Cur_Quad"    geometry=c_cylp clipRelativeToBounds=false clipX=KEEP_NEGATIVE clipY=OFF clipZ=KEEP_NEGATIVE center=c_clpv
+      c_a1sz = vector    name="Cur_Arm1_Sz" x=c_side y=1 z=c_sw1
+      c_a1ov = vector    name="Cur_Arm1_Of" x=c_lo y=ly z=c_s
+      c_a2on = math      name="Cur_Arm2_On" math=ADD ref.a="=if((ch(\"Height/value\") - 1) > ch(\"LoopY/value\"), 1, 0)" b=0
+      c_a2ln = math      name="Cur_Arm2_Ln" math=ADD ref.a="=max(1, (ch(\"Height/value\") - 1 - ch(\"LoopY/value\")) * ch(\"Step_Run/value\"))" b=0
+      c_a2sz = vector    name="Cur_Arm2_Sz" x=c_sw1 y=1 z=c_a2ln
+      c_a2ov = vector    name="Cur_Arm2_Of" x=c_s y=ly z=c_lo
+      c_a1b  = shape     name="Cur_Arm1_B"  shape=BOX size=c_a1sz block=rsrf fill=rsrf
+      c_a1p  = transform name="Cur_Arm1_P"  geometry=c_a1b offset=c_a1ov
+      c_a2b  = shape     name="Cur_Arm2_B"  shape=BOX size=c_a2sz block=rsrf fill=rsrf
+      c_a2p  = transform name="Cur_Arm2_P"  geometry=c_a2b offset=c_a2ov
+      c_a2g  = array     name="Cur_Arm2_G"  geometry=c_a2p step=[0,0,0] count=c_a2on
+      c_rnd  = merge     name="Cur_Round"   c_quad c_a1p c_a2g
+
+      c_fp   = switch    name="Cur_FP"      switchInputs=3 index=rbev in0=c_shp in1=c_ntch in2=c_rnd
+
+      # --- Next tier footprint F(ly + 1) shifted down to y = ly as cutter ---
+      n_act  = math      name="Next_Active" math=ADD ref.a="=if(ch(\"LoopY/value\") + 1 < ch(\"Height/value\"), 1, 0)" b=0
+      n_lo   = math      name="Next_Lo"     math=ADD ref.a="=(ch(\"LoopY/value\") + 1) * ch(\"Step_Run/value\")" b=0
+      n_side = math      name="Next_Side"   math=ADD ref.a="=max(1, (ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\") - (ch(\"LoopY/value\") + 1) * ch(\"Step_Run/value\"))" b=0
+      n_cdia = math      name="Next_CylD"   math=ADD ref.a="=max(1, 2 * max(0, (ch(\"Height/value\") - 2 - ch(\"LoopY/value\")) * ch(\"Step_Run/value\")) + 1)" b=0
+      n_svec = vector    name="Next_BoxSz"  x=n_side y=1 z=n_side
+      n_ovec = vector    name="Next_Off"    x=n_lo y=ly z=n_lo
+
+      n_box  = shape     name="Next_Sharp_B" shape=BOX size=n_svec block=rsrf fill=rsrf
+      n_shp  = transform name="Next_Sharp"   geometry=n_box offset=n_ovec
+
+      n_tipp = transform name="Next_Tip_Pos" geometry=c_tip offset=n_ovec
+      n_ntch = cut       name="Next_Notch"   geometry=n_shp cutter=n_tipp
+
+      n_csz  = vector    name="Next_CylSz"   x=n_cdia y=1 z=n_cdia
+      n_cyl  = shape     name="Next_Cyl"     shape=CYLINDER axis=1 size=n_csz block=rsrf fill=rsrf
+      n_cylp = transform name="Next_Cyl_Pos" geometry=n_cyl offset=n_ovec
+      n_quad = clip      name="Next_Quad"    geometry=n_cylp clipRelativeToBounds=false clipX=KEEP_NEGATIVE clipY=OFF clipZ=KEEP_NEGATIVE center=c_clpv
+      n_a1sz = vector    name="Next_Arm1_Sz" x=n_side y=1 z=c_sw1
+      n_a1ov = vector    name="Next_Arm1_Of" x=n_lo y=ly z=c_s
+      n_a1b  = shape     name="Next_Arm1_B"  shape=BOX size=n_a1sz block=rsrf fill=rsrf
+      n_a1p  = transform name="Next_Arm1_P"  geometry=n_a1b offset=n_a1ov
+      n_a2on = math      name="Next_Arm2_On" math=ADD ref.a="=if((ch(\"Height/value\") - 1) > (ch(\"LoopY/value\") + 1), 1, 0)" b=0
+      n_a2ln = math      name="Next_Arm2_Ln" math=ADD ref.a="=max(1, (ch(\"Height/value\") - 2 - ch(\"LoopY/value\")) * ch(\"Step_Run/value\"))" b=0
+      n_a2sz = vector    name="Next_Arm2_Sz" x=c_sw1 y=1 z=n_a2ln
+      n_a2ov = vector    name="Next_Arm2_Of" x=c_s y=ly z=n_lo
+      n_a2b  = shape     name="Next_Arm2_B"  shape=BOX size=n_a2sz block=rsrf fill=rsrf
+      n_a2p  = transform name="Next_Arm2_P"  geometry=n_a2b offset=n_a2ov
+      n_a2g  = array     name="Next_Arm2_G"  geometry=n_a2p step=[0,0,0] count=n_a2on
+      n_rnd  = merge     name="Next_Round"   n_quad n_a1p n_a2g
+
+      n_sw   = switch    name="Next_FP_Raw"  switchInputs=3 index=rbev in0=n_shp in1=n_ntch in2=n_rnd
+      n_cut  = array     name="Next_FP_Gate" geometry=n_sw step=[0,0,0] count=n_act
+
+      oc_lyr = cut       name="Outer_Terrace" geometry=c_fp cutter=n_cut
+      oc_emp = array     name="Empty_Geo"     geometry=oc_lyr step=[0,0,0] count=0
+      oc_cln = merge     name="Outer_NoCuts"  upper=oc_lyr lower=oc_emp mask=oc_lyr
+      output oc_cln
+      arrange
+    leave
+    connect oc_h    -> rep_oc.Height
+    connect oc_r    -> rep_oc.Step_Run
+    connect oc_sw   -> rep_oc.Shoulder_Width
+    connect oc_bev  -> rep_oc.Corner_Bevel
+    connect oc_surf -> rep_oc.Surface_Block
+
+    oc_grp = group     name="Tag_Outer_Surface" geometry=rep_oc group="dam_surface" percent=100
+    oc_rep = replace   name="Outer_To_Backing"  geometry=rep_oc match="" block=oc_bblk percent=100 keepProperties=false
+    oc_arr = array     name="Outer_Back_Layers" geometry=oc_rep step=[0,-1,0] count=oc_thk
+    oc_dwn = transform name="Outer_Back_Down"   geometry=oc_arr offset=[0,-1,0]
+    oc_clp = clip      name="Outer_Clip_Y0"     geometry=oc_dwn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
+    oc_out = merge     name="Outer_With_Back"   upper=oc_grp lower=oc_clp
+    output oc_out
+    arrange
+  leave
+  connect p_height   -> sub_outer.Height
+  connect p_run      -> sub_outer.Step_Run
+  connect p_shoulder -> sub_outer.Shoulder_Width
+  connect p_bevel    -> sub_outer.Corner_Bevel
+  connect p_backing  -> sub_outer.Backing_Thickness
+  connect p_surface  -> sub_outer.Surface_Block
+  connect p_back_blk -> sub_outer.Backing_Block
+
+  # ----------------------------------------------------------------------------
+  # 5. SUB_INNER_CORNER — Two Image 1 slopes joined at 90°, unseen blocks saved!
+  #    Occupies [0..D-1, 0..H-1, 0..D-1], crest along x=0 & z=0, toe at (D-1,D-1).
+  #    Builds strictly disjoint L-strips per layer (zero buried duplicate blocks).
+  # ----------------------------------------------------------------------------
+  sub_inner = assembly name="Sub_Inner_Corner"
+  enter sub_inner fresh
+    ic_h    = number_input      name="Height"            integer=true value=8
+    ic_r    = number_input      name="Step_Run"          integer=true value=1
+    ic_sw   = number_input      name="Shoulder_Width"    integer=true value=0
+    ic_thk  = number_input      name="Backing_Thickness" integer=true value=3
+    ic_surf = block_state_input name="Surface_Block"     block="minecraft:coarse_dirt"
+    ic_bblk = block_state_input name="Backing_Block"     block="minecraft:stone_bricks"
+
+    rep_ic = repeat name="Inner_Layers" count=ic_h feedback=false
+    enter rep_ic fresh
+      ly   = number_input      name="LoopY"          integer=true value=0
+      rh   = number_input      name="Height"         integer=true value=8
+      rr   = number_input      name="Step_Run"       integer=true value=1
+      rsw  = number_input      name="Shoulder_Width" integer=true value=0
+      rsrf = block_state_input name="Surface_Block"  block="minecraft:coarse_dirt"
+      loop_index ly
+
+      # Top layer (ly == H-1): start=0, thick=Sw+1, len=D
+      # Lower layers: start=Sw+1+(H-2-ly)*R, thick=R, len=D-start
+      ic_st  = math      name="L_Start"  math=ADD ref.a="=if(ch(\"LoopY/value\") == ch(\"Height/value\") - 1, 0, ch(\"Shoulder_Width/value\") + 1 + (ch(\"Height/value\") - 2 - ch(\"LoopY/value\")) * ch(\"Step_Run/value\"))" b=0
+      ic_tk  = math      name="L_Thick"  math=ADD ref.a="=if(ch(\"LoopY/value\") == ch(\"Height/value\") - 1, ch(\"Shoulder_Width/value\") + 1, ch(\"Step_Run/value\"))" b=0
+      ic_ln  = math      name="L_Len"    math=ADD ref.a="=(ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\") - if(ch(\"LoopY/value\") == ch(\"Height/value\") - 1, 0, ch(\"Shoulder_Width/value\") + 1 + (ch(\"Height/value\") - 2 - ch(\"LoopY/value\")) * ch(\"Step_Run/value\"))" b=0
+
+      ic_ov  = vector    name="L_Off"    x=ic_st y=ly z=ic_st
+      ic_s1  = vector    name="Arm1_Sz"  x=ic_tk y=1 z=ic_ln
+      ic_a2x = math      name="Arm2_X"   math=ADD ref.a="=if(ch(\"LoopY/value\") == ch(\"Height/value\") - 1, 0, ch(\"Shoulder_Width/value\") + 1 + (ch(\"Height/value\") - 2 - ch(\"LoopY/value\")) * ch(\"Step_Run/value\")) + if(ch(\"LoopY/value\") == ch(\"Height/value\") - 1, ch(\"Shoulder_Width/value\") + 1, ch(\"Step_Run/value\"))" b=0
+      ic_a2l = math      name="Arm2_Len" math=ADD ref.a="=max(1, ((ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\") - if(ch(\"LoopY/value\") == ch(\"Height/value\") - 1, 0, ch(\"Shoulder_Width/value\") + 1 + (ch(\"Height/value\") - 2 - ch(\"LoopY/value\")) * ch(\"Step_Run/value\"))) - if(ch(\"LoopY/value\") == ch(\"Height/value\") - 1, ch(\"Shoulder_Width/value\") + 1, ch(\"Step_Run/value\")))" b=0
+      ic_a2n = math      name="Arm2_On"  math=ADD ref.a="=if(((ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\") - if(ch(\"LoopY/value\") == ch(\"Height/value\") - 1, 0, ch(\"Shoulder_Width/value\") + 1 + (ch(\"Height/value\") - 2 - ch(\"LoopY/value\")) * ch(\"Step_Run/value\"))) > if(ch(\"LoopY/value\") == ch(\"Height/value\") - 1, ch(\"Shoulder_Width/value\") + 1, ch(\"Step_Run/value\")), 1, 0)" b=0
+      ic_o2  = vector    name="L_Off2"   x=ic_a2x y=ly z=ic_st
+      ic_s2  = vector    name="Arm2_Sz"  x=ic_a2l y=1 z=ic_tk
+      ic_b1  = shape     name="Arm1_B"   shape=BOX size=ic_s1 block=rsrf fill=rsrf
+      ic_p1  = transform name="Arm1_P"   geometry=ic_b1 offset=ic_ov
+      ic_b2  = shape     name="Arm2_B"   shape=BOX size=ic_s2 block=rsrf fill=rsrf
+      ic_p2  = transform name="Arm2_P"   geometry=ic_b2 offset=ic_o2
+      ic_g2  = array     name="Arm2_G"   geometry=ic_p2 step=[0,0,0] count=ic_a2n
+      ic_m   = merge     name="Inner_L"  upper=ic_g2 lower=ic_p1
+      output ic_m
+      arrange
+    leave
+    connect ic_h    -> rep_ic.Height
+    connect ic_r    -> rep_ic.Step_Run
+    connect ic_sw   -> rep_ic.Shoulder_Width
+    connect ic_surf -> rep_ic.Surface_Block
+
+    ic_grp = group     name="Tag_Inner_Surface" geometry=rep_ic group="dam_surface" percent=100
+    ic_rep = replace   name="Inner_To_Backing"  geometry=rep_ic match="" block=ic_bblk percent=100 keepProperties=false
+    ic_arr = array     name="Inner_Back_Layers" geometry=ic_rep step=[0,-1,0] count=ic_thk
+    ic_dwn = transform name="Inner_Back_Down"   geometry=ic_arr offset=[0,-1,0]
+    ic_clp = clip      name="Inner_Clip_Y0"     geometry=ic_dwn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
+    ic_out = merge     name="Inner_With_Back"   upper=ic_grp lower=ic_clp
+    output ic_out
+    arrange
+  leave
+  connect p_height   -> sub_inner.Height
+  connect p_run      -> sub_inner.Step_Run
+  connect p_shoulder -> sub_inner.Shoulder_Width
+  connect p_backing  -> sub_inner.Backing_Thickness
+  connect p_surface  -> sub_inner.Surface_Block
+  connect p_back_blk -> sub_inner.Backing_Block
+
+  # ----------------------------------------------------------------------------
+  # 6. MODE 0: STRAIGHT (mirrored across Center_Width, expandable Length)
+  # ----------------------------------------------------------------------------
+  d_val  = math name="Depth_D" math=ADD ref.a="=(ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")" b=0
+  m_val  = math name="Span_M"  math=ADD ref.a="=2 * ((ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")) + ch(\"Center_Width/value\")" b=0
+  dw_val = math name="D_Plus_W" math=ADD ref.a="=(ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\") + ch(\"Center_Width/value\")" b=0
+  hm1    = math name="Height_M1" math=ADD ref.a="=ch(\"Height/value\") - 1" b=0
+
+  m0_s1   = array     name="M0_Side1"      geometry=slice_x_lo0 step=[1,0,0] count=p_length
+  m0_s2r  = array     name="M0_Side2_Raw"  geometry=slice_x_hi0 step=[1,0,0] count=p_length
+  m0_s2v  = vector    name="M0_Side2_Off"  x=0 y=0 z=dw_val
+  m0_s2p  = transform name="M0_Side2_Pos"  geometry=m0_s2r offset=m0_s2v
+  m0_s2g  = array     name="M0_Side2_Gate" geometry=m0_s2p step=[0,0,0] count=p_mirror
+
+  m0_dkan = math      name="M0_Deck_On"    math=ADD ref.a="=if((ch(\"Fill_Center_Deck/value\") > 0) * (ch(\"Mirror/value\") > 0) * (ch(\"Center_Width/value\") > 0), 1, 0)" b=0
+  w_safe  = math      name="W_Safe"        math=ADD ref.a="=max(1, ch(\"Center_Width/value\"))" b=0
+  m0_dsz  = vector    name="M0_Deck_Size"  x=p_length y=1 z=w_safe
+  m0_dbx  = shape     name="M0_Deck_Box"   shape=BOX size=m0_dsz block=p_surface fill=p_surface
+  m0_dov  = vector    name="M0_Deck_Off"   x=0 y=hm1 z=d_val
+  m0_dpos = transform name="M0_Deck_Pos"   geometry=m0_dbx offset=m0_dov
+  m0_dgrp = group     name="M0_Deck_Tag"   geometry=m0_dpos group="dam_surface" percent=100
+  m0_drep = replace   name="M0_Deck_Rep"   geometry=m0_dpos match="" block=p_back_blk percent=100 keepProperties=false
+  m0_darr = array     name="M0_Deck_BLyr"  geometry=m0_drep step=[0,-1,0] count=p_backing
+  m0_ddwn = transform name="M0_Deck_BDwn"  geometry=m0_darr offset=[0,-1,0]
+  m0_dclp = clip      name="M0_Deck_BClp"  geometry=m0_ddwn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
+  m0_dfll = merge     name="M0_Deck_Full"  upper=m0_dgrp lower=m0_dclp
+  m0_dgat = array     name="M0_Deck_Gate"  geometry=m0_dfll step=[0,0,0] count=m0_dkan
+
+  mode0_straight = merge name="Mode0_Straight" m0_s1 m0_s2g m0_dgat
+
+  # ----------------------------------------------------------------------------
+  # 7. MODE 1: 90° TURN (Outer Corner + Legs A/B + Inner Trimmed Corner + Deck)
+  # ----------------------------------------------------------------------------
+  m1_olen_a = math      name="M1_OutLen_A" math=ADD ref.a="=ch(\"Center_Width/value\") + ((ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")) + ch(\"Leg_A_Length/value\")" b=0
+  m1_olen_b = math      name="M1_OutLen_B" math=ADD ref.a="=ch(\"Center_Width/value\") + ((ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")) + ch(\"Leg_B_Length/value\")" b=0
+
+  m1_oa_r   = array     name="M1_OutA_Raw" geometry=slice_x_lo0 step=[1,0,0] count=m1_olen_a
+  m1_oa_v   = vector    name="M1_OutA_Off" x=d_val y=0 z=0
+  m1_oa     = transform name="M1_OutA_Pos" geometry=m1_oa_r offset=m1_oa_v
+
+  m1_ob_r   = array     name="M1_OutB_Raw" geometry=slice_z_lo0 step=[0,0,1] count=m1_olen_b
+  m1_ob_v   = vector    name="M1_OutB_Off" x=0 y=0 z=d_val
+  m1_ob     = transform name="M1_OutB_Pos" geometry=m1_ob_r offset=m1_ob_v
+
+  m1_ic_v   = vector    name="M1_IC_Off"   x=dw_val y=0 z=dw_val
+  m1_ic     = transform name="M1_IC_Pos"   geometry=sub_inner offset=m1_ic_v
+
+  m1_ia_r   = array     name="M1_InA_Raw"  geometry=slice_x_hi0 step=[1,0,0] count=p_leg_a
+  m1_ia_v   = vector    name="M1_InA_Off"  x=m_val y=0 z=dw_val
+  m1_ia     = transform name="M1_InA_Pos"  geometry=m1_ia_r offset=m1_ia_v
+
+  m1_ib_r   = array     name="M1_InB_Raw"  geometry=slice_z_hi0 step=[0,0,1] count=p_leg_b
+  m1_ib_v   = vector    name="M1_InB_Off"  x=dw_val y=0 z=m_val
+  m1_ib     = transform name="M1_InB_Pos"  geometry=m1_ib_r offset=m1_ib_v
+
+  # L-shaped corridor deck (Leg A arm + Leg B extension)
+  m1_dk_on  = math      name="M1_Deck_On"   math=ADD ref.a="=if((ch(\"Fill_Center_Deck/value\") > 0) * (ch(\"Center_Width/value\") > 0), 1, 0)" b=0
+  m1_db_len = math      name="M1_DeckB_Len" math=ADD ref.a="=((ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")) + ch(\"Leg_B_Length/value\")" b=0
+  m1_da_sz  = vector    name="M1_DeckA_Sz"  x=m1_olen_a y=1 z=w_safe
+  m1_da_ov  = vector    name="M1_DeckA_Off" x=d_val y=hm1 z=d_val
+  m1_da_bx  = shape     name="M1_DeckA_Box" shape=BOX size=m1_da_sz block=p_surface fill=p_surface
+  m1_da_p   = transform name="M1_DeckA_Pos" geometry=m1_da_bx offset=m1_da_ov
+
+  m1_db_sz  = vector    name="M1_DeckB_Sz"  x=w_safe y=1 z=m1_db_len
+  m1_db_ov  = vector    name="M1_DeckB_Off" x=d_val y=hm1 z=dw_val
+  m1_db_bx  = shape     name="M1_DeckB_Box" shape=BOX size=m1_db_sz block=p_surface fill=p_surface
+  m1_db_p   = transform name="M1_DeckB_Pos" geometry=m1_db_bx offset=m1_db_ov
+
+  m1_d_srf  = merge     name="M1_Deck_Surf" upper=m1_db_p lower=m1_da_p
+  m1_d_grp  = group     name="M1_Deck_Tag"  geometry=m1_d_srf group="dam_surface" percent=100
+  m1_d_rep  = replace   name="M1_Deck_Rep"  geometry=m1_d_srf match="" block=p_back_blk percent=100 keepProperties=false
+  m1_d_arr  = array     name="M1_Deck_BLyr" geometry=m1_d_rep step=[0,-1,0] count=p_backing
+  m1_d_dwn  = transform name="M1_Deck_BDwn" geometry=m1_d_arr offset=[0,-1,0]
+  m1_d_clp  = clip      name="M1_Deck_BClp" geometry=m1_d_dwn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
+  m1_d_fll  = merge     name="M1_Deck_Full" upper=m1_d_grp lower=m1_d_clp
+  m1_d_gat  = array     name="M1_Deck_Gate" geometry=m1_d_fll step=[0,0,0] count=m1_dk_on
+
+  mode1_turn = merge name="Mode1_Turn_90" sub_outer m1_oa m1_ob m1_ic m1_ia m1_ib m1_d_gat
+
+  # ----------------------------------------------------------------------------
+  # 8. MODE 2: STRAIGHT + END CAPS (outer corners capping both ends)
+  # ----------------------------------------------------------------------------
+  x_end_max = math   name="X_End_Max" math=ADD ref.a="=2 * ((ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")) + ch(\"Length/value\") - 1" b=0
+  z_end_max = math   name="Z_End_Max" math=ADD ref.a="=2 * ((ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")) + ch(\"Center_Width/value\") - 1" b=0
+  m2_fr_v   = vector name="M2_FR_Off" x=x_end_max y=0 z=0
+  m2_bl_v   = vector name="M2_BL_Off" x=0 y=0 z=z_end_max
+  m2_br_v   = vector name="M2_BR_Off" x=x_end_max y=0 z=z_end_max
+  m2_s1_v   = vector name="M2_S1_Off" x=d_val y=0 z=0
+  m2_s2_v   = vector name="M2_S2_Off" x=d_val y=0 z=dw_val
+
+  m2_fl  = null      name="M2_Cap_FL"     input=sub_outer
+  m2_fr  = transform name="M2_Cap_FR"     geometry=sub_outer turns=1 offset=m2_fr_v
+  m2_s1  = transform name="M2_Side1"      geometry=m0_s1 offset=m2_s1_v
+  m2_s2p = transform name="M2_Side2_Pos"  geometry=m0_s2r offset=m2_s2_v
+  m2_bl  = transform name="M2_Cap_BL"     geometry=sub_outer turns=3 offset=m2_bl_v
+  m2_br  = transform name="M2_Cap_BR"     geometry=sub_outer turns=2 offset=m2_br_v
+  m2_bk  = merge     name="M2_Back_Half"  m2_bl m2_s2p m2_br
+  m2_bkg = array     name="M2_Back_Gate"  geometry=m2_bk step=[0,0,0] count=p_mirror
+
+  m2_d_len = math      name="M2_Deck_Len" math=ADD ref.a="=2 * ((ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")) + ch(\"Length/value\")" b=0
+  m2_d_sz  = vector    name="M2_Deck_Sz"  x=m2_d_len y=1 z=w_safe
+  m2_d_bx  = shape     name="M2_Deck_Box" shape=BOX size=m2_d_sz block=p_surface fill=p_surface
+  m2_d_ov  = vector    name="M2_Deck_Off" x=0 y=hm1 z=d_val
+  m2_d_pos = transform name="M2_Deck_Pos" geometry=m2_d_bx offset=m2_d_ov
+  m2_d_grp = group     name="M2_Deck_Tag" geometry=m2_d_pos group="dam_surface" percent=100
+  m2_d_rep = replace   name="M2_Deck_Rep" geometry=m2_d_pos match="" block=p_back_blk percent=100 keepProperties=false
+  m2_d_arr = array     name="M2_Deck_BLy" geometry=m2_d_rep step=[0,-1,0] count=p_backing
+  m2_d_dwn = transform name="M2_Deck_BDw" geometry=m2_d_arr offset=[0,-1,0]
+  m2_d_clp = clip      name="M2_Deck_BCl" geometry=m2_d_dwn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
+  m2_d_fll = merge     name="M2_Deck_Fll" upper=m2_d_grp lower=m2_d_clp
+  m2_d_gat = array     name="M2_Deck_Gat" geometry=m2_d_fll step=[0,0,0] count=m0_dkan
+
+  mode2_caps = merge name="Mode2_Straight_Caps" m2_fl m2_s1 m2_fr m2_bkg m2_d_gat
+
+  # ----------------------------------------------------------------------------
+  # 9. MODE 5: STRAIGHT + FILLED END CAPS (Bridge Abutment + Road Cutout)
+  #    Wraps slopes continuously across Center_Width on selected ends (Cap_Ends)
+  #    and carves a configurable rectangular cutout (plus optional schematic
+  #    Cutout_Geometry input) for roads, bridge girders, rails, or culverts.
+  # ----------------------------------------------------------------------------
+  m5_on_s  = math      name="M5_Start_On"    math=ADD ref.a="=if(ch(\"Cap_Ends/value\") != 2, 1, 0)" b=0
+  m5_on_e  = math      name="M5_End_On"      math=ADD ref.a="=if(ch(\"Cap_Ends/value\") != 1, 1, 0)" b=0
+
+  m5_ms_r  = array     name="M5_MidS_Raw"    geometry=slice_z_lo0 step=[0,0,1] count=p_width
+  m5_ms_v  = vector    name="M5_MidS_Off"    x=0 y=0 z=d_val
+  m5_ms_p  = transform name="M5_MidS_Pos"    geometry=m5_ms_r offset=m5_ms_v
+  m5_sc_r  = merge     name="M5_StartCap_R"  m2_fl m5_ms_p m2_bl
+  m5_sc_g  = array     name="M5_StartCap_G"  geometry=m5_sc_r step=[0,0,0] count=m5_on_s
+
+  m5_me_x  = math      name="M5_MidE_X"      math=ADD ref.a="=((ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")) + ch(\"Length/value\")" b=0
+  m5_me_r  = array     name="M5_MidE_Raw"    geometry=slice_z_hi0 step=[0,0,1] count=p_width
+  m5_me_v  = vector    name="M5_MidE_Off"    x=m5_me_x y=0 z=d_val
+  m5_me_p  = transform name="M5_MidE_Pos"    geometry=m5_me_r offset=m5_me_v
+  m5_ec_r  = merge     name="M5_EndCap_R"    m2_fr m5_me_p m2_br
+  m5_ec_g  = array     name="M5_EndCap_G"    geometry=m5_ec_r step=[0,0,0] count=m5_on_e
+
+  # Always mirror both side walls in abutment mode (open air gap or optional deck)
+  m5_d_on  = math      name="M5_Deck_On"     math=ADD ref.a="=if((ch(\"Fill_Center_Deck/value\") > 0) * (ch(\"Center_Width/value\") > 0), 1, 0)" b=0
+  m5_d_gat = array     name="M5_Deck_Gate"   geometry=m2_d_fll step=[0,0,0] count=m5_d_on
+  m5_raw   = merge     name="M5_Full_Raw"    m5_sc_g m2_s1 m2_s2p m5_ec_g m5_d_gat
+
+  # Parametric rectangular road/bridge cutout (Cutout_Width=0 auto-matches Center_Width,
+  # Cutout_Depth=0 auto-matches full end-cap depth D).
+  m5_cw    = math      name="M5_Cut_W"       math=ADD ref.a="=max(1, if(ch(\"Cutout_Width/value\") > 0, ch(\"Cutout_Width/value\"), ch(\"Center_Width/value\")))" b=0
+  m5_cd    = math      name="M5_Cut_D"       math=ADD ref.a="=max(1, if(ch(\"Cutout_Depth/value\") > 0, ch(\"Cutout_Depth/value\"), (ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")))" b=0
+  m5_ctop  = math      name="M5_Cut_TopY"    math=ADD ref.a="=ch(\"Height/value\") - 1 - ch(\"Cutout_Top_Inset/value\")" b=0
+  m5_cbot  = math      name="M5_Cut_BotY"    math=ADD ref.a="=max(0, ch(\"Height/value\") - ch(\"Cutout_Top_Inset/value\") - ch(\"Cutout_Height/value\"))" b=0
+  m5_ch    = math      name="M5_Cut_H"       math=ADD ref.a="=max(1, (ch(\"Height/value\") - 1 - ch(\"Cutout_Top_Inset/value\")) - max(0, ch(\"Height/value\") - ch(\"Cutout_Top_Inset/value\") - ch(\"Cutout_Height/value\")) + 1)" b=0
+  m5_cz0   = math      name="M5_Cut_Z0"      math=ADD ref.a="=floor(((ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")) + (ch(\"Center_Width/value\") - max(1, if(ch(\"Cutout_Width/value\") > 0, ch(\"Cutout_Width/value\"), ch(\"Center_Width/value\")))) / 2) + ch(\"Cutout_Offset_Z/value\")" b=0
+  m5_cx1   = math      name="M5_Cut_EndX"    math=ADD ref.a="=2 * ((ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")) + ch(\"Length/value\") - max(1, if(ch(\"Cutout_Depth/value\") > 0, ch(\"Cutout_Depth/value\"), (ch(\"Height/value\") - 1) * ch(\"Step_Run/value\") + 1 + ch(\"Shoulder_Width/value\")))" b=0
+  m5_cact  = math      name="M5_Cut_Active"  math=ADD ref.a="=if((ch(\"Cutout_Enable/value\") > 0) * ((ch(\"Cutout_Width/value\") > 0) + (ch(\"Center_Width/value\") > 0) > 0) * ((ch(\"Height/value\") - 1 - ch(\"Cutout_Top_Inset/value\")) >= max(0, ch(\"Height/value\") - ch(\"Cutout_Top_Inset/value\") - ch(\"Cutout_Height/value\"))), 1, 0)" b=0
+  m5_cs_on = math      name="M5_CutS_On"     math=ADD ref.a="=if((ch(\"Cap_Ends/value\") != 2) * (ch(\"Cutout_Enable/value\") > 0) * ((ch(\"Cutout_Width/value\") > 0) + (ch(\"Center_Width/value\") > 0) > 0) * ((ch(\"Height/value\") - 1 - ch(\"Cutout_Top_Inset/value\")) >= max(0, ch(\"Height/value\") - ch(\"Cutout_Top_Inset/value\") - ch(\"Cutout_Height/value\"))), 1, 0)" b=0
+  m5_ce_on = math      name="M5_CutE_On"     math=ADD ref.a="=if((ch(\"Cap_Ends/value\") != 1) * (ch(\"Cutout_Enable/value\") > 0) * ((ch(\"Cutout_Width/value\") > 0) + (ch(\"Center_Width/value\") > 0) > 0) * ((ch(\"Height/value\") - 1 - ch(\"Cutout_Top_Inset/value\")) >= max(0, ch(\"Height/value\") - ch(\"Cutout_Top_Inset/value\") - ch(\"Cutout_Height/value\"))), 1, 0)" b=0
+
+  m5_csz   = vector    name="M5_Cut_Size"    x=m5_cd y=m5_ch z=m5_cw
+  m5_cbx   = shape     name="M5_Cut_Box"     shape=BOX size=m5_csz block="minecraft:stone" fill="minecraft:stone"
+  m5_cs_ov = vector    name="M5_CutS_Off"    x=0 y=m5_cbot z=m5_cz0
+  m5_cs_p  = transform name="M5_CutS_Pos"    geometry=m5_cbx offset=m5_cs_ov
+  m5_cs_g  = array     name="M5_CutS_Gate"   geometry=m5_cs_p step=[0,0,0] count=m5_cs_on
+
+  m5_ce_ov = vector    name="M5_CutE_Off"    x=m5_cx1 y=m5_cbot z=m5_cz0
+  m5_ce_p  = transform name="M5_CutE_Pos"    geometry=m5_cbx offset=m5_ce_ov
+  m5_ce_g  = array     name="M5_CutE_Gate"   geometry=m5_ce_p step=[0,0,0] count=m5_ce_on
+
+  m5_ctrs  = merge     name="M5_Cutters"     m5_cs_g m5_ce_g p_cut_geo
+  m5_cut   = cut       name="M5_Cut_Raw"     geometry=m5_raw cutter=m5_ctrs
+  m5_emp   = array     name="M5_Empty"       geometry=m5_cut step=[0,0,0] count=0
+  mode5_abut = merge   name="Mode5_Filled_Caps" upper=m5_cut lower=m5_emp mask=m5_cut
+
+  # ----------------------------------------------------------------------------
+  # 10. MODE SELECTOR SWITCH + SAFE SURFACE-ONLY WEATHERING
+  # ----------------------------------------------------------------------------
+  mode_sw = switch name="Mode_Switch" switchInputs=6 index=p_mode in0=mode0_straight in1=mode1_turn in2=mode2_caps in3=sub_outer in4=sub_inner in5=mode5_abut
+
+  weather = replace name="Surface_Weathering" geometry=mode_sw group="dam_surface" match="" block=p_mix_blk percent=p_mix_pct seed=p_seed keepProperties=true
+  output weather
+  arrange
+leave
+
+connect top_mode     -> hda.Mode
+connect top_cap_ends -> hda.Cap_Ends
+connect top_mirror   -> hda.Mirror
+connect top_length   -> hda.Length
+connect top_leg_a    -> hda.Leg_A_Length
+connect top_leg_b    -> hda.Leg_B_Length
+connect top_width    -> hda.Center_Width
+connect top_deck     -> hda.Fill_Center_Deck
+connect top_cut_on   -> hda.Cutout_Enable
+connect top_cut_w    -> hda.Cutout_Width
+connect top_cut_h    -> hda.Cutout_Height
+connect top_cut_top  -> hda.Cutout_Top_Inset
+connect top_cut_offz -> hda.Cutout_Offset_Z
+connect top_cut_dep  -> hda.Cutout_Depth
+connect top_height   -> hda.Height
+connect top_run      -> hda.Step_Run
+connect top_shoulder -> hda.Shoulder_Width
+connect top_bevel    -> hda.Corner_Bevel
+connect top_backing  -> hda.Backing_Thickness
+connect top_surface  -> hda.Surface_Block
+connect top_back_blk -> hda.Backing_Block
+connect top_mix_blk  -> hda.Surface_Mix_Block
+connect top_mix_pct  -> hda.Surface_Mix_Percent
+connect top_seed     -> hda.Seed
+
+output hda
+display hda
+arrange

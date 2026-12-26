@@ -31,6 +31,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelTerrainRenderContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.font.TextRenderable;
@@ -102,10 +103,30 @@ public final class VitruviusWorldRenderer {
     // Reusable per-RenderType GPU vertex buffers for sign text (grown as needed, closed on disconnect)
     private static final Map<RenderType, GpuBuffer> SIGN_VBOS = new HashMap<>();
 
+    // Prepared off-pass frame data (built in BEFORE_RENDER_PASS, drawn at executeSolid RETURN before water)
+    private static PreparedFrame pendingFrame;
+    private static boolean drewThisFrame;
+
     private record DrawItem(SectionMeshCache.GpuLayer layer, Matrix4f modelView, float opacity) {}
     private record Batch(RenderType renderType, Vector4f colorModulator, List<DrawItem> items, boolean reversedWinding) {}
     private record SignDraw(SignTextData.Label label, GhostTransformMath.SignFrame frame, float opacity) {}
     private record SignBatch(RenderType renderType, GpuBuffer vbo, int indexCount) {}
+    private record PreparedFrame(
+            List<PreparedRenderType> preparedList,
+            List<GpuBufferSlice[]> slicesList,
+            List<List<DrawItem>> itemsList,
+            List<Boolean> reversedList,
+            List<SignBatch> signBatches,
+            List<PreparedRenderType> signPrepared,
+            GpuBufferSlice identitySlice,
+            GpuBuffer normalIndexBuffer,
+            IndexType normalIndexType,
+            GpuBuffer revIndexBuffer,
+            long syncNs,
+            long prepNs,
+            int drawCount,
+            int signCount
+    ) {}
 
     private VitruviusWorldRenderer() {}
 
@@ -113,6 +134,7 @@ public final class VitruviusWorldRenderer {
         if (initialized) return;
         initialized = true;
 
+        LevelRenderEvents.BEFORE_RENDER_PASS.register(VitruviusWorldRenderer::onBeforeRenderPass);
         LevelRenderEvents.END_MAIN.register(VitruviusWorldRenderer::onEndMain);
         LevelRenderEvents.BEFORE_GIZMOS.register(VitruviusWorldRenderer::onBeforeGizmos);
         SchematicLoadingHud.init();
@@ -147,6 +169,8 @@ public final class VitruviusWorldRenderer {
     }
 
     private static void closeDynamicBuffers() {
+        pendingFrame = null;
+        drewThisFrame = false;
         if (reversedIndexBuffer != null && !reversedIndexBuffer.isClosed()) {
             reversedIndexBuffer.close();
         }
@@ -217,12 +241,78 @@ public final class VitruviusWorldRenderer {
         return CACHE.progress();
     }
 
-    private static void onEndMain(LevelRenderContext ctx) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) return;
+    private static void onBeforeRenderPass(LevelTerrainRenderContext ctx) {
+        pendingFrame = null;
+        drewThisFrame = false;
+        pendingFrame = prepareFrame(ctx.levelState().cameraRenderState);
+    }
 
-        var camState = ctx.levelState().cameraRenderState;
-        if (camState == null || camState.pos == null || camState.viewRotationMatrix == null) return;
+    /**
+     * Draws prepared schematic/ghost/diff/sign geometry into Minecraft's live main {@link RenderPass}
+     * right after {@code executeSolid} finishes and before translucent water renders (Classic + OIT).
+     */
+    public static void renderPreparedIntoPass(RenderPass pass) {
+        PreparedFrame frame = pendingFrame;
+        pendingFrame = null;
+        if (frame == null || pass == null) return;
+        drewThisFrame = true;
+
+        long tDraw0 = System.nanoTime();
+        executePrepared(pass, frame);
+        long tDraw1 = System.nanoTime();
+        long total = frame.syncNs() + frame.prepNs() + (tDraw1 - tDraw0);
+        if (total > 8_000_000L && tDraw1 - lastPerfLogNs > 3_000_000_000L) {
+            lastPerfLogNs = tDraw1;
+            System.out.printf("[Vitruvius perf] sync=%.2fms prep=%.2fms draw=%.2fms draws=%d cachedSections=%d signs=%d%n",
+                    frame.syncNs() / 1e6, frame.prepNs() / 1e6, (tDraw1 - tDraw0) / 1e6,
+                    frame.drawCount(), CACHE.sections().size(), frame.signCount());
+        }
+    }
+
+    private static void onEndMain(LevelRenderContext ctx) {
+        if (drewThisFrame) {
+            pendingFrame = null;
+            drewThisFrame = false;
+            return;
+        }
+        PreparedFrame frame = pendingFrame;
+        pendingFrame = null;
+        if (frame == null) {
+            frame = prepareFrame(ctx.levelState().cameraRenderState);
+        }
+        if (frame == null) return;
+
+        Minecraft mc = Minecraft.getInstance();
+        GpuDevice device = RenderSystem.tryGetDevice();
+        if (device == null) return;
+        RenderTarget target = mc.gameRenderer.mainRenderTarget();
+        if (target == null || target.getColorTextureView() == null) return;
+
+        long tDraw0 = System.nanoTime();
+        CommandEncoder encoder = device.createCommandEncoder();
+        try (RenderPass pass = target.getDepthTextureView() != null
+                ? encoder.createRenderPass(() -> "vitruvius-sections",
+                        target.getColorTextureView(), Optional.empty(),
+                        target.getDepthTextureView(), OptionalDouble.empty())
+                : encoder.createRenderPass(() -> "vitruvius-sections",
+                        target.getColorTextureView(), Optional.empty())) {
+            executePrepared(pass, frame);
+        }
+        long tDraw1 = System.nanoTime();
+        long total = frame.syncNs() + frame.prepNs() + (tDraw1 - tDraw0);
+        if (total > 8_000_000L && tDraw1 - lastPerfLogNs > 3_000_000_000L) {
+            lastPerfLogNs = tDraw1;
+            System.out.printf("[Vitruvius perf] fallback sync=%.2fms prep=%.2fms draw=%.2fms draws=%d cachedSections=%d signs=%d%n",
+                    frame.syncNs() / 1e6, frame.prepNs() / 1e6, (tDraw1 - tDraw0) / 1e6,
+                    frame.drawCount(), CACHE.sections().size(), frame.signCount());
+        }
+    }
+
+    private static PreparedFrame prepareFrame(net.minecraft.client.renderer.state.level.CameraRenderState camState) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return null;
+
+        if (camState == null || camState.pos == null || camState.viewRotationMatrix == null) return null;
         Vec3 camPos = camState.pos;
         var frustum = camState.cullFrustum;
         Matrix4f modelView = camState.viewRotationMatrix;
@@ -389,7 +479,7 @@ public final class VitruviusWorldRenderer {
             }
         }
 
-        if (maxNormalIndices <= 0 && maxMirroredIndices <= 0 && signDraws.isEmpty()) return;
+        if (maxNormalIndices <= 0 && maxMirroredIndices <= 0 && signDraws.isEmpty()) return null;
 
         Vector4f blockColor = ghosted ? new Vector4f(0.90f, 0.96f, 1.0f, alpha) : WHITE;
         Vector4f previewColor = new Vector4f(0.90f, 0.96f, 1.0f, Math.min(0.85f, alpha));
@@ -412,10 +502,15 @@ public final class VitruviusWorldRenderer {
             maxIdxAll = Math.max(maxIdxAll, sb.indexCount());
         }
 
-        if (maxIdxAll <= 0) return;
+        if (maxIdxAll <= 0) return null;
 
-        // Draw ALL batches in ONE single RenderPass (critical for Apple Silicon Metal TBDR + Vulkan!)
-        drawBatches(mc, modelView, maxNormalIndices, maxMirroredIndices, signBatches,
+        int drawCount = solids.size() + cutouts.size() + translucents.size() + ghostBlocks.size()
+                + ghostBlocksMirrored.size() + diffs.size() + signBatches.size()
+                + (dimmedStatic == null ? 0 : dimmedStatic.size());
+
+        // Pre-write ALL DynamicGpuData transforms & index buffers BEFORE the main RenderPass opens (Vulkan/Metal-safe!)
+        PreparedFrame frame = buildPreparedFrame(modelView, maxNormalIndices, maxMirroredIndices, signBatches,
+                t1 - t0, t1, drawCount, signDraws.size(),
                 solids.isEmpty() ? null : new Batch(solidRt, solidColor, solids, false),
                 cutouts.isEmpty() ? null : new Batch(cutoutRt, solidColor, cutouts, false),
                 translucents.isEmpty() ? null : new Batch(RenderTypes.translucentMovingBlock(), blockColor, translucents, false),
@@ -423,15 +518,7 @@ public final class VitruviusWorldRenderer {
                 ghostBlocks.isEmpty() ? null : new Batch(RenderTypes.translucentMovingBlock(), previewColor, ghostBlocks, false),
                 ghostBlocksMirrored.isEmpty() ? null : new Batch(RenderTypes.translucentMovingBlock(), previewColor, ghostBlocksMirrored, true),
                 diffs.isEmpty() ? null : new Batch(RenderTypes.debugQuads(), WHITE, diffs, false));
-
-        long t2 = System.nanoTime();
-        if (t2 - t0 > 8_000_000L && t2 - lastPerfLogNs > 3_000_000_000L) {
-            lastPerfLogNs = t2;
-            int draws = solids.size() + cutouts.size() + translucents.size() + ghostBlocks.size()
-                    + ghostBlocksMirrored.size() + diffs.size() + signBatches.size();
-            System.out.printf("[Vitruvius perf] sync=%.2fms draw=%.2fms draws=%d cachedSections=%d signs=%d%n",
-                    (t1 - t0) / 1e6, (t2 - t1) / 1e6, draws, CACHE.sections().size(), signDraws.size());
-        }
+        return frame;
     }
 
     private static void moveDimmed(List<DrawItem> from, List<DrawItem> to) {
@@ -612,18 +699,19 @@ public final class VitruviusWorldRenderer {
         }
     }
 
-    private static void drawBatches(
-            Minecraft mc,
+    private static PreparedFrame buildPreparedFrame(
             Matrix4f camModelView,
             int maxNormalIndices,
             int maxMirroredIndices,
             List<SignBatch> signBatches,
+            long syncNs,
+            long prepStartNs,
+            int drawCount,
+            int signCount,
             Batch... batches
     ) {
         GpuDevice device = RenderSystem.tryGetDevice();
-        if (device == null) return;
-        RenderTarget target = mc.gameRenderer.mainRenderTarget();
-        if (target == null || target.getColorTextureView() == null) return;
+        if (device == null) return null;
 
         // Pre-write all DynamicGpuData transforms BEFORE opening the RenderPass (Vulkan-safe!)
         List<PreparedRenderType> preparedList = new ArrayList<>(batches.length);
@@ -664,7 +752,7 @@ public final class VitruviusWorldRenderer {
             }
         }
 
-        if (preparedList.isEmpty() && signBatches.isEmpty()) return;
+        if (preparedList.isEmpty() && signBatches.isEmpty()) return null;
 
         int seqMax = Math.max(maxNormalIndices, maxSignIndices);
         RenderSystem.AutoStorageIndexBuffer seq = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
@@ -672,68 +760,80 @@ public final class VitruviusWorldRenderer {
         IndexType normalIndexType = seq.type();
         GpuBuffer revIndexBuffer = maxMirroredIndices > 0 ? getReversedIndexBuffer(device, maxMirroredIndices) : null;
 
-        CommandEncoder encoder = device.createCommandEncoder();
-        try (RenderPass pass = target.getDepthTextureView() != null
-                ? encoder.createRenderPass(() -> "vitruvius-sections",
-                        target.getColorTextureView(), Optional.empty(),
-                        target.getDepthTextureView(), OptionalDouble.empty())
-                : encoder.createRenderPass(() -> "vitruvius-sections",
-                        target.getColorTextureView(), Optional.empty())) {
-            boolean boundReversed = false;
-            if (normalIndexBuffer != null) {
-                pass.setIndexBuffer(normalIndexBuffer, normalIndexType);
-            } else if (revIndexBuffer != null) {
+        return new PreparedFrame(
+                preparedList, slicesList, itemsList, reversedList,
+                signBatches, signPrepared, identitySlice,
+                normalIndexBuffer, normalIndexType, revIndexBuffer,
+                syncNs, System.nanoTime() - prepStartNs, drawCount, signCount
+        );
+    }
+
+    private static void executePrepared(RenderPass pass, PreparedFrame frame) {
+        GpuBuffer normalIndexBuffer = frame.normalIndexBuffer();
+        IndexType normalIndexType = frame.normalIndexType();
+        GpuBuffer revIndexBuffer = frame.revIndexBuffer();
+        List<PreparedRenderType> preparedList = frame.preparedList();
+        List<GpuBufferSlice[]> slicesList = frame.slicesList();
+        List<List<DrawItem>> itemsList = frame.itemsList();
+        List<Boolean> reversedList = frame.reversedList();
+        List<SignBatch> signBatches = frame.signBatches();
+        List<PreparedRenderType> signPrepared = frame.signPrepared();
+        GpuBufferSlice identitySlice = frame.identitySlice();
+
+        boolean boundReversed = false;
+        if (normalIndexBuffer != null) {
+            pass.setIndexBuffer(normalIndexBuffer, normalIndexType);
+        } else if (revIndexBuffer != null) {
+            pass.setIndexBuffer(revIndexBuffer, IndexType.INT);
+            boundReversed = true;
+        }
+
+        for (int bIdx = 0; bIdx < preparedList.size(); bIdx++) {
+            boolean wantReversed = reversedList.get(bIdx);
+            if (wantReversed && !boundReversed && revIndexBuffer != null) {
                 pass.setIndexBuffer(revIndexBuffer, IndexType.INT);
                 boundReversed = true;
+            } else if (!wantReversed && boundReversed && normalIndexBuffer != null) {
+                pass.setIndexBuffer(normalIndexBuffer, normalIndexType);
+                boundReversed = false;
             }
 
-            for (int bIdx = 0; bIdx < preparedList.size(); bIdx++) {
-                boolean wantReversed = reversedList.get(bIdx);
-                if (wantReversed && !boundReversed && revIndexBuffer != null) {
-                    pass.setIndexBuffer(revIndexBuffer, IndexType.INT);
-                    boundReversed = true;
-                } else if (!wantReversed && boundReversed && normalIndexBuffer != null) {
-                    pass.setIndexBuffer(normalIndexBuffer, normalIndexType);
-                    boundReversed = false;
-                }
+            PreparedRenderType prepared = preparedList.get(bIdx);
+            GpuBufferSlice[] slices = slicesList.get(bIdx);
+            List<DrawItem> items = itemsList.get(bIdx);
 
-                PreparedRenderType prepared = preparedList.get(bIdx);
-                GpuBufferSlice[] slices = slicesList.get(bIdx);
-                List<DrawItem> items = itemsList.get(bIdx);
+            pass.setPipeline(RenderSystem.getCompiledPipeline(prepared.pipeline()));
+            RenderSystem.bindDefaultUniforms(pass);
+            for (PreparedRenderType.Texture tex : prepared.textures()) {
+                pass.setUniform(tex.name(), tex.textureView(), tex.sampler());
+            }
 
+            for (int i = 0, n = items.size(); i < n; i++) {
+                DrawItem item = items.get(i);
+                if (item.layer().vbo.isClosed()) continue;
+                pass.setUniform("DynamicTransforms", slices[i]);
+                pass.setVertexBuffer(0, item.layer().vbo.slice());
+                pass.drawIndexed(item.layer().indexCount, 1, 0, 0, 0);
+            }
+        }
+
+        // Sign text pass (after translucent block quads, normal CCW index buffer)
+        if (!signBatches.isEmpty() && normalIndexBuffer != null) {
+            if (boundReversed) {
+                pass.setIndexBuffer(normalIndexBuffer, normalIndexType);
+            }
+            for (int i = 0; i < signBatches.size(); i++) {
+                SignBatch sb = signBatches.get(i);
+                if (sb.vbo().isClosed()) continue;
+                PreparedRenderType prepared = signPrepared.get(i);
                 pass.setPipeline(RenderSystem.getCompiledPipeline(prepared.pipeline()));
                 RenderSystem.bindDefaultUniforms(pass);
                 for (PreparedRenderType.Texture tex : prepared.textures()) {
                     pass.setUniform(tex.name(), tex.textureView(), tex.sampler());
                 }
-
-                for (int i = 0, n = items.size(); i < n; i++) {
-                    DrawItem item = items.get(i);
-                    if (item.layer().vbo.isClosed()) continue;
-                    pass.setUniform("DynamicTransforms", slices[i]);
-                    pass.setVertexBuffer(0, item.layer().vbo.slice());
-                    pass.drawIndexed(item.layer().indexCount, 1, 0, 0, 0);
-                }
-            }
-
-            // Sign text pass (after translucent block quads, normal CCW index buffer)
-            if (!signBatches.isEmpty() && normalIndexBuffer != null) {
-                if (boundReversed) {
-                    pass.setIndexBuffer(normalIndexBuffer, normalIndexType);
-                }
-                for (int i = 0; i < signBatches.size(); i++) {
-                    SignBatch sb = signBatches.get(i);
-                    if (sb.vbo().isClosed()) continue;
-                    PreparedRenderType prepared = signPrepared.get(i);
-                    pass.setPipeline(RenderSystem.getCompiledPipeline(prepared.pipeline()));
-                    RenderSystem.bindDefaultUniforms(pass);
-                    for (PreparedRenderType.Texture tex : prepared.textures()) {
-                        pass.setUniform(tex.name(), tex.textureView(), tex.sampler());
-                    }
-                    pass.setUniform("DynamicTransforms", identitySlice);
-                    pass.setVertexBuffer(0, sb.vbo().slice());
-                    pass.drawIndexed(sb.indexCount(), 1, 0, 0, 0);
-                }
+                pass.setUniform("DynamicTransforms", identitySlice);
+                pass.setVertexBuffer(0, sb.vbo().slice());
+                pass.drawIndexed(sb.indexCount(), 1, 0, 0, 0);
             }
         }
     }

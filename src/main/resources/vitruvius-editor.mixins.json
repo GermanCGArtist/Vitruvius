@@ -12,6 +12,7 @@
     "FrustumMixin",
     "GuiCrosshairMixin",
     "LevelRendererOutlineMixin",
+    "LevelRendererSolidMixin",
     "NeurathSpectateHudMixin",
     "ProjectionMixin",
     "SodiumCutawayMixin"
