@@ -179,8 +179,8 @@ final class SolidView {
     }
     /** True while the pointer is over the view (its keys: Home, Num . and the numpad views). */
     boolean hovered;
-    /** A ground grid on y = 0 (block lines, brighter every 16 blocks like chunk borders) and the corner axis gizmo. */
-    boolean grid = true, axes = true;
+    /** A ground grid on y = 0 (block lines, brighter every 16 blocks like chunk borders), diagnostic markers and the corner axis gizmo. */
+    boolean grid = true, axes = true, showDiagnosticMarkers = true;
     /** The camera: orbit centre in blocks and pixels per block. It only changes when the player moves it or asks for a fit. */
     private double centerX, centerY, centerZ, pixels;
     /** Perspective view (Numpad 5, or a fly). The eye, focal length in pixels and half view extents as tangents. */
@@ -503,6 +503,7 @@ final class SolidView {
             if (!Float.isNaN(tx)) dl.addText(tx,ty,Ui.c(MubTheme.WARN),r.metadata().get("role").getAsString());
         }
         for (Curve curve : g.curves) if (overlay==null || !overlay.draws(curve)) drawCurve(dl,curve);
+        if (showDiagnosticMarkers && !g.notes.diagnostics.isEmpty()) drawDiagnosticMarkers(dl,g);
         if (overlay!=null) overlay.draw(dl,hit,hovered && !flying());
         if (axes) drawAxes(dl,x+30,y+h-30);
         dl.popClipRect();
@@ -776,6 +777,69 @@ final class SolidView {
             dl.addText(ex-3.5f,ey-6.5f,Ui.c(0x11151E),names[i]);
         }
     }
+    /** Draws 3D block wireframes (red=ERROR, amber=WARNING, cyan=INFO) for diagnostic positions up to 256 blocks. */
+    private void drawDiagnosticMarkers(ImDrawList dl, GraphEvaluator.Geometry g) {
+        boolean showInfos = true;
+        if (overlay instanceof ViewportOverlay vo) {
+            if (!vo.showFindings) return;
+            showInfos = vo.infos;
+        }
+        Map<Vec3i, Diagnostic.Severity> byCell = new LinkedHashMap<>();
+        List<Vec3d> fractional = new ArrayList<>();
+        List<Diagnostic.Severity> fractionalSev = new ArrayList<>();
+        for (Diagnostic.Severity pass : List.of(Diagnostic.Severity.ERROR, Diagnostic.Severity.WARNING, Diagnostic.Severity.INFO)) {
+            if (pass == Diagnostic.Severity.INFO && !showInfos) continue;
+            for (Diagnostic d : g.notes.diagnostics) {
+                if (d.severity() != pass || d.positions().isEmpty()) continue;
+                for (Vec3d q : d.positions()) {
+                    if (byCell.size() + fractional.size() >= GraphEvaluator.Geometry.MAX_OVERLAP_POSITIONS) break;
+                    Vec3d p = d.frame().point(q);
+                    if (Math.abs(p.x() - Math.rint(p.x())) < 1e-4
+                            && Math.abs(p.y() - Math.rint(p.y())) < 1e-4
+                            && Math.abs(p.z() - Math.rint(p.z())) < 1e-4) {
+                        byCell.putIfAbsent(new Vec3i((int) Math.rint(p.x()), (int) Math.rint(p.y()), (int) Math.rint(p.z())), pass);
+                    } else {
+                        fractional.add(p);
+                        fractionalSev.add(pass);
+                    }
+                }
+                if (byCell.size() + fractional.size() >= GraphEvaluator.Geometry.MAX_OVERLAP_POSITIONS) break;
+            }
+        }
+        for (var e : byCell.entrySet()) {
+            Vec3i p = e.getKey();
+            drawMarkerBox(dl, p.x(), p.y(), p.z(), markerColor(e.getValue()));
+        }
+        for (int i = 0; i < fractional.size(); i++) {
+            Vec3d p = fractional.get(i);
+            drawMarkerBox(dl, p.x(), p.y(), p.z(), markerColor(fractionalSev.get(i)));
+        }
+    }
+
+    private static int markerColor(Diagnostic.Severity s) {
+        int rgb = switch (s) {
+            case ERROR -> 0xF04E4E;
+            case WARNING -> 0xFFB020;
+            case INFO -> 0x4DE8F0;
+        };
+        return Ui.c(rgb, 0.88f);
+    }
+
+    private void drawMarkerBox(ImDrawList dl, double bx, double by, double bz, int color) {
+        double pad = 0.015;
+        double x0 = bx - pad, y0 = by - pad, z0 = bz - pad;
+        double x1 = bx + 1.0 + pad, y1 = by + 1.0 + pad, z1 = bz + 1.0 + pad;
+        for (int i = 0; i < 8; i++) {
+            double ax = (i & 1) == 0 ? x0 : x1, ay = (i & 2) == 0 ? y0 : y1, az = (i & 4) == 0 ? z0 : z1;
+            for (int bit = 1; bit <= 4; bit <<= 1) {
+                if ((i & bit) != 0) continue;
+                int j = i | bit;
+                double cx = (j & 1) == 0 ? x0 : x1, cy = (j & 2) == 0 ? y0 : y1, cz = (j & 4) == 0 ? z0 : z1;
+                line(dl, ax, ay, az, cx, cy, cz, color, 1.6f);
+            }
+        }
+    }
+
     private static Vec3i corner(Box b,int i) {
         return new Vec3i((i&1)==0?b.min().x():b.maxExclusive().x(),(i&2)==0?b.min().y():b.maxExclusive().y(),(i&4)==0?b.min().z():b.maxExclusive().z());
     }

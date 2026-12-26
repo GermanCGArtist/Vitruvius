@@ -38,6 +38,11 @@ public final class GraphEvaluator {
         /** Guides, handles and findings about this geometry: shown in the workbench, never placed, baked or exported. */
         public final Annotations notes = new Annotations();
         public int overlaps;
+        public static final int MAX_OVERLAP_POSITIONS = 256;
+        public final List<Vec3i> overlapPositions = new ArrayList<>();
+        public final Map<Vec3i,String> overlapNodes = new LinkedHashMap<>();
+        private final Set<Vec3i> overlapPosSet = new HashSet<>();
+        transient String initialSource;
         /** Houdini-style named groups of block positions; a group only counts positions that still hold a block. */
         public final Map<String,Set<Vec3i>> groups = new LinkedHashMap<>();
         public Box bounds() {
@@ -65,6 +70,22 @@ public final class GraphEvaluator {
         void delete(Vec3i p) { blocks.remove(p); winners.remove(p); ungroup(p); }
         private void ungroup(Vec3i p) { if (!groups.isEmpty()) for (Set<Vec3i> g : groups.values()) g.remove(p); }
         void group(String name, Vec3i p) { groups.computeIfAbsent(name, k -> new LinkedHashSet<>()).add(p); }
+        void recordOverlap(Vec3i p) { recordOverlap(p, null); }
+        void recordOverlap(Vec3i p, String nodeName) {
+            overlaps++;
+            if (overlapPositions.size() < MAX_OVERLAP_POSITIONS && overlapPosSet.add(p)) overlapPositions.add(p);
+            if (nodeName != null && !nodeName.isBlank()
+                    && (overlapNodes.containsKey(p) || overlapNodes.size() < MAX_OVERLAP_POSITIONS)) {
+                overlapNodes.put(p, nodeName);
+            }
+        }
+        void copyOverlap(Vec3i p, String nodeName) {
+            if (overlapPositions.size() < MAX_OVERLAP_POSITIONS && overlapPosSet.add(p)) overlapPositions.add(p);
+            if (nodeName != null && !nodeName.isBlank()
+                    && (overlapNodes.containsKey(p) || overlapNodes.size() < MAX_OVERLAP_POSITIONS)) {
+                overlapNodes.putIfAbsent(p, nodeName);
+            }
+        }
     }
     public interface Sources {
         Geometry load(String path);
@@ -592,20 +613,40 @@ public final class GraphEvaluator {
         work[0] += (int)cells;
     }
     private void overlay(Geometry dest, Geometry source, Vec3i offset) {
-        overlay(dest,source,offset,GridRotation.NONE,p -> true,true);
+        overlay(dest,source,offset,GridRotation.NONE,p -> true,true,null);
     }
     private void overlay(Geometry dest, Geometry source, Vec3i offset, GridRotation rotation, Predicate<Vec3i> includes) {
-        overlay(dest,source,offset,rotation,includes,true);
+        overlay(dest,source,offset,rotation,includes,true,null);
     }
     private void overlay(Geometry dest, Geometry source, Vec3i offset, GridRotation rotation, Predicate<Vec3i> includes, boolean copyRegions) {
+        overlay(dest,source,offset,rotation,includes,copyRegions,null);
+    }
+    private void overlay(Geometry dest, Geometry source, Vec3i offset, GridRotation rotation, Predicate<Vec3i> includes, boolean copyRegions, String sourceName) {
         budget((long)source.blocks.size() + source.cuts.size() + source.regions.size());
         UnaryOperator<Vec3i> move = p -> rotation.apply(p).add(offset);
+        if (dest.blocks.isEmpty() && sourceName != null) dest.initialSource = sourceName;
         var rotateState = rotation.equals(GridRotation.NONE) ? null : sources.blockRotation(rotation);
         Map<String,String> states = rotateState == null ? null : new HashMap<>();
+        int survivingSourceOverlaps = 0;
+        for (Vec3i op : source.overlapPositions) {
+            Vec3i moved = move.apply(op);
+            if (!includes.test(moved)) continue;
+            survivingSourceOverlaps++;
+            dest.copyOverlap(moved, source.overlapNodes.get(op));
+        }
+        if (source.overlaps > 0) {
+            if (source.overlapPositions.size() >= source.overlaps) dest.overlaps += survivingSourceOverlaps;
+            else dest.overlaps += copyRegions ? source.overlaps : survivingSourceOverlaps;
+        }
         for (var entry : source.blocks.entrySet()) {
             Vec3i p = move.apply(entry.getKey());
             if (!includes.test(p)) continue;
-            if (dest.blocks.containsKey(p)) dest.overlaps++;
+            if (dest.blocks.containsKey(p)) {
+                String prev = dest.winners.get(p);
+                if (prev == null) prev = dest.initialSource;
+                String incoming = source.winners.getOrDefault(entry.getKey(), sourceName);
+                dest.recordOverlap(p, formatOverlapNode(prev, incoming));
+            }
             Cell cell = entry.getValue();
             if (states != null) cell = new Cell(states.computeIfAbsent(cell.state(),rotateState),cell.blockEntity());
             dest.put(p,cell);
@@ -707,7 +748,18 @@ public final class GraphEvaluator {
         for (var g : source.groups.entrySet())
             for (Vec3i p : g.getValue()) if (source.blocks.containsKey(p)) out.group(g.getKey(),flip.apply(p));
         if (!source.notes.isEmpty()) out.notes.addAll(source.notes,Placement.of(flip));
+        for (Vec3i p : source.overlapPositions) out.copyOverlap(flip.apply(p), source.overlapNodes.get(p));
+        out.overlaps = source.overlaps;
         return out;
+    }
+    private static String formatOverlapNode(String prev, String incoming) {
+        if (prev == null || prev.isBlank()) return incoming;
+        if (incoming == null || incoming.isBlank() || prev.equals(incoming)) return prev;
+        return prev + " vs " + incoming;
+    }
+    private String nodeName(Node n, String socket) {
+        String wire = n.inputs.get(socket);
+        return wire == null ? null : graph.find(wire).name;
     }
     private static final Vec3i[] SIDES = {new Vec3i(1,0,0),new Vec3i(-1,0,0),new Vec3i(0,0,1),new Vec3i(0,0,-1),new Vec3i(0,1,0),new Vec3i(0,-1,0)};
     /** Keeps the blocks within thickness steps of the surface (layer by layer: the outline of each Y layer). */
@@ -1102,8 +1154,8 @@ public final class GraphEvaluator {
                 Geometry mask = n.inputs.containsKey("mask") ? geo(n,"mask") : null;
                 Predicate<Vec3i> includes = p -> mask == null || mask.blocks.containsKey(p) != n.invertMask;
                 if (mask != null) result.notes.addAll(mask.notes,Placement.IDENTITY);
-                overlay(result,lower,Vec3i.ZERO);
-                overlay(result,upper,Vec3i.ZERO,GridRotation.NONE,includes);
+                overlay(result,lower,Vec3i.ZERO,GridRotation.NONE,p -> true,true,nodeName(n,"lower"));
+                overlay(result,upper,Vec3i.ZERO,GridRotation.NONE,includes,true,nodeName(n,"upper"));
                 String winner=graph.find(n.inputs.get("upper")).name;
                 for (Vec3i p:upper.blocks.keySet())
                     if (lower.blocks.containsKey(p) && includes.test(p))
@@ -1129,7 +1181,7 @@ public final class GraphEvaluator {
                 if (count < 0 || count > LIMIT) throw new IllegalArgumentException("Invalid array count");
                 budget(count);
                 Vec3i step = vec3i(n,"step",n.vector), pos = Vec3i.ZERO;
-                for (int i=0;i<count;i++,pos=pos.add(step)) overlay(result,shape,pos);
+                for (int i=0;i<count;i++,pos=pos.add(step)) overlay(result,shape,pos,GridRotation.NONE,p -> true,true,n.name);
             }
             case CLIP -> {
                 Geometry src = geo(n,"geometry");
@@ -1275,10 +1327,11 @@ public final class GraphEvaluator {
             }
             case INSTANCE -> {
                 Geometry asset = geo(n,"asset");
+                String assetName = nodeName(n,"asset");
                 for (Vec3i p : ((Locations)input(n,"points",null)).points) {
-                    if (!n.randomTurns) { overlay(result,asset,p); continue; }
+                    if (!n.randomTurns) { overlay(result,asset,p,GridRotation.NONE,q -> true,true,assetName); continue; }
                     int turns = (int)Math.floor(chance(n.seed,p) * 4);
-                    overlay(result,asset,p,new GridRotation(0,turns,0),q -> true);
+                    overlay(result,asset,p,new GridRotation(0,turns,0),q -> true,true,assetName);
                 }
             }
             case EDIT -> {
