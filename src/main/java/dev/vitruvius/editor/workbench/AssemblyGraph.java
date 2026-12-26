@@ -82,7 +82,9 @@ public final class AssemblyGraph {
         VALIDATION_GATE(Type.GEOMETRY, "geometry"),
         CURVE_MEASURE(Type.NUMBER, "curve", "index"),
         CURVE_SAMPLE(Type.VECTOR, "curve", "distance"),
-        CURVE_TRIM(Type.CURVE, "curve", "along", "distance");
+        CURVE_TRIM(Type.CURVE, "curve", "along", "distance"),
+        SET_PROPERTY(Type.GEOMETRY, "geometry", "block"),
+        STAIR_FLIGHT(Type.GEOMETRY, "steps", "width", "block", "fill");
         public final Type type;
         public final List<String> sockets;
         Op(Type type, String... sockets) { this.type = type; this.sockets = List.of(sockets); }
@@ -90,7 +92,8 @@ public final class AssemblyGraph {
             return switch (socket) {
                 case "a", "b", "c", "factor", "x", "y", "z", "seed", "count", "turns", "turnsX", "turnsZ", "min", "max",
                         "thickness", "param1", "param2", "axis", "direction", "distance", "index", "spacing",
-                        "radius", "along", "percent", "clearance", "scale", "octaves", "roughness", "low", "high", "threshold", "show", "minimum", "condition" -> Type.NUMBER;
+                        "radius", "along", "percent", "clearance", "scale", "octaves", "roughness", "low", "high", "threshold", "show", "minimum", "condition",
+                        "steps", "width" -> Type.NUMBER;
                 case "field", "field2", "density" -> Type.FIELD;
                 case "offset", "step", "vector", "other", "third", "size", "center", "start", "end", "position", "heading" -> Type.VECTOR;
                 case "curve", "curve1" -> Type.CURVE;
@@ -182,7 +185,13 @@ public final class AssemblyGraph {
         public Integer color;
         /** Drawn as its title bar only (H in the node editor). */
         public boolean collapsed;
-        public boolean connectPanes, completeBeds, singleDoorHalf, invertMask;
+        public boolean connectPanes, completeBeds, completeChests, singleDoorHalf, invertMask;
+        /** Set Property: comma-separated {@code k=v} assignments (e.g. {@code half=top,waterlogged=false}). */
+        public String properties = "";
+        /** Stair Flight: step count, lateral width, bottom/top landing lengths, solid soffit toggle and climb direction. */
+        public int stairSteps = 8, stairWidth = 3, stairLandingStart = 0, stairLandingEnd = 0;
+        public boolean stairSolid = true;
+        public String stairFacing = "east";
         /** Block nodes on signs: front-face text (newline-separated, max 4 lines), dye color name, and glowing flag. */
         public String signText;
         public String signColor = "black";
@@ -342,6 +351,14 @@ public final class AssemblyGraph {
             if (key.equals("percent")) return "Percent";
             if (key.equals("seed")) return "Seed";
             if (op == Op.REPLACE && key.equals("block")) return "New block";
+            if (op == Op.SET_PROPERTY && key.equals("block")) return "Target block";
+            if (op == Op.STAIR_FLIGHT) return switch (key) {
+                case "steps" -> "Steps";
+                case "width" -> "Width";
+                case "block" -> "Tread block";
+                case "fill" -> "Soffit / fill block";
+                default -> key;
+            };
             if (op == Op.SHELL) return switch (key) { case "block" -> "Fill block"; case "thickness" -> "Thickness"; default -> "Geometry"; };
             if (op == Op.GROUP && key.equals("mask")) return "Mask";
             if (op == Op.CURVE_INSTANCE || op == Op.CURVE_POINTS)
@@ -403,7 +420,9 @@ public final class AssemblyGraph {
             if (op == Op.GROUP || op == Op.REPLACE) value = 100;
             if (op == Op.MIRROR) axis = 0;
             if (op == Op.GROUP) group = "group1";
-            if (op == Op.REPLACE) { match = "minecraft:stone_bricks"; block = "minecraft:mossy_stone_bricks"; value = 30; }
+            if (op == Op.REPLACE) { match = "minecraft:stone_bricks"; block = "minecraft:mossy_stone_bricks"; }
+            if (op == Op.SET_PROPERTY) { block = ""; properties = ""; }
+            if (op == Op.STAIR_FLIGHT) { block = "minecraft:stone_brick_stairs"; fill = "minecraft:stone_bricks"; }
             if (op == Op.SHELL) { thickness = 1; block = "minecraft:stone"; }
             if (op == Op.PYTHON) { code = PythonNode.DEFAULT_CODE; mathA = 0; value = 0; mathC = 0; }
             switch (op) {
@@ -598,6 +617,9 @@ public final class AssemblyGraph {
             if (n.pyParams == null) n.pyParams = new LinkedHashMap<>();
             n.pyParams.values().removeIf(Objects::isNull);
             if (n.match == null) n.match = "";
+            if (n.properties == null) n.properties = "";
+            if (n.stairFacing == null || n.stairFacing.isBlank()) n.stairFacing = "east";
+            if (n.op == Op.STAIR_FLIGHT && n.fill == null) n.fill = "minecraft:stone_bricks";
             if (n.presets == null) n.presets = new LinkedHashMap<>();
             n.presets.values().removeIf(Objects::isNull);
             if (n.op==Op.SHAPE && (n.shape==null || n.shape==ShapeType.CUSTOM || n.fill==null))

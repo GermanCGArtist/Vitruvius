@@ -20,12 +20,14 @@ import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.AbstractBedBlock;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.CrossCollisionBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -126,13 +128,24 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
     private static <T extends Comparable<T>> BlockState copyProperty(BlockState into, BlockState from, net.minecraft.world.level.block.state.properties.Property<T> property) {
         return into.hasProperty(property) ? into.setValue(property, from.getValue(property)) : into;
     }
+    @Override public String setProperties(String state, String targetBlock, String properties, boolean keepProperties) {
+        return BlockPropertyOps.applyMc(state, targetBlock, properties, keepProperties);
+    }
     @Override public void completeBlock(Geometry geometry, Cell anchor, boolean beds, boolean doors) {
+        completeBlock(geometry, anchor, beds, doors, false);
+    }
+    @Override public void completeBlock(Geometry geometry, Cell anchor, boolean beds, boolean doors, boolean chests) {
         BlockState state = BlockParsing.parse(anchor.state());
         if (state == null) return;
-        if ((beds && state.getBlock() instanceof AbstractBedBlock) || (doors && state.getBlock() instanceof DoorBlock)) {
-            BlockParts other = BlockParts.companion(state);
-            geometry.put(other.offset(),new Cell(BlockStateParser.serialize(other.state()),null));
+        boolean pairChest = chests && state.getBlock() instanceof ChestBlock;
+        boolean pair = pairChest || (beds && state.getBlock() instanceof AbstractBedBlock) || (doors && state.getBlock() instanceof DoorBlock);
+        if (!pair) return;
+        if (pairChest && state.getValue(ChestBlock.TYPE) == ChestType.SINGLE) {
+            state = state.setValue(ChestBlock.TYPE, ChestType.LEFT);
+            geometry.put(Vec3i.ZERO, new Cell(BlockStateParser.serialize(state), anchor.blockEntity()));
         }
+        BlockParts other = BlockParts.companion(state);
+        if (other != null) geometry.put(other.offset(), new Cell(BlockStateParser.serialize(other.state()), null));
     }
     @Override public Object blockEntity(String state, String signText, String signColor, boolean signGlow) {
         if (signText == null || signText.isBlank()) return null;

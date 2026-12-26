@@ -1909,6 +1909,11 @@ public final class WorkbenchWindow {
             if (ImGui.checkbox("Complete beds",n.completeBeds)) edit("Complete beds",()->n.completeBeds=!n.completeBeds);
             if (ImGui.isItemHovered()) ImGui.setTooltip("Generate the matching head or foot beside the bed block.");
             var state = n.inputs.containsKey("block") ? null : BlockParsing.parse(n.block);
+            boolean chestOption = n.inputs.containsKey("block") || n.completeChests
+                    || state != null && state.getBlock() instanceof net.minecraft.world.level.block.ChestBlock;
+            if (chestOption && ImGui.checkbox("Complete chests",n.completeChests))
+                edit("Complete chests",()->n.completeChests=!n.completeChests);
+            if (chestOption) Ui.tooltip("Pair chest blocks into a double chest (left and right halves).");
             if ((n.inputs.containsKey("block") || state != null && state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)
                     && ImGui.checkbox("Single door half",n.singleDoorHalf))
                 edit("Single door half",()->n.singleDoorHalf=!n.singleDoorHalf);
@@ -2002,13 +2007,17 @@ public final class WorkbenchWindow {
         blockState(label,node,null);
     }
     private void blockState(String label,Node node,String reference) {
+        blockField(label,"block",node.block,v->node.block=v,reference,node);
+    }
+    private void blockField(String label,String idSuffix,String current,java.util.function.Consumer<String> setter,String reference,Node node) {
+        String cur=current==null?"":current;
         String browse=BlockBrowser.BUTTON_LABEL;
         float browseWidth=ImGui.calcTextSizeX(browse)+2*ImGui.getStyle().getFramePaddingX()+ImGui.getStyle().getItemSpacingX();
-        string(label,node.block,v->node.block=v,browseWidth);
-        if (reference!=null) refMenu(node,reference);
+        string(label,cur,setter,browseWidth);
+        if (reference!=null && node!=null) refMenu(node,reference);
         toolbarItem(browse);
-        ImGui.pushID(node.id);
-        blockBrowser.draw(node.block,id->edit("Choose block",()->node.block=id));
+        ImGui.pushID((node!=null?node.id:"")+"-"+idSuffix);
+        blockBrowser.draw(cur,id->edit("Choose block",()->setter.accept(id)));
         ImGui.popID();
     }
     private void mathModeScalar(Node n) {
@@ -2247,6 +2256,37 @@ public final class WorkbenchWindow {
                 string("Only in group",n.group,v->n.group=v);
                 if (ImGui.checkbox("Keep block properties",n.keepProperties)) edit("Keep properties",()->n.keepProperties=!n.keepProperties);
                 Ui.tooltip("Stairs stay stairs facing the same way: the new block takes the old one's facing, half and so on where it has them.");
+                if (n.keepProperties && free(n,"block") && n.block.contains("["))
+                    ImGui.textColored(Ui.c(0xE0A040),"Warning: explicit [...] properties in With block bypass Keep block properties.");
+            }
+            case SET_PROPERTY -> {
+                string("Only block",n.match,v->n.match=v);
+                Ui.tooltip("Apply only to this block ID (properties ignored). Leave empty for every block.");
+                if (free(n,"block")) {
+                    blockState("Target block",n);
+                    Ui.tooltip("Optional new block ID to swap to. Leave empty to keep each block's existing ID.");
+                }
+                string("Properties",n.properties==null?"":n.properties,v->n.properties=v);
+                Ui.tooltip("Comma-separated k=v properties to set, e.g. half=top,waterlogged=false.");
+                string("Only in group",n.group,v->n.group=v);
+                if (ImGui.checkbox("Keep existing properties",n.keepProperties)) edit("Keep properties",()->n.keepProperties=!n.keepProperties);
+                Ui.tooltip("Keep existing compatible properties when swapping block ID or updating specific properties.");
+            }
+            case STAIR_FLIGHT -> {
+                if (free(n,"steps")) integer("Steps",n.stairSteps,v->n.stairSteps=Math.clamp(v,1,256));
+                if (free(n,"width")) integer("Width",n.stairWidth,v->n.stairWidth=Math.clamp(v,1,256));
+                String dir = StairFlightGenerator.FACINGS.contains(n.stairFacing) ? n.stairFacing : "east";
+                if (parameterCombo("Direction",dir)) {
+                    for (String opt : StairFlightGenerator.FACINGS)
+                        if (ImGui.selectable(opt,opt.equals(dir))) edit("Stair direction",()->n.stairFacing=opt);
+                    ImGui.endCombo();
+                }
+                if (ImGui.checkbox("Solid soffit",n.stairSolid)) edit("Solid soffit",()->n.stairSolid=!n.stairSolid);
+                Ui.tooltip("Fill solid blocks underneath the treads and landings.");
+                integer("Start landing",n.stairLandingStart,v->n.stairLandingStart=Math.clamp(v,0,64));
+                integer("End landing",n.stairLandingEnd,v->n.stairLandingEnd=Math.clamp(v,0,64));
+                if (free(n,"block")) blockState("Tread block",n);
+                if (free(n,"fill")) blockField("Soffit / fill block","fill",n.fill,v->n.fill=v,null,n);
             }
             case SHELL -> {
                 if (parameterCombo("Mode",n.fillInside?"Fill inside":"Hollow out")) {

@@ -603,7 +603,7 @@ public final class GraphEdits {
     static boolean wholeNumber(Node target, String socket) {
         if (target.bodySocket(socket)) return target.assembly.find(socket).integer;
         return switch (socket) {
-            case "count", "seed", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2", "axis", "index", "clearance", "octaves" -> true;
+            case "count", "seed", "turns", "turnsX", "turnsZ", "thickness", "param1", "param2", "axis", "index", "clearance", "octaves", "steps", "width" -> true;
             default -> false;
         };
     }

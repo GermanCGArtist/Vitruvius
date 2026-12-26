@@ -72,6 +72,7 @@ class GeometryToolsTest {
         var block = g.add(Op.BLOCK, "Block"); block.block = "minecraft:stone_bricks";
         var array = g.add(Op.ARRAY, "Row").wire("geometry", block); array.vector = new Vec3d(1, 0, 0); array.count = 1000;
         var replace = g.add(Op.REPLACE, "Weather").wire("geometry", array);   // stone bricks -> mossy, 30 %
+        replace.value = 30;
         g.output = g.add(Op.OUTPUT, "Output").wire("geometry", replace).id;
         var first = eval(g).geometry(g.output);
         long mossy = first.blocks.values().stream().filter(c -> c.state().equals("minecraft:mossy_stone_bricks")).count();
@@ -79,6 +80,32 @@ class GeometryToolsTest {
         assertEquals(first.blocks, eval(g).geometry(g.output).blocks, "the same seed picks the same blocks");
         replace.match = "minecraft:dirt";
         assertEquals(0, eval(g).geometry(g.output).blocks.values().stream().filter(c -> c.state().contains("mossy")).count());
+    }
+
+    @Test void replaceDefaultsTo100PercentAndWarnsWhenKeepPropertiesHasBrackets() {
+        var g = new AssemblyGraph();
+        var block = g.add(Op.BLOCK, "Block"); block.block = "minecraft:stone_bricks";
+        var array = g.add(Op.ARRAY, "Row").wire("geometry", block); array.vector = new Vec3d(1, 0, 0); array.count = 10;
+        var replace = g.add(Op.REPLACE, "Replace").wire("geometry", array);
+        assertEquals(100.0, replace.value);
+        g.output = g.add(Op.OUTPUT, "Output").wire("geometry", replace).id;
+
+        var full = eval(g).geometry(g.output);
+        long mossy = full.blocks.values().stream().filter(c -> c.state().equals("minecraft:mossy_stone_bricks")).count();
+        assertEquals(10, mossy);
+        assertTrue(full.notes.diagnostics.isEmpty());
+
+        replace.block = "minecraft:oak_stairs[facing=north]";
+        var warned = eval(g).geometry(g.output);
+        assertEquals(1, warned.notes.diagnostics.size());
+        Diagnostic d = warned.notes.diagnostics.getFirst();
+        assertEquals("replace-keep-props", d.id());
+        assertEquals(Diagnostic.Severity.WARNING, d.severity());
+        assertFalse(d.blocks());
+        assertNull(Diagnostic.blockReason(warned));
+
+        replace.keepProperties = false;
+        assertTrue(eval(g).geometry(g.output).notes.diagnostics.isEmpty());
     }
 
     @Test void shellHollowsAndFills() {
