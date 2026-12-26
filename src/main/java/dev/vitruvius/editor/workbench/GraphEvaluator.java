@@ -1126,16 +1126,23 @@ public final class GraphEvaluator {
                 overlay(result,asset,offset);
             }
             case MERGE -> {
-                Geometry lower=geo(n,"lower"), upper=geo(n,"upper");
-                Geometry mask = n.inputs.containsKey("mask") ? geo(n,"mask") : null;
-                Predicate<Vec3i> includes = p -> mask == null || mask.blocks.containsKey(p) != n.invertMask;
-                if (mask != null) result.notes.addAll(mask.notes,Placement.IDENTITY);
-                overlay(result,lower,Vec3i.ZERO);
-                overlay(result,upper,Vec3i.ZERO,GridRotation.NONE,includes);
-                String winner=graph.find(n.inputs.get("upper")).name;
-                for (Vec3i p:upper.blocks.keySet())
-                    if (lower.blocks.containsKey(p) && includes.test(p))
-                        result.winners.put(p,winner);
+                if (n.mergeInputs == 0) {
+                    Geometry lower=geo(n,"lower"), upper=geo(n,"upper");
+                    Geometry mask = n.inputs.containsKey("mask") ? geo(n,"mask") : null;
+                    Predicate<Vec3i> includes = p -> mask == null || mask.blocks.containsKey(p) != n.invertMask;
+                    if (mask != null) result.notes.addAll(mask.notes,Placement.IDENTITY);
+                    overlay(result,lower,Vec3i.ZERO);
+                    overlay(result,upper,Vec3i.ZERO,GridRotation.NONE,includes);
+                    String winner=graph.find(n.inputs.get("upper")).name;
+                    for (Vec3i p:upper.blocks.keySet())
+                        if (lower.blocks.containsKey(p) && includes.test(p))
+                            result.winners.put(p,winner);
+                } else {
+                    Geometry out = result;
+                    MergeInputs.mergeVariadic(n, graph, out,
+                            key -> geo(n, key),
+                            (layer, includes) -> overlay(out, layer, Vec3i.ZERO, GridRotation.NONE, includes));
+                }
             }
             case CUT -> {
                 overlay(result,geo(n,"geometry"),Vec3i.ZERO);

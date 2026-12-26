@@ -253,4 +253,68 @@ class IncrementalEvaluationTest {
         size.value = 7;
         assertEquals(7, cachedResult(g, cache).blocks.size());
     }
+
+    @Test void variadicMergeInvalidatesOnlyAffectedBranchesAndPrecedenceChanges() {
+        var g = new AssemblyGraph();
+        var a = g.add(Op.BLOCK, "Layer A"); a.block = "minecraft:stone";
+        var b = g.add(Op.BLOCK, "Layer B"); b.block = "minecraft:oak_planks";
+        var c = g.add(Op.BLOCK, "Layer C"); c.block = "minecraft:gold_block";
+        var d = g.add(Op.BLOCK, "Layer D"); d.block = "minecraft:glass";
+        var liftD = g.add(Op.TRANSFORM, "Lift D").wire("geometry", d); liftD.vector = new Vec3d(1, 0, 0);
+        var merge = g.add(Op.MERGE, "Merge");
+        GraphOps.wire(g, a, 0, merge, "in0");
+        GraphOps.wire(g, b, 0, merge, "in1");
+        GraphOps.wire(g, c, 0, merge, "in2");
+        GraphOps.wire(g, liftD, 0, merge, "in3");
+        g.output = g.add(Op.OUTPUT, "Output").wire("geometry", merge).id;
+
+        var cache = new EvaluationCache();
+        assertEquals(Set.of("Layer A", "Layer B", "Layer C", "Layer D", "Lift D", "Merge", "Output"), names(g, run(g, cache)));
+        assertEquals(Set.of(), names(g, run(g, cache)));
+        assertSameGeometry(fresh(g), cachedResult(g, cache));
+
+        // Edit one branch: only that branch + Merge + Output recompute
+        b.block = "minecraft:spruce_planks";
+        assertEquals(Set.of("Layer B", "Merge", "Output"), names(g, run(g, cache)));
+        assertSameGeometry(fresh(g), cachedResult(g, cache));
+
+        // Reorder in1 <-> in2: upstream branches stay cached, Merge + Output recompute with new precedence
+        assertTrue(MergeInputs.moveInput(merge, 1, 1));
+        assertEquals(Set.of("Merge", "Output"), names(g, run(g, cache)));
+        var reordered = cachedResult(g, cache);
+        assertSameGeometry(fresh(g), reordered);
+        assertEquals("minecraft:spruce_planks", reordered.blocks.get(Vec3i.ZERO).state());
+        assertEquals("Layer B", reordered.winners.get(Vec3i.ZERO));
+
+        // Add a 5th input at higher precedence: only new branch + Merge + Output recompute
+        var e = g.add(Op.BLOCK, "Layer E"); e.block = "minecraft:diamond_block";
+        GraphOps.wire(g, e, 0, merge, null);
+        assertEquals(5, merge.mergeInputs);
+        assertEquals(Set.of("Layer E", "Merge", "Output"), names(g, run(g, cache)));
+        var withE = cachedResult(g, cache);
+        assertSameGeometry(fresh(g), withE);
+        assertEquals("minecraft:diamond_block", withE.blocks.get(Vec3i.ZERO).state());
+        assertEquals("Layer E", withE.winners.get(Vec3i.ZERO));
+
+        // Rename an input branch: winner updates cleanly
+        e.name = "Top Cap";
+        assertEquals(Set.of("Top Cap", "Merge", "Output"), names(g, run(g, cache)));
+        assertEquals("Top Cap", cachedResult(g, cache).winners.get(Vec3i.ZERO));
+
+        // Remove last input and delete E: Merge + Output recompute and cache drops E
+        assertTrue(MergeInputs.removeLastInput(merge));
+        GraphEdits.remove(g, List.of(e));
+        assertEquals(Set.of("Merge", "Output"), names(g, run(g, cache)));
+        assertSameGeometry(fresh(g), cachedResult(g, cache));
+        assertEquals(g.nodes.size(), cache.size());
+
+        // Wire mask + toggle invertMask
+        var mask = g.add(Op.BLOCK, "Mask");
+        GraphOps.wire(g, mask, 0, merge, "mask");
+        assertEquals(Set.of("Mask", "Merge", "Output"), names(g, run(g, cache)));
+        assertSameGeometry(fresh(g), cachedResult(g, cache));
+        merge.invertMask = true;
+        assertEquals(Set.of("Merge", "Output"), names(g, run(g, cache)));
+        assertSameGeometry(fresh(g), cachedResult(g, cache));
+    }
 }

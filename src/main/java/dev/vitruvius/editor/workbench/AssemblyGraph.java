@@ -215,6 +215,8 @@ public final class AssemblyGraph {
         /** Switch and Null: the type it passes through. Switch: how many inputs it has. */
         public Type switchType = Type.GEOMETRY;
         public int switchInputs = 2;
+        /** Merge: 0 uses legacy upper/lower/mask sockets; 2..32 uses variadic in0..in(k-1) plus mask. */
+        public int mergeInputs = 0;
         /** Curve: point IDs, tangents, routing and snapping; Curve handle: the rules for the curve it exposes. Null elsewhere. */
         public SplineSpec spline;
         /** Handle, Guide and the validation nodes: their settings. Null elsewhere. */
@@ -309,6 +311,7 @@ public final class AssemblyGraph {
                     for (int i = 0; i < Math.clamp(switchInputs, 1, MAX_SWITCH_INPUTS); i++) keys.add("in" + i);
                     yield keys;
                 }
+                case MERGE -> MergeInputs.sockets(this);
                 case MATH -> op.sockets.subList(0,math.arity);
                 case VECTOR_MATH -> vectorMath.sockets;
                 case VECTOR_MEASURE -> vectorMeasure == NodeMath.Measure.LENGTH ? List.of("vector") : op.sockets;
@@ -347,6 +350,10 @@ public final class AssemblyGraph {
             if (op == Op.RANDOM) return switch (key) { case "min" -> "Min"; case "max" -> "Max"; default -> "Seed"; };
             if (op == Op.BLOCK && key.equals("block")) return "Block state";
             if (op == Op.SWITCH) return key.equals("index") ? "Select input" : "Input " + key.substring(2);
+            if (op == Op.MERGE) {
+                int idx = MergeInputs.parseIndex(key);
+                if (idx >= 0) return "Input " + idx;
+            }
             if (op == Op.NULL || op == Op.DOT) return "Input";
             if (key.equals("percent")) return "Percent";
             if (key.equals("seed")) return "Seed";
@@ -505,6 +512,7 @@ public final class AssemblyGraph {
     }
 
     public static final int MAX_SWITCH_INPUTS = 16;
+    public static final int MAX_MERGE_INPUTS = 32;
     static String outputWire(String id, int index) { return index == 0 ? id : id + "#" + index; }
     static int outputCount(Node n) { return n.op == Op.OUTPUT ? 0 : n.op == Op.SEPARATE_XYZ ? 3 : 1; }
     static String outputLabel(Node n, String wire) {
@@ -602,6 +610,7 @@ public final class AssemblyGraph {
             n.paint.replaceAll(stop -> stop.block() == null ? new PaintStop(stop.at(), "") : stop);
             n.previewSize = Math.clamp(n.previewSize, Field.Image.MIN_SIZE, Field.Image.MAX_SIZE);
             n.switchInputs = Math.clamp(n.switchInputs, 1, MAX_SWITCH_INPUTS);
+            MergeInputs.repair(n);
             n.refs.values().removeIf(Objects::isNull);
             if (n.clipMode == null) n.clipMode = ClipMode.AXES;
             if (n.clipX == null) n.clipX = ClipSide.OFF;

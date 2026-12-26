@@ -1746,7 +1746,7 @@ public final class WorkbenchWindow {
             String id=n.inputs.get(socket);
             Type type=n.inputType(socket);
             String label = n.socketLabel(socket);
-            if (n.op == Op.MERGE && socket.equals("mask")) label = "Upper layer mask";
+            if (n.op == Op.MERGE && socket.equals("mask")) label = n.mergeInputs >= 2 ? "Top layer mask" : "Upper layer mask";
             if (id==null && n.refs.containsKey(socket)) label += " (ref)";
             if (n.op == Op.TRANSFORM) label = switch (socket) {
                 case "turnsX" -> "X turns input";
@@ -1754,8 +1754,10 @@ public final class WorkbenchWindow {
                 case "turnsZ" -> "Z turns input";
                 default -> label;
             };
+            int mergeIdx = n.op == Op.MERGE && n.mergeInputs >= 2 ? MergeInputs.parseIndex(socket) : -1;
+            float trailing = mergeIdx >= 0 ? 2 * (ImGui.getFrameHeight() + ImGui.getStyle().getItemSpacingX()) : 0;
             String unwired = n.op == Op.MERGE && socket.equals("mask") ? "None" : n.refs.containsKey(socket) ? "Reference" : "Default";
-            if (parameterCombo(label+"##"+socket,id==null?unwired:outputLabel(graph.find(id),id))) {
+            if (parameterCombo(label+"##"+socket,id==null?unwired:outputLabel(graph.find(id),id),trailing)) {
                 if (ImGui.selectable("Disconnect")) edit("Disconnect",()->n.inputs.remove(socket));
                 for (Node source:graph.nodes) {
                     if (source==n || source.type()!=type || graph.dependsOn(source,n.id)) continue;
@@ -1766,6 +1768,21 @@ public final class WorkbenchWindow {
                     }
                 }
                 ImGui.endCombo();
+            }
+            if (mergeIdx >= 0) {
+                int maxIdx = Math.clamp(n.mergeInputs, 2, MAX_MERGE_INPUTS) - 1;
+                ImGui.sameLine();
+                if (mergeIdx == 0) ImGui.beginDisabled();
+                if (ImGui.arrowButton("##merge-up-" + socket, ImGuiDir.Up))
+                    edit("Reorder merge input", () -> MergeInputs.moveInput(n, mergeIdx, -1));
+                if (mergeIdx == 0) ImGui.endDisabled();
+                Ui.tooltip("Move earlier (lower precedence).");
+                ImGui.sameLine();
+                if (mergeIdx >= maxIdx) ImGui.beginDisabled();
+                if (ImGui.arrowButton("##merge-dn-" + socket, ImGuiDir.Down))
+                    edit("Reorder merge input", () -> MergeInputs.moveInput(n, mergeIdx, 1));
+                if (mergeIdx >= maxIdx) ImGui.endDisabled();
+                Ui.tooltip("Move later (higher precedence).");
             }
             refMenu(n,socket);
             id=n.inputs.get(socket);
@@ -1796,12 +1813,26 @@ public final class WorkbenchWindow {
                 if (type==Type.BLOCK_STATE) blockState(port.name+"##default"+port.id,port);
             }
         }
-        if (n.op==Op.MERGE && n.inputs.containsKey("mask")) {
-            if (ImGui.checkbox("Invert mask",n.invertMask)) edit("Invert mask",()->n.invertMask=!n.invertMask);
-            if (ImGui.isItemHovered()) ImGui.setTooltip("Apply the upper layer only where the mask has no block.");
+        if (n.op==Op.MERGE) {
+            if (n.inputs.containsKey("mask")) {
+                if (ImGui.checkbox("Invert mask",n.invertMask)) edit("Invert mask",()->n.invertMask=!n.invertMask);
+                if (ImGui.isItemHovered()) ImGui.setTooltip(n.mergeInputs>=2
+                        ? "Apply the topmost wired layer only where the mask has no block."
+                        : "Apply the upper layer only where the mask has no block.");
+            }
+            if (n.mergeInputs==0 && n.inputs.containsKey("upper") && n.inputs.containsKey("lower") && ImGui.button("Swap priority"))
+                edit("Swap priority",()->{String upper=n.inputs.get("upper"); n.inputs.put("upper",n.inputs.get("lower")); n.inputs.put("lower",upper);});
+            boolean canAdd = n.mergeInputs < MAX_MERGE_INPUTS;
+            if (!canAdd) ImGui.beginDisabled();
+            if (ImGui.button("Add input")) edit("Add merge input",()->MergeInputs.addInput(n));
+            if (!canAdd) ImGui.endDisabled();
+            Ui.tooltip("Add another ordered geometry input (up to " + MAX_MERGE_INPUTS + "). Later inputs overwrite earlier ones.");
+            if (n.mergeInputs > 2) {
+                ImGui.sameLine();
+                if (ImGui.button("Remove last")) edit("Remove merge input",()->MergeInputs.removeLastInput(n));
+                Ui.tooltip("Remove the highest input slot.");
+            }
         }
-        if (n.op==Op.MERGE && n.inputs.containsKey("upper") && n.inputs.containsKey("lower") && ImGui.button("Swap priority"))
-            edit("Swap priority",()->{String upper=n.inputs.get("upper"); n.inputs.put("upper",n.inputs.get("lower")); n.inputs.put("lower",upper);});
         if (n.op==Op.NUMBER_INPUT || n.op==Op.NUMBER) {
             if (!n.refs.containsKey(NodeRefs.VALUE)) {
                 drawNumericInput(graph, n, "Value");
@@ -1993,7 +2024,11 @@ public final class WorkbenchWindow {
     }
 
     static boolean parameterCombo(String label,String current) {
-        return ImGui.beginCombo(parameterField(label,0),current);
+        return parameterCombo(label,current,0);
+    }
+
+    static boolean parameterCombo(String label,String current,float trailingWidth) {
+        return ImGui.beginCombo(parameterField(label,trailingWidth),current);
     }
 
     void string(String label,String current,java.util.function.Consumer<String> setter) {

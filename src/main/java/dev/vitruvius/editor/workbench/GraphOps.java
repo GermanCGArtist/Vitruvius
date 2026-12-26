@@ -78,6 +78,7 @@ public final class GraphOps {
         List<String> sockets = n.sockets();
         for (String s : sockets) if (s.equals(key)) return s;
         for (String s : sockets) if (s.equalsIgnoreCase(key) || n.socketLabel(s).equalsIgnoreCase(key)) return s;
+        if (n.op == Op.MERGE) return MergeInputs.resolveVariadicKey(key);
         return null;
     }
 
@@ -111,16 +112,26 @@ public final class GraphOps {
         String key;
         if (socket == null || socket.isBlank()) {
             key = GraphEdits.socketFor(to, type);
-            if (key == null) throw new IllegalArgumentException(to.name + " has no " + type.name().toLowerCase(Locale.ROOT)
-                    + " socket. Its sockets: " + socketList(to));
+            if (key == null) {
+                if (to.op == Op.MERGE && type == Type.GEOMETRY && to.mergeInputs >= AssemblyGraph.MAX_MERGE_INPUTS)
+                    throw new IllegalArgumentException(to.name + " already has all " + AssemblyGraph.MAX_MERGE_INPUTS + " geometry inputs");
+                throw new IllegalArgumentException(to.name + " has no " + type.name().toLowerCase(Locale.ROOT)
+                        + " socket. Its sockets: " + socketList(to));
+            }
         } else {
             key = socket(to, socket);
-            if (key == null) throw new IllegalArgumentException(to.name + " has no socket '" + socket + "'. Its sockets: " + socketList(to));
+            if (key == null) {
+                if (to.op == Op.MERGE && MergeInputs.parseIndex(socket.trim().toLowerCase(Locale.ROOT)) >= AssemblyGraph.MAX_MERGE_INPUTS)
+                    throw new IllegalArgumentException(to.name + " supports at most " + AssemblyGraph.MAX_MERGE_INPUTS
+                            + " inputs (in0..in" + (AssemblyGraph.MAX_MERGE_INPUTS - 1) + ")");
+                throw new IllegalArgumentException(to.name + " has no socket '" + socket + "'. Its sockets: " + socketList(to));
+            }
         }
         if (to.inputType(key) != type)
             throw new IllegalArgumentException(to.name + "." + key + " takes " + to.inputType(key).name().toLowerCase(Locale.ROOT)
                     + ", but " + from.name + " makes " + type.name().toLowerCase(Locale.ROOT));
         if (g.dependsOn(from, to.id)) throw new IllegalArgumentException("Wiring " + from.name + " into " + to.name + " would make a cycle");
+        MergeInputs.prepareSocket(to, key);
         to.wire(key, from, output);
         return key;
     }
@@ -321,6 +332,7 @@ public final class GraphOps {
                 if (v == null && f.getType().isEnum()) throw new IllegalArgumentException(key + " must be one of " + Arrays.toString(f.getType().getEnumConstants()));
                 f.set(n, v);
             }
+            if (patch.has("mergeInputs") && n.op == Op.MERGE) MergeInputs.applyExplicitCount(n);
         } catch (IllegalAccessException impossible) {
             throw new IllegalStateException(impossible);
         }

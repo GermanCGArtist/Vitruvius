@@ -226,10 +226,14 @@ public final class GraphScript {
     }
 
     private void assign(Node n, List<String> args) {
+        List<String> positional = new ArrayList<>();
         List<String> later = new ArrayList<>();
         for (String a : args) {
-            int eq = a.indexOf('=');
-            if (eq <= 0) throw new IllegalArgumentException("Expected key=value, got '" + a + "'");
+            int eq = topLevelEquals(a);
+            if (eq <= 0) {
+                if (n.op == Op.MERGE && eq < 0) { positional.add(a); continue; }
+                throw new IllegalArgumentException("Expected key=value, got '" + a + "'");
+            }
             String key = unquote(a.substring(0, eq)), raw = a.substring(eq + 1);
             if (raw.isEmpty()) throw new IllegalArgumentException("No value for " + key);
             if (isModeParam(key)) {
@@ -238,9 +242,18 @@ public final class GraphScript {
                 later.add(a);
             }
         }
+        String inputsList = null;
         for (String a : later) {
-            int eq = a.indexOf('=');
+            int eq = topLevelEquals(a);
             String key = unquote(a.substring(0, eq)), raw = a.substring(eq + 1);
+            if (n.op == Op.MERGE && key.equals("inputs")) {
+                if (!positional.isEmpty()) throw new IllegalArgumentException("Cannot mix positional merge inputs with inputs=[...]");
+                inputsList = raw;
+                continue;
+            }
+            if (!positional.isEmpty() && MergeInputs.parseIndex(key) >= 0) {
+                throw new IllegalArgumentException("Cannot mix positional merge inputs with " + key + "=...");
+            }
             Port source = GraphOps.socket(n, key) != null ? wireSource(raw) : null;
             if (source != null) {
                 GraphOps.wire(g(), source.node, source.output, n, key);
@@ -248,12 +261,86 @@ public final class GraphScript {
             }
             GraphOps.set(g(), n, key, value(raw));
         }
+        if (inputsList != null) {
+            wireMergeList(n, parseInputList(inputsList));
+        } else if (!positional.isEmpty()) {
+            wireMergeList(n, positional);
+        }
+    }
+
+    private void wireMergeList(Node n, List<String> items) {
+        if (items.size() > AssemblyGraph.MAX_MERGE_INPUTS) {
+            throw new IllegalArgumentException(n.name + " supports at most " + AssemblyGraph.MAX_MERGE_INPUTS + " inputs");
+        }
+        List<Port> resolved = new ArrayList<>(items.size());
+        for (String item : items) resolved.add(mergePort(item));
+        MergeInputs.clearGeometryWires(n);
+        n.mergeInputs = Math.clamp(Math.max(n.mergeInputs, Math.max(2, resolved.size())), 2, AssemblyGraph.MAX_MERGE_INPUTS);
+        for (int i = 0; i < resolved.size(); i++) {
+            Port src = resolved.get(i);
+            GraphOps.wire(g(), src.node, src.output, n, MergeInputs.key(i));
+        }
+    }
+
+    private Port mergePort(String raw) {
+        String s = raw.trim();
+        if (s.startsWith("\"") && s.endsWith("\"") && s.length() >= 2) {
+            String unquoted = unquote(s);
+            Node varNode = vars().get(unquoted);
+            if (varNode != null) return new Port(varNode, 0, null);
+        }
+        return port(s);
+    }
+
+    private static List<String> parseInputList(String raw) {
+        String s = raw.trim();
+        if (!s.startsWith("[") || !s.endsWith("]")) {
+            throw new IllegalArgumentException("inputs must be a list [a, b, ...], got " + raw);
+        }
+        String body = s.substring(1, s.length() - 1).trim();
+        if (body.isEmpty()) throw new IllegalArgumentException("inputs list cannot be empty");
+        List<String> items = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        boolean quoted = false, esc = false;
+        for (int i = 0; i < body.length(); i++) {
+            char c = body.charAt(i);
+            if (esc) { esc = false; cur.append(c); continue; }
+            if (c == '\\' && quoted) { esc = true; cur.append(c); continue; }
+            if (c == '"') quoted = !quoted;
+            if (!quoted && c == ',') {
+                String item = cur.toString().trim();
+                if (item.isEmpty()) throw new IllegalArgumentException("Empty entry in inputs=" + raw);
+                items.add(item);
+                cur.setLength(0);
+                continue;
+            }
+            cur.append(c);
+        }
+        String last = cur.toString().trim();
+        if (last.isEmpty()) throw new IllegalArgumentException("Empty entry in inputs=" + raw);
+        items.add(last);
+        return items;
+    }
+
+    private static int topLevelEquals(String s) {
+        int depth = 0;
+        boolean quoted = false, esc = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (esc) { esc = false; continue; }
+            if (c == '\\' && quoted) { esc = true; continue; }
+            if (c == '"') quoted = !quoted;
+            else if (!quoted && (c == '[' || c == '{')) depth++;
+            else if (!quoted && (c == ']' || c == '}')) depth--;
+            else if (!quoted && depth == 0 && c == '=') return i;
+        }
+        return -1;
     }
 
     private static boolean isModeParam(String key) {
         return switch (key) {
             case "math", "vectorMath", "vectorMeasure", "fieldCombine", "clipMode",
-                    "switchType", "switchInputs", "shape", "handle.kind", "guide.kind", "check.kind" -> true;
+                    "switchType", "switchInputs", "mergeInputs", "shape", "handle.kind", "guide.kind", "check.kind" -> true;
             default -> false;
         };
     }
