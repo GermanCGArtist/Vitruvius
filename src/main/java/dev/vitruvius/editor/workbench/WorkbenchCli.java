@@ -65,8 +65,8 @@ public final class WorkbenchCli {
                 Usage:
                   validate <file.lasm>
                   dump <file.lasm>
-                  run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y]
-                  eval <file.lasm> [--node name] [--stats] [--slice y]
+                  run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y] [--manifest out.manifest.json]
+                  eval <file.lasm> [--node name] [--stats] [--slice y] [--manifest out.manifest.json]
                   types [type]
                   example [name] [out.lasm]     list the examples, print one as a script, or write it""");
     }
@@ -103,9 +103,9 @@ public final class WorkbenchCli {
     }
 
     private static int cmdRun(String[] args, InputStream in, PrintStream out) throws IOException {
-        if (args.length < 2) throw new IllegalArgumentException("Usage: run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y]");
+        if (args.length < 2) throw new IllegalArgumentException("Usage: run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y] [--manifest out.manifest.json]");
         String scriptArg = args[1];
-        Path inFile = null, outFile = null;
+        Path inFile = null, outFile = null, manifestFile = null;
         boolean doEval = false, doStats = false;
         String nodeKey = null;
         Integer sliceY = null;
@@ -117,6 +117,7 @@ public final class WorkbenchCli {
                 case "--stats" -> { doStats = true; doEval = true; }
                 case "--node" -> { nodeKey = needArg(args, ++i, "--node"); doEval = true; }
                 case "--slice" -> { sliceY = Integer.parseInt(needArg(args, ++i, "--slice")); doEval = true; }
+                case "--manifest" -> { manifestFile = Path.of(needArg(args, ++i, "--manifest")); doEval = true; }
                 default -> throw new IllegalArgumentException("Unknown option: " + args[i]);
             }
         }
@@ -147,29 +148,31 @@ public final class WorkbenchCli {
                     : scriptArg.equals("-") ? Path.of(".").toAbsolutePath().normalize()
                     : Path.of(scriptArg).toAbsolutePath().normalize().getParent();
             String target = nodeKey != null ? nodeKey : outcome.display();
-            return evaluateAndPrint(lasm.graph, baseDir, target, doStats, sliceY, out);
+            return evaluateAndPrint(lasm.graph, baseDir, target, doStats, sliceY, manifestFile, out);
         }
         return 0;
     }
 
     private static int cmdEval(String[] args, PrintStream out) throws IOException {
-        if (args.length < 2) throw new IllegalArgumentException("Usage: eval <file.lasm> [--node name] [--stats] [--slice y]");
+        if (args.length < 2) throw new IllegalArgumentException("Usage: eval <file.lasm> [--node name] [--stats] [--slice y] [--manifest out.manifest.json]");
         Path file = Path.of(args[1]).toAbsolutePath().normalize();
         String nodeKey = null;
         boolean doStats = false;
         Integer sliceY = null;
+        Path manifestFile = null;
         for (int i = 2; i < args.length; i++) {
             switch (args[i]) {
                 case "--node" -> nodeKey = needArg(args, ++i, "--node");
                 case "--stats" -> doStats = true;
                 case "--slice" -> sliceY = Integer.parseInt(needArg(args, ++i, "--slice"));
+                case "--manifest" -> manifestFile = Path.of(needArg(args, ++i, "--manifest"));
                 default -> throw new IllegalArgumentException("Unknown option: " + args[i]);
             }
         }
         AssemblyIo.Lasm lasm = AssemblyIo.read(file);
         if (lasm.graph == null) throw new IllegalArgumentException(file + " has no procedural workbench graph");
         lasm.graph.validate();
-        return evaluateAndPrint(lasm.graph, file.getParent(), nodeKey, doStats, sliceY, out);
+        return evaluateAndPrint(lasm.graph, file.getParent(), nodeKey, doStats, sliceY, manifestFile, out);
     }
 
     private static int cmdTypes(String[] args, PrintStream out) {
@@ -203,7 +206,7 @@ public final class WorkbenchCli {
         return 0;
     }
 
-    private static int evaluateAndPrint(AssemblyGraph graph, Path baseDir, String nodeKey, boolean doStats, Integer sliceY, PrintStream out) {
+    private static int evaluateAndPrint(AssemblyGraph graph, Path baseDir, String nodeKey, boolean doStats, Integer sliceY, Path manifestFile, PrintStream out) throws IOException {
         Node target = nodeKey == null || nodeKey.isBlank() ? graph.find(graph.output) : GraphOps.require(graph, nodeKey);
         GraphEvaluator evaluator = new GraphEvaluator(graph, new HeadlessSources(baseDir));
         long start = System.nanoTime();
@@ -248,9 +251,19 @@ public final class WorkbenchCli {
             if (!geo.notes.guides.isEmpty() || !geo.notes.handles.isEmpty()) out.println("guides=" + geo.notes.guides.size() + ", handles=" + geo.notes.handles.size());
             Diagnostic.lines(geo, graph).forEach(out::println);
             if (sliceY != null) printSlice(geo, sliceY, out);
+            if (manifestFile != null) {
+                String manifestName = manifestFile.getFileName().toString()
+                        .replaceFirst("\\.manifest\\.json$", "")
+                        .replaceFirst("\\.json$", "");
+                if (manifestName.isBlank()) manifestName = target.name;
+                ManifestExport.writeManifest(manifestFile, geo, manifestName, graph);
+                out.println("Wrote " + manifestFile);
+            }
         } else if (value instanceof Curve curve) {
+            if (manifestFile != null) throw new IllegalArgumentException("--manifest requires a geometry node");
             out.println(", curve=" + curve.points().size() + " points, length=" + Math.round(curve.length() * 1000) / 1000.0);
         } else {
+            if (manifestFile != null) throw new IllegalArgumentException("--manifest requires a geometry node");
             out.println(", value=" + value);
         }
         if (doStats) {
@@ -317,6 +330,13 @@ public final class WorkbenchCli {
         private HeadlessSources(Path directory, Set<Path> ancestors) {
             this.directory = directory == null ? Path.of(".") : directory;
             this.ancestors = ancestors;
+        }
+
+        @Override public Object blockEntity(String state, String signText, String signColor, boolean signGlow) {
+            if (signText == null || signText.isBlank()) return null;
+            String id = GraphEvaluator.blockId(state);
+            if (id == null || !id.endsWith("_sign")) return null;
+            return SignTextData.toTag(id.endsWith("_hanging_sign"), signText, signColor, signGlow);
         }
 
         @Override public Geometry load(String path) {

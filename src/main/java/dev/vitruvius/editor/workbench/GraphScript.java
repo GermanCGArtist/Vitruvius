@@ -355,6 +355,7 @@ public final class GraphScript {
 
     private static JsonElement value(String raw) {
         if (raw.startsWith("\"")) return new JsonPrimitive(unquote(raw));
+        if (raw.equals("null")) return com.google.gson.JsonNull.INSTANCE;
         if (raw.startsWith("[") || raw.startsWith("{")) {
             try { return JsonParser.parseString(raw); }
             catch (RuntimeException e) { throw new IllegalArgumentException("Bad JSON value " + raw); }

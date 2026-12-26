@@ -57,11 +57,13 @@ public final class WorkbenchWindow {
     private CompletableFuture<Evaluation> pending;
     /** One preview evaluation: the geometry (null when it failed) and what each node of the evaluated scope made. */
     private record Evaluation(GraphEvaluator.Geometry geometry,Map<String,GraphEvaluator.NodeStats> stats,Map<String,Field.Image> images,
-                              List<String> scope,String error,GraphEvaluator.NodeError nodeError,GraphEvaluator.Geometry ghost,String trace) {}
+                              List<String> scope,String error,GraphEvaluator.NodeError nodeError,GraphEvaluator.Geometry ghost,String trace,
+                              Map<String,Map<String,Object>> readouts) {}
     /** Geometry of the templated nodes, drawn see-through in the preview; null when none. */
     private GraphEvaluator.Geometry ghost;
     private Map<String,GraphEvaluator.NodeStats> nodeStats=Map.of();
     private Map<String,Field.Image> fieldImages=Map.of();
+    private Map<String,Map<String,Object>> assemblyReadouts=Map.of();
     private List<String> statsScope=List.of();
     /** Tells a superseded preview evaluation to stop, so the newest edit is evaluated next instead of queueing behind it. */
     private java.util.concurrent.atomic.AtomicBoolean pendingStop=new java.util.concurrent.atomic.AtomicBoolean();
@@ -83,6 +85,7 @@ public final class WorkbenchWindow {
     private String scriptError="";
     { scriptText.inputData.isResizable=true; }
     private GraphEvaluator.Geometry bakeResult;
+    private boolean writeCompanionManifest;
     private List<Path> assets=List.of();
     private List<Path> groups=List.of();
     private final ImString assetFilter=new ImString(128), openPath=new ImString(2048), saveName=new ImString(128);
@@ -326,7 +329,7 @@ public final class WorkbenchWindow {
         tool="Inspect"; message="";
         reset();
     }
-    private void reset() { overlay.reset(); annotations.reset(); preview=null; failure=null; nodes.resetDocument(); nodes.select(selected); nodes.frame(); fitOnPreviewArrival=true; }
+    private void reset() { overlay.reset(); annotations.reset(); preview=null; failure=null; assemblyReadouts=Map.of(); nodes.resetDocument(); nodes.select(selected); nodes.frame(); fitOnPreviewArrival=true; }
     public void editSchematic(EditorSession s,Path source) {
         open=true;
         if (dirty) { message="Save your graph before opening another schematic."; return; }
@@ -638,7 +641,7 @@ public final class WorkbenchWindow {
             if (!changed || live) {
                 try {
                     Evaluation result=pending.join();
-                    nodeStats=result.stats(); fieldImages=result.images(); statsScope=result.scope();
+                    nodeStats=result.stats(); fieldImages=result.images(); statsScope=result.scope(); assemblyReadouts=result.readouts();
                     previewNodeError=result.nodeError(); previewErrorScope=result.scope();
                     failure=result.error(); failureTrace=result.trace();
                     if (result.error()!=null) previewError=result.error();
@@ -1458,13 +1461,29 @@ public final class WorkbenchWindow {
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
         try {
             var shown=previewGeometry(evaluator.evaluate(id),graph,id);
-            return new Evaluation(shown,Map.copyOf(evaluator.stats()),Map.copyOf(evaluator.fieldImages()),scope,null,null,templates(evaluator,graph,id),null);
+            return new Evaluation(shown,Map.copyOf(evaluator.stats()),Map.copyOf(evaluator.fieldImages()),scope,null,null,templates(evaluator,graph,id),null,collectReadouts(evaluator,graph));
         }
         catch (RuntimeException e) {
             // a node failure in the shown graph gets a badge; one in an enclosing graph has no node on screen to badge
             var nodeError=e instanceof GraphEvaluator.NodeError ne && ne.graph==graph?ne:null;
-            return new Evaluation(null,Map.copyOf(evaluator.stats()),Map.copyOf(evaluator.fieldImages()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError,null,trace(e));
+            return new Evaluation(null,Map.copyOf(evaluator.stats()),Map.copyOf(evaluator.fieldImages()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError,null,trace(e),Map.of());
         }
+    }
+    private static Map<String,Map<String,Object>> collectReadouts(GraphEvaluator evaluator,AssemblyGraph graph) {
+        Map<String,Map<String,Object>> out=new HashMap<>();
+        for (Node n:graph.nodes) {
+            if (n.op!=Op.ASSEMBLY || n.assembly==null) continue;
+            Map<String,Object> ports=null;
+            for (Node port:n.assembly.nodes) {
+                if (!port.parameter() || port.paramUi==null || !port.paramUi.readOnly) continue;
+                if (ports==null) ports=new HashMap<>();
+                try { ports.put(port.id,evaluator.child(n).evaluate(port.id)); }
+                catch (CancellationException e) { throw e; }
+                catch (RuntimeException ignored) { }
+            }
+            if (ports!=null && !ports.isEmpty()) out.put(n.id,Map.copyOf(ports));
+        }
+        return out.isEmpty()?Map.of():Map.copyOf(out);
     }
     /** Houdini's template flag: the templated nodes of the shown level merged into one ghost; failing ones are left out. */
     private static GraphEvaluator.Geometry templates(GraphEvaluator evaluator,AssemblyGraph graph,String shown) {
@@ -1533,10 +1552,14 @@ public final class WorkbenchWindow {
         ImGui.beginDisabled(blocked!=null);
         ImGui.inputText("File name",exportName);
         bakeFolder.draw("Export folder");
+        if (ImGui.checkbox("Write companion .manifest.json",writeCompanionManifest)) writeCompanionManifest=!writeCompanionManifest;
+        AssemblyGraph manifestGraph=bakeId.equals(root.output)?root:graph;
         if (ImGui.button("Write .litematic")) safely(()->{
             Path p=target(bakeFolder.path(),exportName.get(),".litematic");
             if (Files.exists(p)) throw new IOException("Choose a new file name");
-            WorkbenchFiles.bake(bakeResult,p); message="Wrote "+p; bakeId=null; ImGui.closeCurrentPopup();
+            WorkbenchFiles.bake(bakeResult,p);
+            if (writeCompanionManifest) ManifestExport.writeCompanion(p,bakeResult,exportName.get(),manifestGraph);
+            message="Wrote "+p; bakeId=null; ImGui.closeCurrentPopup();
         });
         ImGui.sameLine();
         if (ImGui.button("Write .heavymatic")) safely(()->{
@@ -1546,6 +1569,15 @@ public final class WorkbenchWindow {
             Path p=target(bakeFolder.path(),exportName.get(),".heavymatic");
             Files.createDirectories(p.getParent());
             Files.writeString(p,WorkbenchFiles.regionsJson(geometry,exportName.get()),StandardOpenOption.CREATE_NEW);
+            if (writeCompanionManifest) ManifestExport.writeCompanion(p,geometry,exportName.get(),manifestGraph);
+            message="Wrote "+p; bakeId=null; ImGui.closeCurrentPopup();
+        });
+        ImGui.sameLine();
+        if (ImGui.button("Write .manifest.json")) safely(()->{
+            SceneOutput.requirePlaceable(bakeResult);
+            Path p=target(bakeFolder.path(),exportName.get(),".manifest.json");
+            if (Files.exists(p)) throw new IOException("Choose a new file name");
+            WorkbenchFiles.writeManifest(bakeResult,p,exportName.get(),manifestGraph);
             message="Wrote "+p; bakeId=null; ImGui.closeCurrentPopup();
         });
         ImGui.endDisabled();
@@ -1817,75 +1849,11 @@ public final class WorkbenchWindow {
             if (ImGui.button(flag.equals(n.id)?"Previewing":"Preview (Ctrl Shift click)")) preview(n);
             if (n.type()!=Type.FIELD) { ImGui.sameLine(); if (ImGui.button("Bake this node...")) bakeDialog(n.id); }
         }
-        for (String socket:n.sockets()) {
-            String id=n.inputs.get(socket);
-            Type type=n.inputType(socket);
-            String label = n.socketLabel(socket);
-            if (n.op == Op.MERGE && socket.equals("mask")) label = n.mergeInputs >= 2 ? "Top layer mask" : "Upper layer mask";
-            if (id==null && n.refs.containsKey(socket)) label += " (ref)";
-            if (n.op == Op.TRANSFORM) label = switch (socket) {
-                case "turnsX" -> "X turns input";
-                case "turns" -> "Y turns input";
-                case "turnsZ" -> "Z turns input";
-                default -> label;
-            };
-            int mergeIdx = n.op == Op.MERGE && n.mergeInputs >= 2 ? MergeInputs.parseIndex(socket) : -1;
-            float trailing = mergeIdx >= 0 ? 2 * (ImGui.getFrameHeight() + ImGui.getStyle().getItemSpacingX()) : 0;
-            String unwired = n.op == Op.MERGE && socket.equals("mask") ? "None" : n.refs.containsKey(socket) ? "Reference" : "Default";
-            if (parameterCombo(label+"##"+socket,id==null?unwired:outputLabel(graph.find(id),id),trailing)) {
-                if (ImGui.selectable("Disconnect")) edit("Disconnect",()->n.inputs.remove(socket));
-                for (Node source:graph.nodes) {
-                    if (source==n || source.type()!=type || graph.dependsOn(source,n.id)) continue;
-                    for (int i=0;i<outputCount(source);i++) {
-                        String wire = outputWire(source.id,i);
-                        if (ImGui.selectable(outputLabel(source,wire)+"##"+wire,wire.equals(id)))
-                            edit("Connect",()->n.inputs.put(socket,wire));
-                    }
-                }
-                ImGui.endCombo();
-            }
-            if (mergeIdx >= 0) {
-                int maxIdx = Math.clamp(n.mergeInputs, 2, MAX_MERGE_INPUTS) - 1;
-                ImGui.sameLine();
-                if (mergeIdx == 0) ImGui.beginDisabled();
-                if (ImGui.arrowButton("##merge-up-" + socket, ImGuiDir.Up))
-                    edit("Reorder merge input", () -> MergeInputs.moveInput(n, mergeIdx, -1));
-                if (mergeIdx == 0) ImGui.endDisabled();
-                Ui.tooltip("Move earlier (lower precedence).");
-                ImGui.sameLine();
-                if (mergeIdx >= maxIdx) ImGui.beginDisabled();
-                if (ImGui.arrowButton("##merge-dn-" + socket, ImGuiDir.Down))
-                    edit("Reorder merge input", () -> MergeInputs.moveInput(n, mergeIdx, 1));
-                if (mergeIdx >= maxIdx) ImGui.endDisabled();
-                Ui.tooltip("Move later (higher precedence).");
-            }
-            refMenu(n,socket);
-            id=n.inputs.get(socket);
-            if (id==null && GraphEdits.canDrive(type)) {
-                boolean drive=ImGui.smallButton("Drive##"+socket);
-                Ui.tooltip("Create and connect a node using this input's current value.");
-                if (drive) {
-                    edit("Create parameter driver",()->nodes.select(GraphEdits.drive(graph,n,socket)));
-                    return;
-                }
-                if (inSubnet() || GraphEdits.canDrive(type)) toolbarItem("Expose");
-            }
-            if (id==null && (inSubnet() || GraphEdits.canDrive(type))) {
-                boolean expose=ImGui.smallButton("Expose##"+socket);
-                Ui.tooltip(inSubnet() ? "Add this input to the parent assembly's interface."
-                        : "Add this input to the asset's exposed controls.");
-                if (expose) {
-                    edit("Expose parameter",()->GraphEdits.expose(graph,n,socket));
-                    id=n.inputs.get(socket);
-                }
-            }
-            if (id!=null && graph.find(id).parameter())
-                ImGui.textDisabled(inSubnet() ? "Exposed on parent" : "Asset input");
-            if (id==null && n.bodySocket(socket) && !n.refs.containsKey(socket)) {
-                Node port=n.assembly.find(socket);
-                if (type==Type.NUMBER) drawNumericInput(n.assembly, port, port.name+"##default"+port.id);
-                if (type==Type.VECTOR) vector3d(port.name+"##default"+port.id,port.vector,v->port.vector=v);
-                if (type==Type.BLOCK_STATE) blockState(port.name+"##default"+port.id,port);
+        if (n.op == Op.ASSEMBLY && n.assembly != null) {
+            drawAssemblySockets(n);
+        } else {
+            for (String socket : n.sockets()) {
+                if (drawInspectorSocket(n, socket)) return;
             }
         }
         if (n.op==Op.MERGE) {
@@ -2011,6 +1979,7 @@ public final class WorkbenchWindow {
                 refMenu(n,NodeRefs.VALUE);
             } else blockState("Block state",n,NodeRefs.VALUE);
         }
+        if (ParamUiSpec.supports(n.op)) drawParamUiEditor(n);
         if (n.op==Op.BLOCK && free(n,"block")) blockState("Block state",n);
         if (n.op==Op.BLOCK) {
             if (ImGui.checkbox("Complete beds",n.completeBeds)) edit("Complete beds",()->n.completeBeds=!n.completeBeds);
@@ -2250,8 +2219,189 @@ public final class WorkbenchWindow {
         Ui.tooltip("Pick a new random seed.");
     }
 
+    private void drawAssemblySockets(Node n) {
+        List<String> ungrouped = new ArrayList<>();
+        Map<String, List<String>> folders = new LinkedHashMap<>();
+        for (String socket : n.sockets()) {
+            Node port = n.bodySocket(socket) ? n.assembly.find(socket) : null;
+            String folder = port != null && port.paramUi != null ? port.paramUi.folder.strip() : "";
+            if (folder.isEmpty()) ungrouped.add(socket);
+            else folders.computeIfAbsent(folder, ignored -> new ArrayList<>()).add(socket);
+        }
+        for (String socket : ungrouped) {
+            if (drawInspectorSocket(n, socket)) return;
+        }
+        for (var entry : folders.entrySet()) {
+            String folder = entry.getKey();
+            if (ImGui.collapsingHeader(folder + "##folder_" + n.id + "_" + folder, ImGuiTreeNodeFlags.DefaultOpen)) {
+                for (String socket : entry.getValue()) {
+                    if (drawInspectorSocket(n, socket)) return;
+                }
+            }
+        }
+    }
+
+    private boolean drawInspectorSocket(Node n, String socket) {
+        Node port = n.bodySocket(socket) ? n.assembly.find(socket) : null;
+        ParamUiSpec ui = port != null ? port.paramUi : null;
+        if (port != null && ui != null && ui.readOnly) {
+            Object val = readoutValue(n, port);
+            String shown = ParamUiSpec.formatReadout(port, val);
+            ImGui.beginDisabled();
+            ImString ro = new ImString(shown, 256);
+            ImGui.inputText(parameterField(port.name + "##ro_" + port.id, 0), ro, ImGuiInputTextFlags.ReadOnly);
+            ImGui.endDisabled();
+            if (!ui.tooltip.isBlank()) Ui.tooltip(ui.tooltip);
+            return false;
+        }
+        String id = n.inputs.get(socket);
+        Type type = n.inputType(socket);
+        String label = n.socketLabel(socket);
+        if (n.op == Op.MERGE && socket.equals("mask")) label = n.mergeInputs >= 2 ? "Top layer mask" : "Upper layer mask";
+        if (id == null && n.refs.containsKey(socket)) label += " (ref)";
+        if (n.op == Op.TRANSFORM) label = switch (socket) {
+            case "turnsX" -> "X turns input";
+            case "turns" -> "Y turns input";
+            case "turnsZ" -> "Z turns input";
+            default -> label;
+        };
+        int mergeIdx = n.op == Op.MERGE && n.mergeInputs >= 2 ? MergeInputs.parseIndex(socket) : -1;
+        float trailing = mergeIdx >= 0 ? 2 * (ImGui.getFrameHeight() + ImGui.getStyle().getItemSpacingX()) : 0;
+        String unwired = n.op == Op.MERGE && socket.equals("mask") ? "None" : n.refs.containsKey(socket) ? "Reference" : "Default";
+        if (parameterCombo(label + "##" + socket, id == null ? unwired : outputLabel(graph.find(id), id), trailing)) {
+            if (ImGui.selectable("Disconnect")) edit("Disconnect", () -> n.inputs.remove(socket));
+            for (Node source : graph.nodes) {
+                if (source == n || source.type() != type || graph.dependsOn(source, n.id)) continue;
+                for (int i = 0; i < outputCount(source); i++) {
+                    String wire = outputWire(source.id, i);
+                    if (ImGui.selectable(outputLabel(source, wire) + "##" + wire, wire.equals(id)))
+                        edit("Connect", () -> n.inputs.put(socket, wire));
+                }
+            }
+            ImGui.endCombo();
+        }
+        if (mergeIdx >= 0) {
+            int maxIdx = Math.clamp(n.mergeInputs, 2, MAX_MERGE_INPUTS) - 1;
+            ImGui.sameLine();
+            if (mergeIdx == 0) ImGui.beginDisabled();
+            if (ImGui.arrowButton("##merge-up-" + socket, ImGuiDir.Up))
+                edit("Reorder merge input", () -> MergeInputs.moveInput(n, mergeIdx, -1));
+            if (mergeIdx == 0) ImGui.endDisabled();
+            Ui.tooltip("Move earlier (lower precedence).");
+            ImGui.sameLine();
+            if (mergeIdx >= maxIdx) ImGui.beginDisabled();
+            if (ImGui.arrowButton("##merge-dn-" + socket, ImGuiDir.Down))
+                edit("Reorder merge input", () -> MergeInputs.moveInput(n, mergeIdx, 1));
+            if (mergeIdx >= maxIdx) ImGui.endDisabled();
+            Ui.tooltip("Move later (higher precedence).");
+        }
+        refMenu(n, socket);
+        id = n.inputs.get(socket);
+        if (id == null && GraphEdits.canDrive(type)) {
+            boolean drive = ImGui.smallButton("Drive##" + socket);
+            Ui.tooltip("Create and connect a node using this input's current value.");
+            if (drive) {
+                edit("Create parameter driver", () -> nodes.select(GraphEdits.drive(graph, n, socket)));
+                return true;
+            }
+            if (inSubnet() || GraphEdits.canDrive(type)) toolbarItem("Expose");
+        }
+        if (id == null && (inSubnet() || GraphEdits.canDrive(type))) {
+            boolean expose = ImGui.smallButton("Expose##" + socket);
+            Ui.tooltip(inSubnet() ? "Add this input to the parent assembly's interface."
+                    : "Add this input to the asset's exposed controls.");
+            if (expose) {
+                edit("Expose parameter", () -> GraphEdits.expose(graph, n, socket));
+                id = n.inputs.get(socket);
+            }
+        }
+        if (id != null && graph.find(id).parameter())
+            ImGui.textDisabled(inSubnet() ? "Exposed on parent" : "Asset input");
+        if (id == null && n.bodySocket(socket) && !n.refs.containsKey(socket)) {
+            if (type == Type.NUMBER) drawNumericInput(n.assembly, port, port.name + "##default" + port.id);
+            if (type == Type.VECTOR) drawVectorInput(port, port.name + "##default" + port.id);
+            if (type == Type.BLOCK_STATE) {
+                blockState(port.name + "##default" + port.id, port);
+                if (ui != null && !ui.tooltip.isBlank()) Ui.tooltip(ui.tooltip);
+            }
+        }
+        return false;
+    }
+
+    private Object readoutValue(Node assemblyNode, Node port) {
+        if (statsScope.equals(scope)) {
+            Map<String, Object> m = assemblyReadouts.get(assemblyNode.id);
+            if (m != null && m.containsKey(port.id)) return m.get(port.id);
+        }
+        return switch (port.op) {
+            case NUMBER_INPUT -> port.paramUi != null ? port.paramUi.clamp(port.value, port.integer) : port.value;
+            case VECTOR_INPUT -> port.paramUi != null ? port.paramUi.clamp(port.vector) : port.vector;
+            case BLOCK_STATE_INPUT -> port.block;
+            default -> port.value;
+        };
+    }
+
+    private void drawParamUiEditor(Node n) {
+        if (!ImGui.collapsingHeader("Parameter UI##paramui_" + n.id)) return;
+        if (n.paramUi == null) n.paramUi = new ParamUiSpec();
+        ParamUiSpec ui = n.paramUi;
+        string("Folder", ui.folder, v -> ui.folder = v);
+        Ui.tooltip("Group this parameter in a collapsible folder on the outer assembly node and Properties.");
+        string("Tooltip", ui.tooltip, v -> ui.tooltip = v);
+        string("Unit", ui.unit, v -> ui.unit = v);
+        if (ImGui.checkbox("Read only on outer node", ui.readOnly)) edit("Read only", () -> ui.readOnly = !ui.readOnly);
+        Ui.tooltip("Display as a live computed readout on the outer node; overrides are ignored.");
+        if (n.op == Op.NUMBER_INPUT || n.op == Op.VECTOR_INPUT) {
+            boolean hasMin = ui.min != null;
+            if (ImGui.checkbox("Min limit", hasMin)) edit("Min limit", () -> {
+                ui.min = hasMin ? null : (ui.max != null ? Math.min(0.0, ui.max) : 0.0);
+                ui.repair();
+            });
+            if (ui.min != null) number("Min", ui.min, v -> ui.min = ui.max != null ? Math.min(v, ui.max) : v);
+            boolean hasMax = ui.max != null;
+            if (ImGui.checkbox("Max limit", hasMax)) edit("Max limit", () -> {
+                ui.max = hasMax ? null : (ui.min != null ? Math.max(100.0, ui.min) : 100.0);
+                ui.repair();
+            });
+            if (ui.max != null) number("Max", ui.max, v -> ui.max = ui.min != null ? Math.max(v, ui.min) : v);
+            number("Step (0 = auto)", ui.step, v -> ui.step = Math.max(0.0, v));
+            Ui.tooltip("Scrub/slider step increment. Set 0 for automatic stepping.");
+        }
+    }
+
+    private void drawVectorInput(Node port, String label) {
+        ParamUiSpec ui = port.paramUi;
+        Vec3d current = port.vector != null ? port.vector : Vec3d.ZERO;
+        if (ui == null || (ui.min == null && ui.max == null && ui.step <= 0 && ui.unit.isBlank() && ui.tooltip.isBlank())) {
+            vector3d(label, current, v -> port.vector = v);
+            return;
+        }
+        String header = label.split("##", 2)[0];
+        if (!ui.unit.isBlank()) header += " (" + ui.unit.strip() + ")";
+        ImGui.text(header);
+        if (!ui.tooltip.isBlank()) Ui.tooltip(ui.tooltip);
+        ImGui.pushID(label);
+        float lo = ui.min != null ? ui.min.floatValue() : -Float.MAX_VALUE;
+        float hi = ui.max != null ? ui.max.floatValue() : Float.MAX_VALUE;
+        float speed = ui.step > 0 ? (float) ui.step : 0.05f;
+        for (int axis = 0; axis < 3; axis++) {
+            int component = axis;
+            float[] field = {(float) ui.clamp(current.get(axis), false)};
+            boolean edited = ImGui.dragFloat(parameterField(String.valueOf("XYZ".charAt(axis)), 0), field, speed, lo, hi, "%.4g");
+            if (ImGui.isItemActivated()) numericEdited = false;
+            if (edited && Float.isFinite(field[0])) {
+                double next = ui.snap(field[0], false);
+                numericChange(() -> port.vector = (port.vector != null ? port.vector : Vec3d.ZERO).with(component, next));
+            }
+            if (ImGui.isItemDeactivated()) numericEdited = false;
+            if (!ui.tooltip.isBlank()) Ui.tooltip(ui.tooltip);
+        }
+        ImGui.popID();
+    }
+
     private void drawNumericInput(AssemblyGraph owner, Node input, String label) {
         var control = PythonNode.exposedControl(owner, input);
+        ParamUiSpec ui = input.paramUi;
         if (control != null && control.type() == PythonNode.ParamType.CHOICE && !control.choices().isEmpty()) {
             int current = Math.clamp((int) Math.round(input.value), 0, control.choices().size() - 1);
             if (parameterCombo(label, control.choices().get(current))) {
@@ -2262,13 +2412,65 @@ public final class WorkbenchWindow {
                 }
                 ImGui.endCombo();
             }
+            if (ui != null && !ui.tooltip.isBlank()) Ui.tooltip(ui.tooltip);
         } else if (control != null && control.type() == PythonNode.ParamType.BOOL) {
             if (ImGui.checkbox(label, input.value != 0))
                 edit("Set " + input.name, () -> input.value = input.value == 0 ? 1 : 0);
-        } else if (input.integer) {
-            integer(label, (int) Math.round(input.value), value -> input.value = value);
+            if (ui != null && !ui.tooltip.isBlank()) Ui.tooltip(ui.tooltip);
         } else {
-            number(label, input.value, value -> input.value = value);
+            boolean isInt = input.integer || (control != null && control.type() == PythonNode.ParamType.INT);
+            String unit = ui != null ? ui.unit.strip() : "";
+            float unitW = unit.isEmpty() ? 0 : ImGui.calcTextSizeX(unit) + ImGui.getStyle().getItemSpacingX();
+            Double min = ui != null && ui.min != null ? ui.min : (control != null ? control.min() : null);
+            Double max = ui != null && ui.max != null ? ui.max : (control != null ? control.max() : null);
+            double curVal = ui != null ? ui.clamp(input.value, isInt) : (isInt ? Math.rint(input.value) : input.value);
+            if (isInt) {
+                int[] field = {(int) Math.round(curVal)};
+                boolean edited;
+                if (min != null && max != null && Math.ceil(min) <= Math.floor(max)) {
+                    edited = ImGui.sliderInt(parameterField(label, unitW), field, (int) Math.ceil(min), (int) Math.floor(max));
+                } else {
+                    float speed = ui != null && ui.step > 0 ? Math.max(0.1f, (float) ui.step) : 0.2f;
+                    int lo = min != null ? (int) Math.ceil(min) : Integer.MIN_VALUE;
+                    int hi = max != null ? (int) Math.floor(max) : Integer.MAX_VALUE;
+                    edited = ImGui.dragInt(parameterField(label, unitW), field, speed, lo, hi);
+                }
+                if (ImGui.isItemActivated()) numericEdited = false;
+                if (edited) {
+                    double next = ui != null ? ui.snap(field[0], true) : field[0];
+                    if (min != null) next = Math.max(Math.ceil(min), next);
+                    if (max != null) next = Math.min(Math.floor(max), next);
+                    double finalNext = next;
+                    if (finalNext != curVal) numericChange(() -> input.value = finalNext);
+                }
+                if (ImGui.isItemDeactivated()) numericEdited = false;
+            } else {
+                float[] field = {(float) curVal};
+                boolean edited;
+                if (min != null && max != null && min <= max) {
+                    edited = ImGui.sliderFloat(parameterField(label, unitW), field, min.floatValue(), max.floatValue(), "%.4g");
+                } else {
+                    float speed = ui != null && ui.step > 0 ? (float) ui.step : 0.05f;
+                    float lo = min != null ? min.floatValue() : -Float.MAX_VALUE;
+                    float hi = max != null ? max.floatValue() : Float.MAX_VALUE;
+                    edited = ImGui.dragFloat(parameterField(label, unitW), field, speed, lo, hi, "%.4g");
+                }
+                if (ImGui.isItemActivated()) numericEdited = false;
+                if (edited && Float.isFinite(field[0])) {
+                    double next = ui != null ? ui.snap(field[0], false) : field[0];
+                    if (min != null) next = Math.max(min, next);
+                    if (max != null) next = Math.min(max, next);
+                    double finalNext = next;
+                    if (finalNext != curVal) numericChange(() -> input.value = finalNext);
+                }
+                if (ImGui.isItemDeactivated()) numericEdited = false;
+            }
+            if (ui != null && !ui.tooltip.isBlank()) Ui.tooltip(ui.tooltip);
+            else if (ImGui.isItemHovered()) ImGui.setTooltip("Drag left or right. Ctrl-click to type.");
+            if (!unit.isEmpty()) {
+                ImGui.sameLine();
+                ImGui.textDisabled(unit);
+            }
         }
     }
 

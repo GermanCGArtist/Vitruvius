@@ -345,5 +345,17 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
         SchematicIo.writeLitematic(schematic, file);
         SchematicCache.shared().invalidate(file);
     }
+    public static String manifestJson(Geometry g, String name) {
+        return ManifestExport.toJson(g, name);
+    }
+    public static String manifestJson(Geometry g, String name, AssemblyGraph graph) {
+        return ManifestExport.toJson(g, name, graph);
+    }
+    public static void writeManifest(Geometry g, Path file, String name) throws IOException {
+        ManifestExport.writeManifest(file, g, name, null);
+    }
+    public static void writeManifest(Geometry g, Path file, String name, AssemblyGraph graph) throws IOException {
+        ManifestExport.writeManifest(file, g, name, graph);
+    }
     private static BlockPos pos(Vec3i p) { return new BlockPos(p.x(),p.y(),p.z()); }
 }

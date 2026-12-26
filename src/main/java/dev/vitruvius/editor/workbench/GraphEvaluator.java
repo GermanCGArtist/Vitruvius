@@ -184,10 +184,13 @@ public final class GraphEvaluator {
         var child=new GraphEvaluator(node.assembly,sources,this);
         child.inside=node.id;
         child.parameter=port->{
+            if (port.paramUi != null && port.paramUi.readOnly) {
+                return clampPort(port, child.portDefault(port));
+            }
             Object value;
             try { value=input(node,port.id,null,()->child.portDefault(port)); }
             catch (SocketError e) { throw new NodeError(graph,node,e.socket,e.getMessage(),e); }  // blame the assembly node's input
-            return port.integer && value instanceof Number number ? (double)Math.round(number.doubleValue()) : value;
+            return clampPort(port, value);
         };
         if (cache!=null) child.cache=cache.child(node.id);
         children.put(node.id,child);
@@ -306,14 +309,17 @@ public final class GraphEvaluator {
         if (parent.images != null) this.images = new LinkedHashMap<>();
     }
 
-    private static Object resolveOverride(Node port, Map<String, JsonElement> overrides) {
+    private Object resolveOverride(Node port, Map<String, JsonElement> overrides) {
+        if (port.paramUi != null && port.paramUi.readOnly) {
+            return clampPort(port, portDefault(port));
+        }
         JsonElement el = overrides.get(port.id);
         if (el == null && port.name != null) el = overrides.get(port.name);
-        if (el == null || el.isJsonNull()) return defaultParameter(port);
+        if (el == null || el.isJsonNull()) return clampPort(port, portDefault(port));
         try {
-            return switch (port.type()) {
+            Object resolved = switch (port.type()) {
                 case NUMBER -> el.isJsonPrimitive()
-                        ? (port.integer ? (double)Math.round(el.getAsDouble()) : el.getAsDouble()) : defaultParameter(port);
+                        ? (port.integer ? (double)Math.round(el.getAsDouble()) : el.getAsDouble()) : portDefault(port);
                 case VECTOR -> {
                     if (el.isJsonArray()) {
                         JsonArray arr = el.getAsJsonArray();
@@ -327,14 +333,29 @@ public final class GraphEvaluator {
                                 obj.has("y") ? obj.get("y").getAsDouble() : port.vector.y(),
                                 obj.has("z") ? obj.get("z").getAsDouble() : port.vector.z());
                     }
-                    yield defaultParameter(port);
+                    yield portDefault(port);
                 }
-                case BLOCK_STATE -> el.isJsonPrimitive() ? el.getAsString() : defaultParameter(port);
-                default -> defaultParameter(port);
+                case BLOCK_STATE -> el.isJsonPrimitive() ? el.getAsString() : portDefault(port);
+                default -> portDefault(port);
             };
+            return clampPort(port, resolved);
         } catch (RuntimeException e) {
-            return defaultParameter(port);
+            return clampPort(port, portDefault(port));
         }
+    }
+
+    private static Object clampPort(Node port, Object value) {
+        if (port.op == Op.NUMBER_INPUT && value instanceof Number number) {
+            double v = number.doubleValue();
+            if (!Double.isFinite(v)) v = port.value;
+            if (port.paramUi != null) v = port.paramUi.clamp(v, port.integer);
+            else if (port.integer) v = (double) Math.round(v);
+            return v == 0.0 ? 0.0 : v;
+        }
+        if (port.op == Op.VECTOR_INPUT && value instanceof Vec3d vec && port.paramUi != null) {
+            return port.paramUi.clamp(vec);
+        }
+        return value;
     }
     public Geometry geometry(String id) { return (Geometry)evaluate(id); }
     public Object evaluate(String wire) {
@@ -441,6 +462,22 @@ public final class GraphEvaluator {
         if (!(value instanceof Number number)) throw new IllegalArgumentException("ch(\"" + path + "\") is not a number");
         if (key.component() >= 0) throw new IllegalArgumentException("ch(\"" + path + "\") is not a vector");
         return number.doubleValue();
+    }
+
+    /** Resolves a channel path for dynamic signText, supporting numbers, vector components, vectors, and strings. */
+    private Object signChannel(Node holder, String path) {
+        if (path == null || path.isBlank()) throw new IllegalArgumentException("Empty channel path in signText");
+        String clean = path.strip();
+        int slash = clean.lastIndexOf('/');
+        var key = NodeRefs.Key.parse(clean.substring(slash + 1));
+        Located target = locate(holder, clean.substring(0, slash + 1) + key.name());
+        Object value = target.at().param(target.node(), target.key());
+        if (value instanceof Vec3i v) value = Vec3d.of(v);
+        if (value instanceof Vec3d v) {
+            return key.component() >= 0 ? v.get(key.component()) : v;
+        }
+        if (key.component() >= 0) throw new IllegalArgumentException("ch(\"" + clean + "\") is not a vector");
+        return value;
     }
 
     /** The setting an unwired, unreferenced socket falls back to (the same fallbacks {@link #compute} uses). */
@@ -909,7 +946,7 @@ public final class GraphEvaluator {
                 return Math.min(hi, lo + Math.floor(u * (hi - lo + 1)));
             }
             case NUMBER_INPUT, VECTOR_INPUT, GEOMETRY_INPUT, SURFACE_INPUT, POINTS_INPUT, BLOCK_STATE_INPUT, CURVE_INPUT, FIELD_INPUT -> {
-                return parameter == null ? portDefault(n) : parameter.apply(n);
+                return parameter == null ? clampPort(n, portDefault(n)) : parameter.apply(n);
             }
             case SOURCE -> {
                 Geometry linked = sources.load(n.path);
@@ -1073,8 +1110,15 @@ public final class GraphEvaluator {
             }
             case BLOCK -> {
                 String state = (String)input(n,"block",n.block);
-                Object be = (n.signText != null && !n.signText.isBlank())
-                        ? sources.blockEntity(state, n.signText, n.signColor, n.signGlow) : null;
+                String signText = n.signText;
+                if (SignTextEvaluator.isDynamic(signText)) {
+                    // Dynamic signs read arbitrary channels without declaring Frame.deps refs, so never cache them.
+                    Frame frame = frames.peek();
+                    if (frame != null) frame.opaque = true;
+                    signText = SignTextEvaluator.evaluate(signText, path -> signChannel(n, path));
+                }
+                Object be = (signText != null && !signText.isBlank())
+                        ? sources.blockEntity(state, signText, n.signColor, n.signGlow) : null;
                 Cell block = new Cell(state,be);
                 result.put(Vec3i.ZERO,block);
                 if (n.completeBeds || !n.singleDoorHalf || n.completeChests)

@@ -242,10 +242,11 @@ public final class GraphOps {
         }
         setFlat(n, flat);
         for (var e : nested.entrySet()) setNested(n, e.getKey(), e.getValue());
+        if (n.paramUi != null) n.paramUi.repair();
     }
 
     /** Settings grouped in an object of their own: a parameter of one is written {@code handle.snap} or {@code spline.routing}. */
-    static final Set<String> NESTED = Set.of("spline", "handle", "guide", "check");
+    static final Set<String> NESTED = Set.of("spline", "handle", "guide", "check", "paramUi");
 
     private static void setNested(Node n, String key, JsonElement value) {
         int dot = key.indexOf('.');
@@ -254,11 +255,19 @@ public final class GraphOps {
         if (!NESTED.contains(outer) || holder == null) throw new IllegalArgumentException("Unknown parameter '" + key + "' on " + n.name + " (" + n.op + ")");
         try {
             Object spec = holder.get(n);
+            if (spec == null && outer.equals("paramUi") && ParamUiSpec.supports(n.op)) {
+                n.paramUi = new ParamUiSpec();
+                spec = n.paramUi;
+            }
             if (spec == null) throw new IllegalArgumentException(n.name + " (" + n.op + ") has no " + outer + " settings");
             Field f;
             try { f = spec.getClass().getField(inner); }
             catch (NoSuchFieldException e) {
                 throw new IllegalArgumentException("Unknown parameter '" + key + "'. " + outer + " has " + Arrays.stream(spec.getClass().getFields()).map(Field::getName).toList());
+            }
+            if (value.isJsonNull() && spec == n.paramUi && !f.getType().isPrimitive()) {
+                f.set(spec, null);
+                return;
             }
             JsonElement clean = f.getType() == int.class && !(value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()) ? flags(f, value) : normalize(f, value);
             Object parsed;
@@ -417,8 +426,8 @@ public final class GraphOps {
         JsonObject out = new JsonObject();
         for (var e : all.entrySet()) {
             if (STRUCTURAL.contains(e.getKey()) || e.getKey().equals("name")) continue;
-            if (NESTED.contains(e.getKey())) {
-                boolean tangents = e.getKey().equals("spline") && !n.spline.tangents.isEmpty();
+            if (NESTED.contains(e.getKey()) && e.getValue().isJsonObject()) {
+                boolean tangents = e.getKey().equals("spline") && n.spline != null && !n.spline.tangents.isEmpty();
                 for (var inner : e.getValue().getAsJsonObject().entrySet()) {
                     // point IDs only matter to what refers to them
                     if (!tangents && e.getKey().equals("spline") && Set.of("ids", "nextId", "tangents").contains(inner.getKey())) continue;
