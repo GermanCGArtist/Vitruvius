@@ -651,6 +651,7 @@ final class NodeEditor {
         if (inserted != null) {
             WireHit wire = insertTarget(inserted);
             if (wire != null) {
+                MergeInputs.prepareSocket(inserted, wire.newInput);
                 inserted.inputs.put(wire.newInput, wire.fromWire);
                 wire.to.wire(wire.input, inserted);
                 w.graphUpdated();
@@ -784,6 +785,7 @@ final class NodeEditor {
 
         if (liveInsert != null) {
             int inIdx = insertCand.sockets().indexOf(liveInsert.newInput);
+            if (inIdx < 0 && insertCand.op == Op.MERGE) inIdx = Math.max(0, insertCand.sockets().size() - 2);
             int toIdx = liveInsert.to.sockets().indexOf(liveInsert.input);
             if (inIdx >= 0 && toIdx >= 0) {
                 float sx0 = sx(GraphEdits.outputX(liveInsert.source, liveInsert.fromWire));
@@ -1311,6 +1313,7 @@ final class NodeEditor {
             case ARRAY -> n.count + " x " + n.vector.format();
             case TRANSFORM -> transformSummary(n);
             case ALIGN_TOP -> (n.alignmentSide == null ? AlignmentSide.TOP : n.alignmentSide).label;
+            case MERGE -> n.mergeInputs >= 2 ? n.mergeInputs + " inputs" : "";
             case CLIP -> (n.clipMode == null ? ClipMode.AXES : n.clipMode).label;
             case MATH -> NodeMath.label(n.math);
             case VECTOR_MATH -> NodeMath.label(n.vectorMath);
@@ -1573,6 +1576,17 @@ final class NodeEditor {
             w.message("Combine two geometry or two number outputs");
             return;
         }
+        if (from.type() == Type.GEOMETRY && to.op == Op.MERGE) {
+            if (g().dependsOn(from, to.id)) { w.message("That wire would create a cycle."); return; }
+            String slot = MergeInputs.appendSlotKey(to);
+            if (slot == null) { w.message(to.name + " already has " + MAX_MERGE_INPUTS + " inputs"); return; }
+            w.edit("Add merge input", () -> {
+                MergeInputs.prepareSocket(to, slot);
+                to.wire(slot, from);
+                select(to);
+            });
+            return;
+        }
         boolean geometry = from.type() == Type.GEOMETRY;
         w.edit(geometry ? "Merge geometry" : "Add numbers", () -> {
             Node combined = g().add(geometry ? Op.MERGE : Op.ADD, geometry ? "Merge" : "Add");
@@ -1609,7 +1623,10 @@ final class NodeEditor {
             Node dst = node(in[0]);
             String src = dst.inputs.get(in[1]);
             if (src != null) {
-                w.edit("Disconnect", () -> dst.inputs.remove(in[1]));
+                w.edit("Disconnect", () -> {
+                    dst.inputs.remove(in[1]);
+                    MergeInputs.trimTrailingUnused(dst);
+                });
                 wireFrom = src; wireTo = null;
             } else { wireFrom = null; wireTo = in[0]; wireSocket = in[1]; }
             mode = Mode.WIRE;
@@ -1696,11 +1713,19 @@ final class NodeEditor {
 
     private void connect(String wire, Node to, String socket) {
         Node from = node(wire);
-        if (socket == null) { w.message("No input of " + to.name + " takes " + from.type().name().toLowerCase(Locale.ROOT)); return; }
+        if (socket == null) {
+            if (to.op == Op.MERGE && from.type() == Type.GEOMETRY && to.mergeInputs >= MAX_MERGE_INPUTS)
+                w.message(to.name + " already has all " + MAX_MERGE_INPUTS + " geometry inputs");
+            else w.message("No input of " + to.name + " takes " + from.type().name().toLowerCase(Locale.ROOT));
+            return;
+        }
         if (from.op == Op.OUTPUT) { w.message("The assembly output has no output socket"); return; }
         if (g().dependsOn(from, to.id)) { w.message("That wire would create a cycle."); return; }
         if (from.type() != to.inputType(socket)) { w.message(to.socketLabel(socket) + " needs " + to.inputType(socket).name().toLowerCase(Locale.ROOT)); return; }
-        w.edit("Connect", () -> to.inputs.put(socket, wire));
+        w.edit("Connect", () -> {
+            MergeInputs.prepareSocket(to, socket);
+            to.inputs.put(socket, wire);
+        });
     }
 
     /** Ctrl right drag: removes every wire the stroke crosses. */
@@ -1751,7 +1776,10 @@ final class NodeEditor {
                 prev = p;
             }
         }
-        if (!cuts.isEmpty()) w.edit("Cut links", () -> cuts.forEach((n, sockets) -> sockets.forEach(n.inputs::remove)));
+        if (!cuts.isEmpty()) w.edit("Cut links", () -> cuts.forEach((n, sockets) -> {
+            sockets.forEach(n.inputs::remove);
+            MergeInputs.trimTrailingUnused(n);
+        }));
     }
 
     private static boolean crosses(float[] a, float[] b, float[] c, float[] d) {
@@ -1890,6 +1918,12 @@ final class NodeEditor {
                 if (compatible.isEmpty()) ImGui.textDisabled("No compatible inputs");
                 for (String socket : compatible)
                     if (ImGui.menuItem(to.socketLabel(socket) + "##" + socket)) connect(from, to, socket);
+                if (to.op == Op.MERGE && from.type() == Type.GEOMETRY) {
+                    String next = MergeInputs.nextFreeOrGrowSocket(to);
+                    if (next != null && !compatible.contains(next)) {
+                        if (ImGui.menuItem("Add " + to.socketLabel(next) + "##add-" + next)) connect(from, to, next);
+                    }
+                }
             }
             ImGui.endPopup();
         }

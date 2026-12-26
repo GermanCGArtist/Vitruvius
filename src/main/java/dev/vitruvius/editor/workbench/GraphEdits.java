@@ -493,11 +493,11 @@ public final class GraphEdits {
                 Math.max(110f, (maxY - minY) + padTop + padBot));
     }
 
-    /** The socket of {@code to} a {@code type} output should go to: the first free compatible one, else the first compatible. */
+    /** The socket of {@code to} a {@code type} output should go to: the first free compatible one, else the first compatible (or next variadic slot for full {@link Op#MERGE}). */
     public static String socketFor(Node to, Type type) {
+        if (to.op == Op.MERGE && type == Type.GEOMETRY) return MergeInputs.nextFreeOrGrowSocket(to);
         String any = null;
         for (String s : to.sockets()) if (to.inputType(s) == type) {
-            if (to.op == Op.MERGE && s.equals("mask")) continue;
             if (!to.inputs.containsKey(s)) return s;
             if (any == null) any = s;
         }
@@ -517,6 +517,7 @@ public final class GraphEdits {
         if (from == to || from.op == Op.OUTPUT || g.dependsOn(from, to.id)) return false;
         String socket = socketFor(to, from.type());
         if (socket == null) return false;
+        MergeInputs.prepareSocket(to, socket);
         to.wire(socket, from);
         return true;
     }
@@ -537,7 +538,11 @@ public final class GraphEdits {
         Set<String> ids = new HashSet<>();
         for (Node n : nodes) if (n.op != Op.OUTPUT) ids.add(n.id);
         g.nodes.removeIf(n -> ids.contains(n.id));
-        for (Node n : g.nodes) n.inputs.values().removeIf(wire -> ids.contains(sourceId(wire)));
+        for (Node n : g.nodes) {
+            if (n.inputs.values().removeIf(wire -> ids.contains(sourceId(wire)))) {
+                MergeInputs.trimTrailingUnused(n);
+            }
+        }
     }
 
     /** Blender's Ctrl X: removes the nodes and joins what fed them to what they fed, where the types allow. */
