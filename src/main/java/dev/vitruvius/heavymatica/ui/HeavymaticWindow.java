@@ -288,7 +288,7 @@ public final class HeavymaticWindow implements UiLayer {
             Ui.smallDim("Per-placement Slice mode can also hide outlines (CUT ONLY).");
             ImGui.separator();
             if (ImGui.beginTabBar("##hm_tabs")) {
-                if (ImGui.beginTabItem("Placements (" + PlacementStore.all().size() + ")")) {
+                if (ImGui.beginTabItem("Placements (" + (PlacementStore.all().size() + PlacementStore.linked().size()) + ")")) {
                     activeTab = 0;
                     drawPlacementsTab(sc);
                     ImGui.endTabItem();
@@ -311,6 +311,12 @@ public final class HeavymaticWindow implements UiLayer {
 
     private void drawPlacementsTab(float sc) {
         List<HeavymaticPlacement> all = PlacementStore.all();
+        for (var link : PlacementStore.linked())
+            ImGui.textUnformatted("Linked · " + link.presetName() + " · " + link.cutaway());
+        if (!PlacementStore.linked().isEmpty()) {
+            Ui.smallDim("Edit linked Earthworks in assembly properties.");
+            if (all.isEmpty()) return;
+        }
         if (all.isEmpty()) {
             ImGui.dummy(0, 8 * sc);
             Ui.smallDim("No heavymatic placements in this world yet.");

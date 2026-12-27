@@ -20,9 +20,16 @@ public final class AssetPlacer {
 
     /** Whether the browser offers the file: a schematic, or a file type another mod registered. */
     public static boolean placeable(String lowerName) {
-        if (lowerName.endsWith(".litematic")) return true;
+        if (lowerName.endsWith(".lasm") || lowerName.endsWith(".litematic")) return true;
         for (var a : dev.vitruvius.api.VitruviusApi.assetTypes()) if (lowerName.endsWith(a.extension())) return true;
         return false;
+    }
+
+    public static dev.vitruvius.editor.ops.LinkAssembly link(UUID parent, String name, java.nio.file.Path base,
+            java.nio.file.Path file, Transform transform) {
+        return new dev.vitruvius.editor.ops.LinkAssembly(parent,-1,name,
+                dev.vitruvius.editor.mc.LinkPaths.relativeLink(base,file),
+                dev.vitruvius.editor.mc.LinkPaths.identity(file),transform);
     }
 
     /** Adds the file at the block and selects it. Returns the new object's id (null for other mods' files or a refusal). */
@@ -33,6 +40,15 @@ public final class AssetPlacer {
     public static UUID place(EditorSession s, String relPath, Transform transform) {
         Vec3i at = transform.pos();
         String lower = relPath.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".lasm")) {
+            var file = s.schematicsDir().resolve(relPath).normalize();
+            if (s.scene().activeProject() == null) {
+                s.assetToPlace = file;
+                s.needProjectForAssetPopup = true;
+                return null;
+            }
+            return s.placeAsset(file, at, transform) ? s.selection.active() : null;
+        }
         for (var a : dev.vitruvius.api.VitruviusApi.assetTypes()) {
             if (!lower.endsWith(a.extension())) continue;
             try {

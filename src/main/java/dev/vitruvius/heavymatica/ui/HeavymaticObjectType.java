@@ -81,7 +81,7 @@ public final class HeavymaticObjectType implements SceneObjectType {
             return new Vec3i(Math.max(1, sb.sizeX()), Math.max(1, sb.sizeY()), Math.max(1, sb.sizeZ()));
         }
         Box3i b = p.get().spec().bounds();
-        return new Vec3i(Math.max(1, b.maxX() + 1), Math.max(1, b.maxY() + 1), Math.max(1, b.maxZ() + 1));
+        return new Vec3i(Math.max(1, b.sizeX()), Math.max(1, b.sizeY()), Math.max(1, b.sizeZ()));
     }
 
     /** The user deleted the object (Delete key, outliner): the heavymatic goes with it, but is kept for Undo. */
@@ -99,14 +99,18 @@ public final class HeavymaticObjectType implements SceneObjectType {
     public void renderOutline(JsonObject data, Transform world, OverlayDrawer d, boolean selected) {
         // Linked placements & their editor array copies are drawn by HeavymaticRender in the unified pass.
         // Only embedded-spec workbench nodes (without a PlacementStore link) and selected outlines are emitted here.
-        if ((selected || HeavymaticRender.showOutlines()) && placementOf(data).isEmpty()) {
+        boolean wire = !data.has("cutaway") || switch (data.get("cutaway").getAsString()) {
+            case "CUTAWAY_ONLY", "OFF" -> false;
+            default -> true;
+        };
+        if (wire && (selected || HeavymaticRender.showOutlines()) && placementOf(data).isEmpty()) {
             HeavymaticSpec snap = ProxySync.snapshotOf(data);
             if (snap != null) {
                 for (HeavymaticRegion r : snap.regions()) {
                     int rgb = (r.color() != 0 ? r.color() : r.role().defaultColor()) & 0xFFFFFF;
                     for (Box3i b : r.boxes()) {
                         Box wb = new Box(new Vec3i(b.minX(), b.minY(), b.minZ()),
-                                new Vec3i(b.maxX() + 1, b.maxY() + 1, b.maxZ() + 1)).transformed(world);
+                                new Vec3i(b.maxX()+1, b.maxY()+1, b.maxZ()+1)).transformed(world);
                         d.box(wb, rgb, selected ? 1f : 0.85f, false);
                     }
                 }

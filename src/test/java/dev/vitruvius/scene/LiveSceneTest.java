@@ -20,6 +20,46 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class LiveSceneTest {
+    @Test void batchPublishesOnlyFinalComponentAndOwnerState() {
+        var scene = new LiveScene();
+        var owner = UUID.randomUUID();
+        int[] notifications = {0};
+        scene.addChangeListener(() -> notifications[0]++);
+        scene.batchUpdates(() -> {
+            scene.putPlacement(new LivePlacement("road","road",null,cube("minecraft:stone",2,1,1),
+                    Transform.IDENTITY,true,true,0,null,List.of(),Set.of()));
+            scene.component("road",true);
+            scene.putPlacement(new LivePlacement("stripe","stripe",null,cube("minecraft:white_concrete",1,1,1),
+                    Transform.IDENTITY,true,true,2,null,List.of(),Set.of()));
+            scene.updatePlacementRules("stripe",-1,owner,List.of());
+            scene.component("stripe",true);
+        });
+        assertEquals(1,notifications[0]);
+        assertEquals("minecraft:white_concrete",scene.blockStateAt(0,0,0));
+        assertEquals("minecraft:stone",scene.blockStateAt(1,0,0));
+        assertTrue(scene.ownerIdsInSection(0,0,0).contains(owner));
+        scene.component("road",false);
+        assertTrue(BlockPaletteGrid.isAir(scene.blockStateAt(1,0,0)));
+        assertEquals("minecraft:white_concrete",scene.blockStateAt(0,0,0));
+    }
+
+    @Test void emphasisOnlyDirtiesChangedOwnersInBatches() {
+        var scene = new LiveScene();
+        var road = new LivePlacement("road","road",null,cube("minecraft:stone",320,1,1),
+                Transform.IDENTITY,true,true,0,null,List.of(),Set.of());
+        var sign = new LivePlacement("sign","sign",null,cube("minecraft:stone",1,1,1),
+                Transform.IDENTITY.withPos(new Vec3i(-1,0,0)),true,true,0,null,List.of(),Set.of());
+        scene.putPlacement(road);
+        scene.putPlacement(sign);
+        for (long key : scene.dirtySections()) scene.clearDirtySection(key);
+        scene.emphasizeOwners(Set.of(sign.ownerId()));
+        assertEquals(16,scene.dirtySections().size());
+        scene.drainEmphasis();
+        assertEquals(20,scene.dirtySections().size());
+        assertTrue(scene.dimmedAt(319,0,0));
+        assertFalse(scene.dimmedAt(-1,0,0));
+    }
+
     @Test void componentVisibilityKeepsMeshAndFiltersQueries(){
         var scene=new LiveScene();
         scene.putPlacement(new LivePlacement("road","road",null,cube("minecraft:stone",2,1,1),

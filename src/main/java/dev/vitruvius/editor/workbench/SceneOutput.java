@@ -71,20 +71,37 @@ public final class SceneOutput {
     }
 
     public static HeavymaticPlacement promoteEarthworks(ExternalNode node,Transform world){
-        var spec=HeavymaticJson.read(node.data().get("spec").getAsString());
-        var placement=HeavymaticPlacement.create(spec,node.name(),0,0,0);
-        placement.setTransform(ProxySync.copyTransform(placement,world));
-        placement.setCutaway(CutawayMode.valueOf(node.data().get("cutaway").getAsString()));
+        var placement=earthworks(node,world);
         PlacementStore.add(placement);
         return placement;
     }
 
+    public static HeavymaticPlacement earthworks(ExternalNode node,Transform world){
+        var spec=HeavymaticJson.read(node.data().get("spec").getAsString());
+        var placement=HeavymaticPlacement.create(spec,node.name(),0,0,0);
+        // Avoid notifying the global change hook for each role and cell during reconciliation.
+        return HeavymaticPlacement.restore(placement.id(),node.name(),placement.spec(),
+                ProxySync.copyTransform(placement,world),true,
+                CutawayMode.valueOf(node.data().get("cutaway").getAsString()),
+                placement.regionVisible(),null,0,false);
+    }
+
     public static Result evaluate(Path file,Path base,AssemblyIo.Lasm assembly,Map<String,JsonElement> overrides,
                                   AlignmentChunker.Slice slice) throws IOException {
+        try (var files = new OutputFiles()) {
+            var result = evaluate(file,base,assembly,overrides,slice,"",files);
+            files.publish();
+            return result;
+        }
+    }
+
+    public static Result evaluate(Path file,Path base,AssemblyIo.Lasm assembly,Map<String,JsonElement> overrides,
+                                  AlignmentChunker.Slice slice,String slot,OutputFiles files) throws IOException {
         ProceduralAssets.validateSources(assembly, file.getParent());
         var sources = new WorkbenchFiles(file.getParent());
         long start = System.nanoTime();
-        var result = new GraphEvaluator(assembly.graph, sources, overrides,slice==null?GraphEvaluator.LIMIT:16_000_000).slice(slice).geometry(assembly.graph.output);
+        var result = new GraphEvaluator(assembly.graph, sources, overrides,slice==null?GraphEvaluator.LIMIT:16_000_000).slice(slice)
+                .cancelWhen(Thread.currentThread()::isInterrupted).geometry(assembly.graph.output);
         long evalNanos = System.nanoTime() - start;
         requirePlaceable(result);
         String scope=file.toAbsolutePath()+"#"+(slice==null?"full":slice.index());
@@ -100,11 +117,12 @@ public final class SceneOutput {
             var spec = new GraphEvaluator.Geometry();
             spec.regions.addAll(entry.getValue());
             heavy.setComponent(path,spec.regions.size());
-            heavy.data().addProperty("spec", WorkbenchFiles.regionsJson(spec, assembly.name));
             var mode=CutawayMode.WIREFRAME;
-            String cutKey=assembly.graph.nodes.stream().filter(n->"Cutaway_Mode".equals(n.name)).map(n->n.id).findFirst().orElse("Cutaway_Mode");
-            if(overrides!=null && (overrides.containsKey(cutKey)||overrides.containsKey("Cutaway_Mode"))){
-                var value=overrides.getOrDefault(cutKey,overrides.get("Cutaway_Mode")).getAsString();
+            var control=assembly.graph.nodes.stream().filter(n->"Cutaway_Mode".equals(n.name)).findFirst();
+            String cutKey=control.map(n->n.id).orElse("Cutaway_Mode");
+            var setting=overrides==null?null:overrides.getOrDefault(cutKey,overrides.get("Cutaway_Mode"));
+            if(setting!=null || control.isPresent()){
+                var value=setting==null?Long.toString(Math.round(control.get().value)):setting.getAsString();
                 try { mode=CutawayMode.valueOf(value); }
                 catch(IllegalArgumentException ignored){
                     mode=switch(value){case "0" -> CutawayMode.ON; case "1" -> CutawayMode.CUTAWAY_ONLY;
@@ -114,10 +132,11 @@ public final class SceneOutput {
             heavy.data().addProperty("cutaway",mode.name());
             var regionBounds=spec.regions.getFirst().box();
             for(var region:spec.regions) regionBounds=regionBounds.union(region.box());
+            heavy.data().addProperty("spec", WorkbenchFiles.regionsJson(spec, assembly.name, regionBounds.min()));
             heavy.setTransform(Transform.IDENTITY.withPos(regionBounds.min()));
             parts.add(heavy);
         }
-        parts.addAll(splitBlocks(result,base,assembly.name,scope));
+        parts.addAll(splitBlocks(result,base,assembly.name,scope,slot,files));
         Annotations notes = new Annotations();
         notes.addAll(result.notes, Placement.IDENTITY);
         return new Result(List.copyOf(parts), result.blocks.size(), result.regions.size(),
@@ -128,8 +147,46 @@ public final class SceneOutput {
         return UUID.nameUUIDFromBytes((scope+"#"+group).getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
+    /** Keep the last complete generation intact while a replacement is being evaluated. */
+    public static final class OutputFiles implements AutoCloseable {
+        private record Output(Path file, Schematic schematic) {}
+        private final Map<Path,Output> staged = new LinkedHashMap<>();
+
+        private Path stage(Path output,Schematic schematic) throws IOException {
+            var temp = java.nio.file.Files.createTempFile(output.getParent(),"part-", ".tmp");
+            staged.put(temp,new Output(output,schematic));
+            return temp;
+        }
+
+        public void publish() throws IOException {
+            for (var entry : staged.entrySet()) {
+                var output = entry.getValue().file;
+                java.nio.file.Files.move(entry.getKey(),output,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                dev.vitruvius.schematic.SchematicCache.shared().rememberWritten(output,entry.getValue().schematic);
+                dev.vitruvius.editor.mc.SchematicInfo.shared().invalidate(output);
+            }
+            staged.clear();
+        }
+
+        @Override public void close() {
+            for (var temp : staged.keySet()) {
+                try { java.nio.file.Files.deleteIfExists(temp); }
+                catch (IOException ignored) { temp.toFile().deleteOnExit(); }
+            }
+        }
+    }
+
     /** First group owns overlapping positions. Keep the existing single part for ungrouped graphs. */
     public static List<ObjectNode> splitBlocks(GraphEvaluator.Geometry result,Path base,String name,String scope) throws IOException {
+        try (var files = new OutputFiles()) {
+            var parts = splitBlocks(result,base,name,scope,"",files);
+            files.publish();
+            return parts;
+        }
+    }
+
+    private static List<ObjectNode> splitBlocks(GraphEvaluator.Geometry result,Path base,String name,String scope,
+                                                 String slot,OutputFiles files) throws IOException {
         var primary=new HashMap<dev.vitruvius.editor.core.Vec3i,String>();
         // Prefer hierarchical component tags over legacy selection/weathering groups.
         for(boolean hierarchical:new boolean[]{true,false})
@@ -146,11 +203,11 @@ public final class SceneOutput {
             var origin=geo.bounds().min();
             var local=new GraphEvaluator.Geometry();
             geo.blocks.forEach((p,b)->local.blocks.put(p.sub(origin),b));
-            Path output=base.resolve(".cache/assemblies/"+UUID.randomUUID()+".litematic");
+            Path output=base.resolve(".cache/assemblies/"+stable(scope+slot,path)+".litematic");
             java.nio.file.Files.createDirectories(output.getParent());
-            output.toFile().deleteOnExit();
+            if(Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
             var schematic=WorkbenchFiles.toSchematic(local,name,"Vitruvius");
-            dev.vitruvius.schematic.SchematicIo.writeLitematic(schematic,output);
+            dev.vitruvius.schematic.SchematicIo.writeLitematic(schematic,files.stage(output,schematic));
             var part=new ObjectNode(stable(scope,path),path.isEmpty()?name:name+" "+path);
             if(!path.isEmpty()) part.setComponent(path,geo.blocks.size());
             part.setFile(base.relativize(output).toString().replace('\\','/'));

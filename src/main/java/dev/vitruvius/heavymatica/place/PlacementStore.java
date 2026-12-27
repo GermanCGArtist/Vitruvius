@@ -59,11 +59,23 @@ public final class PlacementStore {
         fire();      // redraw; no save
     }
 
+    // Runtime links never enter the save file or the proxy-to-editor import loop.
+    private static List<HeavymaticPlacement> linked = List.of();
+
+    public static List<HeavymaticPlacement> linked() { return linked; }
+
+    public static void setLinked(List<HeavymaticPlacement> next) {
+        if (linked.equals(next)) return;
+        linked = List.copyOf(next);
+        fire();
+    }
+
     /** Everything that is drawn: the placements and the preview. */
     public static List<HeavymaticPlacement> renderables() {
-        if (preview == null) return all();
+        if (preview == null && linked.isEmpty()) return all();
         List<HeavymaticPlacement> out = new ArrayList<>(PLACEMENTS);
-        out.add(preview);
+        out.addAll(linked);
+        if (preview != null) out.add(preview);
         return out;
     }
 
@@ -174,6 +186,7 @@ public final class PlacementStore {
     private static void onLeave() {
         if (dirty) saveNow();
         PLACEMENTS.clear();
+        linked = List.of();
         preview = null;
         legacy = null;
         worldKey = null;

@@ -40,8 +40,14 @@ final class ComponentPanel {
         }
     }
 
-    static void draw(EditorSession s,Node scope,String filter){
-        if(scope instanceof ObjectNode o) rules(s,o);
+    private static Node cachedScope;
+    private static long sceneRevision, linkRevision, liveRevision;
+    private static TreeMap<String,int[]> cachedCounts;
+
+    private static TreeMap<String,int[]> counts(EditorSession s, Node scope) {
+        long scene = s.sceneRevision(), links = dev.vitruvius.editor.mc.LasmCache.shared().revision();
+        long live = dev.vitruvius.scene.LiveScene.shared().version();
+        if (scope==cachedScope && scene==sceneRevision && links==linkRevision && live==liveRevision) return cachedCounts;
         var counts=new TreeMap<String,int[]>();
         for(var n:scope.subtree()){
             AssemblyBounds.Linked linked=n instanceof AssemblyNode a && a.isLinked()?s.linkedParts(a,null):
@@ -59,27 +65,50 @@ final class ComponentPanel {
                 }
             }
         }
+        cachedScope=scope;
+        sceneRevision=scene;
+        linkRevision=links;
+        liveRevision=live;
+        return cachedCounts=counts;
+    }
+
+    static void draw(EditorSession s,Node scope,String filter){
+        if(scope instanceof ObjectNode o) rules(s,o);
+        var counts=counts(s,scope);
+        var collapsed=new HashSet<String>();
         var visibility=scope.componentVisibility();
         for(var e:counts.entrySet()){
             String key=e.getKey();
             if(!key.toLowerCase(Locale.ROOT).contains(filter.toLowerCase(Locale.ROOT))) continue;
+            if (filter.isBlank() && collapsed.contains(parent(key))) {
+                collapsed.add(key+"/");
+                continue;
+            }
             ImGui.pushID(key);
+            float indent = 15*Ui.s()*(key.length()-key.replace("/","").length());
+            if (indent>0) ImGui.indent(indent);
+            var child=counts.ceilingKey(key+"/");
+            if (child!=null && child.startsWith(key+"/")) {
+                if (!ImGui.treeNodeEx("##branch",imgui.flag.ImGuiTreeNodeFlags.NoTreePushOnOpen
+                        | imgui.flag.ImGuiTreeNodeFlags.DefaultOpen)) collapsed.add(key+"/");
+            } else ImGui.dummy(ImGui.getFontSize(),1);
+            ImGui.sameLine();
             var hidden=new HashSet<>(visibility.hidden());
             var shown=new HashSet<>(visibility.shown());
             var excluded=new HashSet<>(visibility.excluded());
             boolean visible=isVisible(scope,key);
             boolean solo=false,hide=false,show=false;
-            if(ImGui.smallButton(visible?"Eye":"--")){
+            if(Ui.iconButton("##visible", visible?"eye":"eyeoff",22*Ui.s(),visible,true,"Toggle visibility · Alt-click to solo")){
                 if(ImGui.getIO().getKeyAlt()) solo=true;
                 else if(visible){shown.remove(key);hidden.add(key);}
                 else {hidden.remove(key);shown.add(key);}
             }
             ImGui.sameLine();
-            if(ImGui.smallButton(isExported(scope,key)?"Export":"Skip")){
+            if(Ui.iconButton("##export","export",22*Ui.s(),isExported(scope,key),true,isExported(scope,key)?"Exclude from export":"Include in export")){
                 if(!excluded.remove(key)) excluded.add(key);
             }
             ImGui.sameLine();
-            String label=key+"  "+e.getValue()[0]+" parts  "+e.getValue()[1]+(key.startsWith("Earthworks")?" boxes":" blocks");
+            String label=(filter.isBlank()?key.substring(parent(key).length()):key)+"  "+e.getValue()[0]+" parts  "+e.getValue()[1]+(key.startsWith("Earthworks")?" boxes":" blocks");
             if(visible) ImGui.textUnformatted(label); else ImGui.textDisabled(label);
             if(ImGui.beginPopupContextItem("layer")){
                 solo=ImGui.menuItem("Solo");
@@ -100,6 +129,7 @@ final class ComponentPanel {
             }
             var value=new ComponentVisibility(hidden,shown,excluded);
             if(!visibility.equals(value)) s.actions.execute(new EditComponents(scope,n->n.setComponentVisibility(value)));
+            if (indent>0) ImGui.unindent(indent);
             ImGui.popID();
         }
         if(counts.isEmpty()) ImGui.textDisabled("No component groups");

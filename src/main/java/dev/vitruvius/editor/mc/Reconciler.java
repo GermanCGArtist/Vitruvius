@@ -175,8 +175,11 @@ public final class Reconciler {
         }
         pm.setDimension(dim);
         try {
-            core.reconcile(pm.scene(), world, dim, tick);
-            syncLiveSceneRules();
+            LiveScene.shared().batchUpdates(() -> {
+                core.reconcile(pm.scene(), world, dim, tick);
+                syncLiveSceneRules();
+            });
+            LiveScene.shared().drainEmphasis();
             ManagedPlacements.publish(core.managedIds());
             dev.vitruvius.editor.sync.LiskovShare.get().tick(pm.scene());
             pm.tick();

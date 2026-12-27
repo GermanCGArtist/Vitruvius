@@ -30,13 +30,20 @@ public final class LiveScene {
     }
 
     /** A parsed sign face located inside a {@code 16x16x16} section along with its owning node ID. */
-    public record SectionSign(SignTextData.Label label, UUID ownerId) {}
+    public record SectionSign(SignTextData.Label label, UUID ownerId, String placementId) {}
 
     private final Map<String, LivePlacement> placements = new LinkedHashMap<>();
     private final SectionGrid grid = new SectionGrid();
     private final Map<Long, BitSet> dimmedSections = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Long, Set<UUID>> sectionOwners = new java.util.concurrent.ConcurrentHashMap<>();
     private Set<UUID> foregroundOwners;
+    private final Set<Long> pendingEmphasis = new LinkedHashSet<>();
+
+    public synchronized boolean visibleSign(SectionSign sign) {
+        var p = placements.get(sign.placementId());
+        return p != null && p.enabled() && p.render() && componentVisible(p.id())
+                && Objects.equals(sign.ownerId(),p.ownerId());
+    }
     // Keep component meshes resident even while hidden. Only grouped sections need an ownership array.
     private final Set<String> components=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Set<String> hiddenComponents=java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -90,10 +97,41 @@ public final class LiveScene {
     /** Restricts emphasis in the editor while keeping the composed world and surface queries intact. */
     public synchronized void emphasizeOwners(Set<UUID> owners) {
         if (Objects.equals(foregroundOwners, owners)) return;
+        var before = foregroundOwners;
         foregroundOwners = owners == null ? null : Set.copyOf(owners);
-        List<LivePlacement> active = activePlacements();
-        for (long key : grid.populatedSections()) {
-            evaluateSection(SectionGrid.sectionX(key), SectionGrid.sectionY(key), SectionGrid.sectionZ(key), active);
+        sectionOwners.forEach((key,ids) -> {
+            for (var id : ids) {
+                if ((before == null || before.contains(id)) != (owners == null || owners.contains(id))) {
+                    pendingEmphasis.add(key);
+                    break;
+                }
+            }
+        });
+        drainEmphasis();
+    }
+
+    public synchronized void drainEmphasis() {
+        if (pendingEmphasis.isEmpty()) return;
+        List<LivePlacement> active = null;
+        var it = pendingEmphasis.iterator();
+        for (int i=0; i<16 && it.hasNext(); i++) {
+            long key = it.next();
+            it.remove();
+            var ids = sectionOwners.get(key);
+            if (ids == null) continue;
+            int x=SectionGrid.sectionX(key), y=SectionGrid.sectionY(key), z=SectionGrid.sectionZ(key);
+            if (ids.size()==1) {
+                if (foregroundOwners==null || foregroundOwners.containsAll(ids)) dimmedSections.remove(key);
+                else {
+                    BitSet bits = new BitSet(4096);
+                    grid.forEachBlock(x,y,z,(wx,wy,wz,state)->bits.set(SectionGrid.localIndex(wx,wy,wz)));
+                    dimmedSections.put(key,bits);
+                }
+            } else {
+                if (active==null) active=activePlacements();
+                evaluateSection(x,y,z,active);
+            }
+            grid.markDirty(key);
         }
         version.incrementAndGet();
     }
@@ -146,7 +184,7 @@ public final class LiveScene {
                     if (seen == null) seen = new HashSet<>();
                     seen.add(w);
                     if (out == null) out = new ArrayList<>();
-                    out.add(new SectionSign(label, p.ownerId()));
+                    out.add(new SectionSign(label, p.ownerId(), p.id()));
                 }
             }
         }
@@ -266,6 +304,7 @@ public final class LiveScene {
             sectionComponents.clear();
             dimmedSections.clear();
             sectionOwners.clear();
+            pendingEmphasis.clear();
             foregroundOwners = null;
             version.incrementAndGet();
         }
@@ -371,6 +410,33 @@ public final class LiveScene {
         return out;
     }
 
+    private final ThreadLocal<Set<Long>> batch = new ThreadLocal<>();
+
+    /** Coalesce the client tick's removals, creations and rule changes. Background loads
+     * still publish independently, without holding the scene lock during file resolution. */
+    public void batchUpdates(Runnable changes) {
+        if (batch.get() != null) {
+            changes.run();
+            return;
+        }
+        Set<Long> dirty = new LinkedHashSet<>();
+        batch.set(dirty);
+        try {
+            changes.run();
+        } finally {
+            batch.remove();
+            if (!dirty.isEmpty()) {
+                synchronized (this) {
+                    var active = activePlacements();
+                    for (long key : dirty)
+                        evaluateSection(SectionGrid.sectionX(key),SectionGrid.sectionY(key),SectionGrid.sectionZ(key),active);
+                    version.incrementAndGet();
+                }
+                notifyListeners();
+            }
+        }
+    }
+
     private void reevaluateBox(Box box) {
         if (box == null || box.volume() <= 0) return;
         int minSx = Math.floorDiv(box.min().x(), 16);
@@ -380,12 +446,14 @@ public final class LiveScene {
         int maxSy = Math.floorDiv(box.maxExclusive().y() - 1, 16);
         int maxSz = Math.floorDiv(box.maxExclusive().z() - 1, 16);
 
-        List<LivePlacement> activeSorted = activePlacements();
+        var dirty = batch.get();
+        List<LivePlacement> activeSorted = dirty == null ? activePlacements() : null;
 
         for (int sy = minSy; sy <= maxSy; sy++) {
             for (int sz = minSz; sz <= maxSz; sz++) {
                 for (int sx = minSx; sx <= maxSx; sx++) {
-                    evaluateSection(sx, sy, sz, activeSorted);
+                    if (dirty != null) dirty.add(sectionKey(sx,sy,sz));
+                    else evaluateSection(sx, sy, sz, activeSorted);
                 }
             }
         }
@@ -419,15 +487,12 @@ public final class LiveScene {
             return;
         }
 
-        // Fast path: single unrotated, unmirrored placement with no Boolean rules.
-        // Reads directly from each region's BlockPaletteGrid without inverse transforms or string splitting.
-        if (candidates.size() == 1) {
-            LivePlacement p = candidates.get(0);
-            if (!components.contains(p.id()) && p.booleans().isEmpty() && p.transform().rot() == Rot.NONE && p.transform().mirror() == Mirror.NONE) {
-                sectionComponents.remove(key);
-                evaluateSingleUnrotatedSection(key, baseX, baseY, baseZ, p);
-                return;
-            }
+        // Visit only occupied region extents, in front order. This also handles overlapping
+        // road components without inverse-transforming each voxel for every candidate.
+        if (candidates.stream().allMatch(p -> p.booleans().isEmpty()
+                && p.transform().rot() == Rot.NONE && p.transform().mirror() == Mirror.NONE)) {
+            evaluateUnrotatedSection(key,baseX,baseY,baseZ,candidates);
+            return;
         }
 
         BitSet dimmed = null;
@@ -470,56 +535,68 @@ public final class LiveScene {
         grid.setSection(key, result);
     }
 
-    private void evaluateSingleUnrotatedSection(long key, int baseX, int baseY, int baseZ, LivePlacement p) {
-        Vec3i pos = p.transform().pos();
-        int ox = pos.x(), oy = pos.y(), oz = pos.z();
-        boolean shouldDim = foregroundOwners != null && !foregroundOwners.contains(p.ownerId());
-        String[] result = null;
+    private void evaluateUnrotatedSection(long key, int baseX, int baseY, int baseZ, List<LivePlacement> candidates) {
+        String[] result = null, parts = null;
         BitSet dimmed = null;
+        Set<UUID> owners = new HashSet<>();
+        for (LivePlacement p : candidates) {
+            Vec3i pos = p.transform().pos();
+            int ox = pos.x(), oy = pos.y(), oz = pos.z();
+            boolean shouldDim = foregroundOwners != null && !foregroundOwners.contains(p.ownerId());
+            boolean grouped = components.contains(p.id());
+            boolean contributed = false;
+            for (SchematicRegion region : p.schematic().regions().values()) {
+                if (p.disabledRegions().contains(region.name())) continue;
+                BlockPaletteGrid rGrid = region.blocks();
+                int rBaseX = ox + region.posX();
+                int rBaseY = oy + region.posY();
+                int rBaseZ = oz + region.posZ();
 
-        for (SchematicRegion region : p.schematic().regions().values()) {
-            if (p.disabledRegions().contains(region.name())) continue;
-            BlockPaletteGrid rGrid = region.blocks();
-            int rBaseX = ox + region.posX();
-            int rBaseY = oy + region.posY();
-            int rBaseZ = oz + region.posZ();
+                int startX = Math.max(baseX, rBaseX);
+                int startY = Math.max(baseY, rBaseY);
+                int startZ = Math.max(baseZ, rBaseZ);
+                int endX = Math.min(baseX + 16, rBaseX + rGrid.sizeX());
+                int endY = Math.min(baseY + 16, rBaseY + rGrid.sizeY());
+                int endZ = Math.min(baseZ + 16, rBaseZ + rGrid.sizeZ());
+                if (startX >= endX || startY >= endY || startZ >= endZ) continue;
 
-            int startX = Math.max(baseX, rBaseX);
-            int startY = Math.max(baseY, rBaseY);
-            int startZ = Math.max(baseZ, rBaseZ);
-            int endX = Math.min(baseX + 16, rBaseX + rGrid.sizeX());
-            int endY = Math.min(baseY + 16, rBaseY + rGrid.sizeY());
-            int endZ = Math.min(baseZ + 16, rBaseZ + rGrid.sizeZ());
-            if (startX >= endX || startY >= endY || startZ >= endZ) continue;
-
-            for (int wy = startY; wy < endY; wy++) {
-                int ly = wy - baseY;
-                int ry = wy - rBaseY;
-                int yOff = ly << 8;
-                for (int wz = startZ; wz < endZ; wz++) {
-                    int lz = wz - baseZ;
-                    int rz = wz - rBaseZ;
-                    int yzOff = yOff | (lz << 4);
-                    for (int wx = startX; wx < endX; wx++) {
-                        int voxel = yzOff | (wx - baseX);
-                        if (result != null && result[voxel] != null) continue;
-                        String raw = rGrid.get(wx - rBaseX, ry, rz);
-                        if (BlockPaletteGrid.isAir(raw)) continue;
-                        if (result == null) result = new String[4096];
-                        result[voxel] = raw;
-                        if (shouldDim) {
-                            if (dimmed == null) dimmed = new BitSet(4096);
-                            dimmed.set(voxel);
+                for (int wy = startY; wy < endY; wy++) {
+                    int ly = wy - baseY;
+                    int ry = wy - rBaseY;
+                    int yOff = ly << 8;
+                    for (int wz = startZ; wz < endZ; wz++) {
+                        int lz = wz - baseZ;
+                        int rz = wz - rBaseZ;
+                        int yzOff = yOff | (lz << 4);
+                        for (int wx = startX; wx < endX; wx++) {
+                            int voxel = yzOff | (wx - baseX);
+                            if (result != null && result[voxel] != null) continue;
+                            String raw = rGrid.get(wx - rBaseX, ry, rz);
+                            if (BlockPaletteGrid.isAir(raw)) continue;
+                            if (result == null) result = new String[4096];
+                            result[voxel] = raw;
+                            contributed = true;
+                            if (grouped) {
+                                if (parts == null) parts = new String[4096];
+                                parts[voxel] = p.id();
+                            }
+                            if (shouldDim) {
+                                if (dimmed == null) dimmed = new BitSet(4096);
+                                dimmed.set(voxel);
+                            }
                         }
                     }
                 }
             }
-        }
 
+            if (contributed) owners.add(p.ownerId());
+        }
+        if (parts == null) sectionComponents.remove(key);
+        else sectionComponents.put(key,parts);
         if (dimmed == null) dimmedSections.remove(key);
         else dimmedSections.put(key, dimmed);
         if (result == null) sectionOwners.remove(key);
-        else sectionOwners.put(key, Set.of(p.ownerId()));
+        else sectionOwners.put(key, Set.copyOf(owners));
         grid.setSection(key, result);
     }
 
@@ -540,6 +617,7 @@ public final class LiveScene {
     }
 
     private void notifyListeners() {
+        if (batch.get() != null) return;
         for (Runnable r : listeners) {
             try {
                 r.run();

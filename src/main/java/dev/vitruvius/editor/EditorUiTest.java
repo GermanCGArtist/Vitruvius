@@ -32,7 +32,7 @@ public final class EditorUiTest {
         NEW, NAME, CREATE, CANCEL_NEW, OPEN, LOCAL_ENTRY, SHARED_ENTRY,
         ROW, RENAME_MENU, RENAME, CLOSE_MENU, FILTER, CLEAR, SHARE,
         WORKSPACE_LAYOUT, WORKSPACE_ASSEMBLY, WORKSPACE_ASSETS, WORKSPACE_PLANNING, WORKSPACE_TERRAIN, WORKSPACE_VERIFY,
-        ASSET_FIXTURE, PLACE_FIXTURE, WINDOWS, RESET_LAYOUT, RESTORE_LAYOUT
+        ROADS, HIGHWAY, WIDTH, ASSET_FIXTURE, PLACE_FIXTURE, WINDOWS, RESET_LAYOUT, RESTORE_LAYOUT
     }
 
     private enum Flow {
@@ -123,6 +123,7 @@ public final class EditorUiTest {
             if (!started) {
                 started = true;
                 switch (MODE) {
+                    case "highway" -> highwayCases();
                     case "local" -> nextCase();
                     case "workspaces" -> workspaceCases();
                     case "advanced" -> advancedCases();
@@ -139,6 +140,10 @@ public final class EditorUiTest {
                 }
             }
             Step step = steps.peek();
+            if (MODE.equals("highway") && step != null && !caseLabel.equals(step.label())) {
+                caseLabel = step.label();
+                System.out.println("VITROAD " + caseLabel);
+            }
             if (step != null && step.ready().getAsBoolean()) {
                 steps.remove();
                 extendDeadline(MODE.equals("receive") ? 90 : 30);
@@ -533,6 +538,126 @@ public final class EditorUiTest {
         doStep("recovery pass", EditorUiTest::pass);
     }
 
+    public static boolean testingHighway() {
+        return MODE.equals("highway") && !finished;
+    }
+
+    public static void highwaySlider() {
+        if (!MODE.equals("highway") || finished) return;
+        if (!ImGui.isItemVisible()) ImGui.setScrollHereY(.5f);
+        item(Target.WIDTH);
+    }
+
+    /** Opt-in client test with the release highway fixture at Roads/Highway.lasm. */
+    private static void highwayCases() {
+        String file = "Roads/Highway.lasm";
+        var controls = new java.util.HashMap<String,String>();
+        var store = new dev.vitruvius.editor.core.AssemblyNode[1];
+        var at = new Vec3i(13,4,-31);
+        waitFor("world ready",dev.vitruvius.editor.mc.Reconciler::active);
+        doStep("open asset browser", () -> {
+            try {
+                for (var n : dev.vitruvius.editor.io.AssemblyIo.read(session.schematicsDir().resolve(file)).graph.nodes)
+                    controls.put(n.name,n.id);
+            } catch (IOException e) { throw new IllegalStateException(e); }
+            session.projects().newProject("Road test",Vec3i.ZERO);
+            session.workspaces.request(Workspaces.Kind.ASSETS);
+        });
+        click(Target.ROADS);
+        waitFor("nested highway tile", () -> widgets.containsKey(Target.HIGHWAY));
+        doStep("drop highway", () -> {
+            session.workspaces.request(Workspaces.Kind.LAYOUT);
+            var id = dev.vitruvius.editor.assets.AssetBrowserWindow.dropAt(session,file,at);
+            check(id!=null,"highway drop failed");
+            store[0] = (dev.vitruvius.editor.core.AssemblyNode)session.scene().byId(id);
+            session.setAssetControl(store[0],controls.get("Preview Length"),
+                    new com.google.gson.JsonPrimitive(Integer.getInteger("vitruvius.uitest.length",256)));
+            session.setAssetControl(store[0],controls.get("Zone_Mode"),new com.google.gson.JsonPrimitive(4));
+            session.setAssetControl(store[0],controls.get("Cutaway_Mode"),new com.google.gson.JsonPrimitive(0));
+            session.selection.set(id);
+        });
+        for (int mode : new int[]{0,1,2}) {
+            if (mode!=0) doStep("change cutaway "+mode, () -> session.setAssetControl(store[0],
+                    controls.get("Cutaway_Mode"),new com.google.gson.JsonPrimitive(mode)));
+            waitFor("verify mask "+mode, () -> {
+                session.showProperties=true;
+                var error=session.linkProblem(store[0]);
+                check(error==null,"evaluation: "+error);
+                check(dev.vitruvius.heavymatica.place.PlacementStore.all().isEmpty(),"leaked persistent placement");
+                var links = dev.vitruvius.heavymatica.place.PlacementStore.linked();
+                for (var link : links) {
+                    if (link.cutaway().ordinal()!=mode) continue;
+                    for (var r : link.spec().regions()) {
+                        if (!r.role().cutsTerrain()) continue;
+                        var box = link.worldBoxes(r.name()).getFirst();
+                        boolean cut=dev.vitruvius.heavymatica.render.cutaway.CutawayMask.cut(box.minX(),box.minY(),box.minZ());
+                        if (cut!=(mode<2)) return false;
+                        var parts=session.linkedParts(store[0],null);
+                        for (var part : parts.parts()) if (part instanceof dev.vitruvius.editor.core.ExternalNode e
+                                && e.name().equals(link.presetName())) {
+                            var origin=at.add(e.transform().pos());
+                            var b=link.worldBounds();
+                            check(b.minX()==origin.x() && b.minY()==origin.y() && b.minZ()==origin.z(),"shifted earthworks");
+                            System.out.println("VITROAD "+link.cutaway()+" cut="+cut+" bounds="+b);
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            });
+        }
+        int[] frame={0}, before={0};
+        long[] start={0}, revision={0};
+        waitFor("warm up slider",()->{
+            if (!store[0].id().equals(session.selection.active())) session.selection.set(store[0].id());
+            var w=widgets.get(Target.WIDTH);
+            if (w==null) return false;
+            ImGui.getIO().addMousePosEvent(w.x(),w.y());
+            if (!w.hovered() || ++frame[0]<100) return false;
+            before[0]=session.undoStack().undoSize();
+            revision[0]=dev.vitruvius.editor.mc.LasmCache.shared().revision();
+            EditorStressTest.beginGesture();
+            ImGui.getIO().addMouseButtonEvent(0,true);
+            frame[0]=0;
+            return true;
+        });
+        waitFor("drag lane width",()->{
+            EditorStressTest.gestureFrame();
+            var w=widgets.get(Target.WIDTH);
+            check(w!=null,"slider disappeared");
+            check(session.undoStack().undoSize()==before[0],"undo while dragging");
+            check(dev.vitruvius.editor.mc.LasmCache.shared().revision()==revision[0],"evaluation while dragging");
+            ImGui.getIO().addMousePosEvent(w.x()+(frame[0]>230 ? 48 : 40*(float)Math.sin(frame[0]*.1)),w.y());
+            if (++frame[0]<240) return false;
+            EditorStressTest.endGesture("highway slider");
+            start[0]=System.nanoTime();
+            ImGui.getIO().addMouseButtonEvent(0,false);
+            return true;
+        });
+        waitFor("release and evaluate",()->{
+            if (session.undoStack().undoSize()==before[0]) return false;
+            check(session.undoStack().undoSize()==before[0]+1,"multiple undo entries");
+            if (dev.vitruvius.editor.mc.LasmCache.shared().revision()==revision[0]) return false;
+            check(session.linkedMetadata(store[0])!=null,"no result");
+            check(store[0].paramOverrides().get(controls.get("Lane Width")).getAsInt()>3,"width did not change");
+            System.out.println("VITROAD release-to-result ms="+(System.nanoTime()-start[0])/1e6+
+                    " blocks="+session.linkedMetadata(store[0]).blockCount());
+            return true;
+        });
+        doStep("profile result placement",()->{
+            frame[0]=0;
+            EditorStressTest.beginGesture();
+        });
+        waitFor("settle updated road",()->{
+            EditorStressTest.gestureFrame();
+            if (++frame[0]<180) return false;
+            EditorStressTest.endGesture("highway post-release");
+            check(dev.vitruvius.heavymatica.place.PlacementStore.all().isEmpty(),"leaked placements after drag");
+            return true;
+        });
+        doStep("highway pass",EditorUiTest::pass);
+    }
+
     private static void workspaceCases() {
         openNew();
         type("Workspace test");
@@ -610,11 +735,13 @@ public final class EditorUiTest {
 
     private static void pass() {
         finished = true;
+        if (MODE.equals("highway")) Minecraft.getInstance().stop();
         System.out.println("VITUI PASS " + MODE + (MODE.equals("local") ? " " + completed + "/" + LIMIT : ""));
     }
 
     private static void fail(RuntimeException e) {
         finished = true;
+        if (MODE.equals("highway")) Minecraft.getInstance().stop();
         System.out.println("VITUI FAIL " + MODE + " " + caseLabel + ": " + e);
     }
 }

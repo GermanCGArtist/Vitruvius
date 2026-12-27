@@ -98,14 +98,32 @@ public final class EditorStressTest {
         }
     }
 
+    static void beginGesture() {
+        renderThread = Thread.currentThread();
+        start(1);
+    }
+
+    static void gestureFrame() {
+        long now = System.nanoTime();
+        if (lastFrame != 0) frames.add(now - lastFrame);
+        lastFrame = now;
+    }
+
+    static void endGesture(String label) {
+        phase = 4;
+        report(label);
+    }
+
     private static void start(int p) {
         phase = p;
         phaseStart = System.nanoTime();
         lastFrame = 0;
         frames.clear();
-        inclusive.clear();
-        self.clear();
-        samples = 0;
+        synchronized (inclusive) {
+            inclusive.clear();
+            self.clear();
+            samples = 0;
+        }
         if (!sampling) {
             sampling = true;
             Thread t = new Thread(EditorStressTest::sample, "Vitruvius stress sampler");

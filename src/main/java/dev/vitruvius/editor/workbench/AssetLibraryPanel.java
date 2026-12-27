@@ -95,9 +95,19 @@ public final class AssetLibraryPanel {
         }
         ImGui.setNextItemWidth(-1);
         ImGui.inputTextWithHint("##hda-filter", "Filter assets", search);
-        if (System.nanoTime() >= refreshAt) {
-            refreshAt = System.nanoTime() + 1_000_000_000L;
-            readEntries(session);
+        if (!server && ImGui.smallButton("Refresh##local")) refresh();
+        var dir = ProceduralAssets.root(session,server);
+        long stamp = dir == null ? -1 : dir.toFile().lastModified();
+        if (refreshAt != stamp) {
+            refreshAt = stamp;
+            boolean remote = server;
+            scan = java.util.concurrent.CompletableFuture.supplyAsync(() -> readEntries(session,remote));
+        }
+        if (scan != null && scan.isDone()) {
+            var result = scan.join();
+            entries = result.entries();
+            error = result.error();
+            scan = null;
         }
         if (!error.isBlank()) ImGui.textWrapped(error);
         else if (entries.isEmpty()) ImGui.textWrapped("Save an asset from the Assembly Creator to add it here.");
@@ -179,10 +189,14 @@ public final class AssetLibraryPanel {
     }
 
     public void refresh() {
-        refreshAt = 0;
+        refreshAt = Long.MIN_VALUE;
+        entries = List.of();
     }
 
-    private void readEntries(EditorSession session) {
+    private record Scan(List<Entry> entries,String error) {}
+    private java.util.concurrent.CompletableFuture<Scan> scan;
+
+    private static Scan readEntries(EditorSession session, boolean server) {
         var next = new ArrayList<Entry>();
         try {
             for (Path path : ProceduralAssets.list(session, server)) {
@@ -194,16 +208,21 @@ public final class AssetLibraryPanel {
                     // A file can be replaced while Liskov downloads the next version.
                 }
             }
-            error = "";
-        } catch (IOException e) {
-            error = e.getMessage();
+        } catch (IOException | RuntimeException e) {
+            return new Scan(List.of(),e.toString());
         }
         next.sort(java.util.Comparator.comparing(Entry::name, String.CASE_INSENSITIVE_ORDER));
-        entries = List.copyOf(next);
+        return new Scan(List.copyOf(next),"");
     }
 
     private static ThumbFile.Thumb thumbnail(Entry entry) {
-        Path preview = entry.file().resolveSibling(ProceduralAssets.PREVIEW);
+        return thumbnail(entry.file());
+    }
+
+    public static ThumbFile.Thumb thumbnail(Path file) {
+        String name = file.getFileName().toString();
+        Path preview = file.resolveSibling(name.substring(0,name.length()-5)+".png");
+        if (!Files.isRegularFile(preview)) preview = file.resolveSibling(ProceduralAssets.PREVIEW);
         try {
             // Generated previews are small PNGs. Check dimensions before allocating the raster.
             if (Files.size(preview) > 2_000_000) return null;
@@ -215,7 +234,7 @@ public final class AssetLibraryPanel {
                     int w = reader.getWidth(0), h = reader.getHeight(0);
                     if (w < 1 || h < 1 || w > 384 || h > 384) return null;
                     var image = reader.read(0);
-                    return new ThumbFile.Thumb(new ThumbFile.Info(entry.name(), "", "", 0, 0, 0, 0),
+                    return new ThumbFile.Thumb(new ThumbFile.Info(name, "", "", 0, 0, 0, 0),
                             w, h, image.getRGB(0, 0, w, h, null, 0, w));
                 } finally {
                     reader.dispose();

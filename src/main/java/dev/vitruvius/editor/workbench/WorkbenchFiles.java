@@ -303,11 +303,14 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
         return g;
     }
     public static String regionsJson(Geometry g,String name) {
+        return regionsJson(g,name,new Vec3i(0,0,0));
+    }
+    static String regionsJson(Geometry g,String name,Vec3i origin) {
         JsonObject root = new JsonObject();
         root.addProperty("version",1); root.addProperty("name",name);
         Map<JsonObject,JsonArray> grouped = new LinkedHashMap<>();
         for (Region r : g.regions) {
-            Vec3i lo=r.box().min(), hi=r.box().maxExclusive().sub(ONE);
+            Vec3i lo=r.box().min().sub(origin), hi=r.box().maxExclusive().sub(origin).sub(ONE);
             grouped.computeIfAbsent(r.metadata(),ignored -> new JsonArray()).add(AssemblyGraph.JSON.toJsonTree(
                     new int[]{lo.x(),lo.y(),lo.z(),hi.x(),hi.y(),hi.z()}));
         }

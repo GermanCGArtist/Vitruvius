@@ -60,6 +60,12 @@ public final class SchematicCache {
         }
     }
 
+    /** Reuse the in-memory output of a successful assembly write. */
+    public void rememberWritten(Path path, Schematic schematic) throws IOException {
+        var file = path.toAbsolutePath().normalize();
+        entries.put(file,new Entry(Files.getLastModifiedTime(file).toMillis(),Files.size(file),schematic));
+    }
+
     public void invalidate(Path path) {
         if (path != null) {
             entries.remove(path.toAbsolutePath().normalize());

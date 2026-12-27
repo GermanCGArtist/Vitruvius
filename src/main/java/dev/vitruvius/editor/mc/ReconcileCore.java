@@ -19,6 +19,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import dev.vitruvius.heavymatica.place.PlacementStore;
+import dev.vitruvius.heavymatica.place.HeavymaticPlacement;
+import dev.vitruvius.editor.core.ExternalNode;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -96,6 +99,7 @@ public final class ReconcileCore {
     /** Base placement id to the transform this class last wrote or saw. */
     private final Map<String, Transform> lastSeen = new HashMap<>();
     private Set<String> prevModelIds = new HashSet<>();
+    private final Map<String,ObjectNode> generated = new HashMap<>();
     private final Map<UUID, Map<String, String>> linkedIds = new HashMap<>();
     private final Set<String> batch = new HashSet<>();
     private int batchAt;
@@ -215,6 +219,7 @@ public final class ReconcileCore {
     public void reset() {
         lastSeen.clear();
         prevModelIds = new HashSet<>();
+        generated.clear();
         linkedIds.clear();
         restored = new HashSet<>();
         wireHidden.clear();
@@ -243,7 +248,11 @@ public final class ReconcileCore {
         }
     }
 
+    private record Earthwork(ExternalNode source, Transform pose, HeavymaticPlacement placement) {}
+    private Map<UUID, Earthwork> earthworks = Map.of();
+
     private final class Run {
+        final Map<UUID, Earthwork> links = new LinkedHashMap<>();
         final Scene scene;
         final int tick;
         final Set<String> existing;
@@ -274,7 +283,11 @@ public final class ReconcileCore {
             visit(p, !here, null, r);
         }
         visit(scene.loose(), false, null, r);
+        earthworks = r.links;
+        if (lasms == LasmCache.shared())
+            PlacementStore.setLinked(earthworks.values().stream().map(Earthwork::placement).toList());
 
+        generated.keySet().retainAll(r.modelIds);
         // placements of nodes that left the model (deleted, project closed)
         for (String id : prevModelIds) {
             if (!r.modelIds.contains(id) && r.existing.remove(id)) {
@@ -396,7 +409,13 @@ public final class ReconcileCore {
         boolean o = off || node.hidden();
         Transform w = parentWorld.then(node.localTransform());
         UUID key = Ids.derived(cell.isEmpty() ? instanceId + ":" + node.id() : instanceId + ":" + cell + ":" + node.id());
-        if (node instanceof ObjectNode ob) {
+        if (node instanceof ExternalNode e && !o && e.componentPath().startsWith("Earthworks/")
+                && e.data().has("spec") && e.data().has("cutaway")
+                && dev.vitruvius.editor.core.ComponentGroups.isVisible(top,e.componentPath())) {
+            var old = earthworks.get(key);
+            r.links.put(key, old != null && old.source == e && old.pose.equals(w) ? old :
+                    new Earthwork(e,w,dev.vitruvius.editor.workbench.SceneOutput.earthworks(e,w)));
+        } else if (node instanceof ObjectNode ob) {
             Slot s = new Slot(linkedIds.computeIfAbsent(key, k -> new LinkedHashMap<>()), key);
             object(s, ob, o, w, proj, r, true, base, top);
         } else if (node instanceof AssemblyNode a) {
@@ -530,7 +549,9 @@ public final class ReconcileCore {
             PlacementState st = id == null || !r.existing.contains(id) ? null : isBase ? bs : port.read(id);
             if(visible) (ob.wire() ? r.wires : r.cells).add(new CellRef(slotOf(s.base(), key), ob, base, key, t, owner, proj, ids));
             Path cellFile = ob.wire() ? file : derivedOr(slotOf(s.base(), key), file);
-            boolean wrongFile = st != null && !samePath(st.file(), cellFile);
+            boolean cachedPart = linked && ob.file().startsWith(".cache/assemblies/");
+            boolean wrongFile = st != null && (!samePath(st.file(), cellFile)
+                    || cachedPart && generated.get(id) != ob);
             if (st == null || wrongFile) {
                 if (r.created >= budget) {
                     r.deferred++;
@@ -543,6 +564,7 @@ public final class ReconcileCore {
                 }
                 String nid = port.create(cellFile, t.pos(), t.rot(), t.mirror(), isBase ? ob.name() : ob.name() + " #" + key, enabled, render, id);
                 if (nid == null) continue;
+                if(cachedPart) generated.put(nid, ob);
                 if(grouped) port.component(nid,visible);
                 ids.put(key, nid);
                 r.claimed.add(nid);

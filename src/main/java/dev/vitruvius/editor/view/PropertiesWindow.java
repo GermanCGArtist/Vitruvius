@@ -128,7 +128,8 @@ public final class PropertiesWindow {
             }
             String label = n instanceof ObjectNode ? "Schematic" : n instanceof AssemblyNode ? "Assembly"
                     : n instanceof ExternalNode ? "Area" : "Instance";
-            if (ImGui.beginTabItem(label)) {
+            if (ImGui.beginTabItem(label,null,dev.vitruvius.editor.EditorUiTest.testingHighway()
+                    ? imgui.flag.ImGuiTabItemFlags.SetSelected : 0)) {
                 if (n instanceof ObjectNode o) objectBody(s, o, locked);
                 else if (n instanceof AssemblyNode a) assemblyBody(s, a, locked);
                 else if (n instanceof ExternalNode e) areaBody(s, e, locked);
@@ -520,7 +521,7 @@ public final class PropertiesWindow {
         Ui.section("Assembly");
         if (a.isLinked() && ImGui.button("Open procedural workbench")) s.workbench.openFile(s.linkTarget(a,null));
         var linkedParts = a.isLinked() ? s.linkedParts(a, null) : null;
-        ImGui.text("Parts: " + (a.isLinked() ? (linkedParts == null ? "(file unreadable)" : String.valueOf(linkedParts.parts().size())) : String.valueOf(a.children().size())));
+        ImGui.text("Parts: " + (a.isLinked() ? (linkedParts == null ? (s.linkProblem(a)==null ? "(loading)" : "(file unreadable)") : String.valueOf(linkedParts.parts().size())) : String.valueOf(a.children().size())));
         if (a.isLinked() && linkedParts == null && s.linkProblem(a) != null) ImGui.textWrapped(s.linkProblem(a));
         if (a.isLinked()) {
             ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(Ui.LINK));
@@ -557,6 +558,9 @@ public final class PropertiesWindow {
         modifiersSection(s, a, a.mods(), true, true, locked);
     }
 
+    // A cached definition is read-only. Socket wiring changes only when it is reloaded.
+    private static final java.util.Map<String,dev.vitruvius.editor.workbench.PythonNode.Param> controls =
+            new java.util.HashMap<>();
     private static java.nio.file.Path cachedLasmPath;
     private static long cachedLasmMtime;
     private static long cachedLasmSize;
@@ -592,6 +596,7 @@ public final class PropertiesWindow {
             long size = java.nio.file.Files.size(file);
             if (file.equals(cachedLasmPath) && mtime == cachedLasmMtime && size == cachedLasmSize && cachedLasm != null) return cachedLasm;
             cachedLasm = dev.vitruvius.editor.io.AssemblyIo.read(file);
+            controls.clear();
             cachedLasmPath = file;
             cachedLasmMtime = mtime;
             cachedLasmSize = size;
@@ -766,7 +771,7 @@ public final class PropertiesWindow {
                             ? ov.getAsDouble() : gn.value;
                     case BLOCK_STATE_INPUT -> (ov != null && ov.isJsonPrimitive()) ? ov.getAsString() : gn.block;
                     case VECTOR_INPUT -> ov != null && ov.isJsonArray() ? ov.toString() : gn.vector;
-                    case CURVE_INPUT -> dev.vitruvius.editor.workbench.Curve.parseOverride(ov).points().size();
+                    case CURVE_INPUT -> curveData(a,gn.id,ov).points().size();
                     default -> gn.value;
                 };
             }
@@ -890,6 +895,80 @@ public final class PropertiesWindow {
         return a.id().equals(cachedReadoutNode) ? cachedReadouts : java.util.Map.of();
     }
 
+    private static void commitDrag(EditorSession s, AssemblyNode a, String key, String id, int frame, com.google.gson.JsonElement edit) {
+        var result = drag.update(id,frame,edit,ImGui.isItemActive(),ImGui.isItemDeactivatedAfterEdit());
+        if (result != null && !result.equals(a.paramOverrides().get(key))) {
+            s.undoStack().breakMerge();
+            s.setAssetControl(a,key,result);
+        }
+    }
+
+    private static final ParameterDrag drag = new ParameterDrag();
+    private record ParsedCurve(com.google.gson.JsonElement source, dev.vitruvius.editor.workbench.Curve.OverrideData data) {}
+    private static final java.util.Map<String,ParsedCurve> curves = new java.util.HashMap<>();
+    private static java.util.UUID curveOwner;
+
+    private static dev.vitruvius.editor.workbench.Curve.OverrideData curveData(
+            AssemblyNode owner, String key, com.google.gson.JsonElement source) {
+        if (!owner.id().equals(curveOwner)) {
+            curves.clear();
+            curveOwner = owner.id();
+        }
+        var parsed = curves.get(key);
+        if (parsed == null || parsed.source() != source) {
+            parsed = new ParsedCurve(source,dev.vitruvius.editor.workbench.Curve.parseOverride(source));
+            curves.put(key,parsed);
+        }
+        return parsed.data();
+    }
+
+    private static java.util.concurrent.CompletableFuture<List<java.nio.file.Path>> geometryFiles;
+
+    private static void geometryPicker(EditorSession s, AssemblyNode a, String key, String current) {
+        var root = s.linkTarget(a,null).getParent();
+        java.nio.file.Path selected = null;
+        if (ImGui.button(current.isBlank() ? "Browse or drop schematic" : current + "##browse")) {
+            var library = s.schematicsDir();
+            geometryFiles = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try (var files = java.nio.file.Files.walk(library)) {
+                    return files.filter(p -> p.toString().endsWith(".litematic"))
+                            .filter(p -> !p.toString().contains(".cache")).sorted().toList();
+                } catch (java.io.IOException | java.io.UncheckedIOException ex) { return List.of(); }
+            });
+            ImGui.openPopup("schematics");
+        }
+        if (ImGui.beginDragDropTarget()) {
+            if (ImGui.acceptDragDropPayload("VIT_ASSET") instanceof String path)
+                selected = s.schematicsDir().resolve(path);
+            ImGui.endDragDropTarget();
+        }
+        if (ImGui.beginPopup("schematics")) {
+            var choices = geometryFiles.getNow(List.of());
+            if (!geometryFiles.isDone()) ImGui.textDisabled("Loading schematics...");
+            else if (choices.isEmpty()) ImGui.textDisabled("No local schematics");
+            for (var path : choices) if (ImGui.selectable(s.schematicsDir().relativize(path).toString()))
+                selected = path;
+            ImGui.endPopup();
+        }
+        if (selected == null || !selected.toString().endsWith(".litematic")) return;
+        try {
+            var file = selected.toRealPath();
+            var base = root.toRealPath();
+            if (!file.startsWith(base)) {
+                var folder = java.nio.file.Files.createDirectories(base.resolve("inputs")).toRealPath();
+                if (!folder.startsWith(base)) throw new java.io.IOException("Invalid input folder");
+                var copy = folder.resolve(file.getFileName());
+                if (java.nio.file.Files.exists(copy) && java.nio.file.Files.mismatch(file,copy)!=-1)
+                    copy = folder.resolve(java.util.UUID.randomUUID()+"-"+file.getFileName());
+                if (!java.nio.file.Files.exists(copy)) java.nio.file.Files.copy(file,copy);
+                file = copy;
+            }
+            s.setAssetControl(a,key,new com.google.gson.JsonPrimitive(base.relativize(file).toString().replace((char)92,'/')));
+        } catch (java.io.IOException ex) {
+            s.toast(dev.vitruvius.editor.ui.ToastQueue.Level.ERROR,ex.toString());
+        }
+    }
+
     private static void drawAssemblyParameter(
             EditorSession s, AssemblyNode a, dev.vitruvius.editor.io.AssemblyIo.Lasm lasm,
             dev.vitruvius.editor.workbench.AssemblyGraph.Node gn,
@@ -903,7 +982,11 @@ public final class PropertiesWindow {
         com.google.gson.JsonElement ov = a.paramOverrides().get(key);
         boolean hasOverride = ov != null && !ov.isJsonNull();
         boolean enabled = ui == null || dev.vitruvius.editor.workbench.ParamUiSpec.evaluateCondition(ui.enabledWhen, effective);
-        ImGui.pushID("hda_" + a.id() + "_" + key);
+        String widgetId = "hda_" + a.id() + "_" + key;
+        ImGui.pushID(widgetId);
+        int frame = ImGui.getFrameCount();
+        var preview = drag.preview(widgetId,frame,ov);
+        com.google.gson.JsonElement edit = null;
 
         if (ui != null && ui.readOnly) {
             ImGui.text(label);
@@ -926,13 +1009,10 @@ public final class PropertiesWindow {
             return;
         }
 
-        // Header line with accent marker when overridden + inline reset button
-        if (hasOverride) {
-            ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(MubTheme.ACCENT));
-            ImGui.text("●");
-            ImGui.popStyleColor();
-            ImGui.sameLine(0, 4 * Ui.s());
-        }
+        if (hasOverride) ImGui.getWindowDrawList().addCircleFilled(
+                ImGui.getCursorScreenPosX()+4*Ui.s(), ImGui.getCursorScreenPosY()+ImGui.getFontSize()/2,
+                3*Ui.s(), Ui.c(MubTheme.ACCENT));
+        ImGui.setCursorPosX(ImGui.getCursorPosX()+12*Ui.s());
         ImGui.text(label);
         if (!tooltip.isBlank()) Ui.tooltip(tooltip);
         if (!unit.isEmpty()) {
@@ -941,16 +1021,18 @@ public final class PropertiesWindow {
         }
         if (hasOverride) {
             ImGui.sameLine(Math.max(80f, ImGui.getContentRegionMaxX() - 42 * Ui.s()));
-            if (ImGui.smallButton("↺##rst")) s.setAssetControl(a, key, null);
+            if (ImGui.smallButton("Reset##rst")) s.setAssetControl(a, key, null);
             Ui.tooltip("Reset \"" + label + "\" to default");
         }
 
         if (!enabled) ImGui.beginDisabled();
         switch (gn.op) {
             case NUMBER_INPUT -> {
-                var control = dev.vitruvius.editor.workbench.PythonNode.exposedControl(lasm.graph, gn);
-                double raw = hasOverride && ov.isJsonPrimitive() && ov.getAsJsonPrimitive().isNumber()
-                        ? ov.getAsDouble() : gn.value;
+                if (!controls.containsKey(key))
+                    controls.put(key,dev.vitruvius.editor.workbench.PythonNode.exposedControl(lasm.graph,gn));
+                var control = controls.get(key);
+                double raw = preview != null && preview.isJsonPrimitive() && preview.getAsJsonPrimitive().isNumber()
+                        ? preview.getAsDouble() : gn.value;
                 var widget = ui != null && ui.widget != null ? ui.widget : dev.vitruvius.editor.workbench.ParamUiSpec.Widget.AUTO;
                 List<String> choices = ui != null && ui.choices != null && !ui.choices.isEmpty()
                         ? ui.choices : (control != null ? control.choices() : List.of());
@@ -999,7 +1081,9 @@ public final class PropertiesWindow {
                     int[] buffer = {cur};
                     boolean edited;
                     if (!isSeed && min != null && max != null && Math.ceil(min) <= Math.floor(max)) {
-                        edited = ImGui.sliderInt("##v", buffer, (int) Math.ceil(min), (int) Math.floor(max));
+                        ImGui.setNextItemWidth(-82*Ui.s());
+                        edited = ImGui.sliderInt("##v", buffer, (int) Math.ceil(min), (int) Math.floor(max), "");
+                        if ("Lane Width".equals(gn.name)) dev.vitruvius.editor.EditorUiTest.highwaySlider();
                     } else {
                         float speed = ui != null && ui.step > 0 ? Math.max(0.1f, (float) ui.step) : 0.2f;
                         int lo = min != null ? (int) Math.ceil(min) : Integer.MIN_VALUE;
@@ -1011,7 +1095,12 @@ public final class PropertiesWindow {
                         if (min != null) next = Math.max(Math.ceil(min), next);
                         if (max != null) next = Math.min(Math.floor(max), next);
                         int finalNext = (int) Math.round(next);
-                        if (finalNext != cur) s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(finalNext));
+                        edit = new com.google.gson.JsonPrimitive(finalNext);
+                    }
+                    commitDrag(s,a,key,widgetId,frame,edit);
+                    if (!isSeed && min != null && max != null && Math.ceil(min) <= Math.floor(max)) {
+                        ImGui.sameLine();
+                        ImGui.textUnformatted(Integer.toString(buffer[0]));
                     }
                     if (isSeed) {
                         ImGui.sameLine();
@@ -1025,7 +1114,8 @@ public final class PropertiesWindow {
                     float[] buffer = {(float) value};
                     boolean edited;
                     if (min != null && max != null && min <= max) {
-                        edited = ImGui.sliderFloat("##v", buffer, min.floatValue(), max.floatValue(), "%.4g");
+                        ImGui.setNextItemWidth(-82*Ui.s());
+                        edited = ImGui.sliderFloat("##v", buffer, min.floatValue(), max.floatValue(), "");
                     } else {
                         float speed = ui != null && ui.step > 0 ? (float) ui.step : 0.05f;
                         float lo = min != null ? min.floatValue() : -Float.MAX_VALUE;
@@ -1036,15 +1126,20 @@ public final class PropertiesWindow {
                         double next = ui != null ? ui.snap(buffer[0], false) : buffer[0];
                         if (min != null) next = Math.max(min, next);
                         if (max != null) next = Math.min(max, next);
-                        if (next != value) s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(next));
+                        edit = new com.google.gson.JsonPrimitive(next);
+                    }
+                    commitDrag(s,a,key,widgetId,frame,edit);
+                    if (min != null && max != null && min <= max) {
+                        ImGui.sameLine();
+                        ImGui.textUnformatted(String.format(java.util.Locale.ROOT,"%.4g",buffer[0]));
                     }
                 }
             }
             case VECTOR_INPUT -> {
                 dev.vitruvius.editor.workbench.Vec3d def = gn.vector != null ? gn.vector : dev.vitruvius.editor.workbench.Vec3d.ZERO;
                 float[] buf = {(float) def.x(), (float) def.y(), (float) def.z()};
-                if (hasOverride && ov.isJsonArray() && ov.getAsJsonArray().size() >= 3) {
-                    var arr = ov.getAsJsonArray();
+                if (preview != null && preview.isJsonArray() && preview.getAsJsonArray().size() >= 3) {
+                    var arr = preview.getAsJsonArray();
                     buf[0] = arr.get(0).getAsFloat();
                     buf[1] = arr.get(1).getAsFloat();
                     buf[2] = arr.get(2).getAsFloat();
@@ -1064,8 +1159,9 @@ public final class PropertiesWindow {
                     arr.add(ui != null ? ui.snap(buf[0], false) : (double) buf[0]);
                     arr.add(ui != null ? ui.snap(buf[1], false) : (double) buf[1]);
                     arr.add(ui != null ? ui.snap(buf[2], false) : (double) buf[2]);
-                    s.setAssetControl(a, key, arr);
+                    edit = arr;
                 }
+                commitDrag(s,a,key,widgetId,frame,edit);
             }
             case BLOCK_STATE_INPUT -> {
                 String val = hasOverride && ov.isJsonPrimitive() ? ov.getAsString() : (gn.block != null ? gn.block : "minecraft:stone");
@@ -1075,12 +1171,10 @@ public final class PropertiesWindow {
                         });
             }
             case GEOMETRY_INPUT -> {
-                var file=new ImString(hasOverride?ov.getAsString():"",512);
-                if(ImGui.inputTextWithHint("##source","Bundled .litematic path",file,ImGuiInputTextFlags.EnterReturnsTrue))
-                    s.setAssetControl(a,key,file.get().isBlank()?null:new com.google.gson.JsonPrimitive(file.get()));
+                geometryPicker(s,a,key,hasOverride ? ov.getAsString() : "");
             }
             case CURVE_INPUT -> {
-                var data = dev.vitruvius.editor.workbench.Curve.parseOverride(hasOverride ? ov : null);
+                var data=curveData(a,key,ov);
                 if("Highway_Route".equals(gn.name) || data.alignment()!=null){
                     if(data.alignment()==null) data=new dev.vitruvius.editor.workbench.Curve.OverrideData(
                         data.points(),data.closed(),false,data.terrain(),new dev.vitruvius.editor.workbench.AlignmentData.Settings());

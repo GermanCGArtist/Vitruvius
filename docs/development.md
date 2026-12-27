@@ -67,6 +67,13 @@ Vitruvius runs on [Liskov](https://github.com/GermanCGArtist/Liskov), a separate
   `liskov/local/schematics/{Projects,Captures,Exports,.vitruvius-thumbs}`, `liskov/.liskov-vcs` and
   `config/litematica/area_selections_per_world/vit-editor-test`, and old Vitruvius jars in `mods/` (Deming adds the
   jar of the spec but never removes the last one). The online steps need the network and log why they skip without it.
+- **Highway UI and frame-time test** — launch an isolated Minecraft 26.3 client with Fabric API, Liskov,
+  Vitruvius and `-Dvitruvius.uitest=highway`. Start with a clean game directory, copy
+  `highway/highway_alignment_hda.lasm` to `liskov/local/schematics/Roads/Highway.lasm` and set
+  `pauseOnLostFocus:false`. The driver opens a creative world, navigates the asset grid, calls the tile drop
+  handler, checks the live trench mask in three modes and drives the Lane Width slider through ImGui.
+  It reports frame intervals during and after the gesture, prints `VITUI PASS highway` or `VITUI FAIL highway`,
+  then exits the test client. Use `-Dvitruvius.uitest.length=32` to change the default 256-block preview.
 - **Stress test**: `EditorStressTest` (`-Dvitruvius.stresstest=30x40`, together with `-Dvitruvius.editortest=1`,
   which makes the world) builds 30 projects of 40 objects after the self-test, measures frame times with the editor
   open and closed (and with Litematica's placement boxes off), and samples the render thread every 3 ms. Prints

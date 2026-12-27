@@ -431,6 +431,8 @@ public final class VitruviusWorldRenderer {
                 if (!sec.signs.isEmpty()) {
                     float baseAlpha = ghosted ? alpha : 1.0f;
                     for (LiveScene.SectionSign ss : sec.signs) {
+                        if (!dev.vitruvius.editor.EditorSession.selectedOwner(ss.ownerId())
+                                || !LiveScene.shared().visibleSign(ss)) continue;
                         boolean signMoves = anyMoving && movingOwners.contains(ss.ownerId());
                         float sOpacity = (signMoves && !copyPreview) ? ANCHOR_ALPHA : baseAlpha;
                         collectSignIfVisible(ss.label(), camPos, sOpacity, signDraws);

@@ -29,7 +29,8 @@ public final class ParamUiSpec implements Cloneable {
 
     /** True for input node operators that expose outer parameter UI metadata. */
     public static boolean supports(AssemblyGraph.Op op) {
-        return op == AssemblyGraph.Op.NUMBER_INPUT
+        return op == AssemblyGraph.Op.GEOMETRY_INPUT
+                || op == AssemblyGraph.Op.NUMBER_INPUT
                 || op == AssemblyGraph.Op.VECTOR_INPUT
                 || op == AssemblyGraph.Op.BLOCK_STATE_INPUT
                 || op == AssemblyGraph.Op.CURVE_INPUT;

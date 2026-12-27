@@ -307,7 +307,11 @@ public final class ProxySync {
     private static void sync() {
         List<SceneObjectView> views = new ArrayList<>();
         for (String type : new String[] {HeavymaticObjectType.ID, HeavymaticObjectType.LEGACY_REF}) {
-            for (SceneObjectView v : VitruviusApi.objectsOfType(type)) if ("base".equals(v.cell())) views.add(v);
+            // Linked assembly parts are read-only views. Only real model nodes can store a
+            // placement ID. Importing views here creates a new persistent copy every tick.
+            for (SceneObjectView v : VitruviusApi.objectsOfType(type)) {
+                if ("base".equals(v.cell()) && VitruviusApi.objectExists(v.id())) views.add(v);
+            }
         }
 
         Map<String, SceneObjectView> byPlacement = new HashMap<>();

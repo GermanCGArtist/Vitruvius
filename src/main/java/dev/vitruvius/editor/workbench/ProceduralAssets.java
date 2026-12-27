@@ -63,7 +63,7 @@ public final class ProceduralAssets {
         return false;
     }
 
-    private static Path root(EditorSession session, boolean server) {
+    static Path root(EditorSession session, boolean server) {
         if (!server) return session.schematicsDir().resolve(DIRECTORY);
         var drive = LiskovShare.get().serverDrive();
         return drive == null ? null : drive.rootDir().resolve(DIRECTORY);
@@ -84,7 +84,8 @@ public final class ProceduralAssets {
         for (var folder : client.foldersOf(server)) {
             if (folder.entries == null) continue;
             for (var entry : folder.entries) {
-                if (entry.relativePath != null && entry.relativePath.matches(DIRECTORY + "/[0-9a-f-]{36}")) {
+                if (entry.relativePath != null && (entry.relativePath.matches(DIRECTORY + "/[0-9a-f-]{36}")
+                        || entry.relativePath.toLowerCase(java.util.Locale.ROOT).endsWith(".lasm"))) {
                     requestDownload(client, server, entry, true);
                 }
             }
@@ -113,22 +114,31 @@ public final class ProceduralAssets {
         return null;
     }
 
+    private record VersionCheck(long modified, java.util.concurrent.CompletableFuture<Version> result) {}
+    private static final Map<Path,VersionCheck> versions = new HashMap<>();
+
     public static Path latest(EditorSession session, Version version) {
         Path root = root(session, version.server());
         if (root == null) return null;
         Path candidate = root.resolve(version.id().toString()).resolve(DEFINITION);
-        try {
-            Version next = Files.isRegularFile(candidate) ? version(AssemblyIo.read(candidate)) : null;
-            if (version.server()) {
-                var client = LiskovSyncClient.get();
-                var entry = serverEntry(client, version.repository());
-                if (entry != null && (next == null || entry.updatedAtMs > next.revision()))
-                    requestDownload(client, client.activeServerId(), entry, false);
-            }
-            return next != null && next.id().equals(version.id()) && next.revision() > version.revision() ? candidate : null;
-        } catch (IOException e) {
-            return null;
+        long stamp = candidate.toFile().lastModified();
+        var check = versions.get(candidate);
+        if (check == null || check.modified != stamp) {
+            check = new VersionCheck(stamp, java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try { return version(AssemblyIo.read(candidate)); }
+                catch (IOException | RuntimeException ignored) { return null; }
+            }));
+            versions.put(candidate,check);
         }
+        if (!check.result.isDone()) return null;
+        Version next = check.result.getNow(null);
+        if (version.server()) {
+            var client = LiskovSyncClient.get();
+            var entry = serverEntry(client, version.repository());
+            if (entry != null && (next == null || entry.updatedAtMs > next.revision()))
+                requestDownload(client, client.activeServerId(), entry, false);
+        }
+        return next != null && next.id().equals(version.id()) && next.revision() > version.revision() ? candidate : null;
     }
 
     public static Path save(EditorSession session, AssemblyGraph graph, Path base, String name, UUID id,

@@ -38,6 +38,10 @@ public final class AssetBrowserWindow {
     private static final ImString SEARCH = new ImString(96);
     private static final float[] TILE = {96};
     private static String folder = "";
+    private record Definition(long stamp, String name) {}
+    private record Listing(List<Path> files, List<String> dirs, java.util.Map<Path,Definition> definitions) {}
+    private static java.util.Map<Path,Definition> definitions = java.util.Map.of();
+    private static java.util.concurrent.CompletableFuture<Listing> listing;
     private static List<Path> listed = List.of();
     private static List<String> subfolders = List.of();
     private static String listedKey = "";
@@ -57,7 +61,7 @@ public final class AssetBrowserWindow {
     private static final java.util.EnumMap<dev.vitruvius.editor.view.Workspaces.Kind, BrowserState> views =
             new java.util.EnumMap<>(dev.vitruvius.editor.view.Workspaces.Kind.class);
     private record BrowserState(String folder, String query, String preview, boolean open, boolean online,
-                                boolean procedural, float scroll) {}
+                                boolean serverLibrary, float scroll) {}
     private static dev.vitruvius.editor.view.Workspaces.Kind workspace;
     private static float gridScroll;
     private static boolean restoreScroll;
@@ -66,13 +70,13 @@ public final class AssetBrowserWindow {
         var next = session.workspaces.active();
         if (next == workspace) return;
         if (workspace != null) views.put(workspace, new BrowserState(folder, SEARCH.get(), previewPath,
-                PREVIEW_OPEN.get(), online, procedural, gridScroll));
+                PREVIEW_OPEN.get(), online, serverLibrary, gridScroll));
         workspace = next;
         BrowserState state = views.getOrDefault(next, new BrowserState("", "", null, false, false, false, 0));
         setFolder(state.folder());
         SEARCH.set(state.query());
         online = state.online();
-        procedural = state.procedural();
+        serverLibrary = state.serverLibrary();
         previewPath = null;
         PREVIEW_OPEN.set(false);
         if (state.open() && state.preview() != null) openPreview(session, state.preview());
@@ -138,13 +142,21 @@ public final class AssetBrowserWindow {
         }
         if (visible) {
             // ---- source: the schematics folder, or online (minemev.com and the sites it lists)
-            if (ImGui.radioButton("Local", !online && !procedural)) { online = false; procedural = false; }
+            if (ImGui.radioButton("Local", !online && !serverLibrary)) {
+                online = serverLibrary = false;
+                setFolder("");
+            }
             ImGui.sameLine();
-            if (ImGui.radioButton("Online (minemev.com)", online)) { online = true; procedural = false; }
+            if (ImGui.radioButton("Liskov", !online && serverLibrary)) {
+                serverLibrary = true;
+                online = false;
+                setFolder("");
+                dev.vitruvius.editor.workbench.ProceduralAssets.downloadServerAssets();
+            }
             ImGui.sameLine();
-            if (ImGui.radioButton("Assembly assets", procedural)) { procedural = true; online = false; }
-            if (procedural) {
-                PROCEDURAL.draw(s, false);
+            if (ImGui.radioButton("Online (minemev.com)", online)) online = true;
+            if (!online && root(s) == null) {
+                ImGui.textWrapped("Connect to Liskov to browse server files.");
                 Ui.endWindow();
                 endDrag(s);
                 return;
@@ -156,6 +168,11 @@ public final class AssetBrowserWindow {
                 endDrag(s);
                 drawPreview(s, sc);
                 return;
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton("Refresh##library")) {
+                listedKey = "";
+                if (serverLibrary) dev.vitruvius.editor.workbench.ProceduralAssets.downloadServerAssets();
             }
             refresh(s);
             // ---- top: path, search, size
@@ -183,6 +200,7 @@ public final class AssetBrowserWindow {
             if (!folder.isEmpty() && ImGui.selectable(".. (up)")) setFolder(folder.contains("/") ? folder.substring(0, folder.lastIndexOf('/')) : "");
             for (String sub : subfolders) {
                 if (ImGui.selectable(sub)) setFolder(folder.isEmpty() ? sub : folder + "/" + sub);
+                if (sub.equals("Roads")) dev.vitruvius.editor.EditorUiTest.item(dev.vitruvius.editor.EditorUiTest.Target.ROADS);
             }
             ImGui.endChild();
             ImGui.sameLine();
@@ -202,9 +220,13 @@ public final class AssetBrowserWindow {
         drawPreview(s, sc);
     }
 
-    private static final dev.vitruvius.editor.workbench.AssetLibraryPanel PROCEDURAL =
-            new dev.vitruvius.editor.workbench.AssetLibraryPanel();
-    private static boolean procedural;
+    private static Path root(EditorSession s) {
+        if (!serverLibrary) return s.schematicsDir();
+        var drive = dev.vitruvius.editor.sync.LiskovShare.get().serverDrive();
+        return drive == null ? null : drive.rootDir();
+    }
+
+    private static boolean serverLibrary;
 
     private static void setFolder(String f) {
         folder = f;
@@ -212,12 +234,32 @@ public final class AssetBrowserWindow {
     }
 
     private static void refresh(EditorSession s) {
-        String key = folder + "|" + SEARCH.get().trim().toLowerCase(Locale.ROOT);
-        if (key.equals(listedKey) && System.currentTimeMillis() - listedAt < 2000) return;
-        listedKey = key;
+        String key = root(s) + "|" + folder + "|" + SEARCH.get().trim().toLowerCase(Locale.ROOT);
+        if (!key.equals(listedKey)) {
+            listed = List.of();
+            subfolders = List.of();
+            listedKey = key;
+            listedAt = 0;
+            if (listing != null) listing.cancel(false);
+            listing = null;
+        }
+        if (listing != null && listing.isDone()) {
+            var result = listing.join();
+            listed = result.files;
+            subfolders = result.dirs;
+            definitions = result.definitions;
+            listing = null;
+        }
+        if (listing != null || System.currentTimeMillis() - listedAt < 2000) return;
         listedAt = System.currentTimeMillis();
-        Path root = s.schematicsDir(), dir = folder.isEmpty() ? root : root.resolve(folder);
+        Path root = root(s), dir = folder.isEmpty() ? root : root.resolve(folder);
         String q = SEARCH.get().trim().toLowerCase(Locale.ROOT);
+        var previous = definitions;
+        listing = java.util.concurrent.CompletableFuture.supplyAsync(() -> scan(root,dir,q,previous));
+    }
+
+    private static Listing scan(Path root, Path dir, String q, java.util.Map<Path,Definition> previous) {
+        var metadata = new java.util.HashMap<Path,Definition>();
         List<Path> files = new ArrayList<>();
         List<String> dirs = new ArrayList<>();
         try (Stream<Path> st = q.isEmpty() ? Files.list(dir) : Files.walk(dir, 6)) {
@@ -225,18 +267,38 @@ public final class AssetBrowserWindow {
                 String name = p.getFileName().toString();
                 if (hiddenPath(root, p)) return;
                 if (Files.isDirectory(p)) {
-                    if (q.isEmpty() && !p.equals(dir)) dirs.add(name);
-                } else if (AssetPlacer.placeable(name.toLowerCase(Locale.ROOT)) && (q.isEmpty() || name.toLowerCase(Locale.ROOT).contains(q))) {
-                    files.add(p);
+                    if (!q.isEmpty() || p.equals(dir)) return;
+                    if (name.matches("[0-9a-fA-F-]{36}") && Files.isRegularFile(p.resolve("asset.lasm"))) {
+                        p = p.resolve("asset.lasm");
+                        name = "asset.lasm";
+                    } else {
+                        dirs.add(name);
+                        return;
+                    }
                 }
+                if (!AssetPlacer.placeable(name.toLowerCase(Locale.ROOT))) return;
+                if (name.toLowerCase(Locale.ROOT).endsWith(".lasm")) {
+                    long stamp = p.toFile().lastModified();
+                    var info = previous.get(p);
+                    if (info == null || info.stamp != stamp) {
+                        String label = name.substring(0,name.length()-5);
+                        if (name.equals("asset.lasm")) {
+                            try { label = dev.vitruvius.editor.io.AssemblyIo.read(p).name; }
+                            catch (IOException | RuntimeException ignored) { label = p.getParent().getFileName().toString(); }
+                        }
+                        info = new Definition(stamp,label);
+                    }
+                    metadata.put(p,info);
+                    name += " " + info.name;
+                }
+                if (name.toLowerCase(Locale.ROOT).contains(q)) files.add(p);
             });
         } catch (IOException | RuntimeException e) {
             // a folder that went away: show nothing
         }
         files.sort(Comparator.comparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT)));
         dirs.sort(String.CASE_INSENSITIVE_ORDER);
-        listed = files;
-        subfolders = dirs;
+        return new Listing(files,dirs,metadata);
     }
 
     /** Dot folders (the thumbnail cache, trash, version stores) are not shown. */
@@ -263,29 +325,32 @@ public final class AssetBrowserWindow {
             float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
             boolean clicked = ImGui.invisibleButton("##tile", tile, tile + fh + 4 * sc);
             boolean hot = ImGui.isItemHovered();
-            String rel = s.schematicsDir().relativize(p).toString().replace('\\', '/');
+            String rel = (serverLibrary ? p.toAbsolutePath() : s.schematicsDir().relativize(p)).toString().replace('\\', '/');
+            if (rel.equals("Roads/Highway.lasm")) dev.vitruvius.editor.EditorUiTest.item(dev.vitruvius.editor.EditorUiTest.Target.HIGHWAY);
             if (rel.equals("Workspace fixture.litematic")) {
                 dev.vitruvius.editor.EditorUiTest.item(dev.vitruvius.editor.EditorUiTest.Target.ASSET_FIXTURE);
             }
             boolean visibleNow = ImGui.isItemVisible();
-            ThumbnailCache.Entry e = visibleNow ? c.get(p) : null;       // only what is on screen is made
+            boolean assembly = rel.toLowerCase(Locale.ROOT).endsWith(".lasm");
+            ThumbnailCache.Entry e = visibleNow ? c.get(p) : null;
             dl.addRectFilled(x, y, x + tile, y + tile, Ui.c(hot ? MubTheme.SURFACE : MubTheme.BG, 0.9f), 0f);
             if (e != null && e.ready()) {
                 long tex = c.texture(e);
                 if (tex != 0) dl.addImage(tex, x, y, x + tile, y + tile);
             } else if (e != null && e.failed()) {
-                EditorIcons.draw(dl, "object", x + tile * 0.5f, y + tile * 0.5f, tile * 0.2f, Ui.c(MubTheme.GUTTER));
+                EditorIcons.draw(dl, assembly ? "assembly" : "object", x + tile * 0.5f, y + tile * 0.5f, tile * 0.2f, Ui.c(MubTheme.GUTTER));
             } else if (visibleNow) {
                 EditorIcons.spinner(dl, x + tile * 0.5f, y + tile * 0.5f, tile * 0.12f, Ui.c(MubTheme.DIM), time);
             }
             dl.addRect(x, y, x + tile, y + tile, Ui.c(hot || rel.equals(previewPath) ? MubTheme.ACCENT : MubTheme.LINE), 0f, 0, 1f);
             String name = p.getFileName().toString();
             int dot = name.lastIndexOf('.');
-            String label = dot > 0 ? name.substring(0, dot) : name;
+            String label = assembly ? definitions.get(p).name : dot > 0 ? name.substring(0, dot) : name;
             dl.pushClipRect(x, y + tile, x + tile, y + tile + fh + 4 * sc, true);
             dl.addText(x + 2 * sc, y + tile + 2 * sc, Ui.c(hot ? MubTheme.FG : MubTheme.DIM), label);
             dl.popClipRect();
-            if (hot && e != null && e.info() != null) {
+            if (assembly && hot) ImGui.setTooltip(rel + "\nDrag to link assembly");
+            else if (hot && e != null && e.info() != null) {
                 var info = e.info();
                 ImGui.setTooltip(info.name() + "\n" + info.sizeText() + ", " + info.blocks() + " blocks"
                         + (info.author().isBlank() || info.author().equals("Unknown") ? "" : "\nby " + info.author())
@@ -303,7 +368,7 @@ public final class AssetBrowserWindow {
                 ImGui.endDragDropSource();
                 if (dragging == null || !dragging.equals(rel)) {
                     dragging = rel;
-                    dragSize = info == null ? null : new Vec3i(Math.max(1, info.sizeX()), Math.max(1, info.sizeY()), Math.max(1, info.sizeZ()));
+                    dragSize = assembly || info == null ? null : new Vec3i(Math.max(1, info.sizeX()), Math.max(1, info.sizeY()), Math.max(1, info.sizeZ()));
                     s.resetPlacementTransform();
                     dev.vitruvius.render.GhostPreviewCache.shared().getOrRequest(p);
                     if (s.workspaces.active() != dev.vitruvius.editor.view.Workspaces.Kind.LAYOUT) {

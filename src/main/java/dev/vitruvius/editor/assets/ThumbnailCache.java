@@ -155,6 +155,11 @@ public final class ThumbnailCache {
 
     /** Reads and draws a schematic (background thread). */
     static ThumbFile.Thumb make(Path file) throws java.io.IOException {
+        if (file.toString().toLowerCase(java.util.Locale.ROOT).endsWith(".lasm")) {
+            var preview = dev.vitruvius.editor.workbench.AssetLibraryPanel.thumbnail(file);
+            if (preview == null) throw new java.io.IOException("No assembly thumbnail");
+            return preview;
+        }
         LitematicReader.Summary s = LitematicReader.read(file);
         List<ThumbnailRaster.Cube> cubes = new ArrayList<>(s.voxels.size());
         for (LitematicReader.Voxel v : s.voxels) cubes.add(new ThumbnailRaster.Cube(v.x(), v.y(), v.z(), v.argbColor(), v.faceMask()));

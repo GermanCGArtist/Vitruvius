@@ -54,7 +54,11 @@ public final class SchematicInfo implements SizeSource {
         return SHARED;
     }
 
-    private final Map<Path, Entry> cache = new HashMap<>();
+    private final Map<Path, Entry> cache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public void invalidate(Path file) {
+        cache.remove(file.toAbsolutePath().normalize());
+    }
 
     public SchematicInfo() {}
 

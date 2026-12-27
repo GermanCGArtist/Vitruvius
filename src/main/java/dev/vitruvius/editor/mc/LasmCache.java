@@ -39,7 +39,19 @@ public final class LasmCache {
     private record Chunk(AlignmentChunker.Slice slice,SceneOutput.Result result) {}
     private record RouteCache(Path base,long mtime,long size,Map<String,JsonElement> controls,
                               TerrainProfile terrain,List<Chunk> chunks) {}
-    private final Map<Key,RouteCache> routes=new HashMap<>();
+    private final Map<Key,RouteCache> routes=new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ExecutorService WORKER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("Vitruvius assemblies").factory());
+    private record Request(Path base,long mtime,long size,Map<String,JsonElement> overrides) {}
+    private record Job(Request request, java.util.concurrent.Future<?> future) {}
+    private final Map<Key,Job> pending = new HashMap<>();
+    private volatile long revision;
+    public long revision() { return revision; }
+
+    private void cancel(Key key) {
+        Job old = pending.remove(key);
+        if (old != null) old.future.cancel(true);
+    }
 
     private static boolean sameTerrain(TerrainProfile a,TerrainProfile b,AlignmentChunker.Slice slice){
         if(a==b) return true;
@@ -57,7 +69,9 @@ public final class LasmCache {
         return true;
     }
 
-    private SceneOutput.Result evaluate(Key key,Path base,long mtime,long size,AssemblyIo.Lasm assembly,
+    private record Evaluation(SceneOutput.Result result, RouteCache route) {}
+
+    private Evaluation evaluate(SceneOutput.OutputFiles files,Key key,Path base,long mtime,long size,AssemblyIo.Lasm assembly,
                                         Map<String,JsonElement> overrides) throws IOException {
         for(var e:overrides.entrySet()){
             if(!e.getValue().isJsonObject() || !e.getValue().getAsJsonObject().has("alignment")) continue;
@@ -78,7 +92,7 @@ public final class LasmCache {
             for(var slice:AlignmentChunker.split(all,d.alignment())){
                 var prev=reuse && slice.index()<old.chunks.size()?old.chunks.get(slice.index()):null;
                 boolean hit=prev!=null && prev.slice.equals(slice) && sameTerrain(old.terrain,d.terrain(),slice);
-                var result=hit?prev.result:SceneOutput.evaluate(key.file,base,assembly,overrides,slice);
+                var result=hit?prev.result:SceneOutput.evaluate(key.file,base,assembly,overrides,slice,"#"+key.instance,files);
                 chunks.add(new Chunk(slice,result));
                 parts.addAll(result.parts());
                 notes.addAll(result.notes(),Placement.IDENTITY);
@@ -87,11 +101,10 @@ public final class LasmCache {
                 regions+=result.regionCount();
                 if(!hit) time+=result.evalNanos();
             }
-            routes.put(key,new RouteCache(base,mtime,size,controls,d.terrain(),chunks));
-            return new SceneOutput.Result(List.copyOf(parts),blocks,regions,time,notes,bounds);
+            return new Evaluation(new SceneOutput.Result(List.copyOf(parts),blocks,regions,time,notes,bounds),
+                    new RouteCache(base,mtime,size,controls,d.terrain(),chunks));
         }
-        routes.remove(key);
-        return SceneOutput.evaluate(key.file,base,assembly,overrides);
+        return new Evaluation(SceneOutput.evaluate(key.file,base,assembly,overrides,null,"#"+key.instance,files),null);
     }
 
     private record Entry(Path base, long mtime, long size, Map<String, JsonElement> overrides, List<Node> parts, Metadata meta) {}
@@ -104,13 +117,13 @@ public final class LasmCache {
     private final Map<Key, String> problems = new HashMap<>();
 
     /** Why {@link #parts} returned null for this file and instance, or null. */
-    public String problem(Path file, AssemblyNode instance) {
+    public synchronized String problem(Path file, AssemblyNode instance) {
         String own = instance == null ? null : problems.get(new Key(file, instance.id()));
         return own != null ? own : problems.get(new Key(file, null));
     }
 
     /** Already-cached evaluation metadata for this file and instance, or null (never triggers evaluation). */
-    public Metadata metadata(Path file, AssemblyNode instance) {
+    public synchronized Metadata metadata(Path file, AssemblyNode instance) {
         if (file == null) return null;
         boolean hasOverrides = instance != null && !instance.paramOverrides().isEmpty();
         Entry e = cache.get(new Key(file, hasOverrides ? instance.id() : null));
@@ -126,7 +139,7 @@ public final class LasmCache {
         return parts(file, base, null);
     }
 
-    public List<Node> parts(Path file, Path base, AssemblyNode instance) {
+    public synchronized List<Node> parts(Path file, Path base, AssemblyNode instance) {
         Map<String, JsonElement> overrides = instance == null ? Map.of() : Map.copyOf(instance.paramOverrides());
         Key key = new Key(file, overrides.isEmpty() ? null : instance.id());
         long mtime, size;
@@ -134,47 +147,89 @@ public final class LasmCache {
             mtime = Files.getLastModifiedTime(file).toMillis();
             size = Files.size(file);
         } catch (IOException e) {
-            cache.remove(key);
+            cancel(key);
+            if(cache.remove(key)!=null) revision++;
             failures.remove(key);
             report(file, "cannot read " + file + ": " + e.getMessage());
             return null;
         }
+        Request request = new Request(base,mtime,size,overrides);
+        Job previous = pending.get(key);
+        if (previous != null && !previous.request.equals(request)) cancel(key);
         Entry e = cache.get(key);
         if (e != null && e.base.equals(base) && e.mtime == mtime && e.size == size && e.overrides.equals(overrides)) return e.parts;
         FailedEntry f = failures.get(key);
         if (f != null && f.base.equals(base) && f.mtime == mtime && f.size == size && f.overrides.equals(overrides)) {
             return null;
         }
-        try {
+        // The live editor polls on each reconcile. Standalone importers need a complete result.
+        if (this != SHARED) return load(key,request);
+        if (!pending.containsKey(key)) {
+            var task = WORKER.submit(() -> load(key,request));
+            pending.put(key,new Job(request,task));
+        }
+        return e == null ? null : e.parts;
+    }
+
+    private boolean current(Key key,Request request) {
+        if(this != SHARED) return true;
+        Job job = pending.get(key);
+        if(job == null || job.request != request) return false;
+        return true;
+    }
+
+    private List<Node> load(Key key,Request request) {
+        Path file=key.file, base=request.base;
+        long mtime=request.mtime, size=request.size;
+        var overrides=request.overrides;
+        try (var files = new SceneOutput.OutputFiles()) {
             var assembly = AssemblyIo.read(file);
+            RouteCache route = null;
             List<Node> parts;
             Metadata meta;
             if (assembly.graph == null) {
                 parts = List.copyOf(assembly.nodes);
                 meta = null;
             } else {
-                var eval = evaluate(key,base,mtime,size,assembly,overrides);
+                var evaluated = evaluate(files,key,base,mtime,size,assembly,overrides);
+                route = evaluated.route;
+                var eval = evaluated.result;
                 parts = eval.parts();
                 meta = new Metadata(eval.blockCount(), eval.regionCount(), eval.evalNanos(), eval.notes(), eval.bounds());
             }
-            cache.put(key, new Entry(base, mtime, size, overrides, parts, meta));
-            failures.remove(key);
-            reported.remove(file);
-            problems.remove(key);
-            return parts;
+            synchronized (this) {
+                if (!current(key,request)) return null;
+                files.publish();
+                pending.remove(key);
+                if (route == null) routes.remove(key);
+                else routes.put(key,route);
+                cache.put(key, new Entry(base, mtime, size, overrides, parts, meta));
+                failures.remove(key);
+                reported.remove(file);
+                problems.remove(key);
+                revision++;
+                return parts;
+            }
         } catch (IOException | RuntimeException ex) {
-            cache.remove(key);
-            boolean blocked = ex instanceof dev.vitruvius.editor.workbench.SceneOutput.Blocked;
-            String message = blocked ? ex.getMessage() : "file unreadable: " + ex.getMessage();
-            failures.put(key, new FailedEntry(base, mtime, size, overrides, message));
-            problems.put(key, message);
-            report(file, (blocked ? "not placed, " : "cannot read ") + file + ": " + ex.getMessage());
-            return null;
+            synchronized (this) {
+                if (!current(key,request)) return null;
+                pending.remove(key);
+                revision++;
+                cache.remove(key);
+                boolean blocked = ex instanceof dev.vitruvius.editor.workbench.SceneOutput.Blocked;
+                String message = blocked ? ex.getMessage() : "file unreadable: " + ex.getMessage();
+                failures.put(key, new FailedEntry(base, mtime, size, overrides, message));
+                problems.put(key, message);
+                report(file, (blocked ? "not placed, " : "cannot read ") + file + ": " + ex.getMessage());
+                return null;
+            }
         }
     }
 
-    public void invalidate(Path file) {
+    public synchronized void invalidate(Path file) {
         if (file == null) return;
+        for (Key key : List.copyOf(pending.keySet())) if(key.file.equals(file)) cancel(key);
+        revision++;
         routes.keySet().removeIf(k -> k.file().equals(file));
         cache.keySet().removeIf(k -> k.file().equals(file));
         failures.keySet().removeIf(k -> k.file().equals(file));
@@ -182,7 +237,9 @@ public final class LasmCache {
         reported.remove(file);
     }
 
-    public void clear() {
+    public synchronized void clear() {
+        List.copyOf(pending.keySet()).forEach(this::cancel);
+        revision++;
         routes.clear();
         cache.clear();
         failures.clear();

@@ -75,6 +75,9 @@ public final class EditorSession {
     public enum Tool { SELECT, MOVE, ROTATE }
 
     private static EditorSession instance;
+    public static boolean selectedOwner(UUID id) {
+        return instance != null && instance.selection.isSelected(id);
+    }
     private static boolean failed;
 
     /** The session, or null if it failed to start. */
@@ -379,8 +382,12 @@ public final class EditorSession {
         return undo;
     }
 
+    private long sceneRevision;
+    public long sceneRevision() { return sceneRevision; }
+
     /** Saves changed projects a second from now (for changes made outside commands, like the planning ticks). */
     public void requestSave() {
+        sceneRevision++;
         dirtyFlag = true;
         dirtyTicks = 0;
     }
@@ -447,6 +454,7 @@ public final class EditorSession {
         ctx = new EditContext(scene, port, new ChangeSink() {
             @Override
             public void markDirty(UUID projectId) {
+                sceneRevision++;
                 dirtyFlag = true;
                 dirtyTicks = 0;
                 boxesAt = 0;
@@ -454,6 +462,7 @@ public final class EditorSession {
 
             @Override
             public void affected(java.util.Collection<UUID> nodeIds) {
+                sceneRevision++;
                 boxesAt = 0;
             }
         }).setPortRoot(schematicsDir).setLooseDir("").setLinks(LinkPaths::linksOf);
@@ -747,11 +756,11 @@ public final class EditorSession {
         try {
             var asset = dev.vitruvius.editor.io.AssemblyIo.read(definition);
             Path base = projectDir(project);
-            Path pinned = dev.vitruvius.editor.workbench.ProceduralAssets.pin(definition, base);
+            Path pinned = dev.vitruvius.editor.workbench.ProceduralAssets.version(asset) == null
+                    ? definition : dev.vitruvius.editor.workbench.ProceduralAssets.pin(definition, base);
             if (refused(pinned, base, asset.name)) return false;
             Transform placement = (transform == null ? Transform.IDENTITY.withPos(position) : transform.withPos(position)).canonical();
-            var cmd = new dev.vitruvius.editor.ops.LinkAssembly(project.id(), -1, asset.name,
-                    LinkPaths.relativeLink(base, pinned), LinkPaths.identity(pinned), placement);
+            var cmd = dev.vitruvius.editor.assets.AssetPlacer.link(project.id(),asset.name,base,pinned,placement);
             boolean placed = runLink(cmd, cmd.assemblyId(), asset.name);
             if (placed) showProperties = true;
             return placed;
@@ -1023,10 +1032,12 @@ public final class EditorSession {
         return size;
     }
 
-    /** The world boxes of the scene, recomputed at most every 100 ms and after every change. */
+    private long boxesLinkRevision;
+    /** Refresh on edits, completed background evaluations and periodic file checks. */
     public WorldBoxes boxes() {
         long now = System.nanoTime();
-        if (boxes == null || boxesAt == 0 || now - boxesAt > 500_000_000L) {        // edits and drift reset boxesAt
+        if (boxes == null || boxesAt == 0 || boxesLinkRevision != lasms.revision() || now - boxesAt > 500_000_000L) {
+            boxesLinkRevision = lasms.revision();        // edits and drift reset boxesAt
             Scene sc = scene();
             boxes = new WorldBoxes(sc, o -> visibleInLocalView(o) ? sizeOf(o) : null, boundsEnv);
             boxesAt = now;

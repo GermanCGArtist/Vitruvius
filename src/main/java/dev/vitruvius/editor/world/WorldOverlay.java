@@ -127,7 +127,7 @@ public final class WorldOverlay {
     // ------------------------------------------------------------------ objects of other mods (API 2)
 
     private static boolean hasExternals(EditorSession s) {
-        for (var p : dev.vitruvius.api.ObjectTypes.placedIn(s.scene(), null, s.boundsEnv())) {
+        for (var p : placedExternals(s)) {
             if (!p.hidden()) return true;
         }
         return false;

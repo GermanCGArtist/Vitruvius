@@ -342,7 +342,7 @@ public final class EditorInputLayer implements UiLayer {
             s.needProjectForAssetPopup = false;
         }
         if (ImGui.beginPopupModal("Create project to place##asset", imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
-            ImGui.textWrapped("Assembly assets live inside a project. Create a project now and place the asset?");
+            ImGui.textWrapped("Create a project for this linked assembly?");
             ImGui.setNextItemWidth(240f);
             ImGui.inputText("Project name##asset-proj", NEW_ASSET_PROJECT);
             if (ImGui.button("Create & place")) {

@@ -64,6 +64,14 @@ public final class WorldHandleEditor {
             visibleFor = null;
             return;
         }
+        for (dev.vitruvius.editor.core.Node n=a; n!=null; n=n.parent()) {
+            if (n.hidden()) {
+                visible = List.of();
+                visibleFor = null;
+                return;
+            }
+        }
+        var camera = mc.gameRenderer.mainCamera().position();
         LasmCache.Metadata meta = s.linkedMetadata(a);
         if (meta == null || meta.notes() == null || meta.notes().isEmpty()) {
             visible = List.of();
@@ -106,6 +114,7 @@ public final class WorldHandleEditor {
             } else {
                 Vec3d p0 = WorldCurveEditor.localToWorld(world, g.frame().point(g.points().getFirst()));
                 Vec3 c = center(p0);
+                if (camera.distanceToSqr(c)>48*48) continue;
                 double r = Math.max(0.2, g.size() * 0.5);
                 Gizmos.cuboid(new AABB(c.x - r, c.y - r, c.z - r, c.x + r, c.y + r, c.z + r),
                         GizmoStyle.stroke(col, 1.5f)).setAlwaysOnTop();
@@ -123,6 +132,7 @@ public final class WorldHandleEditor {
             int col = argb(rgb, 0.9f);
             for (var p : d.positions()) {
                 Vec3d wp = WorldCurveEditor.localToWorld(world, p);
+                if (camera.distanceToSqr(center(wp))>48*48) continue;
                 AABB b = new AABB(wp.x(), wp.y(), wp.z(), wp.x() + 1, wp.y() + 1, wp.z() + 1);
                 Gizmos.cuboid(b, GizmoStyle.stroke(col, 2f)).setAlwaysOnTop();
             }
@@ -138,6 +148,7 @@ public final class WorldHandleEditor {
             String controlId = extractRootControlId(primary.path());
             if (controlId == null) continue;
             Vec3d wp = WorldCurveEditor.localToWorld(world, h.worldPosition());
+            if (dragIndex<0 && camera.distanceToSqr(center(wp))>48*48) continue;
             Vec3d rawAxis = rotateDir(world, h.worldAxis());
             Vec3d wa = rawAxis.length() > 1e-6 ? rawAxis.normalize() : new Vec3d(1, 0, 0);
             list.add(new ActiveHandle(h, controlId, h.kind == Handle.Kind.POSITION, wp, wa));
