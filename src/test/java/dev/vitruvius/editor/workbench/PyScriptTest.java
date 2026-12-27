@@ -13,6 +13,47 @@ class PyScriptTest {
         return py;
     }
 
+    @Test void cachedProgramKeepsDefaultsAndGlobalsPrivateToEachRun() {
+        String code = """
+                def append(x, items=[]):
+                    items.append(x)
+                    return len(items)
+                first = append(seed)
+                second = append(seed)
+                """;
+        PyScript.check(code);
+        java.util.stream.IntStream.range(0, 32).parallel().forEach(i -> {
+            var py = new PyScript(1000, i, null).set("seed", (long) i);
+            py.run(code);
+            assertEquals(1L, py.get("first"));
+            assertEquals(2L, py.get("second"));
+        });
+    }
+
+    @Test void positionalCallsPreserveShadowingClosureAndEarlyReturn() {
+        var py = run("""
+                x = 7
+                def factory(x):
+                    if x == None:
+                        return x
+                    return lambda y: x + y
+                missing = factory(None)
+                plus = factory(3)
+                total = plus(4) + plus(y=2)
+                text = 'abcdef'
+                parts = (text[2:2], text[1:-1], text[::-2])
+                """);
+        assertNull(py.get("missing"));
+        assertEquals(12L, py.get("total"));
+        assertEquals(java.util.List.of("", "bcde", "fdb"), ((PyScript.Tuple) py.get("parts")).items());
+    }
+
+    @Test void finalReturnStillConsumesStatementBudget() {
+        String code = "def f(x):\n    return x\nf(1)";
+        assertThrows(PyScript.PyError.class, () -> new PyScript(3, 0, null).run(code));
+        new PyScript(4, 0, null).run(code);
+    }
+
     @Test void bulkFillCancelsAndSharedCellsPreserveState() {
         assertThrows(java.util.concurrent.CancellationException.class, () ->
                 PythonNode.run("geo.fill(0,0,0,99,99,99,'stone')",null,null,0,0,0,0,()->true));

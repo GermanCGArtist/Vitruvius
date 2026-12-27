@@ -227,7 +227,19 @@ public final class WorkbenchWindow {
         if (!graph.nodes.contains(selected)) selected=graph.find(graph.output);
         return null;
     }
-    /** Records the graph for undo before a move (node positions do not change the preview). */
+    /** A clean document already has an undo baseline. Avoid serializing it on mouse-down. */
+    void snapshotMove() {
+        if (overlay.busy()) overlay.cancel();
+        if (marked) history.commit(root);
+        marked = dirty = true;
+    }
+
+    void finishMove(Set<String> moved) {
+        if (graph != root) return; // Nested moves affect the enclosing assembly.
+        history.commitMove(root, moved);
+        marked = false;
+    }
+
     void snapshot() {
         if (overlay.busy()) overlay.cancel();
         history.commit(root); marked=true; dirty=true;
@@ -300,6 +312,10 @@ public final class WorkbenchWindow {
 
     public boolean selfTestLargeReady() {
         return previewReady() && previewError.isEmpty() && preview.blocks.size()==294912 && graph.nodes.size()==1000;
+    }
+
+    public boolean selfTestCanvas(int frame, boolean drag) {
+        return nodes.testCanvas(frame,drag);
     }
 
     public void selfTestLayout(String mode) {

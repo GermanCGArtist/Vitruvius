@@ -42,12 +42,18 @@ final class GraphHistory {
 
     /** Records how {@code graph} differs from the committed state as one undo step; false when nothing changed. */
     boolean commit(AssemblyGraph graph) {
+        return commitMove(graph, null);
+    }
+
+    /** For a position-only change from a committed baseline, reuse all untouched node JSON. */
+    boolean commitMove(AssemblyGraph graph, Set<String> moved) {
         String nextHeader = header(graph);
         List<String> nextOrder = new ArrayList<>(graph.nodes.size());
         Map<String,String> nextNodes = new HashMap<>(graph.nodes.size() * 2);
         Map<String,String> before = new HashMap<>(), after = new HashMap<>();
         for (Node n : graph.nodes) {
-            String json = JSON.toJson(n);
+            String json = moved != null && !moved.contains(n.id) ? nodes.get(n.id) : null;
+            if (json == null) json = JSON.toJson(n);
             nextOrder.add(n.id);
             nextNodes.put(n.id, json);
             String old = nodes.get(n.id);

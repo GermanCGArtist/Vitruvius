@@ -123,6 +123,7 @@ public final class EditorUiTest {
             if (!started) {
                 started = true;
                 switch (MODE) {
+                    case "nodes" -> nodeCases();
                     case "highway" -> highwayCases();
                     case "local" -> nextCase();
                     case "workspaces" -> workspaceCases();
@@ -548,6 +549,36 @@ public final class EditorUiTest {
         item(Target.WIDTH);
     }
 
+    /** Exercise real pan and move gestures on the highway fixture and a dense graph. */
+    private static void nodeCases() {
+        waitFor("world ready",dev.vitruvius.editor.mc.Reconciler::active);
+        var workbench = session.workbench;
+        doStep("open highway", () -> {
+            session.workspaces.request(Workspaces.Kind.ASSEMBLY);
+        });
+        doStep("load file", () -> workbench.openFile(session.schematicsDir().resolve("Roads/Highway.lasm")));
+        for (String phase : List.of("PAN","DRAG","LARGE","LARGE_DRAG")) {
+            int[] frame = {0};
+            doStep(phase, () -> {
+                if (phase.equals("LARGE")) workbench.selfTestLargeGraph();
+                workbench.selfTestLayout("GRAPH");
+                System.out.println("VITNODE "+phase+" nodes="+workbench.selfTestNodes());
+            });
+            waitFor("measure "+phase, () -> {
+                if (!workbench.previewReady()) return false;
+                int f=frame[0]++;
+                boolean moving = workbench.selfTestCanvas(f,phase.endsWith("DRAG"));
+                if (f==120) check(moving,"gesture did not engage "+phase);
+                if (f==80) EditorStressTest.beginGesture();
+                if (f>=80) EditorStressTest.gestureFrame();
+                if (f<265) return false;
+                EditorStressTest.endGesture("nodes "+phase);
+                return true;
+            });
+        }
+        doStep("node pass",EditorUiTest::pass);
+    }
+
     /** Opt-in client test with the release highway fixture at Roads/Highway.lasm. */
     private static void highwayCases() {
         String file = "Roads/Highway.lasm";
@@ -735,13 +766,13 @@ public final class EditorUiTest {
 
     private static void pass() {
         finished = true;
-        if (MODE.equals("highway")) Minecraft.getInstance().stop();
+        if (MODE.equals("highway") || MODE.equals("nodes")) Minecraft.getInstance().stop();
         System.out.println("VITUI PASS " + MODE + (MODE.equals("local") ? " " + completed + "/" + LIMIT : ""));
     }
 
     private static void fail(RuntimeException e) {
         finished = true;
-        if (MODE.equals("highway")) Minecraft.getInstance().stop();
+        if (MODE.equals("highway") || MODE.equals("nodes")) Minecraft.getInstance().stop();
         System.out.println("VITUI FAIL " + MODE + " " + caseLabel + ": " + e);
     }
 }

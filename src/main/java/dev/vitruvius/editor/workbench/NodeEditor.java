@@ -45,7 +45,7 @@ final class NodeEditor {
     private boolean pressShift;
     private String pressNode;
     private final Map<String, float[]> moveStart = new HashMap<>();
-    private final Map<String, float[]> boxMoveNodes = new HashMap<>();
+    private final Map<Node, float[]> boxMoveNodes = new IdentityHashMap<>();
     private final Map<String, float[]> boxMoveChildBoxes = new HashMap<>();
     private float[] boxStart;
     private int resizeEdges;
@@ -195,8 +195,8 @@ final class NodeEditor {
             Node n = order.get(i);
             float h = GraphEdits.height(n);
             float pad = Math.max(0f, (12f - h * zoom) * 0.5f / zoom);
-            if (gx >= n.canvasX - pad && gx <= n.canvasX + GraphEdits.width(n) + pad
-                    && gy >= n.canvasY - pad && gy <= n.canvasY + h + pad) {
+            if (gy >= n.canvasY - pad && gy <= n.canvasY + h + pad
+                    && gx >= n.canvasX - pad && gx <= n.canvasX + GraphEdits.width(n) + pad) {
                 return n;
             }
         }
@@ -208,7 +208,7 @@ final class NodeEditor {
         List<Node> order = drawOrder();
         for (int i = order.size() - 1; i >= 0; i--) {
             Node n = order.get(i);
-            if (!GraphEdits.previewable(n.type())) continue;
+            if (gy < n.canvasY || gy > n.canvasY + GraphEdits.height(n) || !GraphEdits.previewable(n.type())) continue;
             float w = GraphEdits.width(n), h = GraphEdits.height(n);
             if (gx >= n.canvasX + w - GraphEdits.FLAG_W && gx <= n.canvasX + w
                     && gy >= n.canvasY && gy <= n.canvasY + h) {
@@ -240,7 +240,7 @@ final class NodeEditor {
             List<String> sockets = n.sockets();
             if (sockets.isEmpty()) continue;
             for (int i = 0; i < sockets.size(); i++) {
-                float cx = GraphEdits.inputX(n, i);
+                float cx = GraphEdits.inputX(n, i, sockets.size());
                 if (Math.hypot(gx - cx, gy - n.canvasY) <= r) return new String[]{n.id, sockets.get(i)};
             }
         }
@@ -498,8 +498,11 @@ final class NodeEditor {
 
     // ------------------------------------------------------------------ moving & insert-on-link
 
+    private boolean positionOnly;
+
     private void beginMove(Mode m, boolean snapshot) {
-        if (snapshot) w.snapshot();
+        positionOnly = snapshot; // A grab after paste or duplicate also changes topology.
+        if (snapshot) w.snapshotMove();
         moveStart.clear();
         for (Node n : pickedNodes()) moveStart.put(n.id, new float[]{n.canvasX, n.canvasY});
         pressGX = mouseGX;
@@ -521,7 +524,7 @@ final class NodeEditor {
         }
         for (NetworkBox carry : carried)
             for (Node inside : GraphEdits.members(g(), carry))
-                boxMoveNodes.put(inside.id, new float[]{inside.canvasX, inside.canvasY});
+                boxMoveNodes.put(inside, new float[]{inside.canvasX, inside.canvasY});
         pressGX = mouseGX;
         pressGY = mouseGY;
         mode = m;
@@ -535,7 +538,7 @@ final class NodeEditor {
         b.x = boxStart[0] + dx;
         b.y = boxStart[1] + dy;
         for (var e : boxMoveNodes.entrySet()) {
-            Node n = node(e.getKey());
+            Node n = e.getKey();
             if (n != null) { n.canvasX = e.getValue()[0] + dx; n.canvasY = e.getValue()[1] + dy; }
         }
         for (var e : boxMoveChildBoxes.entrySet()) {
@@ -606,27 +609,34 @@ final class NodeEditor {
     private WireHit insertTarget(Node inserted, Map<String, Node> byId) {
         WireHit closest = null;
         float distance = 20f;
-        insertReach(inserted);
+        boolean checkedReach = false;
         float left = sx(inserted.canvasX), top = sy(inserted.canvasY);
         float right = sx(inserted.canvasX + GraphEdits.width(inserted)), bottom = sy(inserted.canvasY + GraphEdits.height(inserted));
         for (Node target : g().nodes) {
-            if (target == inserted || insertUpstream.contains(target.id)) continue;
+            if (target == inserted) continue;
             List<String> targetSockets = null;
             for (var link : target.inputs.entrySet()) {
                 Node source = byId.get(sourceId(link.getValue()));
-                if (source == null || source == inserted || insertDownstream.contains(source.id)
+                if (source == null || source == inserted
                         || target.inputType(link.getKey()) != inserted.type()) continue;
-                String input = GraphEdits.socketFor(inserted, source.type());
-                if (input == null || inserted.inputs.containsKey(input)) continue;
+                if (!wireRowsVisible(sy(GraphEdits.outputY(source)), sy(target.canvasY), zoom,
+                        top - distance, bottom + distance)) continue;
                 float ax = sx(GraphEdits.outputX(source, link.getValue())), ay = sy(GraphEdits.outputY(source));
                 if (targetSockets == null) targetSockets = target.sockets();
                 int sockIdx = targetSockets.indexOf(link.getKey());
                 if (sockIdx < 0) continue;
-                float bx = sx(GraphEdits.inputX(target, sockIdx)), by = sy(target.canvasY);
+                float bx = sx(GraphEdits.inputX(target, sockIdx, targetSockets.size())), by = sy(target.canvasY);
                 float bend = Math.max(24 * zoom, Math.abs(by - ay) * .5f);
                 // The cubic stays inside its control points' bounds.
                 if (Math.max(ax, bx) < left - distance || Math.min(ax, bx) > right + distance
                         || Math.max(ay + bend, by) < top - distance || Math.min(ay, by - bend) > bottom + distance) continue;
+                String input = GraphEdits.socketFor(inserted, source.type());
+                if (input == null || inserted.inputs.containsKey(input)) continue;
+                if (!checkedReach) {
+                    insertReach(inserted);
+                    checkedReach = true;
+                }
+                if (insertUpstream.contains(target.id) || insertDownstream.contains(source.id)) continue;
                 for (int step = 0; step <= 24; step++) {
                     float[] point = bezier(ax, ay, bx, by, bend, step / 24f);
                     float dx = Math.max(0f, Math.max(left - point[0], point[0] - right));
@@ -645,7 +655,7 @@ final class NodeEditor {
 
     private void confirmMove() {
         List<Node> moved = new ArrayList<>();
-        for (String id : moveStart.keySet()) { Node n = node(id); if (n != null) moved.add(n); }
+        for (Node n : g().nodes) if (moveStart.containsKey(n.id)) moved.add(n);
         GraphEdits.updateMembership(g(), moved);
         Node inserted = activeInsertCandidate();
         if (inserted != null) {
@@ -654,9 +664,11 @@ final class NodeEditor {
                 MergeInputs.prepareSocket(inserted, wire.newInput);
                 inserted.inputs.put(wire.newInput, wire.fromWire);
                 wire.to.wire(wire.input, inserted);
+                positionOnly = false;
                 w.graphUpdated();
             }
         }
+        if (positionOnly) w.finishMove(moveStart.keySet());
         mode = Mode.IDLE;
     }
 
@@ -695,6 +707,21 @@ final class NodeEditor {
     }
 
     // ------------------------------------------------------------------ drawing
+
+    boolean testCanvas(int frame, boolean drag) {
+        Node target = g().nodes.get(g().nodes.size() > 500 ? 333 : 2);
+        var io = ImGui.getIO();
+        float x = winX + winW*.5f, y = winY + winH*.5f;
+        if (frame < 20) {
+            zoom = .55f;
+            panX = winW*.5f - (target.canvasX + GraphEdits.width(target)*.40f)*zoom;
+            panY = winH*.5f - (target.canvasY + GraphEdits.height(target)*.50f)*zoom;
+        }
+        int tick = Math.max(0,frame-80);
+        io.addMousePosEvent(x+120*(float)Math.sin(tick*.053), y+90*(float)Math.sin(tick*.077));
+        if (frame==80 || frame==260) io.addMouseButtonEvent(drag ? 0 : 2,frame==80);
+        return drag ? mode == Mode.MOVE : panning;
+    }
 
     void draw(float width, float height) {
         ImGui.beginChild("##graph", width, height, true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoMove);
@@ -759,7 +786,7 @@ final class NodeEditor {
                 boolean splitTarget = liveInsert != null && liveInsert.to == n && liveInsert.input.equals(link.getKey());
                 boolean lit = picked.contains(n.id) || picked.contains(src.id);
                 float alpha = splitTarget ? 0.22f : lit ? 1f : 0.65f;
-                wire(dl, sx(GraphEdits.outputX(src, source)), sourceY, sx(GraphEdits.inputX(n, index)),
+                wire(dl, sx(GraphEdits.outputX(src, source)), sourceY, sx(GraphEdits.inputX(n, index, sockets.size())),
                         targetY, Ui.c(typeColor(src.type()), alpha), lit ? 2.5f : 1.7f);
             }
         }
@@ -776,7 +803,7 @@ final class NodeEditor {
                 if (t == null || t == n) continue;
                 if (sockets == null) sockets = n.sockets();
                 int idx = sockets.indexOf(ref.getKey());
-                float bx = sx(idx >= 0 ? GraphEdits.inputX(n, idx) : n.canvasX + GraphEdits.width(n) / 2), by = sy(n.canvasY);
+                float bx = sx(idx >= 0 ? GraphEdits.inputX(n, idx, sockets.size()) : n.canvasX + GraphEdits.width(n) / 2), by = sy(n.canvasY);
                 boolean lit = picked.contains(n.id) || picked.contains(t.id);
                 dashed(dl, sx(t.canvasX + GraphEdits.width(t) / 2), sy(t.canvasY + GraphEdits.height(t) / 2), bx, by,
                         Ui.c(MubTheme.ACCENT, lit ? .9f : .38f), lit ? 1.8f : 1.2f);
@@ -1002,7 +1029,31 @@ final class NodeEditor {
     private void wire(ImDrawList dl, float ax, float ay, float bx, float by, int color, float thickness) {
         float d = Math.max(24 * zoom, Math.abs(by - ay) * .5f);
         if (!visible(Math.min(ax, bx), Math.min(ay, by - d), Math.max(ax, bx), Math.max(ay + d, by), 4 * zoom + 4)) return;
-        dl.addBezierCubic(ax, ay, ax, ay + d, bx, by - d, bx, by, color, thickness * Math.max(.65f, zoom));
+        // Trim fully hidden halves of long wires before ImGui tessellates them.
+        // De Casteljau subdivision preserves the exact curve, including upward loops.
+        float cx = ax, cy = ay + d, dx = bx, dy = by - d;
+        float pad = 4 * zoom + 4;
+        for (int i = 0; i < 6 && (Math.abs(bx - ax) > 400 || Math.abs(by - ay) > 400); i++) {
+            float ex = (ax + cx) / 2, ey = (ay + cy) / 2;
+            float fx = (cx + dx) / 2, fy = (cy + dy) / 2;
+            float gx = (dx + bx) / 2, gy = (dy + by) / 2;
+            float hx = (ex + fx) / 2, hy = (ey + fy) / 2;
+            float ix = (fx + gx) / 2, iy = (fy + gy) / 2;
+            float mx = (hx + ix) / 2, my = (hy + iy) / 2;
+            // X is monotone. Y can turn, so include both interior controls.
+            boolean first = visible(Math.min(ax, mx), Math.min(Math.min(ay, ey), Math.min(hy, my)),
+                    Math.max(ax, mx), Math.max(Math.max(ay, ey), Math.max(hy, my)), pad);
+            boolean last = visible(Math.min(mx, bx), Math.min(Math.min(my, iy), Math.min(gy, by)),
+                    Math.max(mx, bx), Math.max(Math.max(my, iy), Math.max(gy, by)), pad);
+            if (first && last) break;
+            if (!first && !last) return;
+            if (first) {
+                cx = ex; cy = ey; dx = hx; dy = hy; bx = mx; by = my;
+            } else {
+                ax = mx; ay = my; cx = ix; cy = iy; dx = gx; dy = gy;
+            }
+        }
+        dl.addBezierCubic(ax, ay, cx, cy, dx, dy, bx, by, color, thickness * Math.max(.65f, zoom));
     }
 
     private void dashed(ImDrawList dl, float ax, float ay, float bx, float by, int color, float thickness) {
@@ -1036,7 +1087,8 @@ final class NodeEditor {
         // Width needs the dynamic socket list. Reject rows and the right edge first.
         float pad = 8 * zoom + 4;
         if (y + H + pad < winY || y - pad > winY + winH || x - pad > winX + winW) return;
-        float W = GraphEdits.width(n) * zoom;
+        List<String> sockets = n.sockets();
+        float W = GraphEdits.width(n, sockets.size()) * zoom;
         if (x + W + GraphEdits.LABEL_CLEARANCE * zoom + pad < winX) return;
         boolean isPicked = picked.contains(n.id), active = n == w.active(), flagged = w.flagged(n);
         if (n.op == Op.DOT) {                                              // a dot: a small circle in its type's colour
@@ -1093,11 +1145,10 @@ final class NodeEditor {
         }
 
         // Socket dots along top and bottom edges
-        List<String> sockets = n.sockets();
         float dotR = Math.max(2f, 3.6f * zoom);
         for (int i = 0; i < sockets.size(); i++) {
             String s = sockets.get(i);
-            float cx = sx(GraphEdits.inputX(n, i));
+            float cx = x + bodyW * (i + .5f) / sockets.size();
             int c = Ui.c(typeColor(n.inputType(s)));
             if (n.inputs.containsKey(s)) {
                 dl.addCircleFilled(cx, y, dotR, c);
@@ -1128,7 +1179,7 @@ final class NodeEditor {
         }
         float font = ImGui.getFontSize() * zoom;
         for (int i = 0; i < outputCount(n); i++) {
-            float cx = sx(GraphEdits.outputX(n, outputWire(n.id, i))), cy = sy(GraphEdits.outputY(n));
+            float cx = x + bodyW * (i + .5f) / outputCount(n), cy = y + H;
             dl.addCircleFilled(cx, cy, dotR + 0.8f * zoom, Ui.c(MubTheme.BG));
             dl.addCircleFilled(cx, cy, dotR, Ui.c(typeColor(n.type())));
             if (n.op == Op.SEPARATE_XYZ && zoom >= 0.55f && !n.collapsed) {

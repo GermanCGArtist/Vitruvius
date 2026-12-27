@@ -34,6 +34,23 @@ class GraphHistoryTest {
         assertNull(h.redo(redone));
     }
 
+    @Test void consecutiveMovesHaveIndependentUndoSteps() {
+        var g = AssemblyGraph.shelf();
+        var h = new GraphHistory();
+        h.reset(g);
+        String start = json(g);
+        Node a = g.nodes.getFirst(), b = g.nodes.getLast();
+        a.canvasX += 50;
+        assertTrue(h.commitMove(g, java.util.Set.of(a.id)));
+        String first = json(g);
+        b.canvasY -= 30;
+        assertTrue(h.commitMove(g, java.util.Set.of(b.id)));
+        assertFalse(h.commit(g));
+        var undone = h.undo(g);
+        assertEquals(first, json(undone));
+        assertEquals(start, json(h.undo(undone)));
+    }
+
     @Test void driftBecomesOneStepAndNewChangesDropRedo() {
         var g = AssemblyGraph.shelf();
         var h = new GraphHistory(); h.reset(g);

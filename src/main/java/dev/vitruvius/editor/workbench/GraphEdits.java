@@ -19,8 +19,12 @@ public final class GraphEdits {
 
     /** Canvas size of a compact node pill. Geometry nodes reserve FLAG_W on the right for the display-flag bar. */
     public static float width(Node n) {
+        return width(n, n.sockets().size());
+    }
+
+    static float width(Node n, int inputs) {
         if (n.op == Op.DOT) return DOT;
-        int ports = Math.max(n.sockets().size(), outputCount(n));
+        int ports = Math.max(inputs, outputCount(n));
         float base = Math.max(PILL_MIN_W, 20 + ports * PORT_STEP);
         return previewable(n.type()) ? base + FLAG_W : base;
     }
@@ -45,7 +49,12 @@ public final class GraphEdits {
 
     /** Canvas position of an input socket (top edge) and of the output (bottom edge). */
     public static float inputX(Node n, int index) {
-        return n.canvasX + bodyWidth(n) * (index + .5f) / Math.max(1, n.sockets().size());
+        return inputX(n, index, n.sockets().size());
+    }
+
+    static float inputX(Node n, int index, int inputs) {
+        float body = width(n, inputs) - (n.op != Op.DOT && previewable(n.type()) ? FLAG_W : 0);
+        return n.canvasX + body * (index + .5f) / Math.max(1, inputs);
     }
 
     public static float outputX(Node n) {

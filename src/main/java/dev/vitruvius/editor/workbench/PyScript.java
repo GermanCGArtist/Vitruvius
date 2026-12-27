@@ -659,9 +659,32 @@ public final class PyScript {
     /** What the script printed (at most 20 000 characters). */
     public String printed() { return printed.toString(); }
 
+    // Syntax trees contain only parser data. Globals, defaults and closures belong to each run.
+    // Bound both the number of entries and the source retained during live edits.
+    private static final LinkedHashMap<String,List<Stmt>> PROGRAMS = new LinkedHashMap<>(16, .75f, true);
+    private static int cachedChars;
+
+    private static List<Stmt> parse(String source) {
+        if (source.length() > 128_000) return new Parser(lex(source)).program();
+        synchronized (PROGRAMS) {
+            var hit = PROGRAMS.get(source);
+            if (hit != null) return hit;
+        }
+        // Keep parsing off the lock so unrelated parallel tasks can progress.
+        var program = new Parser(lex(source)).program();
+        synchronized (PROGRAMS) {
+            var hit = PROGRAMS.putIfAbsent(source, program);
+            if (hit != null) return hit;
+            cachedChars += source.length();
+            while (PROGRAMS.size() > 64 || cachedChars > 512_000)
+                cachedChars -= PROGRAMS.pollFirstEntry().getKey().length();
+        }
+        return program;
+    }
+
     /** Parses and runs {@code source}; throws {@link PyError} with a line number. */
     public void run(String source) {
-        List<Stmt> program = new Parser(lex(source)).program();
+        List<Stmt> program = parse(source);
         try {
             exec(program, globals, null);
         } catch (BreakSignal | ContinueSignal e) {
@@ -680,7 +703,7 @@ public final class PyScript {
     }
 
     /** Checks only the syntax; throws {@link PyError}. */
-    public static void check(String source) { new Parser(lex(source)).program(); }
+    public static void check(String source) { parse(source); }
 
     private void tick() {
         if (++steps > budget) throw new IllegalArgumentException("the script ran too long (over " + budget + " steps): an endless loop?");
@@ -692,7 +715,7 @@ public final class PyScript {
     }
 
     private void exec(List<Stmt> body, Map<String,Object> scope, Set<String> globalNames) {
-        for (Stmt s : body) execOne(s, scope, globalNames);
+        for (int i = 0; i < body.size(); i++) execOne(body.get(i), scope, globalNames);
     }
 
     private void execOne(Stmt s, Map<String,Object> scope, Set<String> globalNames) {
@@ -702,7 +725,7 @@ public final class PyScript {
             case Assign(List<Expr> targets, Expr value, int ln) -> {
                 line = ln;
                 Object v = eval(value, scope);
-                for (Expr target : targets) assign(target, v, scope, globalNames);
+                for (int i = 0; i < targets.size(); i++) assign(targets.get(i), v, scope, globalNames);
             }
             case AugAssign(Expr target, String op, Expr value, int ln) -> {
                 line = ln;
@@ -803,23 +826,32 @@ public final class PyScript {
     }
 
     private void unpack(List<Expr> targets, Object value, Map<String,Object> scope, Set<String> globalNames) {
-        List<Object> items = new ArrayList<>();
-        for (Object o : iterate(value)) items.add(o);
+        // iterate already snapshots mutable lists and maps before assignment.
+        Iterable<Object> sequence = iterate(value);
+        List<?> items;
+        if (sequence instanceof List<?> list) items = list;
+        else {
+            var copy = new ArrayList<>();
+            sequence.forEach(copy::add);
+            items = copy;
+        }
         if (items.size() != targets.size())
             throw new IllegalArgumentException("cannot unpack " + items.size() + " values into " + targets.size() + " names");
         for (int i = 0; i < targets.size(); i++) assign(targets.get(i), items.get(i), scope, globalNames);
     }
 
+    private static final Object MISSING = new Object();
+
     private Object lookup(String name, Map<String,Object> scope) {
         // Python None is Java null and must still shadow outer scopes.
-        Object value = scope.get(name);
-        if (value != null || scope.containsKey(name)) return value;
+        Object value = scope.getOrDefault(name, MISSING);
+        if (value != MISSING) return value;
         if (scope != globals) {
-            value = globals.get(name);
-            if (value != null || globals.containsKey(name)) return value;
+            value = globals.getOrDefault(name, MISSING);
+            if (value != MISSING) return value;
         }
-        value = builtins.get(name);
-        if (value != null || builtins.containsKey(name)) return value;
+        value = builtins.getOrDefault(name, MISSING);
+        if (value != MISSING) return value;
         throw new IllegalArgumentException("name '" + name + "' is not defined");
     }
 
@@ -830,12 +862,12 @@ public final class PyScript {
             case Name(String name, int l) -> { return lookup(name, scope); }
             case ListExpr(List<Expr> items) -> {
                 List<Object> out = new ArrayList<>(items.size());
-                for (Expr i : items) out.add(eval(i, scope));
+                for (int i = 0; i < items.size(); i++) out.add(eval(items.get(i), scope));
                 return out;
             }
             case TupleExpr(List<Expr> items) -> {
                 List<Object> out = new ArrayList<>(items.size());
-                for (Expr i : items) out.add(eval(i, scope));
+                for (int i = 0; i < items.size(); i++) out.add(eval(items.get(i), scope));
                 return new Tuple(out);
             }
             case DictExpr(List<Expr> keys, List<Expr> values) -> {
@@ -877,10 +909,23 @@ public final class PyScript {
             case Slice s -> throw new IllegalArgumentException("slice outside []");
             case Call(Expr fn, List<Expr> args, Map<String,Expr> kwargs, int ln) -> {
                 Object f = eval(fn, scope);
+                // Bind ordinary positional calls directly, still evaluating all arguments in
+                // the caller before ticking the call or entering the callee.
+                if (f instanceof Function fun && fun.globals() == globals && kwargs.isEmpty()
+                        && args.size() == fun.params().size()) {
+                    Map<String,Object> local = new HashMap<>();
+                    for (int i = 0; i < args.size(); i++)
+                        local.put(fun.params().get(i), eval(args.get(i), scope));
+                    int saved = line;
+                    tick();
+                    Object result = invoke(fun, local);
+                    line = saved;
+                    return result;
+                }
                 List<Object> values = new ArrayList<>(args.size());
-                for (Expr a : args) values.add(eval(a, scope));
+                for (int i = 0; i < args.size(); i++) values.add(eval(args.get(i), scope));
                 Map<String,Object> kw = kwargs.isEmpty() ? Map.of() : new LinkedHashMap<>();
-                for (var k : kwargs.entrySet()) kw.put(k.getKey(), eval(k.getValue(), scope));
+                if (!kwargs.isEmpty()) for (var k : kwargs.entrySet()) kw.put(k.getKey(), eval(k.getValue(), scope));
                 int saved = line;
                 Object result = call(f, values, kw);
                 line = saved;
@@ -935,33 +980,46 @@ public final class PyScript {
         if (f instanceof Builtin b) return b.call(args, kwargs);
         if (f instanceof Bound(Object self, String name)) return method(self, name, args, kwargs);
         if (f instanceof Function fn) {
-            if (++depth > 200) { depth = 0; throw new IllegalArgumentException("recursion too deep (more than 200 calls)"); }
-            try {
-                Map<String,Object> local = new HashMap<>();
-                if (fn.globals() != globals) local.putAll(fn.globals());   // a lambda sees its enclosing function's names
-                int n = fn.params().size(), firstDefault = n - fn.defaults().size();
-                if (args.size() > n) throw new IllegalArgumentException(fn.name() + "() takes " + n + " arguments but " + args.size() + " were given");
-                for (int i = 0; i < n; i++) {
-                    String p = fn.params().get(i);
-                    if (i < args.size()) {
-                        if (kwargs.containsKey(p)) throw new IllegalArgumentException(fn.name() + "() got multiple values for '" + p + "'");
-                        local.put(p, args.get(i));
-                    } else if (kwargs.containsKey(p)) local.put(p, kwargs.get(p));
-                    else if (i >= firstDefault) local.put(p, ((Const) fn.defaults().get(i - firstDefault)).value());
-                    else throw new IllegalArgumentException(fn.name() + "() missing argument '" + p + "'");
-                }
-                for (String k : kwargs.keySet()) if (!fn.params().contains(k)) throw new IllegalArgumentException(fn.name() + "() got an unexpected keyword argument '" + k + "'");
-                try {
-                    exec(fn.body(), local, new HashSet<>());
-                } catch (ReturnSignal r) {
-                    return r.value;
-                }
-                return null;
-            } finally {
-                depth--;
+            Map<String,Object> local = new HashMap<>();
+            if (fn.globals() != globals) local.putAll(fn.globals());   // a lambda sees its enclosing function's names
+            int n = fn.params().size(), firstDefault = n - fn.defaults().size();
+            if (args.size() > n) throw new IllegalArgumentException(fn.name() + "() takes " + n + " arguments but " + args.size() + " were given");
+            for (int i = 0; i < n; i++) {
+                String p = fn.params().get(i);
+                if (i < args.size()) {
+                    if (kwargs.containsKey(p)) throw new IllegalArgumentException(fn.name() + "() got multiple values for '" + p + "'");
+                    local.put(p, args.get(i));
+                } else if (kwargs.containsKey(p)) local.put(p, kwargs.get(p));
+                else if (i >= firstDefault) local.put(p, ((Const) fn.defaults().get(i - firstDefault)).value());
+                else throw new IllegalArgumentException(fn.name() + "() missing argument '" + p + "'");
             }
+            if (!kwargs.isEmpty()) for (String k : kwargs.keySet()) if (!fn.params().contains(k)) throw new IllegalArgumentException(fn.name() + "() got an unexpected keyword argument '" + k + "'");
+            return invoke(fn, local);
         }
         throw new IllegalArgumentException("'" + type(f) + "' object is not callable");
+    }
+
+    private Object invoke(Function fn, Map<String,Object> local) {
+        if (depth >= 200) throw new IllegalArgumentException("recursion too deep (more than 200 calls)");
+        depth++;
+        try {
+            var body = fn.body();
+            Set<String> names = new HashSet<>();
+            // A final return needs no exception to unwind a loop or conditional.
+            int last = body.size() - 1;
+            if (last >= 0 && body.get(last) instanceof Return(Expr value, int ln)) {
+                for (int i = 0; i < last; i++) execOne(body.get(i), local, names);
+                tick();
+                line = ln;
+                return value == null ? null : eval(value, local);
+            }
+            exec(body, local, names);
+            return null;
+        } catch (ReturnSignal r) {
+            return r.value;
+        } finally {
+            depth--;
+        }
     }
 
     private Object attribute(Object o, String name) {
@@ -1315,11 +1373,11 @@ public final class PyScript {
 
     private Object slice(Object o, Object lo, Object hi, Object stepObj) {
         List<Object> items;
-        if (o instanceof String s) { items = new ArrayList<>(); for (char c : s.toCharArray()) items.add(String.valueOf(c)); }
+        if (o instanceof String) items = null;
         else if (o instanceof Tuple t) items = t.items();
         else if (o instanceof List<?> l) { @SuppressWarnings("unchecked") List<Object> x = (List<Object>) l; items = x; }
         else throw new IllegalArgumentException("'" + type(o) + "' cannot be sliced");
-        int n = items.size();
+        int n = o instanceof String s ? s.length() : items.size();
         long step = stepObj == null ? 1 : asLong(stepObj);
         if (step == 0) throw new IllegalArgumentException("slice step cannot be zero");
         long start = lo == null ? (step > 0 ? 0 : n - 1) : asLong(lo), stop = hi == null ? (step > 0 ? n : -n - 1) : asLong(hi);
@@ -1327,9 +1385,14 @@ public final class PyScript {
         if (stop < 0) stop += n;
         start = step > 0 ? Math.clamp(start, 0, n) : Math.clamp(start, -1, n - 1);
         stop = step > 0 ? Math.clamp(stop, 0, n) : Math.clamp(stop, -1, n - 1);
+        if (o instanceof String s) {
+            if (step == 1) return start >= stop ? "" : s.substring((int) start, (int) stop);
+            var sb = new StringBuilder();
+            for (long i = start; step > 0 ? i < stop : i > stop; i += step) sb.append(s.charAt((int) i));
+            return sb.toString();
+        }
         List<Object> out = new ArrayList<>();
         for (long i = start; step > 0 ? i < stop : i > stop; i += step) out.add(items.get((int) i));
-        if (o instanceof String) { StringBuilder sb = new StringBuilder(); for (Object c : out) sb.append(c); return sb.toString(); }
         if (o instanceof Tuple) return new Tuple(out);
         return out;
     }
