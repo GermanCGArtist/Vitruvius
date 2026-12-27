@@ -23,6 +23,40 @@ public final class GraphEvaluator {
     public record Region(JsonObject metadata, Box box) {}
     public static final Vec3i ONE = new Vec3i(1,1,1);
     public static final int LIMIT = 1_000_000;
+    private int limit=LIMIT;
+    private Curve.OverrideData route;
+    private JsonElement routeKey;
+    private AlignmentChunker.Slice slice;
+
+    GraphEvaluator slice(AlignmentChunker.Slice value){slice=value; return this;}
+
+    public static List<Region> compactRegions(List<Region> input) {
+        record Row(JsonObject meta,int a,int b,int c,int d) {}
+        List<Region> result=new ArrayList<>(input);
+        for(int axis:new int[]{0,2,1}) {
+            int u=(axis+1)%3,v=(axis+2)%3;
+            var rows=new LinkedHashMap<Row,List<Region>>();
+            for(var r:result){
+                var lo=r.box.min();
+                var hi=r.box.maxExclusive();
+                var key=new Row(r.metadata,lo.get(u),hi.get(u),lo.get(v),hi.get(v));
+                rows.computeIfAbsent(key,k->new ArrayList<>()).add(r);
+            }
+            result.clear();
+            for(var row:rows.values()){
+                row.sort(Comparator.comparingInt(r->r.box.min().get(axis)));
+                Region last=null;
+                for(var r:row){
+                    if(last!=null && last.box.maxExclusive().get(axis)>=r.box.min().get(axis)){
+                        result.removeLast();
+                        last=new Region(last.metadata,last.box.union(r.box));
+                    } else last=r;
+                    result.add(last);
+                }
+            }
+        }
+        return result;
+    }
     /** Most iterations one Repeat node may run. */
     public static final int MAX_ITERATIONS = 4096;
     public static final class Geometry {
@@ -289,6 +323,19 @@ public final class GraphEvaluator {
     }
 
     public GraphEvaluator(AssemblyGraph graph, Sources sources, Map<String, JsonElement> paramOverrides) {
+        this(graph,sources,paramOverrides,LIMIT);
+    }
+
+    public GraphEvaluator(AssemblyGraph graph,Sources sources,Map<String,JsonElement> paramOverrides,int budget) {
+        if(budget<1 || budget>16_000_000) throw new IllegalArgumentException("Invalid evaluation budget");
+        limit=budget;
+        if(paramOverrides!=null) for(var value:paramOverrides.values()){
+            if(value.isJsonObject() && (value.getAsJsonObject().has("alignment") || value.getAsJsonObject().has("terrain"))){
+                routeKey=value.deepCopy();
+                route=Curve.parseOverride(value);
+                break;
+            }
+        }
         graph.validate();
         this.graph = graph;
         this.sources = sources;
@@ -304,6 +351,10 @@ public final class GraphEvaluator {
         this.graph = graph;
         this.sources = sources;
         this.parent = parent;
+        limit=parent.limit;
+        route=parent.route;
+        routeKey=parent.routeKey;
+        slice=parent.slice;
         this.resolving = parent.resolving;
         this.cancelled = parent.cancelled;
         if (parent.images != null) this.images = new LinkedHashMap<>();
@@ -316,6 +367,9 @@ public final class GraphEvaluator {
         JsonElement el = overrides.get(port.id);
         if (el == null && port.name != null) el = overrides.get(port.name);
         if (el == null || el.isJsonNull()) return clampPort(port, portDefault(port));
+        if(port.op==Op.GEOMETRY_INPUT && sources instanceof WorkbenchFiles files && el.isJsonPrimitive()
+            && Set.of("Custom_Portal","Custom_Pier","Custom_Road_Overlay").contains(port.name))
+            return files.customSchematic(el.getAsString());
         try {
             Object resolved = switch (port.type()) {
                 case NUMBER -> el.isJsonPrimitive()
@@ -610,6 +664,9 @@ public final class GraphEvaluator {
         if (n.parameter() && parameter != null) return null;  // its value comes from outside this graph
         JsonObject json = AssemblyGraph.JSON.toJsonTree(n).getAsJsonObject();
         stripLayout(json);
+        if(routeKey!=null) json.add("#route",routeKey);
+        if(slice!=null) json.add("#chunk",AssemblyGraph.JSON.toJsonTree(slice));
+        json.addProperty("#budget",limit);
         JsonObject upstream = new JsonObject();                // merge winners use the upstream node's name
         for (var input : n.inputs.entrySet()) {
             Node from = graph.find(input.getValue());
@@ -657,7 +714,7 @@ public final class GraphEvaluator {
     private int axis(Node n) { return Math.clamp(intNumber(n,"axis",n.axis),0,2); }
     private void budget(long cells) {
         checkCancelled();
-        if (cells < 0 || cells > LIMIT - work[0]) throw new IllegalArgumentException("Assembly exceeds evaluation budget");
+        if (cells < 0 || cells > limit - work[0]) throw new IllegalArgumentException("Assembly exceeds evaluation budget");
         work[0] += (int)cells;
     }
     private void overlay(Geometry dest, Geometry source, Vec3i offset) {
@@ -1065,7 +1122,7 @@ public final class GraphEvaluator {
                 }
                 var run = PythonNode.run(n.code, first, second, scalar(n,"a",n.mathA), scalar(n,"b",n.value), scalar(n,"c",n.mathC),
                         resolvedSeed, extra, cancelled, n.id,
-                        new PythonNode.Context(n.sockets().contains("curve1") ? (Curve)input(n,"curve1",null,()->Curve.EMPTY) : Curve.EMPTY,origin(n)));
+                        new PythonNode.Context(n.sockets().contains("curve1") ? (Curve)input(n,"curve1",null,()->Curve.EMPTY) : Curve.EMPTY,origin(n),route,slice,limit));
                 return run.geometry();
             }
             case SHELL -> {
@@ -1087,7 +1144,7 @@ public final class GraphEvaluator {
             case CURVE_CIRCLE -> { return Curve.circle(vec3d(n,"center",n.vector),scalar(n,"radius",n.value),Math.clamp(n.axis,0,2),n.mathC); }
             case CURVE_POINTS -> {
                 List<Vec3i> points = new ArrayList<>();
-                for (Curve.Sample sample : curve(n).resample(scalar(n,"spacing",n.value),scalar(n,"along",n.mathA),LIMIT)) {
+                for (Curve.Sample sample : curve(n).resample(scalar(n,"spacing",n.value),scalar(n,"along",n.mathA),limit)) {
                     Vec3i p = sample.block();
                     if (points.isEmpty() || !points.getLast().equals(p)) points.add(p);
                 }
@@ -1096,7 +1153,7 @@ public final class GraphEvaluator {
             case CURVE_INSTANCE -> {
                 Geometry asset = geo(n,"asset");
                 Curve path = curve(n);
-                for (Curve.Sample sample : path.resample(scalar(n,"spacing",n.value),scalar(n,"along",n.mathA),LIMIT)) {
+                for (Curve.Sample sample : path.resample(scalar(n,"spacing",n.value),scalar(n,"along",n.mathA),limit)) {
                     var rotation = n.curveAlign ? new GridRotation(0,sample.yTurns(),0) : GridRotation.NONE;
                     overlay(result,asset,sample.block(),rotation,p -> true);
                 }
@@ -1105,7 +1162,7 @@ public final class GraphEvaluator {
             case CURVE_BLOCKS -> {
                 Curve path = curve(n);
                 Cell block = new Cell((String)input(n,"block",n.block),null);
-                Set<Vec3i> cells = path.rasterize(LIMIT);
+                Set<Vec3i> cells = path.rasterize(limit);
                 budget(cells.size());
                 for (Vec3i p : cells) result.put(p,block);
                 result.curves.add(path);
@@ -1257,7 +1314,7 @@ public final class GraphEvaluator {
             case ARRAY -> {
                 Geometry shape = geo(n,"geometry");
                 int count = intNumber(n,"count",n.count);
-                if (count < 0 || count > LIMIT) throw new IllegalArgumentException("Invalid array count");
+                if (count < 0 || count > limit) throw new IllegalArgumentException("Invalid array count");
                 budget(count);
                 Vec3i step = vec3i(n,"step",n.vector), pos = Vec3i.ZERO;
                 for (int i=0;i<count;i++,pos=pos.add(step)) overlay(result,shape,pos,GridRotation.NONE,p -> true,true,n.name);

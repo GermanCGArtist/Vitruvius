@@ -44,6 +44,10 @@ public final class PythonNode {
               # @param details bool "Details" true   |   # @param bark block "Bark" "minecraft:oak_wood"
             geo.set(x, y, z, "minecraft:stone")   geo.get(x, y, z) -> block or None   geo.remove(x, y, z)
             geo.has(x, y, z)   geo.fill(x1, y1, z1, x2, y2, z2, block)   geo.clear()   geo.count()
+            terrain.has_data, loaded(x,z), surface_y, solid_y, water_y, stats(x0,z0,x1,z1)
+            alignment.stations (index,x,y,z,dx,dz,mode,half,style,previous,next,previous_dx,previous_dz)
+            alignment.zones, chunk, mode_at(i), deck_y(i), grade_steps
+            geo.role_column(x,y0,y1,z,role,name), geo.compact_roles()
             geo.role_box(x1,y1,z1,x2,y2,z2,"DIG","Pit") adds an inclusive Heavymatic box.
             geo.assign_role("DIG") converts blocks to boxes. geo.clear_roles() removes role boxes.
             geo.blocks() -> [(x, y, z, block), ...]   geo.bounds() -> (minx, miny, minz, maxx, maxy, maxz) or None
@@ -358,7 +362,8 @@ public final class PythonNode {
     }
 
     /** What a script knows about its place: the curve wired into it and which node it is, for the handles it declares. */
-    record Context(Curve curve, Origin origin) {
+    record Context(Curve curve, Origin origin, Curve.OverrideData route, AlignmentChunker.Slice slice, int limit) {
+        Context(Curve curve,Origin origin){this(curve,origin,null,null,GraphEvaluator.LIMIT);}
         static final Context NONE = new Context(Curve.EMPTY, new Origin(List.of(), ""));
     }
 
@@ -380,11 +385,13 @@ public final class PythonNode {
         PyScript py = new PyScript(BUDGET / count, taskSeed, cancelled);
         py.set("task_index", (long) index).set("task_count", (long) count).set("task_seed", (long) taskSeed);
         Geometry out = partitioned ? new Geometry() : copy(input1);
-        GeoObject geo = new GeoObject(out, false, py);
+        GeoObject geo = new GeoObject(out, false, py,context.limit());
         py.set("geo", geo);
         py.set("geo1", new GeoObject(input1, true, py));
         py.set("geo2", new GeoObject(input2, true, py));
         Curve curve = context.curve().points().isEmpty() ? null : context.curve();
+        py.set("terrain",new PythonTerrain(context.route()==null?null:context.route().terrain()));
+        py.set("alignment",new PythonTerrain.Route(context));
         py.set("curve1", curve == null ? null : new PythonAnnotations.CurveObject(curve, py));
         // a control named like one of these wins, as in scripts written before they existed
         py.set("guides", new PythonAnnotations.Guides(out.notes, context.origin(), py, new int[1]));
@@ -422,7 +429,7 @@ public final class PythonNode {
                 }
             }
         }
-        py.define("new_geo", (args, kw) -> new GeoObject(new Geometry(), false, py));
+        py.define("new_geo", (args, kw) -> new GeoObject(new Geometry(), false, py,context.limit()));
         py.define("noise", (args, kw) -> {
             double x = PyScript.num(args.get(0)), y = PyScript.num(args.get(1)), z = PyScript.num(args.get(2));
             double scale = kw.containsKey("scale") ? PyScript.num(kw.get("scale")) : args.size() > 3 ? PyScript.num(args.get(3)) : 16;
@@ -472,7 +479,10 @@ public final class PythonNode {
         final boolean readOnly;
         private final PyScript py;
 
-        GeoObject(Geometry g, boolean readOnly, PyScript py) {
+        private final int limit;
+        GeoObject(Geometry g,boolean readOnly,PyScript py){this(g,readOnly,py,GraphEvaluator.LIMIT);}
+        GeoObject(Geometry g, boolean readOnly, PyScript py,int limit) {
+            this.limit=limit;
             this.g = g == null ? new Geometry() : g;
             this.readOnly = readOnly;
             this.py = py;
@@ -518,8 +528,8 @@ public final class PythonNode {
          * block and its groups, as the Merge node does.
          */
         private void put(Vec3i p, String state, boolean keepGroups) {
-            if (g.blocks.size() >= GraphEvaluator.LIMIT && !g.blocks.containsKey(p))
-                throw new IllegalArgumentException("more than " + GraphEvaluator.LIMIT + " blocks");
+            if (g.blocks.size() >= limit && !g.blocks.containsKey(p))
+                throw new IllegalArgumentException("more than " + limit + " blocks");
             if (lastCell == null || !state.equals(lastCell.state())) lastCell = new Cell(state, null);
             if (!keepGroups) { g.put(p, lastCell); return; }
             g.cuts.remove(p);
@@ -557,13 +567,25 @@ public final class PythonNode {
                     delete(pos(a, 0, "remove"));
                     return null;
                 };
+                case "compact_roles" -> (Builtin)(a,k)->{
+                    writable("compact_roles");
+                    var merged=GraphEvaluator.compactRegions(g.regions);
+                    g.regions.clear();
+                    g.regions.addAll(merged);
+                    return null;
+                };
+                case "role_column" -> (Builtin)(a,k)->{
+                    var args=new ArrayList<Object>(List.of(a.get(0),a.get(1),a.get(3),a.get(0),a.get(2),a.get(3)));
+                    args.addAll(a.subList(4,a.size()));
+                    return ((Builtin)attribute("role_box")).call(args,k);
+                };
                 case "role_box" -> (Builtin) (a, k) -> {
                     writable("role_box");
                     var p = pos(a,0,"role_box");
                     var q = pos(a,3,"role_box");
                     var lo = new Vec3i(Math.min(p.x(),q.x()),Math.min(p.y(),q.y()),Math.min(p.z(),q.z()));
                     var hi = new Vec3i(Math.max(p.x(),q.x())+1,Math.max(p.y(),q.y())+1,Math.max(p.z(),q.z())+1);
-                    if (g.regions.size() >= GraphEvaluator.LIMIT) throw new IllegalArgumentException("Too many role boxes");
+                    if (g.regions.size() >= limit) throw new IllegalArgumentException("Too many role boxes");
                     g.regions.add(new Region(metadata(a,k,6),new Box(lo,hi)));
                     return null;
                 };
@@ -586,7 +608,7 @@ public final class PythonNode {
                     Vec3i p = pos(a, 0, "fill"), q = pos(a, 3, "fill");
                     String state = a.get(6) == null ? null : block(a.get(6));
                     long cells = (long) (Math.abs(q.x() - p.x()) + 1) * (Math.abs(q.y() - p.y()) + 1) * (Math.abs(q.z() - p.z()) + 1);
-                    if (cells > GraphEvaluator.LIMIT) throw new IllegalArgumentException("fill() covers more than " + GraphEvaluator.LIMIT + " blocks");
+                    if (cells > limit) throw new IllegalArgumentException("fill() covers more than " + limit + " blocks");
                     int visited = 0;
                     for (int x = Math.min(p.x(), q.x()); x <= Math.max(p.x(), q.x()); x++)
                         for (int y = Math.min(p.y(), q.y()); y <= Math.max(p.y(), q.y()); y++)
@@ -619,13 +641,13 @@ public final class PythonNode {
                     return new Tuple(List.of((long) b.min().x(), (long) b.min().y(), (long) b.min().z(),
                             (long) b.maxExclusive().x() - 1, (long) b.maxExclusive().y() - 1, (long) b.maxExclusive().z() - 1));
                 };
-                case "copy" -> (Builtin) (a, k) -> new GeoObject(copy(g), false, py);
+                case "copy" -> (Builtin) (a, k) -> new GeoObject(copy(g), false, py,limit);
                 case "merge" -> (Builtin) (a, k) -> {
                     writable("merge");
                     if (a.isEmpty() || !(a.getFirst() instanceof GeoObject other)) throw new IllegalArgumentException("merge(other_geo, dx=0, dy=0, dz=0)");
                     int dx = offset(a, k, 1, "dx"), dy = offset(a, k, 2, "dy"), dz = offset(a, k, 3, "dz");
                     int count = other.g.regions.size();
-                    if (g.regions.size() + count > GraphEvaluator.LIMIT) throw new IllegalArgumentException("Too many role boxes");
+                    if (g.regions.size() + count > limit) throw new IllegalArgumentException("Too many role boxes");
                     Vec3i delta = new Vec3i(dx,dy,dz);
                     for (int i=0; i<count; i++) {
                         if ((i & 4095) == 0) py.checkCancellation();

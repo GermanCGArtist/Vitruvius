@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "name": "Box",
+  "regions": [
+    {
+      "name": "Box",
+      "role": "DIG",
+      "boxes": [
+        [
+          0,
+          0,
+          0,
+          30,
+          59,
+          127
+        ]
+      ]
+    }
+  ]
+}

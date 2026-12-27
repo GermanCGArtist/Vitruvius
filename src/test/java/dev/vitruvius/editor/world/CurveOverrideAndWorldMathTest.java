@@ -114,4 +114,47 @@ class CurveOverrideAndWorldMathTest {
         assertEquals(new Vec3d(10, 76, 20), WorldCurveEditor.applyTypedDistance(anchor, 1, new Vec3d(1, 0, 0), 12));
         assertEquals(new Vec3d(10, 64, 4), WorldCurveEditor.applyTypedDistance(anchor, -1, new Vec3d(0, 0, -5), 16));
     }
+
+    @Test void surfaceElevationDragThresholdDeltaAndHandleCenterWork() {
+        // Inside (0), On top (+1), Clear floor (+2), Above soffit (+3)
+        Vec3i ground = new Vec3i(10, 63, 20);
+        Vec3i up = new Vec3i(0, 1, 0);
+        Vec3i east = new Vec3i(1, 0, 0);
+        assertEquals(new Vec3d(10, 63, 20), WorldCurveEditor.applySurfaceOffset(ground, up, 0));
+        assertEquals(new Vec3d(10, 64, 20), WorldCurveEditor.applySurfaceOffset(ground, up, 1));
+        assertEquals(new Vec3d(10, 65, 20), WorldCurveEditor.applySurfaceOffset(ground, up, 2));
+        // Side face steps +1 out along normal and extra clearance strictly up (+Y)
+        assertEquals(new Vec3d(11, 64, 20), WorldCurveEditor.applySurfaceOffset(ground, east, 2));
+        assertEquals(new Vec3d(11, 65, 20), WorldCurveEditor.applySurfaceOffset(ground, east, 3));
+
+        // Click-vs-drag threshold and delta-anchored drag
+        assertFalse(WorldCurveEditor.dragThresholdExceeded(100, 100, 103, 102, 5.0));
+        assertTrue(WorldCurveEditor.dragThresholdExceeded(100, 100, 104, 103, 5.0));
+        assertEquals(new Vec3d(15, 65, 18),
+                WorldCurveEditor.applyDeltaDrag(new Vec3d(10, 65, 20), new Vec3d(20, 64, 10), new Vec3d(25, 64, 8)));
+
+        // Handle drag anchor uses block center (+0.5)
+        assertEquals(new Vec3d(4.5, 12.5, -2.5), WorldHandleEditor.handleAnchorCenter(new Vec3d(4, 12, -3)));
+    }
+
+    @Test void closedLoopClearanceSkipsWrapAroundCorner() {
+        List<Vec3d> loop = List.of(new Vec3d(0, 5, 0), new Vec3d(20, 5, 0), new Vec3d(20, 5, 20), new Vec3d(0, 5, 20));
+        var route = dev.vitruvius.editor.workbench.Route.of(new Curve(loop, true));
+        var rules = new dev.vitruvius.editor.workbench.RouteValidator.Rules(
+                java.util.EnumSet.of(
+                        dev.vitruvius.editor.workbench.RouteValidator.Check.DUPLICATES,
+                        dev.vitruvius.editor.workbench.RouteValidator.Check.RETRACE,
+                        dev.vitruvius.editor.workbench.RouteValidator.Check.OVERLAP,
+                        dev.vitruvius.editor.workbench.RouteValidator.Check.CROSSING,
+                        dev.vitruvius.editor.workbench.RouteValidator.Check.CLEARANCE),
+                0, 2, dev.vitruvius.editor.workbench.Diagnostic.Severity.ERROR);
+        var findings = dev.vitruvius.editor.workbench.RouteValidator.check(route, rules, null);
+        assertTrue(findings.isEmpty(), () -> "Expected no wrap-around clearance error, got: " + findings);
+
+        // Genuine narrow pinched loop (1 block between opposite sides) is still flagged
+        List<Vec3d> pinch = List.of(new Vec3d(0, 5, 0), new Vec3d(20, 5, 0), new Vec3d(20, 5, 1), new Vec3d(0, 5, 1));
+        var pinchFindings = dev.vitruvius.editor.workbench.RouteValidator.check(
+                dev.vitruvius.editor.workbench.Route.of(new Curve(pinch, true)), rules, null);
+        assertFalse(pinchFindings.isEmpty());
+    }
 }

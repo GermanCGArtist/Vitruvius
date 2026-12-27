@@ -536,6 +536,12 @@ public final class EditorSession {
     }
 
     private final AssemblyBounds.Env boundsEnv = new AssemblyBounds.Env() {
+        @Override public AssemblyBounds.Linked components(ObjectNode o,Path base){
+            if(!o.autoGroupByMaterial() && !o.extra().has("componentRules")) return null;
+            var file=fileOf(o,base);
+            var parts=dev.vitruvius.editor.mc.MaterialParts.parts(o,file);
+            return parts.isEmpty()?null:new AssemblyBounds.Linked(new java.util.ArrayList<>(parts),file.getParent());
+        }
         @Override
         public Vec3i size(ObjectNode o, Path base) {
             Path f = fileOf(o, base);

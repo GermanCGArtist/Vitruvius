@@ -20,6 +20,8 @@ public final class PythonCompletion {
     public record Snippet(String name, String description, String code) {}
 
     public static final List<Item> GEO_WRITABLE = List.of(
+            method("role_column","role_column(x,y0,y1,z,role,name)","Inclusive earthworks column."),
+            method("compact_roles","compact_roles()","Merge adjacent matching boxes."),
             method("set", "set(x, y, z, block)", "Place a block at integer coordinates (x, y, z)."),
             method("get", "get(x, y, z) -> str | None", "Return the block state string at (x, y, z), or None if empty."),
             method("has", "has(x, y, z) -> bool", "Return True if a block exists at (x, y, z)."),
@@ -92,6 +94,8 @@ public final class PythonCompletion {
     );
 
     public static final List<Item> GLOBALS_AND_BUILTINS = List.of(
+            global("terrain","Terrain","Saved terrain columns."),
+            global("alignment","Alignment","Orthogonal route."),
             global("geo", "Geometry", "Output geometry (starts as a writable copy of Input 1)."),
             global("geo1", "Geometry (read-only)", "Input 1 geometry (read-only)."),
             global("geo2", "Geometry (read-only)", "Input 2 geometry (read-only)."),
@@ -772,6 +776,8 @@ public final class PythonCompletion {
 
     private static List<Item> memberCandidates(String objName, String text) {
         return switch (objName) {
+            case "terrain" -> List.of("has_data","loaded","solid_y","surface_y","water_y","stats").stream().map(n->global(n,"","Terrain query")).toList();
+            case "alignment" -> List.of("stations","zones","chunk","mode_at","deck_y","grade_steps").stream().map(n->global(n,"","Route query")).toList();
             case "geo" -> GEO_WRITABLE;
             case "geo1", "geo2" -> GEO_READONLY;
             case "math" -> MATH_MEMBERS;

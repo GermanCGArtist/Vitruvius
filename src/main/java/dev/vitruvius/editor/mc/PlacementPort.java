@@ -12,6 +12,8 @@ import java.util.Set;
  * use a fake. No Minecraft types here.
  */
 public interface PlacementPort {
+    default boolean componentLayers(){return false;}
+    default void component(String id,boolean visible){}
     /**
      * Creates a placement of this file and returns its hash id, or null when the file cannot be loaded.
      *

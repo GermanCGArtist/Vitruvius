@@ -23,7 +23,7 @@
 top_mode      = number_input      name="Mode"                integer=true value=0  paramUi.min=0  paramUi.max=5     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="0=Straight, 1=90 deg Turn, 2=Straight+Open Caps, 3=Outer Corner, 4=Inner Corner, 5=Filled End Caps (Abutment)."
 top_cap_ends  = number_input      name="Cap_Ends"            integer=true value=0  paramUi.min=0  paramUi.max=2     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="For Mode 5: 0=Both ends capped, 1=Start (-X) only, 2=End (+X) only."
 top_mirror    = number_input      name="Mirror"              integer=true value=1  paramUi.min=0  paramUi.max=1     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="1=Mirror embankment across Center_Width (Modes 0 and 2), 0=Single side."
-top_length    = number_input      name="Length"              integer=true value=16 paramUi.min=1  paramUi.max=256   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Straight segment length (Modes 0, 2, and 5)."
+top_length    = number_input      name="Length"              integer=true value=16 paramUi.min=1  paramUi.max=512   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Straight segment length (Modes 0, 2, and 5)."
 top_leg_a     = number_input      name="Leg_A_Length"        integer=true value=8  paramUi.min=0  paramUi.max=128   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Approach leg length along +X in 90 deg Turn mode."
 top_leg_b     = number_input      name="Leg_B_Length"        integer=true value=8  paramUi.min=0  paramUi.max=128   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Approach leg length along +Z in 90 deg Turn mode."
 top_width     = number_input      name="Center_Width"        integer=true value=5  paramUi.min=0  paramUi.max=64    paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Corridor gap width between mirrored embankments (road/railway)."
@@ -36,7 +36,7 @@ top_cut_top   = number_input      name="Cutout_Top_Inset"    integer=true value=
 top_cut_offz  = number_input      name="Cutout_Offset_Z"     integer=true value=0  paramUi.min=-32 paramUi.max=32   paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Shift cutout off-center along Z."
 top_cut_dep   = number_input      name="Cutout_Depth"        integer=true value=0  paramUi.min=0  paramUi.max=64    paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Cutout depth inward from toe (0 = full end-cap depth D)."
 
-top_height    = number_input      name="Height"              integer=true value=8  paramUi.min=2  paramUi.max=32    paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Embankment height (8 matches reference screenshots)."
+top_height    = number_input      name="Height"              integer=true value=8  paramUi.min=2  paramUi.max=64    paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Embankment height (8 matches reference screenshots)."
 top_run       = number_input      name="Step_Run"            integer=true value=1  paramUi.min=1  paramUi.max=4     paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Horizontal blocks per vertical step (1 = 45 deg slope)."
 top_shoulder  = number_input      name="Shoulder_Width"      integer=true value=0  paramUi.min=0  paramUi.max=16    paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Extra flat top row between slope crest and center gap."
 top_bevel     = number_input      name="Corner_Bevel"        integer=true value=1  paramUi.min=0  paramUi.max=2     paramUi.step=1 paramUi.folder="Profile"   paramUi.tooltip="Outer corner style: 0=Sharp square, 1=Screenshot 1-block notch, 2=Rounded quarter-cone."
@@ -57,7 +57,7 @@ enter hda fresh
   p_mode     = number_input      name="Mode"                integer=true value=0  paramUi.min=0  paramUi.max=5     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="0=Straight, 1=90 deg Turn, 2=Straight+Open Caps, 3=Outer Corner, 4=Inner Corner, 5=Filled End Caps (Abutment)."
   p_cap_ends = number_input      name="Cap_Ends"            integer=true value=0  paramUi.min=0  paramUi.max=2     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="For Mode 5: 0=Both ends capped, 1=Start (-X) only, 2=End (+X) only."
   p_mirror   = number_input      name="Mirror"              integer=true value=1  paramUi.min=0  paramUi.max=1     paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="1=Mirror embankment across Center_Width (Modes 0 and 2), 0=Single side."
-  p_length   = number_input      name="Length"              integer=true value=16 paramUi.min=1  paramUi.max=256   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Straight segment length (Modes 0, 2, and 5)."
+  p_length   = number_input      name="Length"              integer=true value=16 paramUi.min=1  paramUi.max=512   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Straight segment length (Modes 0, 2, and 5)."
   p_leg_a    = number_input      name="Leg_A_Length"        integer=true value=8  paramUi.min=0  paramUi.max=128   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Approach leg length along +X in 90 deg Turn mode."
   p_leg_b    = number_input      name="Leg_B_Length"        integer=true value=8  paramUi.min=0  paramUi.max=128   paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Approach leg length along +Z in 90 deg Turn mode."
   p_width    = number_input      name="Center_Width"        integer=true value=5  paramUi.min=0  paramUi.max=64    paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Corridor gap width between mirrored embankments (road/railway)."
@@ -71,7 +71,7 @@ enter hda fresh
   p_cut_dep  = number_input      name="Cutout_Depth"        integer=true value=0  paramUi.min=0  paramUi.max=64    paramUi.step=1 paramUi.folder="Cutout"    paramUi.unit="blocks" paramUi.tooltip="Cutout depth inward from toe (0 = full end-cap depth D)."
   p_cut_geo  = geometry_input    name="Cutout_Geometry"
 
-  p_height   = number_input      name="Height"              integer=true value=8  paramUi.min=2  paramUi.max=32    paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Embankment height (8 matches reference screenshots)."
+  p_height   = number_input      name="Height"              integer=true value=8  paramUi.min=2  paramUi.max=64    paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Embankment height (8 matches reference screenshots)."
   p_run      = number_input      name="Step_Run"            integer=true value=1  paramUi.min=1  paramUi.max=4     paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Horizontal blocks per vertical step (1 = 45 deg slope)."
   p_shoulder = number_input      name="Shoulder_Width"      integer=true value=0  paramUi.min=0  paramUi.max=16    paramUi.step=1 paramUi.folder="Profile"   paramUi.unit="blocks" paramUi.tooltip="Extra flat top row between slope crest and center gap."
   p_bevel    = number_input      name="Corner_Bevel"        integer=true value=1  paramUi.min=0  paramUi.max=2     paramUi.step=1 paramUi.folder="Profile"   paramUi.tooltip="Outer corner style: 0=Sharp square, 1=Screenshot 1-block notch, 2=Rounded quarter-cone."
@@ -118,12 +118,14 @@ enter hda fresh
     connect ss_sw   -> rep_sl.Shoulder_Width
     connect ss_surf -> rep_sl.Surface_Block
 
-    ss_grp  = group     name="Tag_Slice_Surface" geometry=rep_sl group="dam_surface" percent=100
+    ss_sgrp = group     name="Tag_Slice_EmbSurf" geometry=rep_sl group="Embankment/Surface" percent=100
+    ss_grp  = group     name="Tag_Slice_Surface" geometry=ss_sgrp group="dam_surface" percent=100
     ss_rep  = replace   name="Slice_To_Backing"  geometry=rep_sl match="" block=ss_bblk percent=100 keepProperties=false
     ss_arr  = array     name="Slice_Back_Layers" geometry=ss_rep step=[0,-1,0] count=ss_thk
     ss_dwn  = transform name="Slice_Back_Down"   geometry=ss_arr offset=[0,-1,0]
     ss_clp  = clip      name="Slice_Clip_Y0"     geometry=ss_dwn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
-    ss_out  = merge     name="Slice_With_Back"   upper=ss_grp lower=ss_clp
+    ss_bgrp = group     name="Tag_Slice_Backing" geometry=ss_clp group="Embankment/Backing" percent=100
+    ss_out  = merge     name="Slice_With_Back"   upper=ss_grp lower=ss_bgrp
     output ss_out
     arrange
   leave
@@ -258,12 +260,14 @@ enter hda fresh
     connect oc_bev  -> rep_oc.Corner_Bevel
     connect oc_surf -> rep_oc.Surface_Block
 
-    oc_grp = group     name="Tag_Outer_Surface" geometry=rep_oc group="dam_surface" percent=100
+    oc_sgrp = group     name="Tag_Outer_EmbSurf" geometry=rep_oc group="Embankment/Surface" percent=100
+    oc_grp = group     name="Tag_Outer_Surface" geometry=oc_sgrp group="dam_surface" percent=100
     oc_rep = replace   name="Outer_To_Backing"  geometry=rep_oc match="" block=oc_bblk percent=100 keepProperties=false
     oc_arr = array     name="Outer_Back_Layers" geometry=oc_rep step=[0,-1,0] count=oc_thk
     oc_dwn = transform name="Outer_Back_Down"   geometry=oc_arr offset=[0,-1,0]
     oc_clp = clip      name="Outer_Clip_Y0"     geometry=oc_dwn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
-    oc_out = merge     name="Outer_With_Back"   upper=oc_grp lower=oc_clp
+    oc_bgrp = group     name="Tag_Outer_Backing" geometry=oc_clp group="Embankment/Backing" percent=100
+    oc_out = merge     name="Outer_With_Back"   upper=oc_grp lower=oc_bgrp
     output oc_out
     arrange
   leave
@@ -325,12 +329,14 @@ enter hda fresh
     connect ic_sw   -> rep_ic.Shoulder_Width
     connect ic_surf -> rep_ic.Surface_Block
 
-    ic_grp = group     name="Tag_Inner_Surface" geometry=rep_ic group="dam_surface" percent=100
+    ic_sgrp = group     name="Tag_Inner_EmbSurf" geometry=rep_ic group="Embankment/Surface" percent=100
+    ic_grp = group     name="Tag_Inner_Surface" geometry=ic_sgrp group="dam_surface" percent=100
     ic_rep = replace   name="Inner_To_Backing"  geometry=rep_ic match="" block=ic_bblk percent=100 keepProperties=false
     ic_arr = array     name="Inner_Back_Layers" geometry=ic_rep step=[0,-1,0] count=ic_thk
     ic_dwn = transform name="Inner_Back_Down"   geometry=ic_arr offset=[0,-1,0]
     ic_clp = clip      name="Inner_Clip_Y0"     geometry=ic_dwn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
-    ic_out = merge     name="Inner_With_Back"   upper=ic_grp lower=ic_clp
+    ic_bgrp = group     name="Tag_Inner_Backing" geometry=ic_clp group="Embankment/Backing" percent=100
+    ic_out = merge     name="Inner_With_Back"   upper=ic_grp lower=ic_bgrp
     output ic_out
     arrange
   leave
@@ -361,12 +367,14 @@ enter hda fresh
   m0_dbx  = shape     name="M0_Deck_Box"   shape=BOX size=m0_dsz block=p_surface fill=p_surface
   m0_dov  = vector    name="M0_Deck_Off"   x=0 y=hm1 z=d_val
   m0_dpos = transform name="M0_Deck_Pos"   geometry=m0_dbx offset=m0_dov
-  m0_dgrp = group     name="M0_Deck_Tag"   geometry=m0_dpos group="dam_surface" percent=100
+  m0_dsgrp = group     name="M0_Deck_EmbTag" geometry=m0_dpos group="Embankment/Surface" percent=100
+  m0_dgrp = group     name="M0_Deck_Tag"   geometry=m0_dsgrp group="dam_surface" percent=100
   m0_drep = replace   name="M0_Deck_Rep"   geometry=m0_dpos match="" block=p_back_blk percent=100 keepProperties=false
   m0_darr = array     name="M0_Deck_BLyr"  geometry=m0_drep step=[0,-1,0] count=p_backing
   m0_ddwn = transform name="M0_Deck_BDwn"  geometry=m0_darr offset=[0,-1,0]
   m0_dclp = clip      name="M0_Deck_BClp"  geometry=m0_ddwn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
-  m0_dfll = merge     name="M0_Deck_Full"  upper=m0_dgrp lower=m0_dclp
+  m0_dbgrp = group     name="M0_Deck_BackTag" geometry=m0_dclp group="Embankment/Backing" percent=100
+  m0_dfll = merge     name="M0_Deck_Full"  upper=m0_dgrp lower=m0_dbgrp
   m0_dgat = array     name="M0_Deck_Gate"  geometry=m0_dfll step=[0,0,0] count=m0_dkan
 
   mode0_straight = merge name="Mode0_Straight" m0_s1 m0_s2g m0_dgat
@@ -410,12 +418,14 @@ enter hda fresh
   m1_db_p   = transform name="M1_DeckB_Pos" geometry=m1_db_bx offset=m1_db_ov
 
   m1_d_srf  = merge     name="M1_Deck_Surf" upper=m1_db_p lower=m1_da_p
-  m1_d_grp  = group     name="M1_Deck_Tag"  geometry=m1_d_srf group="dam_surface" percent=100
+  m1_dsgrp  = group     name="M1_Deck_EmbTag" geometry=m1_d_srf group="Embankment/Surface" percent=100
+  m1_d_grp  = group     name="M1_Deck_Tag"  geometry=m1_dsgrp group="dam_surface" percent=100
   m1_d_rep  = replace   name="M1_Deck_Rep"  geometry=m1_d_srf match="" block=p_back_blk percent=100 keepProperties=false
   m1_d_arr  = array     name="M1_Deck_BLyr" geometry=m1_d_rep step=[0,-1,0] count=p_backing
   m1_d_dwn  = transform name="M1_Deck_BDwn" geometry=m1_d_arr offset=[0,-1,0]
   m1_d_clp  = clip      name="M1_Deck_BClp" geometry=m1_d_dwn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
-  m1_d_fll  = merge     name="M1_Deck_Full" upper=m1_d_grp lower=m1_d_clp
+  m1_dbgrp  = group     name="M1_Deck_BackTag" geometry=m1_d_clp group="Embankment/Backing" percent=100
+  m1_d_fll  = merge     name="M1_Deck_Full" upper=m1_d_grp lower=m1_dbgrp
   m1_d_gat  = array     name="M1_Deck_Gate" geometry=m1_d_fll step=[0,0,0] count=m1_dk_on
 
   mode1_turn = merge name="Mode1_Turn_90" sub_outer m1_oa m1_ob m1_ic m1_ia m1_ib m1_d_gat
@@ -445,12 +455,14 @@ enter hda fresh
   m2_d_bx  = shape     name="M2_Deck_Box" shape=BOX size=m2_d_sz block=p_surface fill=p_surface
   m2_d_ov  = vector    name="M2_Deck_Off" x=0 y=hm1 z=d_val
   m2_d_pos = transform name="M2_Deck_Pos" geometry=m2_d_bx offset=m2_d_ov
-  m2_d_grp = group     name="M2_Deck_Tag" geometry=m2_d_pos group="dam_surface" percent=100
+  m2_dsgrp = group     name="M2_Deck_EmbTag" geometry=m2_d_pos group="Embankment/Surface" percent=100
+  m2_d_grp = group     name="M2_Deck_Tag" geometry=m2_dsgrp group="dam_surface" percent=100
   m2_d_rep = replace   name="M2_Deck_Rep" geometry=m2_d_pos match="" block=p_back_blk percent=100 keepProperties=false
   m2_d_arr = array     name="M2_Deck_BLy" geometry=m2_d_rep step=[0,-1,0] count=p_backing
   m2_d_dwn = transform name="M2_Deck_BDw" geometry=m2_d_arr offset=[0,-1,0]
   m2_d_clp = clip      name="M2_Deck_BCl" geometry=m2_d_dwn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
-  m2_d_fll = merge     name="M2_Deck_Fll" upper=m2_d_grp lower=m2_d_clp
+  m2_dbgrp = group     name="M2_Deck_BackTag" geometry=m2_d_clp group="Embankment/Backing" percent=100
+  m2_d_fll = merge     name="M2_Deck_Fll" upper=m2_d_grp lower=m2_dbgrp
   m2_d_gat = array     name="M2_Deck_Gat" geometry=m2_d_fll step=[0,0,0] count=m0_dkan
 
   mode2_caps = merge name="Mode2_Straight_Caps" m2_fl m2_s1 m2_fr m2_bkg m2_d_gat

@@ -1,0 +1,691 @@
+# Manhattan Bot Base (Elevated Geometric Stilts Edition)
+# 100% NATIVE VITRUVIUS NODES — ZERO PYTHON!
+# Building materials: ONLY minecraft:smooth_stone, minecraft:stone (and minecraft:stone_stairs)
+# Lighting: minecraft:torch / minecraft:wall_torch (no sea lanterns)
+# No glass windows; solid 3-block-tall walls ONLY on Story 1 (empty lobby).
+# Ops Hub (Supply/Return/Scaffold/Material/Smelting) elevated to Story 2.
+# Sits on adjustable stilts (Stilt_Length) with extended Midtown-safe dual staircases.
+
+# ==============================================================================
+# 1. TOP-LEVEL PARAMETERS (edit these sliders right in the graph!)
+# ==============================================================================
+stilt_len    = number name="Stilt_Length" integer=true value=8
+bed_stories  = number name="Bed_Stories"  integer=true value=1
+dump_stories = number name="Dump_Stories" integer=true value=6
+
+# ==============================================================================
+# 2. REUSABLE STAIRWELL ASSEMBLY (NW corner, 3-wide switchback, 7 clear headroom)
+# ==============================================================================
+stair_nw = assembly name="Stairwell_8"
+enter stair_nw fresh
+  # Flight 1: x=4..7, y=0..3, z=1..3 (facing east, bottom half -> maxY=1.0, Midtown safe)
+  s1_blk = block name="Stair_East" block="minecraft:stone_stairs[facing=east,half=bottom]"
+  s1_w   = array name="Flight1_3Wide" geometry=s1_blk step=[0,0,1] count=3
+  s1_row = array name="Flight1_Steps" geometry=s1_w step=[1,1,0] count=4
+  s1     = transform name="Flight1_Pos" geometry=s1_row offset=[4,0,1]
+
+  # Mid Landing: 3x7 flat stone platform at y=3 (feet y=4) + torch
+  ml_box = shape name="MidLanding_Box" shape=BOX size=[3,1,7] block="minecraft:stone" fill="minecraft:stone"
+  ml     = transform name="MidLanding_Pos" geometry=ml_box offset=[8,3,1]
+  mt_blk = block name="MidTorch_Blk" block="minecraft:torch"
+  mt     = transform name="MidTorch_Pos" geometry=mt_blk offset=[9,4,4]
+
+  # Center 1-wide smooth_stone divider wall separating Flight 1 & Flight 2 (no sideways drops)
+  dv_box = shape name="Divider_Box" shape=BOX size=[4,8,1] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  dv     = transform name="Divider_Pos" geometry=dv_box offset=[4,0,4]
+
+  # Flight 2: x=7..5, y=4..6, z=5..7 (facing west) + flush top full-block step at x=4, y=7
+  s2_blk = block name="Stair_West" block="minecraft:stone_stairs[facing=west,half=bottom]"
+  s2_w   = array name="Flight2_3Wide" geometry=s2_blk step=[0,0,1] count=3
+  s2_row = array name="Flight2_Steps" geometry=s2_w step=[-1,1,0] count=3
+  s2     = transform name="Flight2_Pos" geometry=s2_row offset=[7,4,5]
+  ts_box = shape name="TopStep_Box" shape=BOX size=[1,1,3] block="minecraft:stone" fill="minecraft:stone"
+  ts     = transform name="TopStep_Pos" geometry=ts_box offset=[4,7,5]
+
+  # Outer smooth_stone safety enclosure walls (z=8 and x=11)
+  og1_b  = shape name="Guard_Z8_Box" shape=BOX size=[8,8,1] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  og1    = transform name="Guard_Z8_Pos" geometry=og1_b offset=[4,0,8]
+  og2_b  = shape name="Guard_X11_Box" shape=BOX size=[1,8,8] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  og2    = transform name="Guard_X11_Pos" geometry=og2_b offset=[11,0,1]
+
+  m1 = merge upper=ml lower=s1
+  m2 = merge upper=mt lower=m1
+  m3 = merge upper=dv lower=m2
+  m4 = merge upper=s2 lower=m3
+  m5 = merge upper=ts lower=m4
+  m6 = merge upper=og1 lower=m5
+  m7 = merge upper=og2 lower=m6
+  output m7
+  arrange
+leave
+
+# Dual opposing stairwells (NW + 180-deg rotated SE copy)
+stair_se = transform name="Stairwell_SE" geometry=stair_nw turns=2 offset=[31,0,31]
+dual_stairs = merge name="Dual_Stairs_8" upper=stair_se lower=stair_nw
+
+# ==============================================================================
+# 3. REUSABLE FLOOR SLAB (32x1x32 stone + smooth_stone girder grid + stair cutouts)
+# ==============================================================================
+slab_unit = assembly name="Slab_With_Cutouts"
+enter slab_unit fresh
+  base_s = shape name="Stone_Slab" shape=BOX size=[32,1,32] block="minecraft:stone" fill="minecraft:stone"
+
+  # Smooth stone perimeter frame (1-wide border)
+  pf = shape name="Perimeter_Frame" shape=FRAME size=[32,1,32] thickness=1 block="minecraft:smooth_stone" fill=""
+
+  # Geometric smooth_stone structural cross-beams matching column grid (0, 7, 13, 18, 24, 31)
+  bx = shape name="Beam_X" shape=BOX size=[32,1,1] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  bx1 = transform name="Beam_X_7"  geometry=bx offset=[0,0,7]
+  bx2 = transform name="Beam_X_13" geometry=bx offset=[0,0,13]
+  bx3 = transform name="Beam_X_18" geometry=bx offset=[0,0,18]
+  bx4 = transform name="Beam_X_24" geometry=bx offset=[0,0,24]
+
+  bz = shape name="Beam_Z" shape=BOX size=[1,1,32] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  bz1 = transform name="Beam_Z_7"  geometry=bz offset=[7,0,0]
+  bz2 = transform name="Beam_Z_13" geometry=bz offset=[13,0,0]
+  bz3 = transform name="Beam_Z_18" geometry=bz offset=[18,0,0]
+  bz4 = transform name="Beam_Z_24" geometry=bz offset=[24,0,0]
+
+  # Stairwell floor cutouts (NW: x=4..10, z=1..7  |  SE: x=21..27, z=24..30)
+  cnw_b = shape name="Cut_NW_Box" shape=BOX size=[7,1,7] block="minecraft:stone" fill="minecraft:stone"
+  cnw   = transform name="Cut_NW_Pos" geometry=cnw_b offset=[4,0,1]
+  cse_b = shape name="Cut_SE_Box" shape=BOX size=[7,1,7] block="minecraft:stone" fill="minecraft:stone"
+  cse   = transform name="Cut_SE_Pos" geometry=cse_b offset=[21,0,24]
+
+  m1 = merge upper=pf  lower=base_s
+  m2 = merge upper=bx1 lower=m1
+  m3 = merge upper=bx2 lower=m2
+  m4 = merge upper=bx3 lower=m3
+  m5 = merge upper=bx4 lower=m4
+  m6 = merge upper=bz1 lower=m5
+  m7 = merge upper=bz2 lower=m6
+  m8 = merge upper=bz3 lower=m7
+  m9 = merge upper=bz4 lower=m8
+  c1 = cut name="Cut_NW_Stair" geometry=m9 cutter=cnw
+  c2 = cut name="Cut_SE_Stair" geometry=c1 cutter=cse
+  output c2
+  arrange
+leave
+
+# ==============================================================================
+# 4. REUSABLE GEOMETRIC SMOOTH_STONE GIRDER CAGE (Stories 2..top — NO walls, NO glass!)
+# ==============================================================================
+girder_cage = assembly name="Girder_Cage_Story"
+enter girder_cage fresh
+  slab_in = object_merge name="Ref_Slab" path="../Slab_With_Cutouts"
+  slab    = transform name="Slab_At_Y_Minus1" geometry=slab_in offset=[0,-1,0]
+
+  # Perimeter 2-high smooth_stone safety rail/curb (prevents falls, zero solid upper walls!)
+  rail_b = shape name="Safety_Rail_2H" shape=BOX size=[32,2,32] block="minecraft:smooth_stone" fill=""
+  rail_c = shape name="Rail_Hollow_Cut" shape=BOX size=[30,2,30] block="minecraft:stone" fill="minecraft:stone"
+  rail_cp = transform name="Rail_Cut_Pos" geometry=rail_c offset=[1,0,1]
+  rail   = cut name="Safety_Rail" geometry=rail_b cutter=rail_cp
+
+  # Upper geometric horizontal ring girder at y=6 (7 clear blocks: y=0..6, slab at y=7!)
+  topg_b = shape name="Top_Girder_Box" shape=BOX size=[32,1,32] block="minecraft:smooth_stone" fill=""
+  topg_c = shape name="Top_Hollow_Cut" shape=BOX size=[30,1,30] block="minecraft:stone" fill="minecraft:stone"
+  topg_cp = transform name="Top_Cut_Pos" geometry=topg_c offset=[1,0,1]
+  topg_r = cut name="Top_Ring_Girder" geometry=topg_b cutter=topg_cp
+  topg   = transform name="Top_Ring_Pos" geometry=topg_r offset=[0,6,0]
+
+  # Primary symmetric geometric smooth_stone columns matching slab grid (0, 7, 13, 18, 24, 31)
+  col_b  = shape name="Col_8H" shape=BOX size=[1,8,1] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  pc_x0 = transform name="PCol_0N"  geometry=col_b offset=[0,0,0]
+  pc_x1 = transform name="PCol_7N"  geometry=col_b offset=[7,0,0]
+  pc_x2 = transform name="PCol_13N" geometry=col_b offset=[13,0,0]
+  pc_x3 = transform name="PCol_18N" geometry=col_b offset=[18,0,0]
+  pc_x4 = transform name="PCol_24N" geometry=col_b offset=[24,0,0]
+  pc_x5 = transform name="PCol_31N" geometry=col_b offset=[31,0,0]
+  px_n0 = merge upper=pc_x1 lower=pc_x0
+  px_n  = merge upper=pc_x2 lower=px_n0
+  px_n2 = merge upper=pc_x3 lower=px_n
+  px_n3 = merge upper=pc_x4 lower=px_n2
+  px_n4 = merge upper=pc_x5 lower=px_n3
+  px_s  = transform name="PCols_S" geometry=px_n4 offset=[0,0,31]
+  pz_w  = transform name="PCols_W" geometry=px_n4 turns=1 offset=[0,0,0]
+  pz_e  = transform name="PCols_E" geometry=pz_w offset=[31,0,0]
+
+  # Geometric upper diagonal-free collar girder at y=4 (mid-height horizontal chord around bays)
+  midg_b = shape name="Mid_Girder_Box" shape=BOX size=[32,1,32] block="minecraft:smooth_stone" fill=""
+  midg_c = shape name="Mid_Hollow_Cut" shape=BOX size=[30,1,30] block="minecraft:stone" fill="minecraft:stone"
+  midg_cp = transform name="Mid_Cut_Pos" geometry=midg_c offset=[1,0,1]
+  midg_r = cut name="Mid_Ring_Girder" geometry=midg_b cutter=midg_cp
+  midg   = transform name="Mid_Ring_Pos" geometry=midg_r offset=[0,4,0]
+
+  # Stairwell interior 2-high smooth_stone safety guardrails (around cutout in floor below!)
+  gn1_b = shape name="Guard_NW_Z8" shape=BOX size=[8,2,1] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  gn1   = transform name="Guard_NW_Z8_P" geometry=gn1_b offset=[4,0,8]
+  gn2_b = shape name="Guard_NW_X11" shape=BOX size=[1,2,8] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  gn2   = transform name="Guard_NW_X11_P" geometry=gn2_b offset=[11,0,1]
+  gn3_b = shape name="Guard_NW_Div" shape=BOX size=[4,2,1] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  gn3   = transform name="Guard_NW_Div_P" geometry=gn3_b offset=[4,0,4]
+  gnw_1 = merge upper=gn2 lower=gn1
+  gnw   = merge upper=gn3 lower=gnw_1
+  gse   = transform name="Guard_SE" geometry=gnw turns=2 offset=[31,0,31]
+
+  # Torches (zero sea lanterns!): guardrail corners + floor perimeter + spine grid
+  tb    = block name="Torch_Blk" block="minecraft:torch"
+  tnw   = transform name="Torch_NW_Guard" geometry=tb offset=[11,2,8]
+  tse   = transform name="Torch_SE_Guard" geometry=tb offset=[20,2,23]
+  t_ax  = array name="Torch_Grid_X" geometry=tb step=[6,0,0] count=5
+  t_az  = array name="Torch_Grid_Z" geometry=t_ax step=[0,0,6] count=5
+  t_pos = transform name="Torch_Grid_Pos" geometry=t_az offset=[2,0,2]
+  # Remove torches inside stairwell cutouts & chest/bed overlap? Floor torches at safety rail y=2!
+  t_rn  = array name="Torch_Rail_N" geometry=tb step=[6,0,0] count=6
+  t_rn2 = transform name="Torch_Rail_N_P" geometry=t_rn offset=[0,2,0]
+  t_rs  = transform name="Torch_Rail_S_P" geometry=t_rn offset=[0,2,31]
+  t_rw  = array name="Torch_Rail_W" geometry=tb step=[0,0,6] count=6
+  t_rw2 = transform name="Torch_Rail_W_P" geometry=t_rw offset=[0,2,0]
+  t_re  = transform name="Torch_Rail_E_P" geometry=t_rw offset=[31,2,0]
+  # Spine floor torches (every 5 blocks along center spine x=14 and x=17)
+  t_sp  = array name="Torch_Spine" geometry=tb step=[0,0,5] count=6
+  t_sp1 = transform name="Torch_Spine_W" geometry=t_sp offset=[14,0,2]
+  t_sp2 = transform name="Torch_Spine_E" geometry=t_sp offset=[17,0,2]
+
+  # Floor landing wall signs (NW + SE guardrail faces)
+  snw_b = block name="Sign_NW_Blk" block="minecraft:oak_wall_sign[facing=south]"
+  snw   = transform name="Sign_NW_Pos" geometry=snw_b offset=[10,1,9]
+  sse_b = block name="Sign_SE_Blk" block="minecraft:oak_wall_sign[facing=north]"
+  sse   = transform name="Sign_SE_Pos" geometry=sse_b offset=[21,1,22]
+
+  # 1 crafting table + sign on every story
+  ct_b  = block name="Craft_Blk" block="minecraft:crafting_table"
+  ct    = transform name="Craft_Pos" geometry=ct_b offset=[15,0,15]
+  cs_b  = block name="Craft_Sign_Blk" block="minecraft:oak_sign[rotation=0]"
+  cs    = transform name="Craft_Sign_Pos" geometry=cs_b offset=[15,1,15]
+
+  m1  = merge upper=rail  lower=slab
+  m2  = merge upper=topg  lower=m1
+  m3  = merge upper=midg  lower=m2
+  m4  = merge upper=px_n4 lower=m3
+  m5  = merge upper=px_s  lower=m4
+  m6  = merge upper=pz_w  lower=m5
+  m7  = merge upper=pz_e  lower=m6
+  m8  = merge upper=gnw   lower=m7
+  m9  = merge upper=gse   lower=m8
+  m10 = merge upper=tnw   lower=m9
+  m11 = merge upper=tse   lower=m10
+  m12 = merge upper=t_rn2 lower=m11
+  m13 = merge upper=t_rs  lower=m12
+  m14 = merge upper=t_rw2 lower=m13
+  m15 = merge upper=t_re  lower=m14
+  m16 = merge upper=t_sp1 lower=m15
+  m17 = merge upper=t_sp2 lower=m16
+  m18 = merge upper=snw   lower=m17
+  m19 = merge upper=sse   lower=m18
+  m20 = merge upper=ct    lower=m19
+  m21 = merge upper=cs    lower=m20
+  output m21
+  arrange
+leave
+
+# ==============================================================================
+# 5. STORY 1 — EMPTY ENTRY LOBBY (3-block-tall walls ONLY here + girder top!)
+# ==============================================================================
+story1 = assembly name="Story1_EmptyLobby"
+enter story1 fresh
+  slab_in = object_merge name="Ref_Slab" path="../Slab_With_Cutouts"
+  slab    = transform name="Slab_Y_Minus1" geometry=slab_in offset=[0,-1,0]
+
+  # ONLY solid walls on the entire building: 3 blocks tall (y=0,1,2) in minecraft:stone
+  w_box   = shape name="Wall_3H_Box" shape=BOX size=[32,3,32] block="minecraft:stone" fill=""
+  w_in    = shape name="Wall_3H_Hollow" shape=BOX size=[30,3,30] block="minecraft:stone" fill="minecraft:stone"
+  w_in_p  = transform name="Wall_Hollow_P" geometry=w_in offset=[1,0,1]
+  walls3  = cut name="Walls_3H" geometry=w_box cutter=w_in_p
+
+  # Cut 4 open 4-wide x 3-high cardinal entrances (zero doors!)
+  d_ns_b  = shape name="Door_NS_Cut" shape=BOX size=[4,3,32] block="minecraft:stone" fill="minecraft:stone"
+  d_ns    = transform name="Door_NS_P" geometry=d_ns_b offset=[14,0,0]
+  d_ew_b  = shape name="Door_EW_Cut" shape=BOX size=[32,3,4] block="minecraft:stone" fill="minecraft:stone"
+  d_ew    = transform name="Door_EW_P" geometry=d_ew_b offset=[0,0,14]
+  wc1     = cut name="Walls_Cut_NS" geometry=walls3 cutter=d_ns
+  wc2     = cut name="Walls_Cut_All" geometry=wc1 cutter=d_ew
+
+  # Rail thresholds across all 4 cardinal entrances (AIR collision to Midtown, deters mobs)
+  r_ew_b  = block name="Rail_EW" block="minecraft:rail[shape=east_west]"
+  r_ew_4  = array name="Rail_EW_4" geometry=r_ew_b step=[1,0,0] count=4
+  r_n     = transform name="Rail_N" geometry=r_ew_4 offset=[14,0,0]
+  r_s     = transform name="Rail_S" geometry=r_ew_4 offset=[14,0,31]
+  r_ns_b  = block name="Rail_NS" block="minecraft:rail[shape=north_south]"
+  r_ns_4  = array name="Rail_NS_4" geometry=r_ns_b step=[0,0,1] count=4
+  r_w     = transform name="Rail_W" geometry=r_ns_4 offset=[0,0,14]
+  r_e     = transform name="Rail_E" geometry=r_ns_4 offset=[31,0,14]
+
+  # Geometric smooth_stone girders ABOVE the 3-high walls (y=3..7, ZERO glass!)
+  col_b   = shape name="Girder_Col_5H" shape=BOX size=[1,5,1] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  c_n1    = transform name="Col_0N"  geometry=col_b offset=[0,3,0]
+  c_n2    = transform name="Col_7N"  geometry=col_b offset=[7,3,0]
+  c_n3    = transform name="Col_13N" geometry=col_b offset=[13,3,0]
+  c_n4    = transform name="Col_18N" geometry=col_b offset=[18,3,0]
+  c_n5    = transform name="Col_24N" geometry=col_b offset=[24,3,0]
+  c_n6    = transform name="Col_31N" geometry=col_b offset=[31,3,0]
+  cn_a    = merge upper=c_n2 lower=c_n1
+  cn_b    = merge upper=c_n3 lower=cn_a
+  cn_c    = merge upper=c_n4 lower=cn_b
+  cn_d    = merge upper=c_n5 lower=cn_c
+  cn_all  = merge upper=c_n6 lower=cn_d
+  cs_all  = transform name="Cols_S" geometry=cn_all offset=[0,0,31]
+  cw_all  = transform name="Cols_W" geometry=cn_all turns=1 offset=[0,0,0]
+  ce_all  = transform name="Cols_E" geometry=cw_all offset=[31,0,0]
+
+  # Upper smooth_stone header ring girder (y=6) + wall-top smooth_stone cap girder (y=3)
+  ring_b  = shape name="Ring_Box" shape=BOX size=[32,1,32] block="minecraft:smooth_stone" fill=""
+  ring_c  = shape name="Ring_Cut" shape=BOX size=[30,1,30] block="minecraft:stone" fill="minecraft:stone"
+  ring_cp = transform name="Ring_Cut_P" geometry=ring_c offset=[1,0,1]
+  ring    = cut name="Ring_Girder" geometry=ring_b cutter=ring_cp
+  ring_6  = transform name="Ring_At_Y6" geometry=ring offset=[0,6,0]
+  # Lintel beam across doorways at y=3 (smooth_stone band above the 3-high stone wall!)
+  ring_3  = transform name="Ring_At_Y3" geometry=ring offset=[0,3,0]
+
+  # Lobby torches (bright empty floor + wall tops — zero sea lanterns!)
+  tb      = block name="Torch_Blk" block="minecraft:torch"
+  t_sp    = array name="Torch_Lobby_N" geometry=tb step=[6,0,0] count=5
+  t_l1    = transform name="Torch_WallTop_N" geometry=t_sp offset=[3,4,0]
+  t_l2    = transform name="Torch_WallTop_S" geometry=t_sp offset=[3,4,31]
+  t_sp_z  = array name="Torch_Lobby_Z" geometry=tb step=[0,0,6] count=5
+  t_l3    = transform name="Torch_WallTop_W" geometry=t_sp_z offset=[0,4,3]
+  t_l4    = transform name="Torch_WallTop_E" geometry=t_sp_z offset=[31,4,3]
+  t_fl_x  = array name="Torch_Floor_X" geometry=tb step=[6,0,0] count=4
+  t_fl_z  = array name="Torch_Floor_Z" geometry=t_fl_x step=[0,0,6] count=2
+  t_fl    = transform name="Torch_Floor_Center" geometry=t_fl_z offset=[7,0,12]
+  t_en1   = transform name="Torch_Ent_N" geometry=tb offset=[13,4,0]
+  t_en2   = transform name="Torch_Ent_N2" geometry=tb offset=[18,4,0]
+  t_es1   = transform name="Torch_Ent_S" geometry=tb offset=[13,4,31]
+  t_es2   = transform name="Torch_Ent_S2" geometry=tb offset=[18,4,31]
+  # Lobby welcome sign in center (no chests on Story 1!)
+  ls_blk  = block name="Lobby_Sign" block="minecraft:oak_sign[rotation=0]"
+  ls_pos  = transform name="Lobby_Sign_P" geometry=ls_blk offset=[15,0,15]
+
+  m1  = merge upper=wc2    lower=slab
+  m2  = merge upper=r_n    lower=m1
+  m3  = merge upper=r_s    lower=m2
+  m4  = merge upper=r_w    lower=m3
+  m5  = merge upper=r_e    lower=m4
+  m6  = merge upper=cn_all lower=m5
+  m7  = merge upper=cs_all lower=m6
+  m8  = merge upper=cw_all lower=m7
+  m9  = merge upper=ce_all lower=m8
+  m10 = merge upper=ring_6 lower=m9
+  m11 = merge upper=ring_3 lower=m10
+  m12 = merge upper=t_l1   lower=m11
+  m13 = merge upper=t_l2   lower=m12
+  m13b = merge upper=t_l3  lower=m13
+  m13c = merge upper=t_l4  lower=m13b
+  m14 = merge upper=t_fl   lower=m13c
+  m15 = merge upper=t_en1  lower=m14
+  m16 = merge upper=t_en2  lower=m15
+  m17 = merge upper=t_es1  lower=m16
+  m18 = merge upper=t_es2  lower=m17
+  m19 = merge upper=ls_pos lower=m18
+  output m19
+  arrange
+leave
+
+# ==============================================================================
+# 6. REUSABLE DOUBLE CHEST STACKS (verified MC 26.3 LEFT/RIGHT pairing!)
+# ==============================================================================
+dc_north = assembly name="DoubleChest_North_4H"
+enter dc_north fresh
+  cl = block name="Chest_NL" block="minecraft:chest[facing=north,type=left]"
+  cr = block name="Chest_NR" block="minecraft:chest[facing=north,type=right]"
+  crp = transform name="Chest_NR_Pos" geometry=cr offset=[1,0,0]
+  pair = merge upper=crp lower=cl
+  stack = array name="Stack_4H" geometry=pair step=[0,1,0] count=4
+  output stack
+  arrange
+leave
+
+dc_south = assembly name="DoubleChest_South_4H"
+enter dc_south fresh
+  cr = block name="Chest_SR" block="minecraft:chest[facing=south,type=right]"
+  cl = block name="Chest_SL" block="minecraft:chest[facing=south,type=left]"
+  clp = transform name="Chest_SL_Pos" geometry=cl offset=[1,0,0]
+  pair = merge upper=clp lower=cr
+  stack = array name="Stack_4H" geometry=pair step=[0,1,0] count=4
+  output stack
+  arrange
+leave
+
+# ==============================================================================
+# 7. STORY 2 — OPERATIONS HUB (Elevated off entrances! Supply/Return/Scaffold/Material/Smelting)
+# ==============================================================================
+story2_raw = assembly name="Story2_OpsHub"
+enter story2_raw fresh
+  cage  = object_merge name="Ref_Cage" path="../Girder_Cage_Story"
+  dcn   = object_merge name="Ref_DCN"  path="../DoubleChest_North_4H"
+  dcs   = object_merge name="Ref_DCS"  path="../DoubleChest_South_4H"
+
+  # 4 double chests wide = 8 blocks wide, 4 high = 16 double chests per row
+  row_n = array name="Row_N_4DC" geometry=dcn step=[2,0,0] count=4
+  row_s = array name="Row_S_4DC" geometry=dcs step=[2,0,0] count=4
+
+  # SW Quadrant: Supply Bay (Tools + Food) — 2 rows = 32 double chests
+  sup1  = transform name="Supply_A" geometry=row_n offset=[3,0,21]
+  sup2  = transform name="Supply_B" geometry=row_n offset=[3,0,25]
+  # NE Quadrant: Return Bay (Worn Tools) — 2 rows = 32 double chests
+  ret1  = transform name="Return_A" geometry=row_s offset=[20,0,6]
+  ret2  = transform name="Return_B" geometry=row_s offset=[20,0,10]
+  # NW-south: Scaffold Bay (Dirt/Cobble) — 1 row = 16 double chests
+  scaf  = transform name="Scaffold" geometry=row_s offset=[3,0,11]
+  # SE-north: Material Bay (Build Blocks) — 1 row = 16 double chests
+  mat   = transform name="Material" geometry=row_n offset=[20,0,20]
+
+  # Smooth stone border strips under each bay front aisle (no colored concrete!)
+  strip = shape name="Bay_Strip" shape=BOX size=[8,1,1] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  st1   = transform name="Strip_SupA" geometry=strip offset=[3,-1,20]
+  st2   = transform name="Strip_SupB" geometry=strip offset=[3,-1,24]
+  st3   = transform name="Strip_RetA" geometry=strip offset=[20,-1,7]
+  st4   = transform name="Strip_RetB" geometry=strip offset=[20,-1,11]
+  st5   = transform name="Strip_Scaf" geometry=strip offset=[3,-1,12]
+  st6   = transform name="Strip_Mat"  geometry=strip offset=[20,-1,19]
+
+  # Smelting bank (4 furnaces + 4 smokers + 1 blast furnace)
+  fu_b  = block name="Furnace" block="minecraft:furnace[facing=north]"
+  fu    = array name="Furnaces_4" geometry=fu_b step=[1,0,0] count=4
+  fu_p  = transform name="Furnaces_Pos" geometry=fu offset=[3,0,29]
+  sm_b  = block name="Smoker" block="minecraft:smoker[facing=north]"
+  sm    = array name="Smokers_4" geometry=sm_b step=[1,0,0] count=4
+  sm_p  = transform name="Smokers_Pos" geometry=sm offset=[7,0,29]
+  bf_b  = block name="Blast_Furnace" block="minecraft:blast_furnace[facing=north]"
+  bf_p  = transform name="Blast_Pos" geometry=bf_b offset=[11,0,29]
+
+  # 2nd crafting table on Ops Hub
+  ct2_b = block name="Craft2" block="minecraft:crafting_table"
+  ct2_p = transform name="Craft2_Pos" geometry=ct2_b offset=[16,0,16]
+
+  # Readable oak wall signs on every bay + smelting bank
+  se_b  = block name="Sign_E" block="minecraft:oak_wall_sign[facing=east]"
+  sw_b  = block name="Sign_W" block="minecraft:oak_wall_sign[facing=west]"
+  sg1   = transform name="Sign_SupA" geometry=se_b offset=[11,1,21]
+  sg2   = transform name="Sign_SupB" geometry=se_b offset=[11,1,25]
+  sg3   = transform name="Sign_Scaf" geometry=se_b offset=[11,1,11]
+  sg4   = transform name="Sign_RetA" geometry=sw_b offset=[19,1,6]
+  sg5   = transform name="Sign_RetB" geometry=sw_b offset=[19,1,10]
+  sg6   = transform name="Sign_Mat"  geometry=sw_b offset=[19,1,20]
+  sgs_b = block name="Sign_Smelt" block="minecraft:oak_sign[rotation=8]"
+  sg7   = transform name="Sign_Smelt_P" geometry=sgs_b offset=[11,1,29]
+
+  # Extra aisle torches on Ops Hub
+  tb    = block name="Hub_Torch" block="minecraft:torch"
+  ht1   = transform name="Torch_Sup" geometry=tb offset=[7,0,23]
+  ht2   = transform name="Torch_Ret" geometry=tb offset=[24,0,8]
+  ht3   = transform name="Torch_Scaf" geometry=tb offset=[7,0,13]
+  ht4   = transform name="Torch_Mat" geometry=tb offset=[24,0,18]
+
+  m1  = merge upper=sup1 lower=cage
+  m2  = merge upper=sup2 lower=m1
+  m3  = merge upper=ret1 lower=m2
+  m4  = merge upper=ret2 lower=m3
+  m5  = merge upper=scaf lower=m4
+  m6  = merge upper=mat  lower=m5
+  m7  = merge upper=st1  lower=m6
+  m8  = merge upper=st2  lower=m7
+  m9  = merge upper=st3  lower=m8
+  m10 = merge upper=st4  lower=m9
+  m11 = merge upper=st5  lower=m10
+  m12 = merge upper=st6  lower=m11
+  m13 = merge upper=fu_p lower=m12
+  m14 = merge upper=sm_p lower=m13
+  m15 = merge upper=bf_p lower=m14
+  m16 = merge upper=ct2_p lower=m15
+  m17 = merge upper=sg1  lower=m16
+  m18 = merge upper=sg2  lower=m17
+  m19 = merge upper=sg3  lower=m18
+  m20 = merge upper=sg4  lower=m19
+  m21 = merge upper=sg5  lower=m20
+  m22 = merge upper=sg6  lower=m21
+  m23 = merge upper=sg7  lower=m22
+  m24 = merge upper=ht1  lower=m23
+  m25 = merge upper=ht2  lower=m24
+  m26 = merge upper=ht3  lower=m25
+  m27 = merge upper=ht4  lower=m26
+  output m27
+  arrange
+leave
+
+story2 = transform name="Story2_Pos" geometry=story2_raw offset=[0,8,0]
+
+# ==============================================================================
+# 8. BED STORY MODULE (65 beds/story, 2-wide rows, torch grid) — arrayed by Bed_Stories!
+# ==============================================================================
+bed_unit = assembly name="Bed_Story"
+enter bed_unit fresh
+  cage   = object_merge name="Ref_Cage" path="../Girder_Cage_Story"
+  b_blk  = block name="Red_Bed" block="minecraft:red_bed[facing=east,part=foot]" completeBeds=true
+  b_row5 = array name="Bed_Row_5" geometry=b_blk step=[2,0,0] count=5
+
+  # West Wing: 6 rows (z=12, 15, 18, 21, 24, 27) = 30 beds (clears NW stairwell!)
+  bw_az  = array name="Bed_West_6R" geometry=b_row5 step=[0,0,3] count=6
+  bw     = transform name="Bed_West_Pos" geometry=bw_az offset=[3,0,12]
+
+  # East Wing: 7 rows (z=3, 6, 9, 12, 15, 18, 21) = 35 beds (clears SE stairwell!)
+  be_az  = array name="Bed_East_7R" geometry=b_row5 step=[0,0,3] count=7
+  be     = transform name="Bed_East_Pos" geometry=be_az offset=[19,0,3]
+
+  # Aisle torches between bed rows (zero sea lanterns!)
+  tb     = block name="Bed_Torch" block="minecraft:torch"
+  bt_wx  = array name="Bed_Torch_WX" geometry=tb step=[6,0,0] count=2
+  bt_wz  = array name="Bed_Torch_WZ" geometry=bt_wx step=[0,0,6] count=3
+  bt_w   = transform name="Bed_Torch_W_P" geometry=bt_wz offset=[5,0,13]
+  bt_ez  = array name="Bed_Torch_EZ" geometry=bt_wx step=[0,0,6] count=4
+  bt_e   = transform name="Bed_Torch_E_P" geometry=bt_ez offset=[20,0,4]
+
+  m1 = merge upper=bw   lower=cage
+  m2 = merge upper=be   lower=m1
+  m3 = merge upper=bt_w lower=m2
+  m4 = merge upper=bt_e lower=m3
+  output m4
+  arrange
+leave
+
+bed_arr = array name="Bed_Stories_Array" geometry=bed_unit step=[0,8,0] count=bed_stories
+beds_pos = transform name="Bed_Stories_Pos" geometry=bed_arr offset=[0,16,0]
+
+# ==============================================================================
+# 9. BULK STORAGE STORY MODULE (280 DC/story = 967k blocks/story, 3-wide aisles!)
+# ==============================================================================
+dump_unit = assembly name="Dump_Story"
+enter dump_unit fresh
+  cage   = object_merge name="Ref_Cage" path="../Girder_Cage_Story"
+  dcn    = object_merge name="Ref_DCN"  path="../DoubleChest_North_4H"
+  dcs    = object_merge name="Ref_DCS"  path="../DoubleChest_South_4H"
+
+  # 1 back-to-back chest wing = 5 DC north + 5 DC south = 10 stacks x 4 high = 40 DC
+  wn_5   = array name="Wing_N_5DC" geometry=dcn step=[2,0,0] count=5
+  ws_5   = array name="Wing_S_5DC" geometry=dcs step=[2,0,0] count=5
+  ws_5p  = transform name="Wing_S_Pos" geometry=ws_5 offset=[0,0,1]
+  wing   = merge name="Wing_BackToBack_40DC" upper=ws_5p lower=wn_5
+
+  # Full-width rows (z=13..14 and z=18..19) -> 4 wings x 40 = 160 DC
+  fw_w1  = transform name="Row13_W" geometry=wing offset=[3,0,13]
+  fw_e1  = transform name="Row13_E" geometry=wing offset=[18,0,13]
+  fw_w2  = transform name="Row18_W" geometry=wing offset=[3,0,18]
+  fw_e2  = transform name="Row18_E" geometry=wing offset=[18,0,18]
+
+  # East-only rows (z=3..4 and z=8..9, clears NW stairwell!) -> 2 wings x 40 = 80 DC
+  eo_1   = transform name="Row03_E" geometry=wing offset=[18,0,3]
+  eo_2   = transform name="Row08_E" geometry=wing offset=[18,0,8]
+
+  # West-only row (z=23..24, clears SE stairwell!) -> 1 wing x 40 = 40 DC
+  wo_1   = transform name="Row23_W" geometry=wing offset=[3,0,23]
+
+  # Row signs facing the 4-wide center spine (attached to x=12 / x=18 chests)
+  se_b   = block name="RowSign_E" block="minecraft:oak_wall_sign[facing=east]"
+  sw_b   = block name="RowSign_W" block="minecraft:oak_wall_sign[facing=west]"
+  sgw_a  = array name="Signs_WestRows" geometry=se_b step=[0,0,5] count=3
+  sgw    = transform name="Signs_West_P" geometry=sgw_a offset=[13,1,13]
+  sge_a  = array name="Signs_EastRows" geometry=sw_b step=[0,0,5] count=4
+  sge    = transform name="Signs_East_P" geometry=sge_a offset=[17,1,4]
+
+  # Aisle torches (floor level, center of every 3-wide aisle!)
+  tb     = block name="Aisle_Torch" block="minecraft:torch"
+  tx     = array name="Aisle_Torch_X" geometry=tb step=[5,0,0] count=2
+  tw_z   = array name="Aisle_Torch_WZ" geometry=tx step=[0,0,5] count=4
+  tw_p   = transform name="Aisle_Torch_WP" geometry=tw_z offset=[5,0,11]
+  te_z   = array name="Aisle_Torch_EZ" geometry=tx step=[0,0,5] count=5
+  te_p   = transform name="Aisle_Torch_EP" geometry=te_z offset=[20,0,2]
+
+  m1  = merge upper=fw_w1 lower=cage
+  m2  = merge upper=fw_e1 lower=m1
+  m3  = merge upper=fw_w2 lower=m2
+  m4  = merge upper=fw_e2 lower=m3
+  m5  = merge upper=eo_1  lower=m4
+  m6  = merge upper=eo_2  lower=m5
+  m7  = merge upper=wo_1  lower=m6
+  m8  = merge upper=sgw   lower=m7
+  m9  = merge upper=sge   lower=m8
+  m10 = merge upper=tw_p  lower=m9
+  m11 = merge upper=te_p  lower=m10
+  output m11
+  arrange
+leave
+
+dump_arr = array name="Dump_Stories_Array" geometry=dump_unit step=[0,8,0] count=dump_stories
+dump_y   = math name="Dump_Start_Y" math=MULTIPLY_ADD a=bed_stories b=8 c=16
+dump_vec = vector name="Dump_Offset" x=0 y=dump_y z=0
+dumps_pos = transform name="Dump_Stories_Pos" geometry=dump_arr offset=dump_vec
+
+# ==============================================================================
+# 10. TOWER INTERIOR STAIRS (1 + Bed_Stories + Dump_Stories flights: y=0 .. top dump floor)
+# ==============================================================================
+ts_cnt = math name="Tower_Stairs_Count" math=ADD ref.a="=1 + ch(\"Bed_Stories/value\") + ch(\"Dump_Stories/value\")" b=0
+tower_stairs = array name="Tower_Stairs" geometry=dual_stairs step=[0,8,0] count=ts_cnt
+
+# ==============================================================================
+# 11. SEALED GEOMETRIC ROOF DECK (stone + smooth_stone girder border + torch grid)
+# ==============================================================================
+roof_unit = assembly name="Roof_Deck"
+enter roof_unit fresh
+  r_slab  = shape name="Roof_Stone" shape=BOX size=[32,1,32] block="minecraft:stone" fill="minecraft:stone"
+  r_frame = shape name="Roof_Border" shape=FRAME size=[32,1,32] thickness=1 block="minecraft:smooth_stone" fill=""
+  r_bx    = shape name="Roof_BeamX" shape=BOX size=[32,1,1] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  r_bx1   = transform name="RBeamX_13" geometry=r_bx offset=[0,0,13]
+  r_bx2   = transform name="RBeamX_18" geometry=r_bx offset=[0,0,18]
+  r_bz    = shape name="Roof_BeamZ" shape=BOX size=[1,1,32] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+  r_bz1   = transform name="RBeamZ_13" geometry=r_bz offset=[13,0,0]
+  r_bz2   = transform name="RBeamZ_18" geometry=r_bz offset=[18,0,0]
+  # 1-high smooth_stone roof parapet
+  rp_b    = shape name="Parapet_Box" shape=BOX size=[32,1,32] block="minecraft:smooth_stone" fill=""
+  rp_c    = shape name="Parapet_Cut" shape=BOX size=[30,1,30] block="minecraft:stone" fill="minecraft:stone"
+  rp_cp   = transform name="Parapet_Cut_P" geometry=rp_c offset=[1,0,1]
+  rp_r    = cut name="Roof_Parapet" geometry=rp_b cutter=rp_cp
+  rp      = transform name="Roof_Parapet_P" geometry=rp_r offset=[0,1,0]
+  # Anti-spawn torch grid (5x5 every 6 blocks -> block light >= 9 everywhere!)
+  rt_b    = block name="Roof_Torch" block="minecraft:torch"
+  rt_x    = array name="Roof_Torch_X" geometry=rt_b step=[6,0,0] count=5
+  rt_z    = array name="Roof_Torch_Z" geometry=rt_x step=[0,0,6] count=5
+  rt_p    = transform name="Roof_Torch_P" geometry=rt_z offset=[3,1,3]
+
+  m1 = merge upper=r_frame lower=r_slab
+  m2 = merge upper=r_bx1   lower=m1
+  m3 = merge upper=r_bx2   lower=m2
+  m4 = merge upper=r_bz1   lower=m3
+  m5 = merge upper=r_bz2   lower=m4
+  m6 = merge upper=rp      lower=m5
+  m7 = merge upper=rt_p    lower=m6
+  output m7
+  arrange
+leave
+
+roof_y   = math name="Roof_Y" math=ADD ref.a="=15 + (ch(\"Bed_Stories/value\") + ch(\"Dump_Stories/value\")) * 8" b=0
+roof_vec = vector name="Roof_Offset" x=0 y=roof_y z=0
+roof_pos = transform name="Roof_Pos" geometry=roof_unit offset=roof_vec
+
+# ==============================================================================
+# 12. STILTS & EXTENDED STAIRCASES (driven directly by Stilt_Length!)
+# ==============================================================================
+# 1-block smooth_stone stilt column arrayed vertically from y=-Stilt_Length to y=-1
+stilt_blk = shape name="Stilt_Voxel" shape=BOX size=[1,1,1] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+stilt_col = array name="Stilt_Column" geometry=stilt_blk step=[0,-1,0] count=stilt_len
+stilt_top = transform name="Stilt_Column_Pos" geometry=stilt_col offset=[0,-1,0]
+
+# Structural stilt grid aligned to perimeter columns (0, 7, 13, 18, 24, 31) + inner spine (13, 18)
+# ZERO stilts collide with NW (1..11, 1..8) or SE (20..30, 23..30) stairwells!
+sp_n1 = transform name="Stilt_0N"  geometry=stilt_top offset=[0,0,0]
+sp_n2 = transform name="Stilt_7N"  geometry=stilt_top offset=[7,0,0]
+sp_n3 = transform name="Stilt_13N" geometry=stilt_top offset=[13,0,0]
+sp_n4 = transform name="Stilt_18N" geometry=stilt_top offset=[18,0,0]
+sp_n5 = transform name="Stilt_24N" geometry=stilt_top offset=[24,0,0]
+sp_n6 = transform name="Stilt_31N" geometry=stilt_top offset=[31,0,0]
+sn1 = merge upper=sp_n2 lower=sp_n1
+sn2 = merge upper=sp_n3 lower=sn1
+sn3 = merge upper=sp_n4 lower=sn2
+sn4 = merge upper=sp_n5 lower=sn3
+sn_all = merge upper=sp_n6 lower=sn4
+
+ss_all = transform name="Stilts_South" geometry=sn_all offset=[0,0,31]
+sw_all = transform name="Stilts_West"  geometry=sn_all turns=1 offset=[0,0,0]
+se_all = transform name="Stilts_East"  geometry=sw_all offset=[31,0,0]
+
+# 4 interior spine stilts under center hall (13,13), (18,13), (13,18), (18,18)
+si_1   = transform name="Stilt_13_13" geometry=stilt_top offset=[13,0,13]
+si_2   = transform name="Stilt_18_13" geometry=stilt_top offset=[18,0,13]
+si_3   = transform name="Stilt_13_18" geometry=stilt_top offset=[13,0,18]
+si_4   = transform name="Stilt_18_18" geometry=stilt_top offset=[18,0,18]
+si_a   = merge upper=si_2 lower=si_1
+si_b   = merge upper=si_3 lower=si_a
+si_all = merge upper=si_4 lower=si_b
+
+# Under-deck geometric horizontal tie girders (at y=-2, stairwells cleanly cut out!)
+# Only appear when Stilt_Length >= 2 (via conditional count=if(ch>=2,1,0))
+tie_cnt = math name="Tie_Show" math=ADD ref.a="=if(ch(\"Stilt_Length/value\") >= 2, 1, 0)" b=0
+tie_slab_in = shape name="Tie_Frame_Raw" shape=FRAME size=[32,1,32] thickness=1 block="minecraft:smooth_stone" fill=""
+tie_bx = shape name="Tie_BeamX" shape=BOX size=[32,1,1] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+tie_bx1 = transform name="TieX_13" geometry=tie_bx offset=[0,0,13]
+tie_bx2 = transform name="TieX_18" geometry=tie_bx offset=[0,0,18]
+tie_bz = shape name="Tie_BeamZ" shape=BOX size=[1,1,32] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+tie_bz1 = transform name="TieZ_13" geometry=tie_bz offset=[13,0,0]
+tie_bz2 = transform name="TieZ_18" geometry=tie_bz offset=[18,0,0]
+tm1 = merge upper=tie_bx1 lower=tie_slab_in
+tm2 = merge upper=tie_bx2 lower=tm1
+tm3 = merge upper=tie_bz1 lower=tm2
+tm4 = merge upper=tie_bz2 lower=tm3
+# Cut NW & SE stair shafts out of tie girders
+tcnw_b = shape name="Tie_CutNW_B" shape=BOX size=[8,1,8] block="minecraft:stone" fill="minecraft:stone"
+tcnw = transform name="Tie_CutNW" geometry=tcnw_b offset=[4,0,1]
+tcse = transform name="Tie_CutSE" geometry=tcnw_b offset=[20,0,23]
+tc1 = cut name="Tie_Cut_NW" geometry=tm4 cutter=tcnw
+tc2 = cut name="Tie_Cut_SE" geometry=tc1 cutter=tcse
+tie_on = array name="Tie_Conditional" geometry=tc2 step=[0,0,0] count=tie_cnt
+tie_pos = transform name="UnderDeck_Girders" geometry=tie_on offset=[0,-2,0]
+
+sm1 = merge upper=ss_all lower=sn_all
+sm2 = merge upper=sw_all lower=sm1
+sm3 = merge upper=se_all lower=sm2
+sm4 = merge upper=si_all lower=sm3
+stilts_all = merge name="Stilts_Frame" upper=tie_pos lower=sm4
+
+# Extended stilt staircases: repeat Dual_Stairs_8 downward ceil(Stilt_Length/8) times, clip at y >= -Stilt_Length!
+st_stair_cnt = math name="Stilt_Stair_Count" math=ADD ref.a="=ceil(ch(\"Stilt_Length/value\") / 8)" b=0
+st_arr = array name="Stilt_Stairs_Stack" geometry=dual_stairs step=[0,-8,0] count=st_stair_cnt
+st_dn  = transform name="Stilt_Stairs_Down" geometry=st_arr offset=[0,-8,0]
+clip_y = math name="Clip_Floor_Y" math=ADD ref.a="=0 - ch(\"Stilt_Length/value\")" b=0
+clip_v = vector name="Clip_Center" x=0 y=clip_y z=0
+stilt_stairs = clip name="Stilt_Stairs_Clipped" geometry=st_dn clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=clip_v
+
+# Bottom pier landing docks at y = -Stilt_Length - 1 (shown when Stilt_Length >= 1)
+dock_cnt = math name="Dock_Show" math=ADD ref.a="=if(ch(\"Stilt_Length/value\") >= 1, 1, 0)" b=0
+dock_b   = shape name="Dock_3x7" shape=BOX size=[3,1,7] block="minecraft:smooth_stone" fill="minecraft:smooth_stone"
+dock_nw  = transform name="Dock_NW" geometry=dock_b offset=[1,0,1]
+dock_se  = transform name="Dock_SE" geometry=dock_b offset=[28,0,24]
+dock_both = merge name="Docks_Both" upper=dock_se lower=dock_nw
+dock_on  = array name="Docks_Conditional" geometry=dock_both step=[0,0,0] count=dock_cnt
+dock_y   = math name="Dock_Y" math=ADD ref.a="=0 - ch(\"Stilt_Length/value\")" b=0
+dock_vec = vector name="Dock_Offset" x=0 y=dock_y z=0
+docks_pos = transform name="Stilt_Docks" geometry=dock_on offset=dock_vec
+
+# ==============================================================================
+# 13. FINAL ASSEMBLY MERGE
+# ==============================================================================
+f1 = merge upper=story2       lower=story1
+f2 = merge upper=beds_pos     lower=f1
+f3 = merge upper=dumps_pos    lower=f2
+f4 = merge upper=tower_stairs lower=f3
+f5 = merge upper=roof_pos     lower=f4
+f6 = merge upper=stilts_all   lower=f5
+f7 = merge upper=stilt_stairs lower=f6
+final = merge name="FINAL_BASE" upper=docks_pos lower=f7
+
+output final
+display final
+arrange

@@ -4,6 +4,8 @@ import dev.vitruvius.editor.core.Node;
 import dev.vitruvius.editor.core.AssemblyNode;
 import com.google.gson.JsonElement;
 import java.util.UUID;
+import dev.vitruvius.editor.workbench.*;
+import dev.vitruvius.editor.core.Box;
 import dev.vitruvius.editor.io.AssemblyIo;
 
 import java.io.IOException;
@@ -34,6 +36,64 @@ public final class LasmCache {
     ) {}
 
     private record Key(Path file, UUID instance) {}
+    private record Chunk(AlignmentChunker.Slice slice,SceneOutput.Result result) {}
+    private record RouteCache(Path base,long mtime,long size,Map<String,JsonElement> controls,
+                              TerrainProfile terrain,List<Chunk> chunks) {}
+    private final Map<Key,RouteCache> routes=new HashMap<>();
+
+    private static boolean sameTerrain(TerrainProfile a,TerrainProfile b,AlignmentChunker.Slice slice){
+        if(a==b) return true;
+        if(a==null || b==null || a.swathHalfWidth()!=b.swathHalfWidth() || !a.dimension().equals(b.dimension())) return false;
+        // Allow for pier depth and portal overhangs just beyond the boundary stations.
+        var list=slice.stations();
+        for(int i=0;i<list.size();i++){
+            var s=list.get(i);
+            int pad=i==0 || i==list.size()-1 || i>0 && list.get(i-1).dx()!=s.dx()?8:0;
+            for(int t=-pad;t<=pad;t++) for(int d=-a.swathHalfWidth();d<=a.swathHalfWidth();d++){
+                int x=s.x()+s.dx()*t-s.dz()*d,z=s.z()+s.dz()*t+s.dx()*d;
+                if(!a.at(x,z).equals(b.at(x,z))) return false;
+            }
+        }
+        return true;
+    }
+
+    private SceneOutput.Result evaluate(Key key,Path base,long mtime,long size,AssemblyIo.Lasm assembly,
+                                        Map<String,JsonElement> overrides) throws IOException {
+        for(var e:overrides.entrySet()){
+            if(!e.getValue().isJsonObject() || !e.getValue().getAsJsonObject().has("alignment")) continue;
+            var d=Curve.parseOverride(e.getValue());
+            if(d.alignment()==null || d.points().size()<2 || assembly.graph.nodes.stream().noneMatch(n->n.id.equals(e.getKey()) && "Highway_Route".equals(n.name))) continue;
+            var controls=new HashMap<>(overrides);
+            controls.remove(e.getKey());
+            var old=routes.get(key);
+            boolean reuse=old!=null && old.base.equals(base) && old.mtime==mtime && old.size==size
+                && old.controls.equals(controls);
+            var all=AlignmentData.stations(new Curve(d.points(),d.closed()),d.terrain(),d.alignment());
+            var chunks=new java.util.ArrayList<Chunk>();
+            var parts=new java.util.ArrayList<Node>();
+            var notes=new Annotations();
+            Box bounds=null;
+            int blocks=0,regions=0;
+            long time=0;
+            for(var slice:AlignmentChunker.split(all,d.alignment())){
+                var prev=reuse && slice.index()<old.chunks.size()?old.chunks.get(slice.index()):null;
+                boolean hit=prev!=null && prev.slice.equals(slice) && sameTerrain(old.terrain,d.terrain(),slice);
+                var result=hit?prev.result:SceneOutput.evaluate(key.file,base,assembly,overrides,slice);
+                chunks.add(new Chunk(slice,result));
+                parts.addAll(result.parts());
+                notes.addAll(result.notes(),Placement.IDENTITY);
+                bounds=bounds==null?result.bounds():bounds.union(result.bounds());
+                blocks+=result.blockCount();
+                regions+=result.regionCount();
+                if(!hit) time+=result.evalNanos();
+            }
+            routes.put(key,new RouteCache(base,mtime,size,controls,d.terrain(),chunks));
+            return new SceneOutput.Result(List.copyOf(parts),blocks,regions,time,notes,bounds);
+        }
+        routes.remove(key);
+        return SceneOutput.evaluate(key.file,base,assembly,overrides);
+    }
+
     private record Entry(Path base, long mtime, long size, Map<String, JsonElement> overrides, List<Node> parts, Metadata meta) {}
     private record FailedEntry(Path base, long mtime, long size, Map<String, JsonElement> overrides, String message) {}
 
@@ -93,7 +153,7 @@ public final class LasmCache {
                 parts = List.copyOf(assembly.nodes);
                 meta = null;
             } else {
-                var eval = dev.vitruvius.editor.workbench.SceneOutput.evaluate(file, base, assembly, overrides);
+                var eval = evaluate(key,base,mtime,size,assembly,overrides);
                 parts = eval.parts();
                 meta = new Metadata(eval.blockCount(), eval.regionCount(), eval.evalNanos(), eval.notes(), eval.bounds());
             }
@@ -115,6 +175,7 @@ public final class LasmCache {
 
     public void invalidate(Path file) {
         if (file == null) return;
+        routes.keySet().removeIf(k -> k.file().equals(file));
         cache.keySet().removeIf(k -> k.file().equals(file));
         failures.keySet().removeIf(k -> k.file().equals(file));
         problems.keySet().removeIf(k -> k.file().equals(file));
@@ -122,6 +183,7 @@ public final class LasmCache {
     }
 
     public void clear() {
+        routes.clear();
         cache.clear();
         failures.clear();
         problems.clear();

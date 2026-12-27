@@ -116,6 +116,11 @@ public final class SectionMeshBuilder {
             LayerView layers,
             BlockState[] worldSnapshot
     ) {
+        return buildLayer(sx,sy,sz,scene,layers,worldSnapshot,null,false);
+    }
+
+    static SectionMesh buildLayer(int sx,int sy,int sz,LiveScene scene,LayerView layers,
+                                  BlockState[] worldSnapshot,String component,boolean separate){
         int baseX = sx << 4;
         int baseY = sy << 4;
         int baseZ = sz << 4;
@@ -124,7 +129,7 @@ public final class SectionMeshBuilder {
         Map<String, BlockState> parseCache = new HashMap<>();
         boolean[] any = {false};
 
-        scene.forEachBlockInSection(sx, sy, sz, (wx, wy, wz, stateStr) -> {
+        LiveScene.BlockConsumer collect=(wx, wy, wz, stateStr) -> {
             if (!layers.contains(wx, wy, wz)) return;
             BlockState state = parseCached(parseCache, stateStr);
             if (state == null || state.isAir()) return;
@@ -134,7 +139,9 @@ public final class SectionMeshBuilder {
             if ((lx | ly | lz) < 0 || lx >= 16 || ly >= 16 || lz >= 16) return;
             grid[(ly << 8) | (lz << 4) | lx] = state;
             any[0] = true;
-        });
+        };
+        if(separate) scene.meshBlocks(sx,sy,sz,component,collect);
+        else scene.forEachBlockInSection(sx,sy,sz,collect);
 
         long key = LiveScene.sectionKey(sx, sy, sz);
         if (!any[0]) {

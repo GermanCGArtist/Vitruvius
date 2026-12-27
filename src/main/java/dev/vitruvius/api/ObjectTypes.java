@@ -148,7 +148,7 @@ public final class ObjectTypes {
             if (parts == null) return;
             Transform aw = parentWorld.then(a.transform());
             for (Node child : parts.parts()) {
-                collectPlaced(child, owner, parts.base(), aw, cellPrefix, nextHidden, depth + 1, typeId, env, out);
+                collectPlaced(child, owner, parts.base(), aw, cellPrefix, nextHidden || !dev.vitruvius.editor.core.ComponentGroups.isVisible(a,child.componentPath()), depth + 1, typeId, env, out);
             }
             if (AssemblyBounds.hasEnabledArray(a)) {
                 AssemblyBounds.Frame f = AssemblyBounds.frame(a, base, env);
@@ -156,7 +156,7 @@ public final class ObjectTypes {
                     Transform cw = new Transform(aw.apply(c.getValue()), aw.rot(), aw.mirror());
                     String nextPrefix = cellPrefix.isEmpty() ? c.getKey() : cellPrefix + "/" + c.getKey();
                     for (Node child : parts.parts()) {
-                        collectPlaced(child, owner, parts.base(), cw, nextPrefix, nextHidden, depth + 1, typeId, env, out);
+                        collectPlaced(child, owner, parts.base(), cw, nextPrefix, nextHidden || !dev.vitruvius.editor.core.ComponentGroups.isVisible(a,child.componentPath()), depth + 1, typeId, env, out);
                     }
                 }
             }

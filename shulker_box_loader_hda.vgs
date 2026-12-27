@@ -1,0 +1,575 @@
+# ==============================================================================
+# SHULKER_BOX_LOADER_HDA — SELF-CONTAINED HYBRID VITRUVIUS HDA
+# Source blueprint: Shulkerbox_loader_01 (rablco, MC 26.3, 7x5x1 -> 1x5x7)
+#   - Tileable 1-wide along +X, front face toward +Z, base at Y=0
+#   - Alternating concrete stripe colors via Repeat + math modulo
+#   - Role-grouped block swaps (redstone_support_solid safety-validated)
+#   - Per-set toggleable native dynamic wall signs (SignTextEvaluator)
+#   - Optional Heavymatic PROTECT/CLEAR role boxes
+#   - Viewport flow guides, connection sockets, and Slice_Count drag handle
+# ==============================================================================
+
+# --- Root-level exposed HDA controls (Properties -> Assembly Parameters + Manifest) ---
+top_count      = number_input      name="Slice_Count"         integer=true value=4  paramUi.min=1 paramUi.max=64 paramUi.step=1 paramUi.widget=SLIDER paramUi.folder="Layout" paramUi.tooltip="Number of 1-wide tileable slices."
+top_spacing    = number_input      name="Slice_Spacing"       integer=true value=1  paramUi.min=1 paramUi.max=4  paramUi.step=1 paramUi.unit="blocks" paramUi.widget=SLIDER paramUi.folder="Layout" paramUi.tooltip="1 = flush tileable; 2+ adds inspection gaps between slices."
+top_rot_y      = number_input      name="Rotation_Y"          integer=true value=0  paramUi.min=0 paramUi.max=3  paramUi.step=1 paramUi.widget=CHOICE paramUi.choices=["0 deg","90 deg","180 deg","270 deg"] paramUi.folder="Layout" paramUi.tooltip="Quarter turns around Y."
+top_mirror_x   = number_input      name="Mirror_X"            integer=true value=0  paramUi.min=0 paramUi.max=1  paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Layout" paramUi.tooltip="Mirror horizontally along X while preserving directional block states."
+top_fix_comp   = number_input      name="Fix_Comparator_Facing" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Layout" paramUi.tooltip="1 = correct backwards comparator in loader_ref.litematic to read shulker slot; 0 = raw unmodified reference."
+
+top_primary    = block_state_input name="Primary_Block"       block="minecraft:purple_concrete" paramUi.folder="Materials" paramUi.tooltip="Main concrete block (opaque solid required where redstone_support_solid applies)."
+top_alt_on     = number_input      name="Alternate_Colors"    integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Materials" paramUi.tooltip="Stripe slices between Primary_Block and Alternate_Block."
+top_alt_blk    = block_state_input name="Alternate_Block"     block="minecraft:magenta_concrete" paramUi.visibleWhen="Alternate_Colors=1" paramUi.folder="Materials" paramUi.tooltip="Alternate concrete color for odd stripes."
+top_stripe_p   = number_input      name="Stripe_Period"       integer=true value=1 paramUi.min=1 paramUi.max=8 paramUi.step=1 paramUi.widget=SLIDER paramUi.visibleWhen="Alternate_Colors=1" paramUi.folder="Materials" paramUi.tooltip="Consecutive slices per color band (1 = A/B/A/B, 2 = A/A/B/B)."
+top_acc_on     = number_input      name="Use_Accent_Block"    integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Materials" paramUi.tooltip="Override secondary footing/top-cap concrete independently from Primary_Block."
+top_acc_blk    = block_state_input name="Accent_Block"        block="minecraft:cyan_concrete" paramUi.visibleWhen="Use_Accent_Block=1" paramUi.folder="Materials" paramUi.tooltip="Secondary accent block when Use_Accent_Block is enabled."
+top_glass_on   = number_input      name="Add_Containment_Glass" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Materials" paramUi.tooltip="Add optional transparent side-guard blocks around the shulker slot."
+top_glass_blk  = block_state_input name="Glass_Block"         block="minecraft:light_gray_stained_glass" paramUi.visibleWhen="Add_Containment_Glass=1" paramUi.folder="Materials" paramUi.tooltip="Transparent block used when Add_Containment_Glass is enabled."
+top_shulk_on   = number_input      name="Show_Preview_Shulker" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Materials" paramUi.tooltip="Preview an active shulker box inside the slot (set 0 for empty parity)."
+top_shulk_blk  = block_state_input name="Shulker_Box_Block"   block="minecraft:cyan_shulker_box" paramUi.visibleWhen="Show_Preview_Shulker=1" paramUi.folder="Materials" paramUi.tooltip="Shulker box color shown when Show_Preview_Shulker is enabled."
+top_pipe_blk   = block_state_input name="Pipe_Block"          block="minecraft:hopper" paramUi.folder="Materials" paramUi.tooltip="Functional hopper chute block (validated: must remain minecraft:hopper)."
+
+top_sign_blk   = block_state_input name="Sign_Block"          block="minecraft:oak_wall_sign" paramUi.folder="Signs" paramUi.tooltip="Wall sign wood variant (facing preserved via Set Property)."
+top_lbl_style  = number_input      name="Slice_Label_Style"   integer=true value=0 paramUi.min=0 paramUi.max=3 paramUi.step=1 paramUi.widget=CHOICE paramUi.choices=["LOAD","BOX","SLICE","MOD"] paramUi.folder="Signs" paramUi.tooltip="Label prefix template for numbered slice signs."
+top_sh_sl      = number_input      name="Show_Slice_Signs"    integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Signs" paramUi.tooltip="Toggle numbered slice ID wall signs."
+top_sh_io      = number_input      name="Show_IO_Signs"       integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Signs" paramUi.tooltip="Toggle I/O port label signs on slice 0."
+top_sh_hd      = number_input      name="Show_Header_Signs"   integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Signs" paramUi.tooltip="Toggle bank header sign."
+
+top_hv_on      = number_input      name="Enable_Heavymatic"   integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Clearance" paramUi.tooltip="Emit Heavymatic PROTECT / CLEAR role boxes around bank."
+top_hv_role    = number_input      name="Heavymatic_Role"     integer=true value=2 paramUi.min=0 paramUi.max=2 paramUi.step=1 paramUi.widget=CHOICE paramUi.choices=["PROTECT","CLEAR","BOTH"] paramUi.visibleWhen="Enable_Heavymatic=1" paramUi.folder="Clearance" paramUi.tooltip="0=PROTECT, 1=CLEAR, 2=BOTH."
+top_hv_margin  = number_input      name="Clearance_Margin"    integer=true value=1 paramUi.min=0 paramUi.max=4 paramUi.step=1 paramUi.unit="blocks" paramUi.widget=SLIDER paramUi.visibleWhen="Enable_Heavymatic=1" paramUi.folder="Clearance" paramUi.tooltip="Extra walkway/headroom blocks for CLEAR volume."
+
+top_guides     = number_input      name="Show_Flow_Guides"    integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Display" paramUi.tooltip="Show animated item/shulker flow arrows."
+top_sockets    = number_input      name="Show_Sockets"        integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Display" paramUi.tooltip="Show I/O connection socket markers."
+top_handles    = number_input      name="Show_Handles"        integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.widget=TOGGLE paramUi.folder="Display" paramUi.tooltip="Show Slice_Count viewport drag handle."
+
+hda = assembly name="Shulker_Box_Loader_HDA"
+enter hda fresh
+  p_count     = number_input      name="Slice_Count"           integer=true value=4
+  p_spacing   = number_input      name="Slice_Spacing"         integer=true value=1
+  p_rot_y     = number_input      name="Rotation_Y"            integer=true value=0
+  p_mirror_x  = number_input      name="Mirror_X"              integer=true value=0
+  p_fix_comp  = number_input      name="Fix_Comparator_Facing" integer=true value=1
+  p_primary   = block_state_input name="Primary_Block"         block="minecraft:purple_concrete"
+  p_alt_on    = number_input      name="Alternate_Colors"      integer=true value=1
+  p_alt_blk   = block_state_input name="Alternate_Block"       block="minecraft:magenta_concrete"
+  p_stripe_p  = number_input      name="Stripe_Period"         integer=true value=1
+  p_acc_on    = number_input      name="Use_Accent_Block"      integer=true value=0
+  p_acc_blk   = block_state_input name="Accent_Block"          block="minecraft:cyan_concrete"
+  p_glass_on  = number_input      name="Add_Containment_Glass" integer=true value=0
+  p_glass_blk = block_state_input name="Glass_Block"           block="minecraft:light_gray_stained_glass"
+  p_shulk_on  = number_input      name="Show_Preview_Shulker"  integer=true value=0
+  p_shulk_blk = block_state_input name="Shulker_Box_Block"     block="minecraft:cyan_shulker_box"
+  p_pipe_blk  = block_state_input name="Pipe_Block"            block="minecraft:hopper"
+  p_sign_blk  = block_state_input name="Sign_Block"            block="minecraft:oak_wall_sign"
+  p_lbl_style = number_input      name="Slice_Label_Style"     integer=true value=0
+  p_sh_sl     = number_input      name="Show_Slice_Signs"      integer=true value=1
+  p_sh_io     = number_input      name="Show_IO_Signs"         integer=true value=1
+  p_sh_hd     = number_input      name="Show_Header_Signs"     integer=true value=1
+  p_hv_on     = number_input      name="Enable_Heavymatic"     integer=true value=0
+  p_hv_role   = number_input      name="Heavymatic_Role"       integer=true value=2
+  p_hv_margin = number_input      name="Clearance_Margin"      integer=true value=1
+  p_guides    = number_input      name="Show_Flow_Guides"      integer=true value=1
+  p_sockets   = number_input      name="Show_Sockets"          integer=true value=1
+  p_handles   = number_input      name="Show_Handles"          integer=true value=1
+
+  # --- Tile slices via Repeat with alternating Primary / Alternate concrete stripes ---
+  bank_loop = repeat name="LOADER_Tile_Loop" count=p_count feedback=false
+  enter bank_loop fresh
+    r_idx  = number_input      name="SliceIdx"              integer=true value=0
+    r_spc  = number_input      name="Slice_Spacing"         integer=true value=1
+    r_pri  = block_state_input name="Primary_Block"         block="minecraft:purple_concrete"
+    r_alton = number_input     name="Alternate_Colors"      integer=true value=1
+    r_alt  = block_state_input name="Alternate_Block"       block="minecraft:magenta_concrete"
+    r_stp  = number_input      name="Stripe_Period"         integer=true value=1
+    r_ao   = number_input      name="Use_Accent_Block"      integer=true value=0
+    r_acc  = block_state_input name="Accent_Block"          block="minecraft:cyan_concrete"
+    r_pipe = block_state_input name="Pipe_Block"            block="minecraft:hopper"
+    r_go   = number_input      name="Add_Containment_Glass" integer=true value=0
+    r_gblk = block_state_input name="Glass_Block"           block="minecraft:light_gray_stained_glass"
+    r_sho  = number_input      name="Show_Preview_Shulker"  integer=true value=0
+    r_shbk = block_state_input name="Shulker_Box_Block"     block="minecraft:cyan_shulker_box"
+    r_fix  = number_input      name="Fix_Comparator_Facing" integer=true value=1
+    loop_index r_idx
+
+    band_idx = math name="Stripe_Band_Idx" math=ADD ref.a="=if(ch(\"Alternate_Colors/value\") > 0, floor(ch(\"SliceIdx/value\") / max(1, ch(\"Stripe_Period/value\"))) % 2, 0)" b=0
+    col_sw   = switch name="Stripe_Color_Switch" switchType=BLOCK_STATE switchInputs=2 index=band_idx in0=r_pri in1=r_alt
+    tile_a   = assembly name="Shulker_Loader_Slice_Inst"
+    # Inline copy of single slice blueprint evaluated with stripe color
+    enter tile_a fresh
+      ts_pri  = block_state_input name="Primary_Block"         block="minecraft:purple_concrete"
+      ts_ao   = number_input      name="Use_Accent_Block"      integer=true value=0
+      ts_acc  = block_state_input name="Accent_Block"          block="minecraft:cyan_concrete"
+      ts_pipe = block_state_input name="Pipe_Block"            block="minecraft:hopper"
+      ts_go   = number_input      name="Add_Containment_Glass" integer=true value=0
+      ts_gblk = block_state_input name="Glass_Block"           block="minecraft:light_gray_stained_glass"
+      ts_sho  = number_input      name="Show_Preview_Shulker"  integer=true value=0
+      ts_shbk = block_state_input name="Shulker_Box_Block"     block="minecraft:cyan_shulker_box"
+      ts_fix  = number_input      name="Fix_Comparator_Facing" integer=true value=1
+      ts_core = python name="LOADER_Tile_Core"
+code ts_core <<<
+# Shulker_Loader_Slice — self-contained exact 1-wide blueprint extracted from reference .litematic
+# @param primary_block block "Primary block" "minecraft:white_concrete"
+# @param use_accent bool "Use accent block" false
+# @param accent_block block "Accent block" "minecraft:cyan_concrete"
+# @param pipe_block block "Pipe block" "minecraft:hopper"
+# @param add_glass bool "Add containment glass" false
+# @param glass_block block "Glass block" "minecraft:light_gray_stained_glass"
+# @param show_shulker bool "Show preview shulker" false
+# @param shulker_block block "Shulker box block" "minecraft:cyan_shulker_box"
+# @param fix_comp bool "Fix comparator facing" true
+
+BLUEPRINT = [
+    (0, 0, 1, 'minecraft:purple_concrete'),
+    (0, 0, 2, 'minecraft:hopper[enabled=true,facing=down]'),
+    (0, 0, 3, 'minecraft:purple_concrete'),
+    (0, 0, 4, 'minecraft:purple_concrete'),
+    (0, 1, 2, 'minecraft:hopper[enabled=true,facing=down]'),
+    (0, 1, 3, 'minecraft:dispenser[facing=up,triggered=true]'),
+    (0, 1, 4, 'minecraft:dropper[facing=north,triggered=false]'),
+    (0, 1, 5, 'minecraft:hopper[enabled=true,facing=north]'),
+    (0, 1, 6, 'minecraft:hopper[enabled=true,facing=north]'),
+    (0, 2, 0, 'minecraft:redstone_block'),
+    (0, 2, 1, 'minecraft:purple_concrete'),
+    (0, 2, 2, 'minecraft:comparator[facing=north,mode=compare,powered=true]'),
+    (0, 2, 4, 'minecraft:observer[facing=up,powered=false]'),
+    (0, 2, 5, 'minecraft:sticky_piston[extended=false,facing=north]'),
+    (0, 2, 6, 'minecraft:chest[facing=north,type=single,waterlogged=false]'),
+    (0, 3, 0, 'minecraft:redstone_wire[east=none,north=side,power=15,south=side,west=none]'),
+    (0, 3, 1, 'minecraft:redstone_wire[east=none,north=side,power=14,south=side,west=none]'),
+    (0, 3, 2, 'minecraft:observer[facing=north,powered=false]'),
+    (0, 3, 3, 'minecraft:hopper[enabled=true,facing=down]'),
+    (0, 3, 4, 'minecraft:observer[facing=north,powered=false]'),
+    (0, 4, 3, 'minecraft:hopper[enabled=true,facing=down]'),
+]
+ACCENT_COORDS = [(0, 0, 1), (0, 0, 3), (0, 0, 4)]
+SUPPORT_COORDS = [(0, 2, 1)]
+GLASS_COORDS = [(-1, 2, 3), (1, 2, 3)]
+
+def is_hopper(st):
+    return st == "minecraft:hopper" or st.startswith("minecraft:hopper[")
+
+def apply_bare_id(new_id, orig_state):
+    if "[" in new_id:
+        return new_id
+    if "[" in orig_state:
+        return new_id + "[" + orig_state.split("[", 1)[1]
+    return new_id
+
+accent_set = {}
+for c in ACCENT_COORDS:
+    accent_set[tuple(c)] = True
+support_set = {}
+for c in SUPPORT_COORDS:
+    support_set[tuple(c)] = True
+
+for (x, y, z, st) in BLUEPRINT:
+    if fix_comp and x == 0 and y == 2 and z == 2:
+        st = "minecraft:comparator[facing=south,mode=compare,powered=false]"
+    pos = (x, y, z)
+    if pos in support_set:
+        if pos in accent_set and use_accent:
+            geo.set(x, y, z, accent_block)
+            geo.add_to_group("secondary_accent", x, y, z)
+        else:
+            geo.set(x, y, z, primary_block)
+            geo.add_to_group("primary_concrete", x, y, z)
+        geo.add_to_group("redstone_support_solid", x, y, z)
+    elif pos in accent_set:
+        if use_accent:
+            geo.set(x, y, z, accent_block)
+            geo.add_to_group("secondary_accent", x, y, z)
+        else:
+            geo.set(x, y, z, primary_block)
+            geo.add_to_group("primary_concrete", x, y, z)
+    elif is_hopper(st):
+        out_st = apply_bare_id(pipe_block, st)
+        geo.set(x, y, z, out_st)
+        geo.add_to_group("pipe_blocks", x, y, z)
+        geo.add_to_group("functional_redstone", x, y, z)
+    else:
+        geo.set(x, y, z, st)
+        geo.add_to_group("functional_redstone", x, y, z)
+# Containment glass is placed on outer bank ends only (in Redstone_Safety_Check) to avoid overwriting interior slices.
+if show_shulker:
+    geo.set(0, 2, 3, shulker_block)
+    geo.add_to_group("shulker_box", 0, 2, 3)
+>>>
+      set ts_core primary_block=ts_pri use_accent=ts_ao accent_block=ts_acc pipe_block=ts_pipe add_glass=ts_go glass_block=ts_gblk show_shulker=ts_sho shulker_block=ts_shbk fix_comp=ts_fix
+      output ts_core
+      arrange
+    leave
+    connect col_sw -> tile_a.Primary_Block
+    connect r_ao   -> tile_a.Use_Accent_Block
+    connect r_acc  -> tile_a.Accent_Block
+    connect r_pipe -> tile_a.Pipe_Block
+    connect r_go   -> tile_a.Add_Containment_Glass
+    connect r_gblk -> tile_a.Glass_Block
+    connect r_sho  -> tile_a.Show_Preview_Shulker
+    connect r_shbk -> tile_a.Shulker_Box_Block
+    connect r_fix  -> tile_a.Fix_Comparator_Facing
+    sl_ox = math name="Slice_Offset_X" math=ADD ref.a="=ch(\"SliceIdx/value\") * max(1, ch(\"Slice_Spacing/value\"))" b=0
+    sl_ov = vector name="Slice_Offset" x=sl_ox y=0 z=0
+    sl_mv = transform name="Slice_Place" geometry=tile_a offset=sl_ov
+    output sl_mv
+    arrange
+  leave
+  connect p_spacing   -> bank_loop.Slice_Spacing
+  connect p_primary   -> bank_loop.Primary_Block
+  connect p_alt_on    -> bank_loop.Alternate_Colors
+  connect p_alt_blk   -> bank_loop.Alternate_Block
+  connect p_stripe_p  -> bank_loop.Stripe_Period
+  connect p_acc_on    -> bank_loop.Use_Accent_Block
+  connect p_acc_blk   -> bank_loop.Accent_Block
+  connect p_pipe_blk  -> bank_loop.Pipe_Block
+  connect p_glass_on  -> bank_loop.Add_Containment_Glass
+  connect p_glass_blk -> bank_loop.Glass_Block
+  connect p_shulk_on  -> bank_loop.Show_Preview_Shulker
+  connect p_shulk_blk -> bank_loop.Shulker_Box_Block
+  connect p_fix_comp  -> bank_loop.Fix_Comparator_Facing
+
+  # --- Sign_Set_Builder (LOADER, native Op.BLOCK + SignTextEvaluator + per-set Switch gates) ---
+  loader_signs = assembly name="Sign_Set_Builder_LOADER"
+  enter loader_signs fresh
+    loader_cnt      = number_input      name="Slice_Count"     integer=true value=4
+    loader_spc      = number_input      name="Slice_Spacing"   integer=true value=1
+    loader_sh_sl    = number_input      name="Show_Slice_Signs" integer=true value=1
+    loader_sh_io    = number_input      name="Show_IO_Signs"   integer=true value=1
+    loader_sh_hd    = number_input      name="Show_Header_Signs" integer=true value=1
+    loader_lbl_st   = number_input      name="Slice_Label_Style" integer=true value=0
+    loader_sblk     = block_state_input name="Sign_Block"      block="minecraft:oak_wall_sign"
+
+    # Empty geometry helper
+    loader_empty_src = block name="loader_empty_src" block="minecraft:air"
+    loader_empty = array name="loader_empty" geometry=loader_empty_src step=[0,0,0] count=0
+
+    # 1) Slice ID signs (per slice inside Repeat)
+    loader_sl_rep = repeat name="LOADER_Slice_Signs_Loop" count=loader_cnt feedback=false
+    enter loader_sl_rep fresh
+      loader_s_idx  = number_input      name="loader_s_idx"   integer=true value=0
+      loader_s_spc  = number_input      name="Spacing"   integer=true value=1
+      loader_s_sty  = number_input      name="Style"     integer=true value=0
+      loader_s_blk  = block_state_input name="SignBlock" block="minecraft:oak_wall_sign"
+      loop_index loader_s_idx
+      loader_sb0 = block name="loader_sb0" block=loader_s_blk signText="LOAD #{ch("loader_s_idx/value") + 1}\n1WT 1X" signColor="white" signGlow=true
+      loader_sb1 = block name="loader_sb1" block=loader_s_blk signText="BOX #{ch("loader_s_idx/value") + 1}\nLOADER" signColor="white" signGlow=true
+      loader_sb2 = block name="loader_sb2" block=loader_s_blk signText="SLICE #{ch("loader_s_idx/value") + 1}\nLOAD" signColor="white" signGlow=true
+      loader_sb3 = block name="loader_sb3" block=loader_s_blk signText="MOD #{ch("loader_s_idx/value") + 1}\nLOADER" signColor="white" signGlow=true
+      loader_s_sw = switch name="loader_s_style_sw" switchInputs=4 index=loader_s_sty in0=loader_sb0 in1=loader_sb1 in2=loader_sb2 in3=loader_sb3
+      loader_s_pr = set_property name="loader_s_facing" geometry=loader_s_sw properties="facing=south" keepProperties=true
+      loader_s_ox = math name="loader_s_ox" math=ADD ref.a="=ch(\"loader_s_idx/value\") * ch(\"Spacing/value\") + 0" b=0
+      loader_s_ov = vector name="loader_s_ov" x=loader_s_ox y=2 z=7
+      loader_s_mv = transform name="loader_s_mv" geometry=loader_s_pr offset=loader_s_ov
+      output loader_s_mv
+      arrange
+    leave
+    connect loader_spc    -> loader_sl_rep.Spacing
+    connect loader_lbl_st -> loader_sl_rep.Style
+    connect loader_sblk   -> loader_sl_rep.SignBlock
+    loader_sl_gate = switch name="loader_sl_gate" switchInputs=2 index=loader_sh_sl in0=loader_empty in1=loader_sl_rep
+
+    # 2) Header sign (1 per bank, dynamic count)
+    loader_hd_blk = block name="loader_hd_blk" block=loader_sblk signText="SHULKER LOADER\n{ch(\"Slice_Count/value\")} SLICES\n1WT 1X" signColor="white" signGlow=true
+    loader_hd_pr  = set_property name="loader_hd_facing" geometry=loader_hd_blk properties="facing=south" keepProperties=true
+    loader_hd_mv  = transform name="loader_hd_mv" geometry=loader_hd_pr offset=[0,1,7]
+    loader_hd_gate = switch name="loader_hd_gate" switchInputs=2 index=loader_sh_hd in0=loader_empty in1=loader_hd_mv
+
+    # 3) I/O Port signs (attached to slice 0 side faces)
+    loader_io0_b = block name="loader_io0_b" block=loader_sblk signText="ITEM IN\n(DOWN)" signColor="white" signGlow=true
+    loader_io0_p = set_property name="loader_io0_p" geometry=loader_io0_b properties="facing=west" keepProperties=true
+    loader_io0_m = transform name="loader_io0_m" geometry=loader_io0_p offset=[-1,4,3]
+    loader_io1_b = block name="loader_io1_b" block=loader_sblk signText="EMPTY BOX IN\n(CHEST)" signColor="white" signGlow=true
+    loader_io1_p = set_property name="loader_io1_p" geometry=loader_io1_b properties="facing=west" keepProperties=true
+    loader_io1_m = transform name="loader_io1_m" geometry=loader_io1_p offset=[-1,2,6]
+    loader_io2_b = block name="loader_io2_b" block=loader_sblk signText="FULL BOX OUT\n(DOWN)" signColor="white" signGlow=true
+    loader_io2_p = set_property name="loader_io2_p" geometry=loader_io2_b properties="facing=west" keepProperties=true
+    loader_io2_m = transform name="loader_io2_m" geometry=loader_io2_p offset=[-1,0,2]
+    loader_io_all  = merge name="loader_io_all" loader_io0_m loader_io1_m loader_io2_m
+    loader_io_gate = switch name="loader_io_gate" switchInputs=2 index=loader_sh_io in0=loader_empty in1=loader_io_all
+    loader_out     = merge name="loader_signs_merge" loader_sl_gate loader_hd_gate loader_io_gate
+    output loader_out
+    arrange
+  leave
+  connect p_count   -> loader_signs.Slice_Count
+  connect p_spacing -> loader_signs.Slice_Spacing
+  connect p_sh_sl    -> loader_signs.Show_Slice_Signs
+  connect p_sh_io       -> loader_signs.Show_IO_Signs
+  connect p_sh_hd   -> loader_signs.Show_Header_Signs
+  connect p_lbl_style   -> loader_signs.Slice_Label_Style
+  connect p_sign_blk    -> loader_signs.Sign_Block
+
+  # Merge geometry + signs BEFORE Mirror/Transform so signs follow orientation
+  combined = merge name="Bank_With_Signs" bank_loop loader_signs
+  mir_emp  = mirror name="Mirror_Op" geometry=combined axis=0 keep=false
+  mir_sw   = switch name="Mirror_Switch" switchInputs=2 index=p_mirror_x in0=combined in1=mir_emp
+  xf_out   = transform name="Rotate_Y" geometry=mir_sw turns=p_rot_y
+
+  # --- Redstone_Safety_Check + Heavymatic + Guides + Sockets + Handles ---
+  safety = python name="Redstone_Safety_Check"
+code safety <<<
+# Redstone_Safety_Check (LOADER): validates block swaps, emits Heavymatic boxes, guides, sockets & handles
+# @param slice_count int "Slice count" 4 1 64
+# @param slice_spacing int "Slice spacing" 1 1 4
+# @param rotation_y int "Rotation Y" 0 0 3
+# @param mirror_x bool "Mirror X" false
+# @param primary_block block "Primary block" "minecraft:white_concrete"
+# @param alternate_colors bool "Alternate colors" true
+# @param alternate_block block "Alternate block" "minecraft:light_gray_concrete"
+# @param use_accent bool "Use accent block" false
+# @param accent_block block "Accent block" "minecraft:cyan_concrete"
+# @param add_glass bool "Add containment glass" false
+# @param glass_block block "Glass block" "minecraft:light_gray_stained_glass"
+# @param show_shulker bool "Show preview shulker" false
+# @param shulker_block block "Shulker box block" "minecraft:cyan_shulker_box"
+# @param pipe_block block "Pipe block" "minecraft:hopper"
+# @param enable_hv bool "Enable Heavymatic" false
+# @param hv_role int "Heavymatic role" 2 0 2
+# @param hv_margin int "Clearance margin" 1 0 4
+# @param show_guides bool "Show flow guides" true
+# @param show_sockets bool "Show sockets" true
+# @param show_handles bool "Show handles" true
+# @param fix_comp bool "Fix comparator facing" true
+
+def short_id(st):
+    if st is None:
+        return ""
+    s = st.strip().lower()
+    b = s.find("[")
+    if b >= 0:
+        s = s[:b]
+    if s.startswith("minecraft:"):
+        s = s[10:]
+    return s
+
+def is_non_opaque_or_bad_support(st):
+    bid = short_id(st)
+    if bid == "" or bid == "air" or bid == "cave_air" or bid == "void_air" or bid == "barrier":
+        return True
+    if bid == "glass" or bid.endswith("_glass") or bid.endswith("_glass_pane") or bid == "glass_pane":
+        return True
+    if bid == "ice" or bid == "packed_ice" or bid == "blue_ice" or bid == "frosted_ice":
+        return True
+    if bid.endswith("_slab") or bid.endswith("_stairs") or bid.endswith("_fence") or bid.endswith("_fence_gate"):
+        return True
+    if bid.endswith("_wall") or bid.endswith("_trapdoor") or bid.endswith("_door") or bid.endswith("_leaves"):
+        return True
+    if bid.endswith("_bed") or bid.endswith("_carpet") or bid.endswith("_banner") or bid.endswith("_sign"):
+        return True
+    if bid == "iron_bars" or bid == "chain" or bid == "slime_block" or bid == "honey_block" or bid == "tnt":
+        return True
+    if bid == "chest" or bid == "trapped_chest" or bid == "ender_chest" or bid == "hopper" or bid == "barrel":
+        return True
+    if bid == "water" or bid == "lava" or bid == "powder_snow" or bid == "glowstone" or bid == "sea_lantern":
+        return True
+    if bid.endswith("shulker_box"):
+        return True
+    return False
+
+def is_gravity_block(st):
+    bid = short_id(st)
+    if bid == "sand" or bid == "red_sand" or bid == "gravel" or bid == "anvil" or bid == "chipped_anvil" or bid == "damaged_anvil":
+        return True
+    if bid.endswith("_concrete_powder") or bid == "dragon_egg" or bid == "suspicious_sand" or bid == "suspicious_gravel":
+        return True
+    return False
+
+def is_flammable_block(st):
+    bid = short_id(st)
+    if bid.endswith("_planks") or bid.endswith("_wool") or bid.endswith("_log") or bid.endswith("_wood"):
+        return True
+    if bid == "hay_block" or bid == "bookshelf" or bid == "dried_kelp_block" or bid == "bamboo_block":
+        return True
+    if bid == "pale_oak_planks" or bid == "crimson_planks" or bid == "warped_planks":
+        return False
+    return False
+
+def check_solid_param(param_id, label, st, positions):
+    bid = short_id(st)
+    if is_non_opaque_or_bad_support(st):
+        validation.error(
+            param_id + "_invalid",
+            label + " cannot carry redstone signal",
+            "'" + st + "' is transparent, non-full, fluid, or incompatible at redstone-support position(s).",
+            positions=positions,
+            suggestion="Use an opaque full solid block such as concrete, terracotta, stone, or smooth_stone.",
+        )
+    elif is_gravity_block(st):
+        validation.warning(
+            param_id + "_gravity",
+            label + " uses a gravity-affected block",
+            "'" + st + "' falls when unsupported below and can break the circuit during building.",
+            positions=positions,
+            suggestion="Prefer solid concrete, terracotta, or stone instead of concrete powder/sand/gravel.",
+        )
+    elif is_flammable_block(st):
+        validation.warning(
+            param_id + "_flammable",
+            label + " uses a flammable block",
+            "'" + st + "' can burn if exposed to lava, fire, or lightning.",
+            positions=positions,
+            suggestion="Prefer non-flammable blocks such as concrete, terracotta, or smooth_stone.",
+        )
+    elif "[" in st:
+        validation.warning(
+            param_id + "_props",
+            label + " includes explicit block-state properties",
+            "'" + st + "' includes [...] properties; bare block IDs keep Replace property preservation clean.",
+            suggestion="Pass a bare ID like minecraft:cyan_concrete.",
+        )
+
+def is_transparent_glass_like(st):
+    bid = short_id(st)
+    return (bid == "glass" or bid.endswith("_glass") or bid == "tinted_glass"
+            or bid.endswith("_glass_pane") or bid == "glass_pane"
+            or bid.endswith("_slab") or bid == "iron_bars" or bid.endswith("_trapdoor"))
+
+def rot_pt(p, turns, mirror_x, slice_w):
+    x, y, z = p[0], p[1], p[2]
+    if mirror_x:
+        x = slice_w - 1 - x
+    t = turns % 4
+    for _ in range(t):
+        x, y, z = -z, y, x
+    return (x, y, z)
+
+def rot_vec(v, turns, mirror_x):
+    x, y, z = v[0], v[1], v[2]
+    if mirror_x:
+        x = -x
+    t = turns % 4
+    for _ in range(t):
+        x, y, z = -z, y, x
+    return (x, y, z)
+
+def add_heavymatic(b, role_mode, margin, prefix):
+    if b is None:
+        return
+    minx, miny, minz, maxx, maxy, maxz = b[0], b[1], b[2], b[3], b[4], b[5]
+    if role_mode == 0 or role_mode == 2:
+        geo.role_box(minx, miny, minz, maxx, maxy, maxz, "PROTECT", prefix + "_Protect")
+    if role_mode == 1 or role_mode == 2:
+        m = max(0, int(margin))
+        geo.role_box(minx - m, miny, minz - m, maxx + m, maxy + m, maxz + m, "CLEAR", prefix + "_Clear")
+
+SLICE_W = 1
+SLICE_H = 5
+SLICE_D = 7
+SUPPORT_SAMPLE = [(0, 2, 1)]
+ACCENT_SAMPLE = [(0, 0, 1), (0, 0, 3), (0, 0, 4)]
+IN_PORT = (0, 4, 3)
+OUT_PORT = (0, 0, 2)
+AUX_PORT = (0, 2, 6)
+
+cnt = max(1, int(slice_count))
+spc = max(1, int(slice_spacing))
+turns = int(rotation_y) % 4
+mx = 1 if mirror_x else 0
+total_x = (cnt - 1) * spc + SLICE_W
+
+# Map raw slice coordinates into transformed output coordinates
+def xf(p):
+    return rot_pt(p, turns, mx, total_x)
+def xfv(v):
+    return rot_vec(v, turns, mx)
+
+sup_pts = [xf(p) for p in SUPPORT_SAMPLE]
+acc_pts = [xf(p) for p in ACCENT_SAMPLE]
+
+# 1) Redstone-safety validation
+check_solid_param("primary_block", "Primary_Block", primary_block, sup_pts)
+if alternate_colors and cnt > 1:
+    check_solid_param("alternate_block", "Alternate_Block", alternate_block, [xf((spc, p[1], p[2])) for p in SUPPORT_SAMPLE])
+if use_accent:
+    # Any accent coordinate overlapping redstone_support_solid requires full opaque conductivity
+    acc_sup = [p for p in ACCENT_SAMPLE if p in SUPPORT_SAMPLE]
+    if acc_sup:
+        check_solid_param("accent_block", "Accent_Block", accent_block, [xf(p) for p in acc_sup])
+    elif is_non_opaque_or_bad_support(accent_block):
+        validation.warning("accent_non_solid", "Accent_Block is non-solid", "Accent footing blocks use '" + accent_block + "'; verify solid footing under machines.", positions=acc_pts)
+if add_glass and not is_transparent_glass_like(glass_block):
+    validation.warning("glass_opaque", "Glass_Block is opaque", "'" + glass_block + "' is not transparent; chest lids or item sightlines may be blocked.")
+if show_shulker and not short_id(shulker_block).endswith("shulker_box"):
+    validation.warning("shulker_id", "Shulker_Box_Block is not a shulker box", "'" + shulker_block + "' does not end with shulker_box.")
+pipe_id = short_id(pipe_block)
+if pipe_id != "hopper":
+    validation.error("pipe_block_invalid", "Pipe_Block must be minecraft:hopper", "'" + pipe_block + "' cannot replace hoppers without breaking item suction and locking logic.", suggestion="Set Pipe_Block to minecraft:hopper.")
+if spc > 1 and cnt > 1:
+    validation.info("aisle_spacing", "Slices spaced apart by " + str(spc) + " blocks", "Set Slice_Spacing=1 for flush 1-wide tileable banks.")
+if not fix_comp:
+    validation.warning("raw_comp_facing", "Raw comparator facing active (Fix_Comparator_Facing=0)", "loader_ref.litematic stores comparator facing=east (north after 3Y norm) at (0,2,2), which faces away from the shulker box. Enable Fix_Comparator_Facing for a working MC build.", positions=[xf((0, 2, 2))], suggestion="Set Fix_Comparator_Facing = 1.")
+else:
+    validation.info("comp_auto_fixed", "Comparator auto-corrected to read shulker box", "loader_ref.litematic saved the comparator facing backwards; Fix_Comparator_Facing=1 corrects it to face south (reading the box slot).", position=xf((0, 2, 2)))
+validation.info("starter_items", 'Starter items checklist (0 baked NBT)', 'Feed empty shulker boxes into chest at (0,2,6) and place 1 starter empty box above dispenser (0,1,3) at (0,2,3) if priming manually.', position=xf((0, 2, 6)))
+
+# 2) Optional outer-end containment glass (placed strictly outside bank ends x=-1 and x=total_x)
+if add_glass:
+    for gp in [xf((-1, 2, 3)), xf((total_x, 2, 3))]:
+        if not geo.has(gp[0], gp[1], gp[2]):
+            geo.set(gp[0], gp[1], gp[2], glass_block)
+            geo.add_to_group("glass_blocks", gp[0], gp[1], gp[2])
+
+# 3) Heavymatic clearance volumes (emitted into evaluated geometry bounds without adding blocks)
+if enable_hv:
+    add_heavymatic(geo.bounds(), int(hv_role), int(hv_margin), "Loader")
+
+# 4) Viewport guides, flow arrows, connection sockets & drag handles
+in_p = xf(IN_PORT)
+out_p = xf(OUT_PORT)
+aux_p = xf(AUX_PORT)
+if show_guides:
+    guides.arrow((in_p[0], in_p[1] + 2, in_p[2]), in_p, id="loader_in_arrow", color="#4DF0A0", flow=True, width=2, label="ITEM IN")
+    guides.arrow(out_p, (out_p[0], out_p[1] - 2, out_p[2]), id="loader_out_arrow", color="#4DE8F0", flow=True, width=2, label="FULL BOX OUT")
+    aux_dir = xfv((0, 0, 1))
+    guides.arrow((aux_p[0] + aux_dir[0] * 2, aux_p[1], aux_p[2] + aux_dir[2] * 2), aux_p, id="loader_aux_arrow", color="#FFD166", flow=True, width=2, label="EMPTY BOX IN")
+if show_sockets:
+    handles.connection("loader_in", in_p, direction=xfv((0, 1, 0)), connection_type="item_pipe", role="input", color="#4DF0A0", label="ITEM IN")
+    handles.connection("loader_out", out_p, direction=xfv((0, -1, 0)), connection_type="item_pipe", role="output", color="#4DE8F0", label="FULL BOX OUT")
+    handles.connection("loader_empty_in", aux_p, direction=xfv((0, 0, 1)), connection_type="shulker_box", role="input", color="#FFD166", label="EMPTY BOX IN")
+if show_handles:
+    hb = geo.bounds()
+    h_ax = xfv((1, 0, 0))
+    if hb is not None:
+        hx = hb[3] + 1 if h_ax[0] > 0 else (hb[0] - 1 if h_ax[0] < 0 else (hb[0] + hb[3]) // 2)
+        hz = hb[5] + 1 if h_ax[2] > 0 else (hb[2] - 1 if h_ax[2] < 0 else (hb[2] + hb[5]) // 2)
+        h_pos = (hx, hb[4], hz)
+    else:
+        h_pos = xf((total_x, SLICE_H - 1, SLICE_D // 2))
+    ax_str = "x" if h_ax[0] > 0 else "-x" if h_ax[0] < 0 else "z" if h_ax[2] > 0 else "-z"
+    handles.axis("loader_slices", h_pos, ax_str, parameter="slice_count", minimum=1, maximum=64, snap=1, color="#4DE8F0", label="Slice count", tooltip="Drag to tile 1-wide slices.")
+>>>
+  set safety geometry=xf_out slice_count=p_count slice_spacing=p_spacing rotation_y=p_rot_y mirror_x=p_mirror_x primary_block=p_primary alternate_colors=p_alt_on alternate_block=p_alt_blk use_accent=p_acc_on accent_block=p_acc_blk add_glass=p_glass_on glass_block=p_glass_blk show_shulker=p_shulk_on shulker_block=p_shulk_blk pipe_block=p_pipe_blk enable_hv=p_hv_on hv_role=p_hv_role hv_margin=p_hv_margin show_guides=p_guides show_sockets=p_sockets show_handles=p_handles fix_comp=p_fix_comp
+
+  output safety
+  arrange
+leave
+
+connect top_count     -> hda.Slice_Count
+connect top_spacing   -> hda.Slice_Spacing
+connect top_rot_y     -> hda.Rotation_Y
+connect top_mirror_x  -> hda.Mirror_X
+connect top_fix_comp  -> hda.Fix_Comparator_Facing
+connect top_primary   -> hda.Primary_Block
+connect top_alt_on    -> hda.Alternate_Colors
+connect top_alt_blk   -> hda.Alternate_Block
+connect top_stripe_p  -> hda.Stripe_Period
+connect top_acc_on    -> hda.Use_Accent_Block
+connect top_acc_blk   -> hda.Accent_Block
+connect top_glass_on  -> hda.Add_Containment_Glass
+connect top_glass_blk -> hda.Glass_Block
+connect top_shulk_on  -> hda.Show_Preview_Shulker
+connect top_shulk_blk -> hda.Shulker_Box_Block
+connect top_pipe_blk  -> hda.Pipe_Block
+connect top_sign_blk  -> hda.Sign_Block
+connect top_lbl_style -> hda.Slice_Label_Style
+connect top_sh_sl     -> hda.Show_Slice_Signs
+connect top_sh_io     -> hda.Show_IO_Signs
+connect top_sh_hd     -> hda.Show_Header_Signs
+connect top_hv_on     -> hda.Enable_Heavymatic
+connect top_hv_role   -> hda.Heavymatic_Role
+connect top_hv_margin -> hda.Clearance_Margin
+connect top_guides    -> hda.Show_Flow_Guides
+connect top_sockets   -> hda.Show_Sockets
+connect top_handles   -> hda.Show_Handles
+
+output hda
+display hda
+arrange

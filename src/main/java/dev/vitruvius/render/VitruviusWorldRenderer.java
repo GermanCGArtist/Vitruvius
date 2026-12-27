@@ -403,6 +403,22 @@ public final class VitruviusWorldRenderer {
                     translucents.add(new DrawItem(sec.translucent, sectionMv, staticOpacity));
                     maxNormalIndices = Math.max(maxNormalIndices, sec.translucent.indexCount);
                 }
+                for(var entry:sec.components.entrySet()){
+                    if(!scene.componentVisible(entry.getKey())) continue;
+                    var part=entry.getValue();
+                    if (part.solid != null) {
+                        solids.add(new DrawItem(part.solid, sectionMv, staticOpacity));
+                        maxNormalIndices = Math.max(maxNormalIndices, part.solid.indexCount);
+                    }
+                    if (part.cutout != null) {
+                        cutouts.add(new DrawItem(part.cutout, sectionMv, staticOpacity));
+                        maxNormalIndices = Math.max(maxNormalIndices, part.cutout.indexCount);
+                    }
+                    if (part.translucent != null) {
+                        translucents.add(new DrawItem(part.translucent, sectionMv, staticOpacity));
+                        maxNormalIndices = Math.max(maxNormalIndices, part.translucent.indexCount);
+                    }
+                }
                 if (showDiffOverlays && sec.diffs != null && !allMoving) {
                     float opacity = handoff.overlayOpacity(sec.sx, sec.sz);
                     if (opacity > 0) {
@@ -539,6 +555,10 @@ public final class VitruviusWorldRenderer {
 
     private static int addSectionGhost(List<DrawItem> out, SectionMeshCache.GpuSection sec, Matrix4f mv, float opacity) {
         int max = 0;
+        for(var entry:sec.components.entrySet()){
+            if(LiveScene.shared().componentVisible(entry.getKey()))
+                max=Math.max(max,addSectionGhost(out,entry.getValue(),mv,opacity));
+        }
         if (sec.solid != null) {
             out.add(new DrawItem(sec.solid, mv, opacity));
             max = Math.max(max, sec.solid.indexCount);

@@ -179,7 +179,11 @@ public final class EditorExports {
             Transform parent = n.parent() == null ? Transform.IDENTITY : s.scene().worldTransform(n.parent());
             parts.addAll(BakeParts.collect(List.of(n), parent, null, env));
         }
-        parts.removeIf(p -> p.object().wire());   // a cutter shown as wire has no blocks of its own in the world
+        bakeParts(parts,name);
+    }
+
+    public void bakeParts(List<BakeParts.Part> parts,String name){
+        parts.removeIf(p -> p.object().wire());
         if (parts.isEmpty()) {
             s.toast(ToastQueue.Level.INFO, "Nothing to bake");
             return;

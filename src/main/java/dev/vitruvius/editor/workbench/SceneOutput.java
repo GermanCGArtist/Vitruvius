@@ -8,6 +8,9 @@ import dev.vitruvius.editor.core.Transform;
 import dev.vitruvius.editor.io.AssemblyIo;
 import dev.vitruvius.schematic.Schematic;
 
+import dev.vitruvius.heavymatica.place.*;
+import dev.vitruvius.heavymatica.core.HeavymaticJson;
+import dev.vitruvius.heavymatica.ui.ProxySync;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
@@ -64,41 +67,96 @@ public final class SceneOutput {
 
     public static Result evaluate(Path file, Path base, AssemblyIo.Lasm assembly,
                                   Map<String, JsonElement> overrides) throws IOException {
+        return evaluate(file,base,assembly,overrides,null);
+    }
+
+    public static HeavymaticPlacement promoteEarthworks(ExternalNode node,Transform world){
+        var spec=HeavymaticJson.read(node.data().get("spec").getAsString());
+        var placement=HeavymaticPlacement.create(spec,node.name(),0,0,0);
+        placement.setTransform(ProxySync.copyTransform(placement,world));
+        placement.setCutaway(CutawayMode.valueOf(node.data().get("cutaway").getAsString()));
+        PlacementStore.add(placement);
+        return placement;
+    }
+
+    public static Result evaluate(Path file,Path base,AssemblyIo.Lasm assembly,Map<String,JsonElement> overrides,
+                                  AlignmentChunker.Slice slice) throws IOException {
         ProceduralAssets.validateSources(assembly, file.getParent());
         var sources = new WorkbenchFiles(file.getParent());
         long start = System.nanoTime();
-        var result = new GraphEvaluator(assembly.graph, sources, overrides).geometry(assembly.graph.output);
+        var result = new GraphEvaluator(assembly.graph, sources, overrides,slice==null?GraphEvaluator.LIMIT:16_000_000).slice(slice).geometry(assembly.graph.output);
         long evalNanos = System.nanoTime() - start;
         requirePlaceable(result);
-        UUID id = UUID.randomUUID();
+        String scope=file.toAbsolutePath()+"#"+(slice==null?"full":slice.index());
         List<Node> parts = new ArrayList<>();
-        if (!result.regions.isEmpty()) {
-            var heavy = new ExternalNode(id, assembly.name + " regions", "heavymatica:heavymatic");
+        var roles=new TreeMap<String,List<GraphEvaluator.Region>>();
+        for(var region:result.regions){
+            var role=region.metadata().get("role");
+            roles.computeIfAbsent(role==null?"CUSTOM":role.getAsString(),k->new ArrayList<>()).add(region);
+        }
+        for(var entry:roles.entrySet()){
+            var path="Earthworks/"+entry.getKey();
+            var heavy = new ExternalNode(stable(scope,path), assembly.name + " "+path, "heavymatica:heavymatic");
             var spec = new GraphEvaluator.Geometry();
-            spec.regions.addAll(result.regions);
+            spec.regions.addAll(entry.getValue());
+            heavy.setComponent(path,spec.regions.size());
             heavy.data().addProperty("spec", WorkbenchFiles.regionsJson(spec, assembly.name));
-            heavy.data().addProperty("cutaway", "WIREFRAME");
-            heavy.setTransform(Transform.IDENTITY.withPos(spec.bounds().min()));
+            var mode=CutawayMode.WIREFRAME;
+            String cutKey=assembly.graph.nodes.stream().filter(n->"Cutaway_Mode".equals(n.name)).map(n->n.id).findFirst().orElse("Cutaway_Mode");
+            if(overrides!=null && (overrides.containsKey(cutKey)||overrides.containsKey("Cutaway_Mode"))){
+                var value=overrides.getOrDefault(cutKey,overrides.get("Cutaway_Mode")).getAsString();
+                try { mode=CutawayMode.valueOf(value); }
+                catch(IllegalArgumentException ignored){
+                    mode=switch(value){case "0" -> CutawayMode.ON; case "1" -> CutawayMode.CUTAWAY_ONLY;
+                        case "3" -> CutawayMode.OFF; default -> CutawayMode.WIREFRAME;};
+                }
+            }
+            heavy.data().addProperty("cutaway",mode.name());
+            var regionBounds=spec.regions.getFirst().box();
+            for(var region:spec.regions) regionBounds=regionBounds.union(region.box());
+            heavy.setTransform(Transform.IDENTITY.withPos(regionBounds.min()));
             parts.add(heavy);
         }
-        if (!result.blocks.isEmpty()) {
-            // Use the ordinary linked-part path so picking, bounds and world export see the same output.
-            Path output = base.resolve(".cache/assemblies/" + id + ".litematic");
-            java.nio.file.Files.createDirectories(output.getParent());
-            output.toFile().deleteOnExit();
-            var schematic = WorkbenchFiles.toSchematic(result, assembly.name, "Vitruvius");
-            dev.vitruvius.schematic.SchematicIo.writeLitematic(schematic, output);
-            ObjectNode part = new ObjectNode(UUID.randomUUID(), assembly.name);
-            part.setFile(base.relativize(output).toString().replace('\\', '/'));
-            var origin = result.blocks.keySet().stream().reduce(dev.vitruvius.editor.core.Vec3i.ZERO,
-                    (min, p) -> new dev.vitruvius.editor.core.Vec3i(Math.min(min.x(), p.x()),
-                            Math.min(min.y(), p.y()), Math.min(min.z(), p.z())));
-            part.setTransform(Transform.IDENTITY.withPos(origin));
-            parts.add(part);
-        }
+        parts.addAll(splitBlocks(result,base,assembly.name,scope));
         Annotations notes = new Annotations();
         notes.addAll(result.notes, Placement.IDENTITY);
         return new Result(List.copyOf(parts), result.blocks.size(), result.regions.size(),
                 evalNanos, notes, result.bounds());
+    }
+
+    private static UUID stable(String scope,String group){
+        return UUID.nameUUIDFromBytes((scope+"#"+group).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** First group owns overlapping positions. Keep the existing single part for ungrouped graphs. */
+    public static List<ObjectNode> splitBlocks(GraphEvaluator.Geometry result,Path base,String name,String scope) throws IOException {
+        var primary=new HashMap<dev.vitruvius.editor.core.Vec3i,String>();
+        // Prefer hierarchical component tags over legacy selection/weathering groups.
+        for(boolean hierarchical:new boolean[]{true,false})
+            result.groups.forEach((path,members)->{
+                if(path.contains("/")==hierarchical) members.forEach(p->primary.putIfAbsent(p,path));
+            });
+        var groups=new TreeMap<String,GraphEvaluator.Geometry>();
+        result.blocks.forEach((p,cell)->groups.computeIfAbsent(primary.getOrDefault(p,primary.isEmpty()?"":"Other"),
+            k->new GraphEvaluator.Geometry()).blocks.put(p,cell));
+        var parts=new ArrayList<ObjectNode>();
+        for(var entry:groups.entrySet()){
+            var path=entry.getKey();
+            var geo=entry.getValue();
+            var origin=geo.bounds().min();
+            var local=new GraphEvaluator.Geometry();
+            geo.blocks.forEach((p,b)->local.blocks.put(p.sub(origin),b));
+            Path output=base.resolve(".cache/assemblies/"+UUID.randomUUID()+".litematic");
+            java.nio.file.Files.createDirectories(output.getParent());
+            output.toFile().deleteOnExit();
+            var schematic=WorkbenchFiles.toSchematic(local,name,"Vitruvius");
+            dev.vitruvius.schematic.SchematicIo.writeLitematic(schematic,output);
+            var part=new ObjectNode(stable(scope,path),path.isEmpty()?name:name+" "+path);
+            if(!path.isEmpty()) part.setComponent(path,geo.blocks.size());
+            part.setFile(base.relativize(output).toString().replace('\\','/'));
+            part.setTransform(Transform.IDENTITY.withPos(origin));
+            parts.add(part);
+        }
+        return parts;
     }
 }

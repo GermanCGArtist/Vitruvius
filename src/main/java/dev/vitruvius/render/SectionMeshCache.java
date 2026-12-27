@@ -91,6 +91,11 @@ public final class SectionMeshCache {
         public GpuLayer cutout;
         public GpuLayer translucent;
         public GpuLayer diffs;
+        public final Map<String,GpuSection> components=new java.util.LinkedHashMap<>();
+        private void clearComponents(){
+            components.values().forEach(GpuSection::close);
+            components.clear();
+        }
         public volatile Set<UUID> ownerIds = Set.of();
         public volatile List<LiveScene.SectionSign> signs = List.of();
 
@@ -102,7 +107,7 @@ public final class SectionMeshCache {
         }
 
         public boolean hasBlocks() {
-            return solid != null || cutout != null || translucent != null;
+            return !components.isEmpty() || solid != null || cutout != null || translucent != null;
         }
 
         public boolean hasDiffs() {
@@ -128,6 +133,7 @@ public final class SectionMeshCache {
             closeLayer(solid);
             closeLayer(cutout);
             closeLayer(translucent);
+            clearComponents();
             closeLayer(diffs);
             solid = cutout = translucent = diffs = null;
         }
@@ -137,11 +143,13 @@ public final class SectionMeshCache {
         }
     }
 
+    private long visibilityVersion;
+    private record Layers(CpuLayer solid,CpuLayer cutout,CpuLayer translucent){}
     private record PendingBlockUpload(
             long key, int sx, int sy, int sz,
             CpuLayer solid, CpuLayer cutout, CpuLayer translucent,
             Set<UUID> ownerIds,
-            List<LiveScene.SectionSign> signs
+            List<LiveScene.SectionSign> signs,Map<String,Layers> components
     ) {}
 
     private record PendingDiffUpload(long key, int sx, int sy, int sz, CpuLayer diff) {}
@@ -279,6 +287,10 @@ public final class SectionMeshCache {
         boolean diffsEnabledNow = showDiffs && !lastShowDiffs;
         lastShowDiffs = showDiffs;
         long sceneVer = scene.version();
+        if(visibilityVersion!=scene.visibilityVersion()){
+            visibilityVersion=scene.visibilityVersion();
+            if(showDiffs) dirtyDiffs.addAll(sections.keySet());
+        }
         boolean sceneChanged = sceneVer != lastSceneVersion;
 
         if (diffsEnabledNow) {
@@ -388,6 +400,15 @@ public final class SectionMeshCache {
                         uploadLayer(device, "cutout", p.sx(), p.sy(), p.sz(), p.cutout()),
                         uploadLayer(device, "translucent", p.sx(), p.sy(), p.sz(), p.translucent())
                 );
+                sec.clearComponents();
+                for(var entry:p.components().entrySet()){
+                    var part=new GpuSection(p.key(),p.sx(),p.sy(),p.sz());
+                    var cpu=entry.getValue();
+                    part.replaceBlocks(uploadLayer(device,"solid",p.sx(),p.sy(),p.sz(),cpu.solid()),
+                        uploadLayer(device,"cutout",p.sx(),p.sy(),p.sz(),cpu.cutout()),
+                        uploadLayer(device,"translucent",p.sx(),p.sy(),p.sz(),cpu.translucent()));
+                    sec.components.put(entry.getKey(),part);
+                }
                 sec.ownerIds = p.ownerIds();
                 sec.signs = p.signs();
                 meshBatchDone++;
@@ -454,14 +475,20 @@ public final class SectionMeshCache {
                 LiveScene scene = LiveScene.shared();
                 LayerView layers = VitruviusLayerState.shared().read();
                 SectionMeshBuilder.SectionMesh built =
-                        SectionMeshBuilder.buildBlocks(sx, sy, sz, scene, layers, worldSnap);
+                        SectionMeshBuilder.buildLayer(sx,sy,sz,scene,layers,worldSnap,null,true);
                 VertexFormat blockFormat = RenderTypes.solidMovingBlock().format();
                 CpuLayer solid = packQuads(sx, sy, sz, built.solid(), blockFormat);
                 CpuLayer cutout = packQuads(sx, sy, sz, built.cutout(), blockFormat);
                 CpuLayer translucent = packQuads(sx, sy, sz, built.translucent(), blockFormat);
                 Set<UUID> owners = scene.ownerIdsInSection(sx, sy, sz);
                 List<LiveScene.SectionSign> signs = scene.signLabelsInSection(sx, sy, sz);
-                pendingUploads.add(new PendingBlockUpload(key, sx, sy, sz, solid, cutout, translucent, owners, signs));
+                var groups=new java.util.LinkedHashMap<String,Layers>();
+                for(String id:scene.componentsIn(key)){
+                    var part=SectionMeshBuilder.buildLayer(sx,sy,sz,scene,layers,worldSnap,id,true);
+                    if(!part.isEmpty()) groups.put(id,new Layers(packQuads(sx,sy,sz,part.solid(),blockFormat),
+                        packQuads(sx,sy,sz,part.cutout(),blockFormat),packQuads(sx,sy,sz,part.translucent(),blockFormat)));
+                }
+                pendingUploads.add(new PendingBlockUpload(key,sx,sy,sz,solid,cutout,translucent,owners,signs,groups));
             } catch (Throwable t) {
                 System.out.println("[Vitruvius] section VBO build failed: " + t);
             } finally {

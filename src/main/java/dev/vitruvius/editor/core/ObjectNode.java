@@ -36,6 +36,20 @@ public final class ObjectNode extends Node implements HasFront {
         this.file = file;
     }
 
+    public boolean autoGroupByMaterial(){
+        return extra().has("autoGroupByMaterial") && extra().get("autoGroupByMaterial").getAsBoolean();
+    }
+    public void setAutoGroupByMaterial(boolean enabled){
+        if(enabled) extra().addProperty("autoGroupByMaterial",true);
+        else extra().remove("autoGroupByMaterial");
+    }
+    public List<ComponentGroups.Rule> componentRules(){
+        return extra().has("componentRules")?List.of(COMPONENT_JSON.fromJson(extra().get("componentRules"),ComponentGroups.Rule[].class)):List.of();
+    }
+    public void setComponentRules(List<ComponentGroups.Rule> rules){
+        if(rules.isEmpty()) extra().remove("componentRules");
+        else extra().add("componentRules",COMPONENT_JSON.toJsonTree(rules));
+    }
     public String file() {
         return file;
     }

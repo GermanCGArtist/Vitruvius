@@ -61,6 +61,7 @@ import java.util.stream.Stream;
  */
 public final class SceneWindow {
     private SceneWindow() {}
+    private static boolean components;
 
     private static final ImBoolean OPEN = new ImBoolean(true);
     private static final java.util.Map<String, Float> TREE_SCROLL = new java.util.HashMap<>();
@@ -126,6 +127,9 @@ public final class SceneWindow {
 
         if (!SEARCH.get().equals(tree.search())) SEARCH.set(tree.search());
         // ---- project tabs: All, then one per open project (the active one marked)
+        if(ImGui.smallButton("Hierarchy")) components=false;
+        ImGui.sameLine();
+        if(ImGui.smallButton("Components")) components=true;
         drawProjectTabs(s, tree);
 
         // ---- search
@@ -175,6 +179,12 @@ public final class SceneWindow {
             drawViewMenu(s, tree);
         }
 
+        if(components || SEARCH.get().startsWith("c:")){
+            var selected=s.selection.active()==null?null:s.scene().byId(s.selection.active());
+            var scope=selected instanceof dev.vitruvius.editor.core.FolderNode?selected:s.scene().activeProject();
+            if(scope!=null) ComponentPanel.draw(s,scope,SEARCH.get().replaceFirst("^c:",""));
+            return;
+        }
         // ---- tree
         float footerH = ImGui.getFrameHeightWithSpacing() + 16 * sc;
         float childHeight = Math.max(12 * sc, ImGui.getContentRegionAvailY() - footerH);
@@ -208,6 +218,19 @@ public final class SceneWindow {
                 ImGui.dummy(ImGui.getContentRegionAvailX(), rowH);
             } else {
                 drawRow(s, tree, r, i, order, first);
+            }
+            if(!tree.isFiltering() && (r.node() instanceof FolderNode && tree.isOpen(r.node())
+                || r.node() instanceof AssemblyNode a && a.isLinked()
+                || r.node() instanceof ObjectNode ob && (ob.autoGroupByMaterial() || ob.extra().has("componentRules")))){
+                ImGui.pushID("components-"+r.id());
+                float indent=(r.depth()+1)*14*sc;
+                ImGui.indent(indent);
+                if(ImGui.treeNode("Components")){
+                    ComponentPanel.draw(s,r.node(),"");
+                    ImGui.treePop();
+                }
+                ImGui.unindent(indent);
+                ImGui.popID();
             }
             if (!tree.isFiltering() && !r.hasChildren() && (r.kind() == Kind.PROJECT || r.kind() == Kind.FOLDER) && tree.isOpen(r.node())) {
                 float ind = (r.depth() + 1) * 14 * Ui.s() + 18 * Ui.s();

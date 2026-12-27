@@ -45,6 +45,15 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
     private WorkbenchFiles(Path directory,Set<Path> ancestors,Set<Path> dependencies) {
         this.directory = directory; this.ancestors = ancestors; this.dependencies=dependencies;
     }
+    public Geometry customSchematic(String name) {
+        try {
+            var root=directory.toRealPath();
+            var file=root.resolve(name).toRealPath();
+            if(!file.startsWith(root) || !name.endsWith(".litematic")) throw new IOException("Expected a bundled .litematic");
+            return schematic(file);
+        } catch(IOException ex){throw new IllegalArgumentException("Invalid custom geometry: "+name,ex);}
+    }
+
     @Override public Geometry load(String path) {
         try {
             Path file = directory.resolve(path).toRealPath();
@@ -208,7 +217,7 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
         if (s == null || s.isAir()) throw new IllegalArgumentException("Expected a solid or decorative block: " + id);
         return s;
     }
-    private static Geometry schematic(Path file) throws IOException {
+    public static Geometry schematic(Path file) throws IOException {
         Schematic s = SchematicCache.shared().get(file);
         Geometry g = new Geometry();
         long scanned = 0;

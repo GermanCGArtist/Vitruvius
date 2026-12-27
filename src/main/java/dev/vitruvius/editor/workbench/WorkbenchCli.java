@@ -63,7 +63,7 @@ public final class WorkbenchCli {
         out.println("""
                 Vitruvius Assembly Workbench CLI
                 Usage:
-                  validate <file.lasm>
+                  validate <file.lasm|script.vgs>
                   dump <file.lasm>
                   run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y] [--manifest out.manifest.json]
                   eval <file.lasm> [--node name] [--stats] [--slice y] [--manifest out.manifest.json]
@@ -83,8 +83,14 @@ public final class WorkbenchCli {
     }
 
     private static int cmdValidate(String[] args, PrintStream out) throws IOException {
-        if (args.length < 2) throw new IllegalArgumentException("Usage: validate <file.lasm>");
+        if (args.length < 2) throw new IllegalArgumentException("Usage: validate <file.lasm|script.vgs>");
         Path file = Path.of(args[1]);
+        if(file.toString().endsWith(".vgs") && args[0].equals("validate")){
+            var graph=VgsReload.load(file).graph();
+            graph.validate();
+            out.println("OK: "+file+" ("+graph.nodes.size()+" nodes)");
+            return 0;
+        }
         AssemblyIo.Lasm lasm = AssemblyIo.read(file);
         if (lasm.graph == null) throw new IllegalArgumentException(file + " has no procedural workbench graph");
         lasm.graph.validate();

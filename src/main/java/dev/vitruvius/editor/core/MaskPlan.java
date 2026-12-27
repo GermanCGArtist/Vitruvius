@@ -157,7 +157,7 @@ public final class MaskPlan {
         ObjectNode target = sub.object();
         UUID id = target.id();
         Node ownOwner = sub.owner();
-        if (target.wire() || target.missing() || hiddenChain(target) || hiddenChain(ownOwner)) return emptyPlan(id);
+        if (!ComponentGroups.isVisible(ownOwner==null?target:ownOwner,target.componentPath()) || target.wire() || target.missing() || hiddenChain(target) || hiddenChain(ownOwner)) return emptyPlan(id);
         Path file = env.file(target, sub.base());
         Vec3i size = env.size(target, sub.base());
         if (file == null || size == null || size.x() <= 0 || size.y() <= 0 || size.z() <= 0) return emptyPlan(id);

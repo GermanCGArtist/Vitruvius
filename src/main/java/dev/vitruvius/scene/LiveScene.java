@@ -37,6 +37,55 @@ public final class LiveScene {
     private final Map<Long, BitSet> dimmedSections = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Long, Set<UUID>> sectionOwners = new java.util.concurrent.ConcurrentHashMap<>();
     private Set<UUID> foregroundOwners;
+    // Keep component meshes resident even while hidden. Only grouped sections need an ownership array.
+    private final Set<String> components=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<String> hiddenComponents=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Map<Long,String[]> sectionComponents=new java.util.concurrent.ConcurrentHashMap<>();
+    private final AtomicLong visibilityVersion=new AtomicLong();
+
+    public long visibilityVersion(){return visibilityVersion.get();}
+    public boolean componentVisible(String id){return id==null || !hiddenComponents.contains(id);}
+    public synchronized void component(String id,boolean visible){
+        boolean added=components.add(id);
+        boolean changed=visible?hiddenComponents.remove(id):hiddenComponents.add(id);
+        if(added && placements.containsKey(id)){
+            reevaluateBox(placements.get(id).worldBox());
+            gridDirty(placements.get(id).worldBox());
+        }
+        if(changed || added){
+            visibilityVersion.incrementAndGet();
+            version.incrementAndGet();
+        }
+    }
+
+    private void gridDirty(Box b){
+        for(int x=b.min().x()>>4;x<=(b.maxExclusive().x()-1)>>4;x++)
+            for(int y=b.min().y()>>4;y<=(b.maxExclusive().y()-1)>>4;y++)
+                for(int z=b.min().z()>>4;z<=(b.maxExclusive().z()-1)>>4;z++)
+                    grid.markDirty(sectionKey(x,y,z));
+    }
+
+    public Set<String> componentsIn(long key){
+        var ids=sectionComponents.get(key);
+        if(ids==null) return Set.of();
+        var result=new HashSet<String>();
+        for(String id:ids) if(id!=null) result.add(id);
+        return result;
+    }
+
+    private String componentAt(int x,int y,int z){
+        var ids=sectionComponents.get(sectionKey(x>>4,y>>4,z>>4));
+        return ids==null?null:ids[((y&15)<<8)|((z&15)<<4)|(x&15)];
+    }
+
+    public void meshBlocks(int sx,int sy,int sz,String component,BlockConsumer consumer){
+        if(!renderingEnabled) return;
+        var ids=sectionComponents.get(sectionKey(sx,sy,sz));
+        if(ids==null && component==null){grid.forEachBlock(sx,sy,sz,consumer);return;}
+        if(ids!=null) grid.forEachBlock(sx,sy,sz,(x,y,z,b)->{
+            if(Objects.equals(component,ids[((y&15)<<8)|((z&15)<<4)|(x&15)])) consumer.accept(x,y,z,b);
+        });
+    }
 
     /** Restricts emphasis in the editor while keeping the composed world and surface queries intact. */
     public synchronized void emphasizeOwners(Set<UUID> owners) {
@@ -156,17 +205,20 @@ public final class LiveScene {
 
     public String blockStateAt(int x, int y, int z) {
         if (!renderingEnabled) return BlockPaletteGrid.AIR;
-        return grid.get(x, y, z);
+        return hiddenComponents.isEmpty() || componentVisible(componentAt(x,y,z))?grid.get(x,y,z):BlockPaletteGrid.AIR;
     }
 
     /** The evaluated block, also while the blocks are not drawn ({@link #blockStateAt} says air then). */
     public String evaluatedBlockAt(int x, int y, int z) {
-        return grid.get(x, y, z);
+        return hiddenComponents.isEmpty() || componentVisible(componentAt(x,y,z))?grid.get(x,y,z):BlockPaletteGrid.AIR;
     }
 
     public void forEachBlockInSection(int sx, int sy, int sz, BlockConsumer consumer) {
         if (!renderingEnabled || consumer == null) return;
-        grid.forEachBlock(sx, sy, sz, consumer);
+        if(hiddenComponents.isEmpty()) grid.forEachBlock(sx,sy,sz,consumer);
+        else grid.forEachBlock(sx,sy,sz,(x,y,z,b)->{
+            if(componentVisible(componentAt(x,y,z))) consumer.accept(x,y,z,b);
+        });
     }
 
     public synchronized LivePlacement placement(String id) {
@@ -195,6 +247,8 @@ public final class LiveScene {
     public void removePlacement(String id) {
         if (id == null) return;
         synchronized (this) {
+            components.remove(id);
+            hiddenComponents.remove(id);
             LivePlacement prev = placements.remove(id);
             if (prev == null) return;
             reevaluateBox(prev.worldBox());
@@ -207,6 +261,9 @@ public final class LiveScene {
         synchronized (this) {
             placements.clear();
             grid.clear();
+            components.clear();
+            hiddenComponents.clear();
+            sectionComponents.clear();
             dimmedSections.clear();
             sectionOwners.clear();
             foregroundOwners = null;
@@ -355,6 +412,7 @@ public final class LiveScene {
             }
         }
         if (candidates.isEmpty()) {
+            sectionComponents.remove(key);
             dimmedSections.remove(key);
             sectionOwners.remove(key);
             grid.setSection(key, null);
@@ -365,7 +423,8 @@ public final class LiveScene {
         // Reads directly from each region's BlockPaletteGrid without inverse transforms or string splitting.
         if (candidates.size() == 1) {
             LivePlacement p = candidates.get(0);
-            if (p.booleans().isEmpty() && p.transform().rot() == Rot.NONE && p.transform().mirror() == Mirror.NONE) {
+            if (!components.contains(p.id()) && p.booleans().isEmpty() && p.transform().rot() == Rot.NONE && p.transform().mirror() == Mirror.NONE) {
+                sectionComponents.remove(key);
                 evaluateSingleUnrotatedSection(key, baseX, baseY, baseZ, p);
                 return;
             }
@@ -373,6 +432,7 @@ public final class LiveScene {
 
         BitSet dimmed = null;
         String[] result = null;
+        String[] parts=null;
         Set<UUID> owners = null;
         for (int ly = 0; ly < 16; ly++) {
             int wy = baseY + ly;
@@ -386,6 +446,10 @@ public final class LiveScene {
                         if (BlockPaletteGrid.isAir(raw) || isCutByBooleans(wx, wy, wz, placement)) continue;
                         if (result == null) result = new String[4096];
                         result[voxel] = raw;
+                        if(components.contains(placement.id())){
+                            if(parts==null) parts=new String[4096];
+                            parts[voxel]=placement.id();
+                        }
                         if (owners == null) owners = new HashSet<>();
                         owners.add(placement.ownerId());
                         if (foregroundOwners != null && !foregroundOwners.contains(placement.ownerId())) {
@@ -399,6 +463,8 @@ public final class LiveScene {
         }
         if (dimmed == null) dimmedSections.remove(key);
         else dimmedSections.put(key, dimmed);
+        if(parts==null) sectionComponents.remove(key);
+        else sectionComponents.put(key,parts);
         if (owners == null) sectionOwners.remove(key);
         else sectionOwners.put(key, Set.copyOf(owners));
         grid.setSection(key, result);

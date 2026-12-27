@@ -1,0 +1,400 @@
+# Manhattan Bot Base — Parametric 32x32 (2x2 Chunk) Multi-Story Base
+# Run via Vitruvius MCP run_script or ./gradlew workbenchCli --args="run manhattan_bot_base.vgs --out manhattan_bot_base.lasm --eval"
+
+base = python name="ManhattanBotBase"
+code base <<<
+# @param bot_count int "Fleet Bots" 32 1 256
+# @param target_millions float "Bulk Storage (M blocks)" 5.0 0.5 20.0
+# @param interior_height int "Ceiling Clearance" 7 6 10
+# @param aisle_width int "Aisle Width" 3 2 4
+# @param chest_layers int "Chest Stack Height" 4 1 4
+# @param dual_stairs bool "Dual Stairwells" true
+# @param show_labels bool "Viewport Guides" true
+# @param wall_block block "Wall Block" "minecraft:stone_bricks"
+# @param floor_block block "Floor Block" "minecraft:stone_bricks"
+# @param trim_block block "Spine / Trim" "minecraft:polished_andesite"
+# @param pillar_block block "Corner Pillars" "minecraft:deepslate_bricks"
+# @param stair_block block "Stair Block" "minecraft:stone_brick_stairs"
+# @param light_block block "Light Block" "minecraft:sea_lantern"
+# @param glass_block block "Window Glass" "minecraft:glass"
+
+# Strip any properties off the selected stair block ID
+sb = stair_block.split("[")[0] if stair_block else "minecraft:stone_brick_stairs"
+wb = wall_block if wall_block else "minecraft:stone_bricks"
+fb = floor_block if floor_block else "minecraft:stone_bricks"
+tb = trim_block if trim_block else "minecraft:polished_andesite"
+pb = pillar_block if pillar_block else "minecraft:deepslate_bricks"
+lb = light_block if light_block else "minecraft:sea_lantern"
+gb = glass_block if glass_block else "minecraft:glass"
+
+# Clamp parameters cleanly
+bots = max(1, min(256, int(bot_count)))
+target_m = max(0.5, min(20.0, float(target_millions)))
+int_h = max(6, min(10, int(interior_height)))
+aisle_w = max(2, min(4, int(aisle_width)))
+c_layers = max(1, min(4, int(chest_layers)))
+dual = bool(dual_stairs)
+labels = bool(show_labels)
+
+f2f = int_h + 1
+# Two side-by-side 3-wide flights + 1-wide solid center divider + 3x7 mid landing
+f1 = (f2f + 1) // 2
+f2 = f2f - f1
+sw_x_start = 4
+sw_mid_x = 4 + f1
+sw_x_end = 6 + f1
+sw_guard_x = sw_x_end + 1
+sw_guard_z = 8
+
+def in_stair_excl(x, z):
+    nw = (1 <= x <= sw_guard_x + 1) and (1 <= z <= sw_guard_z + 1)
+    se = dual and ((31 - sw_guard_x - 1) <= x <= 30) and ((31 - sw_guard_z - 1) <= z <= 30)
+    return nw or se
+
+def place_double_chest(x, z, y, facing):
+    # Verified against MC 26.3 ChestBlock.getConnectedDirection:
+    #   LEFT -> facing.getClockWise(), RIGHT -> facing.getCounterClockWise()
+    if facing == "north":
+        geo.set(x, y, z, "minecraft:chest[facing=north,type=left]")
+        geo.set(x + 1, y, z, "minecraft:chest[facing=north,type=right]")
+    elif facing == "south":
+        geo.set(x, y, z, "minecraft:chest[facing=south,type=right]")
+        geo.set(x + 1, y, z, "minecraft:chest[facing=south,type=left]")
+
+def place_bed(x, z, y):
+    geo.set(x, y, z, "minecraft:red_bed[facing=east,part=foot]")
+    geo.set(x + 1, y, z, "minecraft:red_bed[facing=east,part=head]")
+
+def ceil_div(num, den):
+    return (num + den - 1) // den
+
+# Compute bulk chest rows (back-to-back double chests, perimeter ring >= 2 wide, center spine x=14..17)
+pitch = 2 + aisle_w
+row_pairs = []
+z_cur = 3
+while z_cur + 1 <= 28:
+    row_pairs.append((z_cur, z_cur + 1))
+    z_cur += pitch
+
+storage_slots = []
+for pair in row_pairs:
+    z_n, z_s = pair[0], pair[1]
+    for info in ((z_n, "north"), (z_s, "south")):
+        z_row, facing = info[0], info[1]
+        x = 3
+        while x + 1 <= 28:
+            if x + 1 >= 14 and x <= 17:
+                x += 1
+                continue
+            if in_stair_excl(x, z_row) or in_stair_excl(x + 1, z_row):
+                x += 1
+                continue
+            front_z = z_row - 1 if facing == "north" else z_row + 1
+            if front_z < 1 or front_z > 30 or in_stair_excl(x, front_z) or in_stair_excl(x + 1, front_z):
+                x += 1
+                continue
+            storage_slots.append((x, z_row, facing))
+            x += 2
+
+# Compute bed slots (2-wide walkable aisles between bed rows)
+bed_slots = []
+z_b = 3
+while z_b <= 28:
+    x = 3
+    while x + 1 <= 28:
+        if x + 1 >= 14 and x <= 17:
+            x += 1
+            continue
+        if in_stair_excl(x, z_b) or in_stair_excl(x + 1, z_b):
+            x += 1
+            continue
+        bed_slots.append((x, z_b))
+        x += 2
+    z_b += 3
+
+dc_per_story = len(storage_slots) * c_layers
+beds_per_story = len(bed_slots)
+if dc_per_story < 1:
+    dc_per_story = 1
+if beds_per_story < 1:
+    beds_per_story = 1
+
+target_blocks = int(target_m * 1000000.0 + 0.5)
+dc_needed = ceil_div(target_blocks, 3456)
+storage_stories = max(1, ceil_div(dc_needed, dc_per_story))
+
+extra_beds = max(4, ceil_div(bots, 5))
+beds_needed = bots + extra_beds
+bed_stories = max(1, ceil_div(beds_needed, beds_per_story))
+total_stories = 1 + bed_stories + storage_stories
+
+def build_shell_and_slab(fy, is_ground):
+    slab_y = fy - 1
+    geo.fill(0, slab_y, 0, 31, slab_y, 31, fb)
+    geo.fill(14, slab_y, 1, 17, slab_y, 30, tb)
+    geo.fill(1, slab_y, 14, 30, slab_y, 17, tb)
+    if not is_ground:
+        geo.fill(sw_x_start, slab_y, 1, sw_x_end, slab_y, 7, None)
+        if dual:
+            geo.fill(31 - sw_x_end, slab_y, 24, 31 - sw_x_start, slab_y, 30, None)
+
+    top_y = fy + int_h - 1
+    geo.fill(0, fy, 0, 31, top_y, 0, wb)
+    geo.fill(0, fy, 31, 31, top_y, 31, wb)
+    geo.fill(0, fy, 0, 0, top_y, 31, wb)
+    geo.fill(31, fy, 0, 31, top_y, 31, wb)
+
+    for px in (0, 8, 13, 18, 23, 31):
+        geo.fill(px, fy, 0, px, top_y, 0, pb)
+        geo.fill(px, fy, 31, px, top_y, 31, pb)
+    for pz in (8, 13, 18, 23):
+        geo.fill(0, fy, pz, 0, top_y, pz, pb)
+        geo.fill(31, fy, pz, 31, top_y, pz, pb)
+
+    if not is_ground:
+        win_lo = fy + 2
+        win_hi = min(top_y - 1, fy + 4)
+        for span in ((9, 12), (19, 22)):
+            sa, sb2 = span[0], span[1]
+            geo.fill(sa, win_lo, 0, sb2, win_hi, 0, gb)
+            geo.fill(sa, win_lo, 31, sb2, win_hi, 31, gb)
+            geo.fill(0, win_lo, sa, 0, win_hi, sb2, gb)
+            geo.fill(31, win_lo, sa, 31, win_hi, sb2, gb)
+
+    # Flush floor light grid (zero hanging obstacles)
+    for lz in (2, 7, 15, 16, 24, 29):
+        for lx in (2, 7, 15, 16, 24, 29):
+            cur = geo.get(lx, slab_y, lz)
+            if cur == fb or cur == tb:
+                if not (is_ground and 14 <= lx <= 17 and 14 <= lz <= 17):
+                    geo.set(lx, slab_y, lz, lb)
+
+    # Upper wall lights (keeps upper air space bright)
+    for pos_pair in ((1, 14), (1, 17), (30, 14), (30, 17), (14, 1), (17, 1), (14, 30), (17, 30)):
+        geo.set(pos_pair[0], fy + 4, pos_pair[1], lb)
+
+def pt(lx, lz, corner):
+    if corner == "nw":
+        return (lx, lz)
+    return (31 - lx, 31 - lz)
+
+def build_stairwell(fy, corner, has_flight_up):
+    sd_east = "east" if corner == "nw" else "west"
+    sd_west = "west" if corner == "nw" else "east"
+    sign_face = "south" if corner == "nw" else "north"
+
+    # Guardrails around cutout on upper floors (protects floor fy against falling into fy-1 cutout)
+    if fy > 0:
+        for lx in range(sw_x_start, sw_guard_x + 1):
+            p = pt(lx, sw_guard_z, corner)
+            geo.fill(p[0], fy, p[1], p[0], fy + 1, p[1], wb)
+        for lz in range(1, sw_guard_z + 1):
+            p = pt(sw_guard_x, lz, corner)
+            geo.fill(p[0], fy, p[1], p[0], fy + 1, p[1], wb)
+        for lx in range(sw_x_start, sw_mid_x):
+            p = pt(lx, 4, corner)
+            geo.fill(p[0], fy, p[1], p[0], fy + 1, p[1], wb)
+        pc = pt(sw_guard_x, sw_guard_z, corner)
+        geo.set(pc[0], fy + 2, pc[1], lb)
+        # Floor landing label sign mounted on outer guardrail wall
+        ps = pt(sw_guard_x - 1, sw_guard_z + 1, corner)
+        geo.set(ps[0], fy + 1, ps[1], f"minecraft:oak_wall_sign[facing={sign_face}]")
+
+    if not has_flight_up:
+        return
+
+    # Flight 1: z=1..3, rising +X (in local NW coords)
+    for i in range(f1):
+        lx = sw_x_start + i
+        sy = fy + i
+        for lz in (1, 2, 3):
+            p = pt(lx, lz, corner)
+            if fy == 0 and sy > fy:
+                geo.fill(p[0], fy, p[1], p[0], sy - 1, p[1], wb)
+            geo.set(p[0], sy, p[1], f"{sb}[facing={sd_east},half=bottom]")
+
+    # Mid landing: 3x7 flat platform at fy + f1
+    mid_slab_y = fy + f1 - 1
+    for lx in range(sw_mid_x, sw_x_end + 1):
+        for lz in range(1, 8):
+            p = pt(lx, lz, corner)
+            if fy == 0:
+                geo.fill(p[0], fy, p[1], p[0], mid_slab_y, p[1], fb)
+            else:
+                geo.set(p[0], mid_slab_y, p[1], fb)
+    pm = pt(sw_mid_x + 1, 4, corner)
+    geo.set(pm[0], mid_slab_y, pm[1], lb)
+
+    # Full-height solid divider wall separating Flight 1 and Flight 2 (no sideways drops!)
+    for lx in range(sw_x_start, sw_mid_x):
+        p = pt(lx, 4, corner)
+        geo.fill(p[0], fy, p[1], p[0], fy + f2f - 1, p[1], wb)
+
+    # Flight 2: z=5..7, rising -X toward upper landing x=1..3
+    for j in range(f2):
+        lx = sw_mid_x - 1 - j
+        sy = fy + f1 + j
+        for lz in (5, 6, 7):
+            p = pt(lx, lz, corner)
+            if fy == 0 and sy > fy:
+                geo.fill(p[0], fy, p[1], p[0], sy - 1, p[1], wb)
+            if j == f2 - 1:
+                geo.set(p[0], sy, p[1], fb)
+            else:
+                geo.set(p[0], sy, p[1], f"{sb}[facing={sd_west},half=bottom]")
+    if f1 > f2:
+        for lx in range(sw_x_start, sw_mid_x - f2):
+            for lz in (5, 6, 7):
+                p = pt(lx, lz, corner)
+                if fy == 0:
+                    geo.fill(p[0], fy, p[1], p[0], fy + f2f - 2, p[1], wb)
+                geo.set(p[0], fy + f2f - 1, p[1], fb)
+
+    # Solid outer stairwell enclosure walls (prevents jumping off sides)
+    for lx in range(sw_x_start, sw_guard_x + 1):
+        p = pt(lx, sw_guard_z, corner)
+        geo.fill(p[0], fy, p[1], p[0], fy + f2f - 1, p[1], wb)
+    for lz in range(1, sw_guard_z + 1):
+        p = pt(sw_guard_x, lz, corner)
+        geo.fill(p[0], fy, p[1], p[0], fy + f2f - 1, p[1], wb)
+
+# === 1. GROUND HUB STORY (fy = 0) ===
+build_shell_and_slab(0, True)
+for i in range(14, 18):
+    geo.fill(i, 0, 0, i, 3, 0, None)
+    geo.set(i, 0, 0, "minecraft:rail[shape=east_west]")
+    geo.fill(i, 0, 31, i, 3, 31, None)
+    geo.set(i, 0, 31, "minecraft:rail[shape=east_west]")
+    geo.fill(0, 0, i, 0, 3, i, None)
+    geo.set(0, 0, i, "minecraft:rail[shape=north_south]")
+    geo.fill(31, 0, i, 31, 3, i, None)
+    geo.set(31, 0, i, "minecraft:rail[shape=north_south]")
+    geo.set(i, 4, 0, lb)
+    geo.set(i, 4, 31, lb)
+    geo.set(0, 4, i, lb)
+    geo.set(31, 4, i, lb)
+
+build_stairwell(0, "nw", True)
+if dual:
+    build_stairwell(0, "se", True)
+
+# Central crafting island (2 crafting tables + sign + floor lights)
+geo.set(15, 0, 15, "minecraft:crafting_table")
+geo.set(16, 0, 16, "minecraft:crafting_table")
+geo.set(15, -1, 16, lb)
+geo.set(16, -1, 15, lb)
+geo.set(15, 1, 15, "minecraft:oak_sign[rotation=0]")
+
+def ground_bay(x_start, count, z, facing, marker, sign_x, sign_z, sign_face):
+    front_z = z - 1 if facing == "north" else z + 1
+    for k in range(count):
+        bx = x_start + k * 2
+        for ly in range(c_layers):
+            place_double_chest(bx, z, ly, facing)
+        geo.set(bx, -1, front_z, marker)
+        geo.set(bx + 1, -1, front_z, marker)
+    geo.set(sign_x, 1, sign_z, f"minecraft:oak_wall_sign[facing={sign_face}]")
+
+# Ground role bays (color-coded floor strips)
+ground_bay(3, 4, 21, "north", "minecraft:lime_concrete", 11, 21, "east")
+ground_bay(3, 4, 25, "north", "minecraft:lime_concrete", 11, 25, "east")
+ground_bay(20, 4, 6, "south", "minecraft:orange_concrete", 19, 6, "west")
+ground_bay(20, 4, 10, "south", "minecraft:orange_concrete", 19, 10, "west")
+ground_bay(3, 4, 11, "south", "minecraft:gray_concrete", 11, 11, "east")
+ground_bay(20, 4, 20, "north", "minecraft:cyan_concrete", 19, 20, "west")
+
+# Furnace / Smoker / Blast Furnace bank
+for k in range(4):
+    geo.set(3 + k, 0, 29, "minecraft:furnace[facing=north]")
+    geo.set(7 + k, 0, 29, "minecraft:smoker[facing=north]")
+geo.set(11, 0, 29, "minecraft:blast_furnace[facing=north]")
+geo.set(11, 1, 29, "minecraft:oak_sign[rotation=8]")
+
+if labels:
+    guides.label((7, c_layers + 1.5, 23), "Supply (Tools+Food)")
+    guides.label((24, c_layers + 1.5, 8), "Return (Worn Tools)")
+    guides.label((7, c_layers + 1.5, 11), "Scaffold")
+    guides.label((24, c_layers + 1.5, 20), "Material")
+    guides.label((16, 2.8, 16), "Ground Hub (4 Open Entries)")
+
+# === 2. BED STORIES ===
+for s in range(bed_stories):
+    fy = (1 + s) * f2f
+    build_shell_and_slab(fy, False)
+    build_stairwell(fy, "nw", True)
+    if dual:
+        build_stairwell(fy, "se", True)
+    for bp in bed_slots:
+        place_bed(bp[0], bp[1], fy)
+    geo.set(15, fy, 15, "minecraft:crafting_table")
+    geo.set(15, fy + 1, 15, "minecraft:oak_sign[rotation=0]")
+    bz = 4
+    while bz <= 28:
+        for bx in (5, 11, 20, 26):
+            if geo.get(bx, fy - 1, bz) == fb:
+                geo.set(bx, fy - 1, bz, lb)
+        bz += 3
+    if labels:
+        guides.label((16, fy + 2.5, 16), f"Bed Story {s + 1} ({beds_per_story} beds)")
+
+# === 3. BULK STORAGE STORIES ===
+for s in range(storage_stories):
+    fy = (1 + bed_stories + s) * f2f
+    is_top = (s == storage_stories - 1)
+    build_shell_and_slab(fy, False)
+    build_stairwell(fy, "nw", not is_top)
+    if dual:
+        build_stairwell(fy, "se", not is_top)
+    for cs in storage_slots:
+        cx, cz, cf = cs[0], cs[1], cs[2]
+        for ly in range(c_layers):
+            place_double_chest(cx, cz, fy + ly, cf)
+    for pair in row_pairs:
+        z_n, z_s = pair[0], pair[1]
+        c_l = geo.get(12, fy, z_n)
+        if c_l and c_l.startswith("minecraft:chest"):
+            geo.set(13, fy + 1, z_n, "minecraft:oak_wall_sign[facing=east]")
+        c_r = geo.get(18, fy, z_s)
+        if c_r and c_r.startswith("minecraft:chest"):
+            geo.set(17, fy + 1, z_s, "minecraft:oak_wall_sign[facing=west]")
+    geo.set(15, fy, 15, "minecraft:crafting_table")
+    geo.set(15, fy + 1, 15, "minecraft:oak_sign[rotation=0]")
+    for pair in row_pairs:
+        az = pair[0] - 1
+        for lx in (4, 8, 12, 19, 23, 27):
+            cur = geo.get(lx, fy - 1, az)
+            if cur == fb or cur == tb:
+                geo.set(lx, fy - 1, az, lb)
+    if labels:
+        cap_k = (dc_per_story * 3456) // 1000
+        guides.label((16, fy + c_layers + 1.5, 16), f"Dump Story {s + 1} ({dc_per_story} DC / {cap_k}k)")
+
+# === 4. SEALED ROOF ===
+roof_y = total_stories * f2f - 1
+geo.fill(0, roof_y, 0, 31, roof_y, 31, fb)
+geo.fill(0, roof_y + 1, 0, 31, roof_y + 1, 0, wb)
+geo.fill(0, roof_y + 1, 31, 31, roof_y + 1, 31, wb)
+geo.fill(0, roof_y + 1, 0, 0, roof_y + 1, 31, wb)
+geo.fill(31, roof_y + 1, 0, 31, roof_y + 1, 31, wb)
+for rx in range(3, 30, 6):
+    for rz in range(3, 30, 6):
+        geo.set(rx, roof_y, rz, lb)
+
+total_bulk_dc = storage_stories * dc_per_story
+total_bulk_cap = total_bulk_dc * 3456
+total_beds = bed_stories * beds_per_story
+total_h = roof_y + 3
+
+print(f"Bots: {bots} (need {beds_needed} beds w/ backup) -> {bed_stories} bed story(ies) x {beds_per_story} = {total_beds} beds")
+print(f"Bulk target: {target_m:.1f}M -> {storage_stories} storage story(ies) x {dc_per_story} DC = {total_bulk_dc} DC ({total_bulk_cap} blocks)")
+print(f"Floor clearance: {int_h} clear ({f2f} floor-to-floor), chest stack: {c_layers} high ({int_h - c_layers} clear above top chest)")
+print(f"Total: {total_stories} stories, 32x{total_h}x32 (2x2 chunks), aisle={aisle_w}, dual_stairs={dual}, blocks={geo.count()}")
+print(f"CampProfile dumpAreas (relative boxes, max vol = 32x{c_layers + 1}x32 <= 65536):")
+for s in range(storage_stories):
+    fy = (1 + bed_stories + s) * f2f
+    print(f"  DumpArea_{s + 1}: [1, {fy}, 1] .. [30, {fy + c_layers}, 30]")
+>>>
+
+output base
+display base
+arrange

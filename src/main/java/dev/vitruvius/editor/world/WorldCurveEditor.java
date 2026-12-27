@@ -63,7 +63,9 @@ public final class WorldCurveEditor {
     private static final int COLOR_AXIS_X = 0xFF5555;
     private static final int COLOR_AXIS_Y = 0x55FF55;
     private static final int COLOR_AXIS_Z = 0x5599FF;
+    private static final int COLOR_PLANE_XZ = 0xFFE066;
     private static final float PICK_RADIUS_PX = 16f;
+    private static final float DRAG_THRESHOLD_PX = 5f;
 
     private enum Modal { NONE, EXTRUDE, MOVE }
 
@@ -72,7 +74,8 @@ public final class WorldCurveEditor {
     private int axisLock = -1; // -1 free, 0 X, 1 Y, 2 Z
     private boolean modalPlaneLock; // true => Shift+X/Y/Z plane perpendicular to axisLock
     private double planeY = 64.0;
-    private boolean surfaceOffset = true; // place on top of hit face (+normal)
+    private int surfaceOffset = 1; // 0 inside hit block, 1 on top (+normal), >=2 elevates extra blocks along +Y
+    private boolean surfaceOffsetCustom;
 
     private Modal modal = Modal.NONE;
     private int modalIdx = -1;
@@ -93,7 +96,24 @@ public final class WorldCurveEditor {
     private int hoverIdx = -1;
     private int hoverMidIdx = -1;
     private boolean dragging;
+    private int pendingDragIdx = -1;
+    private double pressCursorX, pressCursorY;
+    private Vec3d dragAnchorWorld = Vec3d.ZERO;
+    private Vec3d dragStartHoverWorld;
+    private int hoverGizmoAxis = -1; // -1 none, 0 X, 1 Y, 2 Z, 3 XZ plane
+    private int gizmoDragAxis = -1;  // -1 none, 0 X, 1 Y, 2 Z, 3 XZ plane
     private Vec3d hoverWorldPos;
+    private boolean orthogonal;
+    private int snapStep=1;
+    private Curve.OverrideData initialRoute;
+    private boolean highway;
+    private static final int[] BANDS={0xffffff,0x5BD66F,0xC48F52,0x4DE8F0,0xFF9F43,0x9F7AEA,0xE05288};
+
+    private Vec3d constrain(int index,Vec3d p){
+        if(!orthogonal || points.size()<2) return p;
+        int other=index>0?index-1:1;
+        return Curve.snapOrthogonal(points.get(other),p,snapStep);
+    }
 
     private boolean openAssetPicker;
     private List<AssetChoice> assetChoices = List.of();
@@ -121,6 +141,8 @@ public final class WorldCurveEditor {
 
     public void startCreateAsset(EditorSession s) {
         mode = Mode.CREATE_ASSET;
+        highway=orthogonal=false;
+        initialRoute=null;
         ownerId = null;
         controlKey = null;
         points.clear();
@@ -131,10 +153,16 @@ public final class WorldCurveEditor {
         hoverIdx = -1;
         hoverMidIdx = -1;
         dragging = false;
+        pendingDragIdx = -1;
+        hoverGizmoAxis = -1;
+        gizmoDragAxis = -1;
+        dragStartHoverWorld = null;
         axisLock = -1;
         modal = Modal.NONE;
+        modalIdx = -1;
         modalPlaneLock = false;
         typed.setLength(0);
+        if (!surfaceOffsetCustom) surfaceOffset = 1;
         openAssetPicker = false;
         planeY = Math.floor(EditorCamera.get().target().y);
         s.toast(ToastQueue.Level.INFO, "Click blocks or E extrude (X/Y/Z + digits) · Enter to choose an HDA asset");
@@ -142,6 +170,9 @@ public final class WorldCurveEditor {
 
     private void begin(EditorSession s, AssemblyNode assembly, String key, Curve.OverrideData initial, Mode target) {
         mode = target;
+        initialRoute=initial;
+        highway="Highway_Route".equals(key) || initial!=null && initial.alignment()!=null;
+        orthogonal=highway;
         ownerId = assembly.id();
         controlKey = key;
         points.clear();
@@ -160,10 +191,52 @@ public final class WorldCurveEditor {
         hoverIdx = -1;
         hoverMidIdx = -1;
         dragging = false;
+        pendingDragIdx = -1;
+        hoverGizmoAxis = -1;
+        gizmoDragAxis = -1;
+        dragStartHoverWorld = null;
         axisLock = -1;
+        modal = Modal.NONE;
+        modalIdx = -1;
+        modalPlaneLock = false;
+        typed.setLength(0);
+        if (!surfaceOffsetCustom) surfaceOffset = defaultElevationFor(s, assembly);
         openAssetPicker = false;
         Transform w = s.scene().worldTransform(assembly);
         planeY = points.isEmpty() ? w.pos().y() : localToWorld(w, points.getLast()).y();
+    }
+
+    private int defaultElevationFor(EditorSession s, AssemblyNode assembly) {
+        if (highway) return 1;
+        var linked = s.linkedParts(assembly, null);
+        if (linked != null) {
+            for (var part : linked.parts()) {
+                if (part instanceof dev.vitruvius.editor.core.ObjectNode ob && "ice".equals(ob.componentPath())) {
+                    return 2; // clear y-1 blue_ice floor above terrain surface
+                }
+            }
+        }
+        return 1;
+    }
+
+    public int surfaceOffset() { return surfaceOffset; }
+    public void setSurfaceOffset(int blocks) {
+        surfaceOffset = Math.clamp(blocks, 0, 16);
+        surfaceOffsetCustom = true;
+    }
+
+    /** Shifts every control point vertically by {@code dy} blocks. */
+    public void shiftAllY(EditorSession s, int dy) {
+        if (points.isEmpty() || dy == 0) return;
+        for (int i = 0; i < points.size(); i++) {
+            Vec3d p = points.get(i);
+            points.set(i, new Vec3d(p.x(), p.y() + dy, p.z()));
+        }
+        planeY += dy;
+        if (mode != Mode.CREATE_ASSET) {
+            commit(s, false);
+            s.undoStack().breakMerge();
+        }
     }
 
     public void finish(EditorSession s) {
@@ -177,6 +250,14 @@ public final class WorldCurveEditor {
             loadCurveAssetChoices(s);
             openAssetPicker = true;
             return;
+        }
+        if(highway && !new Curve(points,closed).isOrthogonal()){
+            s.toast(ToastQueue.Level.WARN,"Align every span to X or Z first");
+            return;
+        }
+        if(highway && Minecraft.getInstance().level!=null && points.size()>1){
+            var terrain=WorldTerrainSampler.sample(Minecraft.getInstance().level,currentWorldTransform(s),new Curve(points,closed),48,null);
+            initialRoute=new Curve.OverrideData(points,closed,false,terrain,initialRoute==null?null:initialRoute.alignment());
         }
         commit(s, false);
         exit();
@@ -203,6 +284,10 @@ public final class WorldCurveEditor {
         controlKey = null;
         points.clear();
         dragging = false;
+        pendingDragIdx = -1;
+        hoverGizmoAxis = -1;
+        gizmoDragAxis = -1;
+        dragStartHoverWorld = null;
         openAssetPicker = false;
         hoverIdx = -1;
         hoverMidIdx = -1;
@@ -324,6 +409,29 @@ public final class WorldCurveEditor {
         return new Vec3d(Math.rint(anchor.x() + dx), Math.rint(anchor.y() + dy), Math.rint(anchor.z() + dz));
     }
 
+    /** Computes the placed block position from a block hit and {@code offset} (0 inside, 1 on face, >1 extra blocks up +Y). */
+    public static Vec3d applySurfaceOffset(Vec3i hitPos, Vec3i hitNormal, int offset) {
+        if (offset <= 0) return Vec3d.of(hitPos);
+        Vec3i base = hitPos.add(hitNormal);
+        if (offset == 1) return Vec3d.of(base);
+        return new Vec3d(base.x(), base.y() + (offset - 1), base.z());
+    }
+
+    /** True once pointer movement crosses the click-vs-drag threshold in screen pixels. */
+    public static boolean dragThresholdExceeded(double startX, double startY, double curX, double curY, double thresholdPx) {
+        return Math.hypot(curX - startX, curY - startY) >= thresholdPx;
+    }
+
+    /** Moves {@code anchor} by the cursor delta from {@code startHit} to {@code curHit} (rounded to whole blocks). */
+    public static Vec3d applyDeltaDrag(Vec3d anchor, Vec3d startHit, Vec3d curHit) {
+        if (startHit == null || curHit == null) return anchor;
+        return new Vec3d(
+                Math.rint(anchor.x() + (curHit.x() - startHit.x())),
+                Math.rint(anchor.y() + (curHit.y() - startHit.y())),
+                Math.rint(anchor.z() + (curHit.z() - startHit.z()))
+        );
+    }
+
     public static double curveLength(List<Vec3d> pts, boolean closed) {
         if (pts.size() < 2) return 0;
         double total = 0;
@@ -337,10 +445,15 @@ public final class WorldCurveEditor {
     public boolean onMouseButton(EditorSession s, Minecraft mc, int button, int action) {
         if (!active() || openAssetPicker) return false;
         if (action == GLFW.GLFW_RELEASE && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            if (dragging) {
-                dragging = false;
-                s.undoStack().breakMerge();
+            if (gizmoDragAxis >= 0 && selectedIdx >= 0 && selectedIdx < points.size()) {
+                planeY = worldPt(currentWorldTransform(s), points.get(selectedIdx)).y();
             }
+            boolean hadDrag = dragging || gizmoDragAxis >= 0;
+            dragging = false;
+            pendingDragIdx = -1;
+            gizmoDragAxis = -1;
+            dragStartHoverWorld = null;
+            if (hadDrag) s.undoStack().breakMerge();
             return true;
         }
         if (action != GLFW.GLFW_PRESS) return false;
@@ -350,8 +463,11 @@ public final class WorldCurveEditor {
             return true;
         }
         if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
-            if (dragging) {
+            if (dragging || pendingDragIdx >= 0 || gizmoDragAxis >= 0) {
                 dragging = false;
+                pendingDragIdx = -1;
+                gizmoDragAxis = -1;
+                dragStartHoverWorld = null;
                 return true;
             }
             finish(s);
@@ -361,24 +477,36 @@ public final class WorldCurveEditor {
 
         Transform world = currentWorldTransform(s);
         updateHover(mc, world);
+        // Selected-point 3-axis gizmo takes priority in both DRAW and EDIT modes
+        if (hoverGizmoAxis >= 0 && selectedIdx >= 0 && selectedIdx < points.size()) {
+            gizmoDragAxis = hoverGizmoAxis;
+            dragAnchorWorld = worldPt(world, points.get(selectedIdx));
+            dragStartHoverWorld = hoverWorldPos;
+            planeY = dragAnchorWorld.y();
+            return true;
+        }
         if (mode == Mode.DRAW || mode == Mode.CREATE_ASSET) {
             if (hoverWorldPos != null) {
                 Vec3d next = axisLock >= 0 && !points.isEmpty()
                         ? applyAxisLock(worldPt(world, points.getLast()), hoverWorldPos, axisLock)
                         : hoverWorldPos;
                 Vec3d stored = mode == Mode.CREATE_ASSET ? next : worldToLocal(world, next);
-                points.add(stored);
+                points.add(orthogonal && !points.isEmpty()?Curve.snapOrthogonal(points.getLast(),stored,snapStep):stored);
                 selectedIdx = points.size() - 1;
                 planeY = next.y();
                 if (mode != Mode.CREATE_ASSET) commit(s, false);
             }
             return true;
         }
-        // EDIT mode
+        // EDIT mode: clicking selects only; dragging requires passing the pixel threshold
         if (hoverIdx >= 0) {
             selectedIdx = hoverIdx;
-            dragging = true;
-            planeY = worldPt(world, points.get(selectedIdx)).y();
+            pendingDragIdx = hoverIdx;
+            pressCursorX = LiskovUiHost.cursorX();
+            pressCursorY = LiskovUiHost.cursorY();
+            dragAnchorWorld = worldPt(world, points.get(selectedIdx));
+            dragStartHoverWorld = hoverWorldPos;
+            planeY = dragAnchorWorld.y();
             return true;
         }
         if (hoverMidIdx >= 0) {
@@ -388,8 +516,14 @@ public final class WorldCurveEditor {
             Vec3d rounded = new Vec3d(Math.round(mid.x()), Math.round(mid.y()), Math.round(mid.z()));
             points.add(seg + 1, rounded);
             selectedIdx = seg + 1;
-            dragging = true;
+            planeY = worldPt(world, rounded).y();
+            pendingDragIdx = selectedIdx;
+            pressCursorX = LiskovUiHost.cursorX();
+            pressCursorY = LiskovUiHost.cursorY();
+            dragAnchorWorld = worldPt(world, rounded);
+            dragStartHoverWorld = hoverWorldPos;
             commit(s, false);
+            s.undoStack().breakMerge();
             return true;
         }
         return true;
@@ -412,7 +546,13 @@ public final class WorldCurveEditor {
             case GLFW.GLFW_KEY_G -> { startMove(s); return true; }
             case GLFW.GLFW_KEY_W -> { insertAfterSelected(s); return true; }
             case GLFW.GLFW_KEY_D -> {
-                if (mode == Mode.DRAW || mode == Mode.EDIT) mode = mode == Mode.DRAW ? Mode.EDIT : Mode.DRAW;
+                if (mode == Mode.DRAW || mode == Mode.EDIT) {
+                    mode = mode == Mode.DRAW ? Mode.EDIT : Mode.DRAW;
+                    dragging = false;
+                    pendingDragIdx = -1;
+                    gizmoDragAxis = -1;
+                    dragStartHoverWorld = null;
+                }
                 return true;
             }
             case GLFW.GLFW_KEY_LEFT_BRACKET, GLFW.GLFW_KEY_LEFT -> {
@@ -452,7 +592,12 @@ public final class WorldCurveEditor {
                 return true;
             }
             case GLFW.GLFW_KEY_BACKSPACE -> {
-                if (!points.isEmpty()) {
+                if (mode == Mode.EDIT && selectedIdx >= 0 && points.size() > 1) {
+                    points.remove(selectedIdx);
+                    selectedIdx = Math.min(selectedIdx, points.size() - 1);
+                    planeY = worldPt(currentWorldTransform(s), points.get(selectedIdx)).y();
+                    commit(s, false);
+                } else if (mode != Mode.EDIT && !points.isEmpty()) {
                     points.removeLast();
                     selectedIdx = points.size() - 1;
                     if (mode != Mode.CREATE_ASSET) commit(s, false);
@@ -471,6 +616,10 @@ public final class WorldCurveEditor {
             }
             case GLFW.GLFW_KEY_R -> {
                 Collections.reverse(points);
+                if (selectedIdx >= 0 && !points.isEmpty()) {
+                    selectedIdx = points.size() - 1 - selectedIdx;
+                    planeY = worldPt(currentWorldTransform(s), points.get(selectedIdx)).y();
+                }
                 if (mode != Mode.CREATE_ASSET) commit(s, false);
                 return true;
             }
@@ -588,6 +737,7 @@ public final class WorldCurveEditor {
         }
         points.add(idx + 1, inserted);
         selectedIdx = idx + 1;
+        planeY = worldPt(currentWorldTransform(s), inserted).y();
         if (mode != Mode.CREATE_ASSET) { commit(s, false); s.undoStack().breakMerge(); }
     }
 
@@ -598,7 +748,7 @@ public final class WorldCurveEditor {
         Transform world = currentWorldTransform(s);
         Vec3d stored = mode == Mode.CREATE_ASSET ? targetW : worldToLocal(world, targetW);
         if (!stored.equals(points.get(modalIdx))) {
-            points.set(modalIdx, stored);
+            points.set(modalIdx, constrain(modalIdx,stored));
             if (mode != Mode.CREATE_ASSET) commit(s, false);
         }
     }
@@ -647,7 +797,7 @@ public final class WorldCurveEditor {
             for (int y = startY; y >= minY; y--) {
                 mpos.setY(y);
                 if (!level.getBlockState(mpos).isAir()) {
-                    int ny = surfaceOffset ? y + 1 : y;
+                    int ny = y + surfaceOffset;
                     Vec3d targetW = new Vec3d(bx, ny, bz);
                     points.set(i, mode == Mode.CREATE_ASSET ? targetW : worldToLocal(world, targetW));
                     moved++;
@@ -684,18 +834,54 @@ public final class WorldCurveEditor {
                     if (delta.length() > 1e-6) modalLastDirWorld = delta;
                     Vec3d stored = mode == Mode.CREATE_ASSET ? nextW : worldToLocal(world, nextW);
                     if (!stored.equals(points.get(modalIdx))) {
-                        points.set(modalIdx, stored);
+                        points.set(modalIdx, constrain(modalIdx,stored));
                         if (mode != Mode.CREATE_ASSET) commit(s, false);
                     }
                 }
             }
-        } else if (dragging && mode == Mode.EDIT && selectedIdx >= 0 && selectedIdx < points.size() && hoverWorldPos != null) {
-            Vec3d anchor = worldPt(world, points.get(selectedIdx));
-            Vec3d nextW = axisLock >= 0 ? applyAxisLock(anchor, hoverWorldPos, axisLock) : hoverWorldPos;
-            Vec3d nextL = worldToLocal(world, nextW);
-            if (!nextL.equals(points.get(selectedIdx))) {
-                points.set(selectedIdx, nextL);
-                commit(s, false);
+        } else if (gizmoDragAxis >= 0 && selectedIdx >= 0 && selectedIdx < points.size()) {
+            double cx = LiskovUiHost.cursorX(), cy = LiskovUiHost.cursorY();
+            double[] ray = Picking.rayAt(mc, cx, cy);
+            double[] ro = {ray[0], ray[1], ray[2]};
+            double[] rd = {ray[3], ray[4], ray[5]};
+            Vec3d nextW = gizmoDragAxis == 3
+                    ? intersectAxisPlane(ro, rd, dragAnchorWorld, 1)
+                    : closestAxisPoint(ro, rd, dragAnchorWorld, gizmoDragAxis);
+            if (nextW != null) {
+                Vec3d stored = mode == Mode.CREATE_ASSET ? nextW : worldToLocal(world, nextW);
+                if (!stored.equals(points.get(selectedIdx))) {
+                    points.set(selectedIdx, constrain(selectedIdx, stored));
+                    planeY = nextW.y();
+                    if (mode != Mode.CREATE_ASSET) commit(s, false);
+                }
+            }
+        } else {
+            if (!dragging && pendingDragIdx >= 0 && mode == Mode.EDIT) {
+                double sc = LiskovUiHost.scale();
+                if (dragThresholdExceeded(pressCursorX, pressCursorY, LiskovUiHost.cursorX(), LiskovUiHost.cursorY(), DRAG_THRESHOLD_PX * sc)) {
+                    dragging = true;
+                    selectedIdx = pendingDragIdx;
+                    pendingDragIdx = -1;
+                }
+            }
+            if (dragging && mode == Mode.EDIT && selectedIdx >= 0 && selectedIdx < points.size()) {
+                Vec3d nextW = null;
+                if (axisLock >= 0) {
+                    double[] ray = Picking.rayAt(mc, LiskovUiHost.cursorX(), LiskovUiHost.cursorY());
+                    nextW = closestAxisPoint(new double[]{ray[0], ray[1], ray[2]}, new double[]{ray[3], ray[4], ray[5]}, dragAnchorWorld, axisLock);
+                } else if (hoverWorldPos != null) {
+                    nextW = dragStartHoverWorld != null
+                            ? applyDeltaDrag(dragAnchorWorld, dragStartHoverWorld, hoverWorldPos)
+                            : hoverWorldPos;
+                }
+                if (nextW != null) {
+                    Vec3d nextL = worldToLocal(world, nextW);
+                    if (!nextL.equals(points.get(selectedIdx))) {
+                        points.set(selectedIdx, constrain(selectedIdx, nextL));
+                        planeY = nextW.y();
+                        commit(s, false);
+                    }
+                }
             }
         }
 
@@ -717,6 +903,19 @@ public final class WorldCurveEditor {
             }
         }
 
+        if(highway && new Curve(points,closed).isOrthogonal()){
+            var cfg=initialRoute==null?null:initialRoute.alignment();
+            var samples=dev.vitruvius.editor.workbench.AlignmentData.stations(new Curve(points,closed),
+                initialRoute==null?null:initialRoute.terrain(),cfg==null?new dev.vitruvius.editor.workbench.AlignmentData.Settings():cfg);
+            for(var st:samples){
+                var p=center(worldPt(world,new Vec3d(st.x(),st.deckY(),st.z())));
+                var q=center(worldPt(world,new Vec3d(st.x()+st.dx(),st.deckY(),st.z()+st.dz())));
+                int color=argb(BANDS[st.mode().ordinal()],1);
+                Gizmos.line(p,q,color,4).setAlwaysOnTop();
+                if(st.manual()) Gizmos.line(p.add(0,0.3,0),q.add(0,0.3,0),color,2).setAlwaysOnTop();
+                if(st.index()%8==0) Gizmos.line(p,p.add(0,0.6,0),color,2).setAlwaysOnTop();
+            }
+        }
         // Control points
         for (int i = 0; i < worldPts.size(); i++) {
             Vec3d p = worldPts.get(i);
@@ -744,7 +943,7 @@ public final class WorldCurveEditor {
             }
         }
 
-        // Live axis / plane lock guide lines during modal E/G
+        // Live axis / plane lock guide lines during modal E/G or gizmo drags
         if (modal != Modal.NONE && axisLock >= 0) {
             int[] cols = {COLOR_AXIS_X, COLOR_AXIS_Y, COLOR_AXIS_Z};
             Vec3 ac = center(modalAnchorWorld);
@@ -755,10 +954,25 @@ public final class WorldCurveEditor {
                 Gizmos.line(new Vec3(ac.x - ex, ac.y - ey, ac.z - ez), new Vec3(ac.x + ex, ac.y + ey, ac.z + ez),
                         argb(cols[a], 0.9f), 2f).setAlwaysOnTop();
             }
+        } else if (gizmoDragAxis >= 0) {
+            int[] cols = {COLOR_AXIS_X, COLOR_AXIS_Y, COLOR_AXIS_Z};
+            Vec3 ac = center(dragAnchorWorld);
+            for (int a = 0; a < 3; a++) {
+                boolean show = gizmoDragAxis == 3 ? (a != 1) : (a == gizmoDragAxis);
+                if (!show) continue;
+                double ex = a == 0 ? 64 : 0, ey = a == 1 ? 64 : 0, ez = a == 2 ? 64 : 0;
+                Gizmos.line(new Vec3(ac.x - ex, ac.y - ey, ac.z - ez), new Vec3(ac.x + ex, ac.y + ey, ac.z + ez),
+                        argb(cols[a], 0.9f), 2f).setAlwaysOnTop();
+            }
+        }
+
+        // Interactive 3-axis move gizmo on the selected point
+        if (modal == Modal.NONE && selectedIdx >= 0 && selectedIdx < worldPts.size()) {
+            drawPointGizmo(mc, worldPts.get(selectedIdx));
         }
 
         // Live cursor rubber-band
-        if (modal == Modal.NONE && hoverWorldPos != null && !dragging && (mode == Mode.DRAW || mode == Mode.CREATE_ASSET)) {
+        if (modal == Modal.NONE && gizmoDragAxis < 0 && hoverGizmoAxis < 0 && hoverWorldPos != null && !dragging && (mode == Mode.DRAW || mode == Mode.CREATE_ASSET)) {
             Vec3d preview = axisLock >= 0 && !worldPts.isEmpty()
                     ? applyAxisLock(worldPts.getLast(), hoverWorldPos, axisLock) : hoverWorldPos;
             AABB block = new AABB(preview.x(), preview.y(), preview.z(), preview.x() + 1, preview.y() + 1, preview.z() + 1);
@@ -801,7 +1015,78 @@ public final class WorldCurveEditor {
             dl.addRectFilled(px, py, px + tw, py + th, MubTheme.u32(0x14161a, 0.85f), 2 * sc);
             dl.addText(px + 4 * sc, py + 2 * sc, MubTheme.u32(rgb), label);
         }
+        // Axis tip letters on the selected-point move gizmo
+        if (modal == Modal.NONE && selectedIdx >= 0 && selectedIdx < points.size()) {
+            Vec3d pivot = worldPt(world, points.get(selectedIdx));
+            var layout = dev.vitruvius.editor.gizmo.GizmoLayout.of(basis, c, fov, w, h,
+                    new double[]{pivot.x() + 0.5, pivot.y() + 0.5, pivot.z() + 0.5}, sc);
+            if (layout != null) {
+                int[] cols = {COLOR_AXIS_X, COLOR_AXIS_Y, COLOR_AXIS_Z};
+                String[] names = {"X", "Y", "Z"};
+                for (int a = 0; a < 3; a++) {
+                    if (!layout.arrow(a).usable()) continue;
+                    double[] lp = layout.along(a, dev.vitruvius.editor.gizmo.GizmoLayout.SHAFT_TO + dev.vitruvius.editor.gizmo.GizmoLayout.LETTER_GAP);
+                    int activeAxis = gizmoDragAxis >= 0 ? gizmoDragAxis : hoverGizmoAxis;
+                    int col = activeAxis == a ? COLOR_SELECTED : cols[a];
+                    float lw = ImGui.calcTextSizeX(names[a]);
+                    float lh = ImGui.getFontSize();
+                    dl.addText((float) lp[0] - lw * 0.5f, (float) lp[1] - lh * 0.5f, MubTheme.u32(col), names[a]);
+                }
+            }
+        }
         ImGui.popFont();
+    }
+
+    private void drawPointGizmo(Minecraft mc, Vec3d pt) {
+        var layout = pointGizmoLayout(mc, pt);
+        if (layout == null) return;
+        double h = Math.max(1, mc.getWindow().getScreenHeight());
+        double fov = mc.options.fov().get();
+        double shaftStart = dev.vitruvius.editor.gizmo.GizmoLayout.worldLen(dev.vitruvius.editor.gizmo.GizmoLayout.SHAFT_FROM, layout.dist, fov, h);
+        double shaftEnd = dev.vitruvius.editor.gizmo.GizmoLayout.worldLen(dev.vitruvius.editor.gizmo.GizmoLayout.SHAFT_TO, layout.dist, fov, h);
+        double headLen = dev.vitruvius.editor.gizmo.GizmoLayout.worldLen(dev.vitruvius.editor.gizmo.GizmoLayout.HEAD_LEN, layout.dist, fov, h);
+        double headHalf = dev.vitruvius.editor.gizmo.GizmoLayout.worldLen(dev.vitruvius.editor.gizmo.GizmoLayout.HEAD_WIDTH * 0.5, layout.dist, fov, h);
+        Vec3 c = center(pt);
+        int active = gizmoDragAxis >= 0 ? gizmoDragAxis : hoverGizmoAxis;
+        int[] cols = {COLOR_AXIS_X, COLOR_AXIS_Y, COLOR_AXIS_Z};
+        for (int a = 0; a < 3; a++) {
+            boolean usable = layout.arrow(a).usable();
+            boolean hot = active == a;
+            int rgb = hot ? COLOR_SELECTED : cols[a];
+            float alpha = usable ? (hot ? 1f : 0.9f) : 0.35f;
+            double dx = a == 0 ? 1 : 0, dy = a == 1 ? 1 : 0, dz = a == 2 ? 1 : 0;
+            Vec3 p0 = new Vec3(c.x + dx * shaftStart, c.y + dy * shaftStart, c.z + dz * shaftStart);
+            Vec3 p1 = new Vec3(c.x + dx * (shaftEnd - headLen), c.y + dy * (shaftEnd - headLen), c.z + dz * (shaftEnd - headLen));
+            Vec3 tip = new Vec3(c.x + dx * shaftEnd, c.y + dy * shaftEnd, c.z + dz * shaftEnd);
+            Gizmos.line(p0, tip, argb(rgb, alpha), hot ? 3.5f : 2.5f).setAlwaysOnTop();
+            // 4-fin arrowhead
+            int u = (a + 1) % 3, v = (a + 2) % 3;
+            for (int side = -1; side <= 1; side += 2) {
+                Vec3 wu = new Vec3(p1.x + (u == 0 ? side * headHalf : 0), p1.y + (u == 1 ? side * headHalf : 0), p1.z + (u == 2 ? side * headHalf : 0));
+                Vec3 wv = new Vec3(p1.x + (v == 0 ? side * headHalf : 0), p1.y + (v == 1 ? side * headHalf : 0), p1.z + (v == 2 ? side * headHalf : 0));
+                Gizmos.line(tip, wu, argb(rgb, alpha), hot ? 2.5f : 2f).setAlwaysOnTop();
+                Gizmos.line(tip, wv, argb(rgb, alpha), hot ? 2.5f : 2f).setAlwaysOnTop();
+            }
+        }
+        if (layout.planeVisible()) {
+            double f = dev.vitruvius.editor.gizmo.GizmoLayout.worldLen(dev.vitruvius.editor.gizmo.GizmoLayout.PLANE_FROM, layout.dist, fov, h);
+            double t = dev.vitruvius.editor.gizmo.GizmoLayout.worldLen(dev.vitruvius.editor.gizmo.GizmoLayout.PLANE_TO, layout.dist, fov, h);
+            boolean hot = active == 3;
+            int rgb = hot ? COLOR_SELECTED : COLOR_PLANE_XZ;
+            Gizmos.rect(new Vec3(c.x + f, c.y, c.z + f), new Vec3(c.x + t, c.y, c.z + f),
+                    new Vec3(c.x + t, c.y, c.z + t), new Vec3(c.x + f, c.y, c.z + t),
+                    GizmoStyle.strokeAndFill(argb(rgb, hot ? 1f : 0.75f), hot ? 2f : 1.5f, argb(rgb, hot ? 0.35f : 0.18f))).setAlwaysOnTop();
+        }
+    }
+
+    private dev.vitruvius.editor.gizmo.GizmoLayout pointGizmoLayout(Minecraft mc, Vec3d pt) {
+        if (mc == null) return null;
+        EditorCamera cam = EditorCamera.get();
+        double w = Math.max(1, mc.getWindow().getScreenWidth()), h = Math.max(1, mc.getWindow().getScreenHeight());
+        ViewMath.Basis basis = ViewMath.Basis.of(cam.yaw(), cam.pitch());
+        Vec3 cp = cam.position();
+        return dev.vitruvius.editor.gizmo.GizmoLayout.of(basis, new double[]{cp.x, cp.y, cp.z}, mc.options.fov().get(), w, h,
+                new double[]{pt.x() + 0.5, pt.y() + 0.5, pt.z() + 0.5}, LiskovUiHost.scale());
     }
 
     private void drawTopToolbar(EditorSession s) {
@@ -844,10 +1129,33 @@ public final class WorldCurveEditor {
             ImGui.sameLine();
             if (ImGui.smallButton("Insert (W)")) insertAfterSelected(s);
             ImGui.sameLine();
+            if(ImGui.checkbox("Orthogonal",orthogonal)){
+                orthogonal=!orthogonal;
+                if(orthogonal && smooth){
+                    smooth=false;
+                    if(mode != Mode.CREATE_ASSET) commit(s, false);
+                }
+            }
+            if(orthogonal){
+                ImGui.sameLine();
+                if(ImGui.smallButton("Step "+snapStep)) snapStep=snapStep==1?8:snapStep==8?16:1;
+            }
+            ImGui.sameLine();
             if (ImGui.smallButton("Snap: " + snap.label + " (P)")) snap = snap.next();
             ImGui.sameLine();
-            if (ImGui.smallButton(surfaceOffset ? "On top" : "Inside")) surfaceOffset = !surfaceOffset;
-            Ui.tooltip("Place point in the air block on top of the clicked face, or inside the clicked block.");
+            if (ImGui.smallButton("-##elev_dn")) setSurfaceOffset(surfaceOffset - 1);
+            ImGui.sameLine();
+            String elevLabel = surfaceOffset == 0 ? "Elev: Inside" : "Elev: +" + surfaceOffset;
+            if (ImGui.smallButton(elevLabel)) setSurfaceOffset(surfaceOffset >= 3 ? 0 : surfaceOffset + 1);
+            Ui.tooltip("Vertical placement offset above clicked terrain:\n0 = Inside block\n+1 = On surface\n+2 = Clears y-1 ice/floor\n+3 = Clears y-2 soffit/ribs");
+            ImGui.sameLine();
+            if (ImGui.smallButton("+##elev_up")) setSurfaceOffset(surfaceOffset + 1);
+            ImGui.sameLine();
+            if (ImGui.smallButton("↑Y")) shiftAllY(s, 1);
+            Ui.tooltip("Raise the entire curve by 1 block.");
+            ImGui.sameLine();
+            if (ImGui.smallButton("↓Y")) shiftAllY(s, -1);
+            Ui.tooltip("Lower the entire curve by 1 block.");
             ImGui.sameLine();
             String axisText = axisLock < 0 ? "Axis: Free" : "Axis: " + "XYZ".charAt(axisLock);
             if (ImGui.smallButton(axisText)) axisLock = axisLock >= 2 ? -1 : axisLock + 1;
@@ -867,6 +1175,10 @@ public final class WorldCurveEditor {
                 ImGui.sameLine();
                 if (ImGui.smallButton(mode == Mode.DRAW ? "Edit Pts" : "Draw More")) {
                     mode = mode == Mode.DRAW ? Mode.EDIT : Mode.DRAW;
+                    dragging = false;
+                    pendingDragIdx = -1;
+                    gizmoDragAxis = -1;
+                    dragStartHoverWorld = null;
                 }
             }
             ImGui.sameLine();
@@ -920,9 +1232,18 @@ public final class WorldCurveEditor {
         Vec3i origin = originD.toVec3i();
         List<Vec3d> localPts = new ArrayList<>(points.size());
         for (Vec3d p : points) localPts.add(new Vec3d(p.x() - origin.x(), p.y() - origin.y(), p.z() - origin.z()));
+        boolean isRoad="Highway_Route".equals(choice.curvePortName());
+        var route=new Curve(localPts,closed);
+        if(isRoad && !route.isOrthogonal()){
+            s.toast(ToastQueue.Level.WARN,"Align every span to X or Z first");
+            return;
+        }
         if (!s.placeAsset(choice.path(), origin)) return;
         if (s.scene().byId(s.selection.active()) instanceof AssemblyNode placed && placed.isLinked()) {
-            s.setAssetControl(placed, choice.curvePortId(), Curve.toOverrideJson(localPts, closed, smooth));
+            var level=Minecraft.getInstance().level;
+            var terrain=isRoad && level!=null?WorldTerrainSampler.sample(level,s.scene().worldTransform(placed),route,48,null):null;
+            s.setAssetControl(placed,choice.curvePortId(),Curve.toOverrideJson(new Curve.OverrideData(localPts,closed,
+                !isRoad && smooth,terrain,isRoad?new dev.vitruvius.editor.workbench.AlignmentData.Settings():null)));
             s.toast(ToastQueue.Level.INFO, "Placed \"" + choice.name() + "\" along curve");
         }
     }
@@ -951,7 +1272,10 @@ public final class WorldCurveEditor {
     private void commit(EditorSession s, boolean silent) {
         if (ownerId == null || controlKey == null) return;
         if (s.scene().byId(ownerId) instanceof AssemblyNode assembly && assembly.isLinked()) {
-            s.setAssetControl(assembly, controlKey, Curve.toOverrideJson(points, closed, smooth));
+            var cfg=initialRoute==null?null:initialRoute.alignment();
+            if(highway && cfg==null) cfg=new dev.vitruvius.editor.workbench.AlignmentData.Settings();
+            var data=new Curve.OverrideData(points,closed,!orthogonal && smooth,initialRoute==null?null:initialRoute.terrain(),cfg);
+            s.setAssetControl(assembly,controlKey,Curve.toOverrideJson(data));
         } else if (!silent) {
             exit();
         }
@@ -988,11 +1312,24 @@ public final class WorldCurveEditor {
         double[] c = {cp.x, cp.y, cp.z};
         double fov = mc.options.fov().get();
 
-        // Screen-space point & midpoint hit test for EDIT mode
+        // Screen-space gizmo, point & midpoint hit tests
         hoverIdx = -1;
         hoverMidIdx = -1;
-        if (mode == Mode.EDIT && !dragging) {
-            float best = PICK_RADIUS_PX;
+        hoverGizmoAxis = -1;
+        if (modal == Modal.NONE && !dragging && gizmoDragAxis < 0 && selectedIdx >= 0 && selectedIdx < points.size()) {
+            var layout = pointGizmoLayout(mc, worldPt(world, points.get(selectedIdx)));
+            if (layout != null) {
+                hoverGizmoAxis = switch (layout.hit(cx, cy, true)) {
+                    case X -> 0;
+                    case Y -> 1;
+                    case Z -> 2;
+                    case PLANE -> 3;
+                    case NONE -> -1;
+                };
+            }
+        }
+        if (hoverGizmoAxis < 0 && mode == Mode.EDIT && !dragging && gizmoDragAxis < 0) {
+            float best = PICK_RADIUS_PX * LiskovUiHost.scale();
             for (int i = 0; i < points.size(); i++) {
                 Vec3d wp = worldPt(world, points.get(i));
                 double[] p = ViewMath.project(basis, c, fov, w, h, wp.x() + 0.5, wp.y() + 0.5, wp.z() + 0.5);
@@ -1002,7 +1339,7 @@ public final class WorldCurveEditor {
             }
             if (hoverIdx < 0 && points.size() >= 2) {
                 int segs = closed && points.size() > 2 ? points.size() : points.size() - 1;
-                best = PICK_RADIUS_PX;
+                best = PICK_RADIUS_PX * LiskovUiHost.scale();
                 for (int i = 0; i < segs; i++) {
                     Vec3d a = worldPt(world, points.get(i));
                     Vec3d b = worldPt(world, points.get((i + 1) % points.size()));
@@ -1023,8 +1360,7 @@ public final class WorldCurveEditor {
         }
         var hit = EditorSession.get().raycastBlockAt(cx, cy, snap == Snap.SURFACE);
         if (hit != null) {
-            Vec3i pos = surfaceOffset ? hit.pos().add(hit.normal()) : hit.pos();
-            hoverWorldPos = Vec3d.of(pos);
+            hoverWorldPos = applySurfaceOffset(hit.pos(), hit.normal(), surfaceOffset);
         } else {
             hoverWorldPos = intersectPlaneY(new double[]{ray[0], ray[1], ray[2]}, new double[]{ray[3], ray[4], ray[5]}, planeY);
         }

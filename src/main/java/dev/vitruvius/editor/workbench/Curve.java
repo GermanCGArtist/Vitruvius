@@ -209,7 +209,30 @@ public record Curve(List<Vec3d> points, boolean closed, Control control) {
     }
 
     /** Serializable representation of a {@code CURVE_INPUT} override stored in {@code paramOverrides}. */
-    public record OverrideData(List<Vec3d> points, boolean closed, boolean smooth) {
+    public boolean isOrthogonal() {
+        for(int i=0;i<segments();i++) {
+            var a=points.get(i);
+            if(a.x()!=end(i).x() && a.z()!=end(i).z()) return false;
+        }
+        return true;
+    }
+
+    public static Vec3d snapOrthogonal(Vec3d a,Vec3d b,int step) {
+        double x=b.x()-a.x(),z=b.z()-a.z();
+        return Math.abs(x)>=Math.abs(z)?new Vec3d(a.x()+Math.round(x/step)*step,b.y(),a.z()):
+            new Vec3d(a.x(),b.y(),a.z()+Math.round(z/step)*step);
+    }
+
+    public static JsonObject toOverrideJson(OverrideData d) {
+        var obj=toOverrideJson(d.points,d.closed,d.smooth);
+        if(d.terrain!=null) obj.add("terrain",d.terrain.toJson());
+        if(d.alignment!=null) obj.add("alignment",new com.google.gson.Gson().toJsonTree(d.alignment));
+        return obj;
+    }
+
+    public record OverrideData(List<Vec3d> points, boolean closed, boolean smooth,
+                               TerrainProfile terrain, AlignmentData.Settings alignment) {
+        public OverrideData(List<Vec3d> points,boolean closed,boolean smooth){this(points,closed,smooth,null,null);}
         public OverrideData {
             points = points == null ? List.of() : List.copyOf(points);
         }
@@ -262,7 +285,10 @@ public record Curve(List<Vec3d> points, boolean closed, Control control) {
                 }
             }
         }
-        return new OverrideData(out, closed && out.size() > 2, smooth);
+        var data=el.isJsonObject()?el.getAsJsonObject():new JsonObject();
+        return new OverrideData(out, closed && out.size() > 2, smooth,
+            TerrainProfile.fromJson(data.getAsJsonObject("terrain")),
+            new com.google.gson.Gson().fromJson(data.get("alignment"),AlignmentData.Settings.class));
     }
 
     /** Builds a {@link Curve} (optionally Catmull-Rom smoothed) from a {@code paramOverrides} JSON element. */

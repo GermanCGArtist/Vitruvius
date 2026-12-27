@@ -31,6 +31,7 @@ public final class AssemblyBounds {
 
         /** The parts a linked assembly stands for, or null when its file is missing or unreadable. */
         Linked linked(AssemblyNode a, Path base);
+        default Linked components(ObjectNode o,Path base){return null;}
     }
 
     /**

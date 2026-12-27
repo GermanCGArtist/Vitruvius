@@ -21,6 +21,8 @@ import java.util.concurrent.Executors;
  * Replaces {@link LitematicaAdapter} so Vitruvius requires neither Litematica nor derived disk files.
  */
 public final class VitruviusPlacementPort implements PlacementPort {
+    @Override public boolean componentLayers(){return true;}
+    @Override public void component(String id,boolean visible){scene.component(id,visible);}
     private static final VitruviusPlacementPort SHARED = new VitruviusPlacementPort();
 
     public static VitruviusPlacementPort shared() {

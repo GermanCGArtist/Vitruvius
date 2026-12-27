@@ -1,0 +1,1220 @@
+# ==============================================================================
+# WATER PIPELINE GENERATOR — HDA (Modular 4-Stage Pipeline)
+#
+# Clean Houdini-style node graph:
+#   Root level   -> 38 exposed HDA controls (visible in Asset > Exposed controls
+#                   and editable in-world) + Route curve -> Water_Pipeline_HDA
+#   01_Flow      -> water, blue_ice, upward elevators (bubble/water/kelp), dry
+#                   gravity drops, dividers, handles, guides, validation
+#   02_Walls     -> rectangular glass walls/shafts (with corners), flush end caps,
+#                   ALWAYS-ON 3x3 elevator cap + exit hood, optional full roof
+#   03_Deck      -> y-1 beams, flush end bases, 3x3 smooth_stone transition plugs
+#                   around elev_base, elev_top, drop_mouth (ring) & drop_land,
+#                   plus continuous y-2 soffit spine under blue_ice
+#   04_Supports  -> underside bracket ribs, corner L-brackets / diagonal girders,
+#                   portal / solid piers, optional footings (stopped cleanly by
+#                   optional Support_Floor input geometry or Floor Y)
+#   Merge nodes  -> Flow > Deck > Walls > Supports -> Assembly Output
+# ==============================================================================
+
+top_route             = curve_input  name="Route"
+
+# Root-level exposed HDA controls (shown in Asset > Exposed controls & placed instances)
+top_trim_length       = number_input name="Trim length"        integer=true value=0    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="0=Always build the full curve, 1=Trim pipeline to Length (snaps cleanly past vertical shafts)."
+top_length            = number_input name="Length"             integer=true value=1024 paramUi.min=4   paramUi.max=1024 paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Trim pipeline length along the route curve (active when Trim length is 1)."
+top_reverse           = number_input name="Reverse flow"       integer=true value=0    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="0=Forward along curve, 1=Reverse flow (swaps elevators and gravity drops)."
+top_lanes             = number_input name="Lanes"              integer=true value=1    paramUi.min=1   paramUi.max=24   paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="Parallel 1-wide water channels separated by glass (width = 2*lanes + 1; 10 lanes = 21 wide)."
+top_wall_height       = number_input name="Wall height"        integer=true value=1    paramUi.min=1   paramUi.max=3    paramUi.step=1 paramUi.folder="Layout"    paramUi.unit="blocks" paramUi.tooltip="Height of glass side walls and inner lane dividers."
+top_roof              = number_input name="Roof"               integer=true value=0    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="0=Open top (upward elevators are still capped), 1=Full roof slab above walls."
+top_open_inlet        = number_input name="Open inlet"         integer=true value=0    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="0=Close inlet end wall, 1=Leave inlet open."
+top_open_outlet       = number_input name="Open outlet"        integer=true value=1    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Layout"    paramUi.tooltip="0=Close outlet end wall, 1=Leave outlet open."
+
+top_reset_at_corners  = number_input name="Reset at corners"   integer=true value=1    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Water"     paramUi.tooltip="1=Place divider before 90 deg turns and fresh water source at corner."
+top_elevator_mode     = number_input name="Elevator mode"      integer=true value=0    paramUi.min=0   paramUi.max=2    paramUi.step=1 paramUi.folder="Water"     paramUi.tooltip="Upward elevator fill: 0=Bubble Column (soul_sand), 1=Water Sources (soul_sand), 2=Kelp Build (sand base)."
+
+top_floor_y           = number_input name="Floor Y"            integer=true value=0    paramUi.min=-64 paramUi.max=256  paramUi.step=1 paramUi.folder="Supports"  paramUi.tooltip="Fallback bottom Y elevation for piers when no Support_Floor geometry is hit."
+top_cover_underside   = number_input name="Cover underside"    integer=true value=1    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Supports"  paramUi.tooltip="1=Continuous soffit spine under blue_ice lanes at y-2 (hides ice from below)."
+top_enable_ribs       = number_input name="Enable ribs"        integer=true value=1    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Supports"  paramUi.tooltip="1=Place 1-block underside bracket ribs beneath walls."
+top_rib_spacing       = number_input name="Rib spacing"        integer=true value=2    paramUi.min=1   paramUi.max=16   paramUi.step=1 paramUi.folder="Supports"  paramUi.unit="blocks" paramUi.tooltip="Spacing between underside ribs (2 matches reference rib/gap alternation)."
+top_enable_piers      = number_input name="Enable piers"       integer=true value=1    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Supports"  paramUi.tooltip="1=Place girders and vertical piers descending to Support_Floor or Floor Y."
+top_pier_style        = number_input name="Pier style"         integer=true value=0    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Supports"  paramUi.tooltip="0=Portal columns (hollow twin columns on lanes=1, multi-column girder on lanes>=2), 1=Solid wall."
+top_pier_every_n_ribs = number_input name="Pier every N ribs"  integer=true value=3    paramUi.min=1   paramUi.max=16   paramUi.step=1 paramUi.folder="Supports"  paramUi.tooltip="Place a pier every N ribs along straight runs (3 x 2 = 6 blocks)."
+top_pier_at_corners   = number_input name="Pier at corners"    integer=true value=1    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Supports"  paramUi.tooltip="1=Support 90 deg corners (outer bracket + flanking piers on lanes=1; diagonal girder + columns on lanes>=2)."
+top_pier_at_ends      = number_input name="Pier at ends"       integer=true value=1    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Supports"  paramUi.tooltip="1=Support start and end of horizontal runs."
+top_max_column_gap    = number_input name="Max column gap"     integer=true value=7    paramUi.min=1   paramUi.max=32   paramUi.step=1 paramUi.folder="Supports"  paramUi.unit="blocks" paramUi.tooltip="Maximum clear air gap between pier columns in Portal mode (auto-splits symmetrically)."
+top_girder_height     = number_input name="Girder height"      integer=true value=1    paramUi.min=1   paramUi.max=4    paramUi.step=1 paramUi.folder="Supports"  paramUi.unit="blocks" paramUi.tooltip="Height of the transverse girder beam under pier stations (1 matches reference; raise to 2-4 for wide spans)."
+top_column_width      = number_input name="Column width"       integer=true value=1    paramUi.min=1   paramUi.max=3    paramUi.step=1 paramUi.folder="Supports"  paramUi.unit="blocks" paramUi.tooltip="Transverse width of each support column in Portal mode."
+top_column_depth      = number_input name="Column depth"       integer=true value=1    paramUi.min=1   paramUi.max=3    paramUi.step=1 paramUi.folder="Supports"  paramUi.unit="blocks" paramUi.tooltip="Longitudinal thickness of girders and support columns."
+top_pier_footings     = number_input name="Pier footings"      integer=true value=0    paramUi.min=0   paramUi.max=1    paramUi.step=1 paramUi.folder="Supports"  paramUi.tooltip="1=Add flared plinth footings on Support_Floor or Floor Y for tall piers."
+
+top_beam_block        = block_state_input name="Beam block"    block=minecraft:smooth_stone             paramUi.folder="Materials" paramUi.tooltip="Deck framing, 3x3 transition plugs around shafts, and underside soffit."
+top_girder_block      = block_state_input name="Girder block"  block=minecraft:smooth_stone             paramUi.folder="Materials" paramUi.tooltip="Full-width transverse girder beneath deck at pier stations."
+top_pier_block        = block_state_input name="Pier block"    block=minecraft:smooth_stone             paramUi.folder="Materials" paramUi.tooltip="Underside ribs, columns/piers, and footings."
+top_wall_block        = block_state_input name="Wall block"    block=minecraft:light_gray_stained_glass paramUi.folder="Materials" paramUi.tooltip="Outer walls, inner lane dividers, and rectangular vertical shaft casings."
+top_roof_block        = block_state_input name="Roof block"    block=minecraft:light_gray_stained_glass paramUi.folder="Materials" paramUi.tooltip="Optional full roof and mandatory 3x3 elevator cap/exit hood."
+top_floor_block       = block_state_input name="Floor block"   block=minecraft:blue_ice                 paramUi.folder="Materials" paramUi.tooltip="Low-friction ice surface beneath water streams."
+top_divider_block     = block_state_input name="Divider block" block=minecraft:oak_wall_sign            paramUi.folder="Materials" paramUi.tooltip="Water-break divider (_wall_sign, _fence_gate, or generic block)."
+
+top_show_flow         = number_input name="Show flow arrows"       integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display" paramUi.tooltip="Show animated flow direction arrows."
+top_show_route        = number_input name="Show route"             integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display" paramUi.tooltip="Show route centerline guide."
+top_show_points       = number_input name="Show control points"    integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display" paramUi.tooltip="Show editable curve points and lift handles."
+top_show_length       = number_input name="Show length handle"     integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display" paramUi.tooltip="Show trim length handle when Trim length is enabled."
+top_show_direction    = number_input name="Show direction handle"  integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display" paramUi.tooltip="Show click-to-reverse handle at inlet."
+top_show_connections  = number_input name="Show connection points" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display" paramUi.tooltip="Show inlet and outlet connection sockets."
+top_show_validation   = number_input name="Show validation guides" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display" paramUi.tooltip="Show marker dots at divider positions."
+
+water_pipeline = assembly name="Water_Pipeline_HDA"
+enter water_pipeline fresh
+  route         = curve_input    name="Route"
+  support_floor = geometry_input name="Support_Floor"
+
+  trim_length = number_input name="Trim length" integer=true value=0    paramUi.min=0  paramUi.max=1    paramUi.step=1 paramUi.folder="Layout"
+  length      = number_input name="Length"      integer=true value=1024 paramUi.min=4  paramUi.max=1024 paramUi.step=1 paramUi.folder="Layout" paramUi.unit="blocks"
+  reverse     = number_input name="Reverse flow" integer=true value=0   paramUi.min=0  paramUi.max=1    paramUi.step=1 paramUi.folder="Layout"
+  lanes       = number_input name="Lanes"       integer=true value=1    paramUi.min=1  paramUi.max=24   paramUi.step=1 paramUi.folder="Layout"
+  wall_height = number_input name="Wall height" integer=true value=1    paramUi.min=1  paramUi.max=3    paramUi.step=1 paramUi.folder="Layout" paramUi.unit="blocks"
+  roof        = number_input name="Roof"        integer=true value=0    paramUi.min=0  paramUi.max=1    paramUi.step=1 paramUi.folder="Layout"
+  open_inlet  = number_input name="Open inlet"  integer=true value=0    paramUi.min=0  paramUi.max=1    paramUi.step=1 paramUi.folder="Layout"
+  open_outlet = number_input name="Open outlet" integer=true value=1    paramUi.min=0  paramUi.max=1    paramUi.step=1 paramUi.folder="Layout"
+
+  reset_at_corners = number_input name="Reset at corners" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Water"
+  elevator_mode    = number_input name="Elevator mode"    integer=true value=0 paramUi.min=0 paramUi.max=2 paramUi.step=1 paramUi.folder="Water"
+
+  floor_y           = number_input name="Floor Y"           integer=true value=0 paramUi.min=-64 paramUi.max=256 paramUi.step=1 paramUi.folder="Supports"
+  cover_underside   = number_input name="Cover underside"   integer=true value=1 paramUi.min=0   paramUi.max=1   paramUi.step=1 paramUi.folder="Supports"
+  enable_ribs       = number_input name="Enable ribs"       integer=true value=1 paramUi.min=0   paramUi.max=1   paramUi.step=1 paramUi.folder="Supports"
+  rib_spacing       = number_input name="Rib spacing"       integer=true value=2 paramUi.min=1   paramUi.max=16  paramUi.step=1 paramUi.folder="Supports" paramUi.unit="blocks"
+  enable_piers      = number_input name="Enable piers"      integer=true value=1 paramUi.min=0   paramUi.max=1   paramUi.step=1 paramUi.folder="Supports"
+  pier_style        = number_input name="Pier style"        integer=true value=0 paramUi.min=0   paramUi.max=1   paramUi.step=1 paramUi.folder="Supports"
+  pier_every_n_ribs = number_input name="Pier every N ribs" integer=true value=3 paramUi.min=1   paramUi.max=16  paramUi.step=1 paramUi.folder="Supports"
+  pier_at_corners   = number_input name="Pier at corners"   integer=true value=1 paramUi.min=0   paramUi.max=1   paramUi.step=1 paramUi.folder="Supports"
+  pier_at_ends      = number_input name="Pier at ends"      integer=true value=1 paramUi.min=0   paramUi.max=1   paramUi.step=1 paramUi.folder="Supports"
+  max_column_gap    = number_input name="Max column gap"    integer=true value=7 paramUi.min=1   paramUi.max=32  paramUi.step=1 paramUi.folder="Supports" paramUi.unit="blocks"
+  girder_height     = number_input name="Girder height"     integer=true value=1 paramUi.min=1   paramUi.max=4   paramUi.step=1 paramUi.folder="Supports" paramUi.unit="blocks"
+  column_width      = number_input name="Column width"      integer=true value=1 paramUi.min=1   paramUi.max=3   paramUi.step=1 paramUi.folder="Supports" paramUi.unit="blocks"
+  column_depth      = number_input name="Column depth"      integer=true value=1 paramUi.min=1   paramUi.max=3   paramUi.step=1 paramUi.folder="Supports" paramUi.unit="blocks"
+  pier_footings     = number_input name="Pier footings"     integer=true value=0 paramUi.min=0   paramUi.max=1   paramUi.step=1 paramUi.folder="Supports"
+
+  beam_block    = block_state_input name="Beam block"    block=minecraft:smooth_stone             paramUi.folder="Materials"
+  girder_block  = block_state_input name="Girder block"  block=minecraft:smooth_stone             paramUi.folder="Materials"
+  pier_block    = block_state_input name="Pier block"    block=minecraft:smooth_stone             paramUi.folder="Materials"
+  wall_block    = block_state_input name="Wall block"    block=minecraft:light_gray_stained_glass paramUi.folder="Materials"
+  roof_block    = block_state_input name="Roof block"    block=minecraft:light_gray_stained_glass paramUi.folder="Materials"
+  floor_block   = block_state_input name="Floor block"   block=minecraft:blue_ice                 paramUi.folder="Materials"
+  divider_block = block_state_input name="Divider block" block=minecraft:oak_wall_sign            paramUi.folder="Materials"
+
+  show_flow        = number_input name="Show flow arrows"       integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display"
+  show_route       = number_input name="Show route"             integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display"
+  show_points      = number_input name="Show control points"    integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display"
+  show_length      = number_input name="Show length handle"     integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display"
+  show_direction   = number_input name="Show direction handle"  integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display"
+  show_connections = number_input name="Show connection points" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display"
+  show_validation  = number_input name="Show validation guides" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Display"
+
+  # ============================================================================
+  # STAGE 1: 01_Flow — Route validation, water physics, elevators, drops, UI
+  # ============================================================================
+  s_flow = python name="01_Flow"
+code s_flow <<<
+# Stage 1: Plans & places water, blue_ice, upward elevators, dry gravity drops,
+# dividers, viewport guides, interactive handles, and validation checks.
+# @param trim_length bool "Trim length" false
+# @param length int "Length" 1024 4 1024
+# @param reverse bool "Reverse flow" false
+# @param lanes int "Lanes" 1 1 24
+# @param wall_height int "Wall height" 1 1 3
+# @param open_inlet bool "Open inlet" false
+# @param open_outlet bool "Open outlet" true
+# @param reset_at_corners bool "Reset at corners" true
+# @param elevator_mode int "Elevator mode" 0 0 2
+# @param floor_y int "Floor Y" 0 -64 256
+# @param floor_block block "Floor block" "minecraft:blue_ice"
+# @param divider_block block "Divider block" "minecraft:oak_wall_sign"
+# @param show_flow bool "Show flow arrows" true
+# @param show_route bool "Show route" true
+# @param show_points bool "Show control points" true
+# @param show_length bool "Show length handle" true
+# @param show_direction bool "Show direction handle" true
+# @param show_connections bool "Show connection points" true
+# @param show_validation bool "Show validation guides" true
+
+FLOW = 7
+SIDES = [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)]
+FACING = {(1, 0, 0): "east", (-1, 0, 0): "west", (0, 0, 1): "south", (0, 0, -1): "north"}
+
+def add(p, d): return (p[0] + d[0], p[1] + d[1], p[2] + d[2])
+def sub(p, q): return (p[0] - q[0], p[1] - q[1], p[2] - q[2])
+def neg(d): return (-d[0], -d[1], -d[2])
+def scale(d, s): return (d[0] * s, d[1] * s, d[2] * s)
+def dot(a, b): return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+def right_xz(d): return (-d[2], 0, d[0])
+def words(n): return "1 block" if n == 1 else f"{n} blocks"
+def straight(step, i): return 0 < i < len(step) and step[i][1] == 0 and step[i - 1] == step[i]
+def is_corner(step, i): return 0 < i < len(step) and step[i - 1][1] == 0 and step[i][1] == 0 and step[i - 1] != step[i]
+def lead_seg(owner, k, rev): return owner[0] if k <= 0 else (owner[k - 1] if rev else owner[k])
+
+def safe_trim_cells(cells, owners, target, enabled):
+    """Trims orthogonal cell list to target without ever slicing inside a vertical shaft."""
+    total = len(cells) - 1
+    if not enabled or total < 1 or target >= total:
+        return cells, owners, None
+    t = max(1, min(total, int(target)))
+    # If t sits strictly inside a vertical run, snap cleanly to its start or end.
+    lo = t
+    while lo > 0 and cells[lo][1] != cells[lo - 1][1]:
+        lo -= 1
+    hi = t
+    while hi < total and cells[hi + 1][1] != cells[hi][1]:
+        hi += 1
+    if lo < hi and lo < t < hi:
+        snapped = hi if (t - lo) >= (hi - t) else lo
+        return cells[:snapped + 1], owners[:snapped + 1], (t, snapped)
+    return cells[:t + 1], owners[:t + 1], None
+
+def ortho_route(cv, fallback_pts):
+    """Builds whole-block orthogonal cells from curve1 (or default fallback), routing diagonals X -> Z -> Y."""
+    if cv is not None and len(cv.points) >= 2:
+        raw = [(int(round(p[0])), int(round(p[1])), int(round(p[2]))) for p in cv.points]
+        closed = cv.closed
+    else:
+        raw = fallback_pts
+        closed = False
+    cells, owners = [], []
+    n = len(raw)
+    segs = n if (closed and n > 2) else n - 1
+    for si in range(segs):
+        a, b = raw[si], raw[(si + 1) % n]
+        cur = a
+        if not cells or cells[-1] != cur:
+            cells.append(cur); owners.append(si)
+        for ax in (0, 2, 1):
+            step = 1 if b[ax] > cur[ax] else (-1 if b[ax] < cur[ax] else 0)
+            while cur[ax] != b[ax]:
+                nxt = (cur[0] + (step if ax == 0 else 0), cur[1] + (step if ax == 1 else 0), cur[2] + (step if ax == 2 else 0))
+                cur = nxt
+                cells.append(cur); owners.append(si)
+    return cells, owners, (cv is not None and len(cv.points) >= 2)
+
+def put(p, blk, grp, extra=None):
+    geo.set(p[0], p[1], p[2], blk)
+    geo.add_to_group(grp, p[0], p[1], p[2])
+    if extra is not None:
+        geo.add_to_group(extra, p[0], p[1], p[2])
+
+def get_runs(cells, owner):
+    runs, i = [], 0
+    while i < len(cells) - 1:
+        d = sub(cells[i + 1], cells[i])
+        j = i + 1
+        while j < len(cells) - 1 and sub(cells[j + 1], cells[j]) == d: j += 1
+        runs.append({"start": cells[i], "end": cells[j], "dir": d, "len": j - i, "vert": d[1] != 0, "seg": owner[i + 1]})
+        i = j
+    return runs
+
+def get_rights(runs, nlanes):
+    fb = (0, 0, 1)
+    for r in runs:
+        if not r["vert"]: fb = right_xz(r["dir"]); break
+    out, prev_d, prev_r, flipped, warned = [], None, fb, False, {}
+    for i, r in enumerate(runs):
+        if r["vert"]: out.append(prev_r); continue
+        d = r["dir"]
+        if prev_d is None: lr, flipped = right_xz(d), False
+        elif i > 0 and runs[i - 1]["vert"]:
+            if d == prev_d: lr = prev_r
+            elif d == neg(prev_d): flipped, lr = not flipped, prev_r
+            else:
+                if nlanes > 1 and r["seg"] not in warned:
+                    warned[r["seg"]] = True
+                    validation.error(f"ml_turn_{r['seg']}", "Multi-lane route turns at a vertical shaft",
+                                     "Parallel lanes cannot twist 90 deg inside a vertical shaft.",
+                                     segment=r["seg"], suggestion="Add a horizontal landing or set Lanes to 1.")
+                lr = neg(right_xz(d)) if flipped else right_xz(d)
+        else: lr = neg(right_xz(d)) if flipped else right_xz(d)
+        prev_d, prev_r = d, lr
+        out.append(lr)
+    return out
+
+def vtx_off(runs, rights, idx, is_end, off):
+    pt = runs[idx]["end"] if is_end else runs[idx]["start"]
+    if runs[idx]["vert"]: return add(pt, scale(rights[idx], off))
+    if is_end and idx + 1 < len(runs) and not runs[idx + 1]["vert"]:
+        r0, r1 = rights[idx], rights[idx + 1]
+        if r0 != r1 and r0 != neg(r1): return add(pt, scale(add(r0, r1), off))
+    if not is_end and idx > 0 and not runs[idx - 1]["vert"]:
+        r0, r1 = rights[idx - 1], rights[idx]
+        if r0 != r1 and r0 != neg(r1): return add(pt, scale(add(r0, r1), off))
+    return add(pt, scale(rights[idx], off))
+
+def offset_path(runs, rights, off):
+    pts, owners, ok = [], [], True
+    for i, r in enumerate(runs):
+        s, e, d = vtx_off(runs, rights, i, False, off), vtx_off(runs, rights, i, True, off), r["dir"]
+        span = dot(sub(e, s), d)
+        if span < 1: ok = False; continue
+        for t in range(span + 1):
+            p = add(s, scale(d, t))
+            if not pts or pts[-1] != p: pts.append(p); owners.append(r["seg"])
+    return pts, owners, ok
+
+def plan_lane(cells, owner, corner_reset, rev):
+    n = len(cells)
+    step = [sub(cells[i + 1], cells[i]) for i in range(n - 1)]
+    src, sign, el_col, el_base, el_top, d_mouth, d_air, d_land, lvl, probs = {}, {}, {}, {}, {}, {}, {}, {}, {}, []
+    start, i = 0, 0
+    src[0] = True
+    while i < n - 1:
+        if step[i][1] > 0:
+            top = i
+            while top < n - 1 and step[top][1] > 0: top += 1
+            if i > 0:
+                if i - 1 in sign or i == 1 or (i - 1 not in d_mouth and straight(step, i - 1)):
+                    sign[i - 1] = True; src.pop(i - 1, None)
+                else: probs.append(("elevator_entry", lead_seg(owner, i, rev)))
+            el_base[i], el_top[top] = True, True
+            for k in range(i, top + 1): el_col[k] = True
+            start = i = top
+            continue
+        if step[i][1] < 0:
+            bot = i
+            while bot < n - 1 and step[bot][1] < 0: bot += 1
+            d_mouth[i], sign[i], d_land[bot], src[bot] = True, True, True, True
+            src.pop(i, None)
+            for k in range(i + 1, bot): d_air[k] = True
+            start = i = bot
+            continue
+        end = i
+        while end < n - 1 and step[end][1] == 0: end += 1
+        lift = end < n - 1 and step[end][1] > 0
+        drop = end < n - 1 and step[end][1] < 0
+        targets = [c for c in range(i + 1, end) if corner_reset and is_corner(step, c)] + [None]
+        seg_s = start
+        for t in targets:
+            if t is not None:
+                while t - 1 > seg_s + FLOW + 1:
+                    at = seg_s + FLOW + 1
+                    while at > seg_s and not straight(step, at): at -= 1
+                    if at <= seg_s or at >= t - 1:
+                        probs.append(("reset", lead_seg(owner, min(n - 1, seg_s + 1), rev))); break
+                    sign[at], src[at + 1], seg_s = True, True, at + 1
+                if t - 1 > seg_s and t - 1 not in sign and t - 1 <= seg_s + FLOW + 1:
+                    sign[t - 1], src[t], seg_s = True, True, t
+                elif t - 1 <= seg_s:
+                    probs.append(("corner_reset", lead_seg(owner, t, rev)))
+                continue
+            while True:
+                if lift and end - 1 <= seg_s + FLOW + 1 and end - 1 > seg_s and straight(step, end - 1):
+                    sign[end - 1] = True; break
+                if (drop and end - 1 <= seg_s + FLOW) or (not lift and not drop and end <= seg_s + FLOW) or (lift and end == 1):
+                    break
+                at = min(seg_s + FLOW + 1, end - 2 if drop else end - 1)
+                while at > seg_s and (not straight(step, at) or (lift and at == end - 2)): at -= 1
+                if at <= seg_s or (lift and at >= end - 1) or (drop and at >= end):
+                    probs.append(("elevator_entry" if lift else "reset", lead_seg(owner, end if lift else min(n - 1, seg_s + 1), rev))); break
+                sign[at], src[at + 1], seg_s = True, True, at + 1
+        start, i = seg_s, end
+    dist = None
+    for k in range(n):
+        if k in d_air or k in sign or k in d_mouth: dist = None
+        elif k in src or k in d_land or k in el_col: dist = 0
+        elif dist is not None: dist = dist + 1 if dist < FLOW else None
+        if dist: lvl[k] = dist
+    return src, sign, el_col, el_base, el_top, d_mouth, d_air, d_land, lvl, probs
+
+def place_divider(p, along, inside, div_spec, base_id, warn_seen):
+    if base_id.endswith("_wall_sign"):
+        for side in SIDES:
+            if side[0] * along[0] + side[2] * along[2] == 0 and add(p, side) not in inside:
+                put(p, f"{base_id}[facing={FACING[neg(side)]}]", "divider"); return
+        if p not in warn_seen:
+            warn_seen[p] = True
+            validation.error("sign_wall", "A divider sign has no wall to hang on",
+                             "Both sides of this block are open.", position=p,
+                             suggestion="Separate neighbouring runs by at least 1 block.")
+    elif base_id.endswith("_fence_gate"):
+        fd = (along[0], 0, along[2])
+        put(p, f"{base_id}[facing={FACING[fd if fd in FACING else (1,0,0)]},open=true]", "divider")
+    else:
+        put(p, div_spec, "divider")
+
+DEFAULT_ROUTE = [(0, 5, 0), (26, 5, 0), (26, 5, 16)]
+nlanes, wh, emode, fy = max(1, int(lanes)), max(1, int(wall_height)), int(elevator_mode), int(floor_y)
+div_base = divider_block[:divider_block.find("[")] if "[" in divider_block else divider_block
+raw_cells, raw_owner, has_curve = ortho_route(curve1, DEFAULT_ROUTE)
+total = max(0, len(raw_cells) - 1)
+c_cells, c_owner, snapped_info = safe_trim_cells(raw_cells, raw_owner, length, trim_length)
+is_closed_full = has_curve and curve1.closed and len(curve1.points) >= 3 and len(c_cells) == len(raw_cells)
+sound = True
+if has_curve:
+    sound = validation.curve(curve1, checks=["duplicates", "retrace", "overlap", "crossing", "grid"], clearance=2 * nlanes)
+if True:
+    if len(c_cells) >= 2:
+        runs = get_runs(c_cells, c_owner)
+        rights = get_rights(runs, nlanes)
+        miters_ok, bad_seg = True, {}
+        for idx, r in enumerate(runs):
+            if r["vert"]: continue
+            for off in (-nlanes, nlanes):
+                span = dot(sub(vtx_off(runs, rights, idx, True, off), vtx_off(runs, rights, idx, False, off)), r["dir"])
+                if span < 1:
+                    miters_ok = False
+                    if r["seg"] not in bad_seg:
+                        bad_seg[r["seg"]] = True
+                        need = 1 - span
+                        if has_curve and r["seg"] < len(curve1.segments):
+                            s = curve1.segments[r["seg"]]
+                            validation.error(f"miter_{r['seg']}", f"Segment too short for {nlanes}-lane corner",
+                                             f"Inner lane collapses by {words(need)}.", segment=r["seg"],
+                                             suggestion=f"Extend by {words(need)} or reduce Lanes.",
+                                             fix={"kind": "extend_segment", "points": [s.first, s.last], "amount": need, "label": f"Extend by {words(need)}"})
+                        else:
+                            validation.error(f"miter_{r['seg']}", f"Segment too short for {nlanes}-lane corner",
+                                             f"Inner lane collapses by {words(need)}.", suggestion=f"Extend segment or reduce Lanes.")
+
+        lane_offs = [2 * j - (nlanes - 1) for j in range(nlanes)]
+        lane_data, inside = [], {}
+        for off in lane_offs:
+            lc, lo, ok = offset_path(runs, rights, off)
+            if not ok or len(lc) < 2: continue
+            if reverse: lc.reverse(); lo.reverse()
+            for p in lc: inside[p] = True
+            lane_data.append((off, lc, lo))
+
+        probs_all, kelp_bases, markers, warn_seen = [], [], [], {}
+        for off, lc, lo in lane_data:
+            src, sign, el_col, el_base, el_top, d_mouth, d_air, d_land, lvl, probs = plan_lane(lc, lo, reset_at_corners, reverse)
+            if off == lane_offs[0]: probs_all.extend(probs)
+            ln = len(lc)
+            for k, c in enumerate(lc):
+                if k in sign: markers.append(c)
+                if k in el_base:
+                    bp = add(c, (0, -1, 0))
+                    put(bp, "minecraft:sand" if emode == 2 else "minecraft:soul_sand", "elevator", "elev_base")
+                    if emode == 2: kelp_bases.append(bp)
+                elif k not in el_col and k not in d_mouth and k not in d_air:
+                    fp = add(c, (0, -1, 0))
+                    if fp not in inside: put(fp, floor_block, "ice")
+
+                if k in el_col:
+                    tag = "elev_top" if k in el_top else None
+                    if emode == 0: put(c, "minecraft:bubble_column[drag=false]", "elevator", tag)
+                    elif emode == 1: put(c, "minecraft:water", "water", tag)
+                    else: put(c, "minecraft:kelp[age=25]" if k in el_top else "minecraft:kelp_plant", "elevator", tag)
+                elif k in d_air:
+                    pass
+                elif k in d_mouth:
+                    place_divider(c, sub(c, lc[k - 1]) if k > 0 else (1, 0, 0), inside, divider_block, div_base, warn_seen)
+                    geo.add_to_group("drop_mouth", c[0], c[1], c[2])
+                elif k in sign:
+                    along = sub(lc[k + 1], c) if k < ln - 1 and sub(lc[k + 1], c)[1] == 0 else (sub(c, lc[k - 1]) if k > 0 and sub(c, lc[k - 1])[1] == 0 else (1, 0, 0))
+                    place_divider(c, along, inside, divider_block, div_base, warn_seen)
+                elif k in src or k in d_land:
+                    put(c, "minecraft:water", "water", "drop_land" if k in d_land else None)
+                elif k in lvl:
+                    put(c, f"minecraft:water[level={lvl[k]}]", "water")
+
+        if has_curve and sound and miters_ok:
+            seen_p = {}
+            for kind, seg_i in probs_all:
+                if (kind, seg_i) in seen_p or seg_i >= len(curve1.segments): continue
+                seen_p[(kind, seg_i)] = True
+                s = curve1.segments[seg_i]
+                need = max(1, 2 - int(s.length))
+                fix = {"kind": "extend_segment", "points": [s.first, s.last], "amount": need, "label": f"Extend by {words(need)}"}
+                if kind == "elevator_entry":
+                    validation.error(f"entry{seg_i}", "No room for the sign before the elevator",
+                                     f"Segment {s.label} needs a straight block before the shaft.", segment=seg_i, fix=fix)
+                elif kind == "corner_reset":
+                    validation.warning(f"corner{seg_i}", f"Corner reset skipped on segment {s.label}",
+                                       "Segment is too short for a divider before the turn.", segment=seg_i, fix=fix)
+                else:
+                    validation.error(f"reset{seg_i}", f"Segment {s.label} is too short for a water reset",
+                                     "Needs a straight block for a divider and new source.", segment=seg_i, fix=fix)
+        if snapped_info is not None:
+            validation.info("trim_snapped", f"Trim length snapped cleanly from {snapped_info[0]} to {snapped_info[1]}",
+                            "Avoided cutting inside a vertical elevator or drop shaft.")
+        if has_curve:
+            low_pt = None
+            for cell in c_cells:
+                if cell[1] - 1 <= fy:
+                    low_pt = cell; break
+            if low_pt is not None:
+                validation.warning("low_route", "Route sits too low — floor ice collides with Floor Y",
+                                   f"At {low_pt[0]}, {low_pt[1]}, {low_pt[2]}, blue_ice (y-1) is at or below Floor Y ({fy}).",
+                                   position=low_pt, suggestion="Raise the curve to at least Floor Y + 2 (or +3 to clear the underside soffit).")
+        if emode == 2 and kelp_bases:
+            validation.info("kelp_base", f"Kelp mode placed {len(kelp_bases)} temporary sand base block(s)",
+                            "Break bottom kelp for water sources, then swap sand for soul_sand.", position=kelp_bases[0])
+        if trim_length and len(c_cells) - 1 < total:
+            validation.info("trimmed", f"Length leaves out {words(total - (len(c_cells) - 1))} of the route", "Turn off Trim length to build all.")
+
+        pts = list(reversed(c_cells)) if reverse else c_cells
+        if show_route: guides.line(pts, id="route", color="#4DF0A0", width=2)
+        if show_flow and len(pts) > 1: guides.arrow(points=pts, id="flow", color="#4DE8F0", spacing=6, flow=True, width=2)
+        if show_validation:
+            for m_i, mc in enumerate(markers): guides.point(mc, id=f"reset{m_i}", color="#8FB8D8", size=0.45)
+        if has_curve:
+            handles.curve("route", curve=curve1, parameter="route", spline_type="orthogonal", snap=1, diagonal="preserve",
+                          visible=show_points, label="Route", tooltip="Click a point to edit it. Tab opens spline editing.")
+            if trim_length and show_length:
+                handles.axis("length", along=curve1, position=c_cells[-1], parameter="length", minimum=4, maximum=max(4, total),
+                             snap=1, color="#4DF0A0", label="Length (snaps past shafts)", tooltip="Drag along the route.")
+            if show_points:
+                for s in curve1.segments:
+                    if s.vertical:
+                        sx, sy, sz = s.end
+                        handles.axis(f"lift{curve1.ids[s.last]}", (sx, sy + 1, sz), "y", curve=curve1, points=[s.last],
+                                     color="#8BC34A", size=0.8, priority=-1, label=f"Height of segment {s.label}")
+        if show_direction and len(c_cells) > 1:
+            ic, nc = (c_cells[-1], c_cells[-2]) if reverse else (c_cells[0], c_cells[1])
+            handles.toggle("direction", (ic[0], ic[1] + wh + 1, ic[2]), "reverse", icon="arrow", axis=sub(nc, ic),
+                           color="#4DE8F0", label="Flow direction", tooltip="Click to reverse the flow.")
+        if show_connections and not is_closed_full:
+            for j, (off, lc, _) in enumerate(lane_data):
+                if len(lc) > 1:
+                    handles.connection("inlet" if nlanes == 1 else f"inlet_{j}", lc[0], direction=sub(lc[0], lc[1]),
+                                       connection_type="item_pipe", role="input", color="#4DF0A0", label=f"Inlet {j + 1}")
+                    handles.connection("outlet" if nlanes == 1 else f"outlet_{j}", lc[-1], direction=sub(lc[-1], lc[-2]),
+                                       connection_type="item_pipe", role="output", color="#FF9F43", label=f"Outlet {j + 1}")
+>>>
+
+  # ============================================================================
+  # STAGE 2: 02_Walls — Rectangular glass walls/shafts, mandatory 3x3 lift cap
+  # ============================================================================
+  s_walls = python name="02_Walls"
+code s_walls <<<
+# Stage 2: Builds outer glass walls, lane dividers, full rectangular vertical shaft
+# casings (including corners), flush end caps, ALWAYS-ON 3x3 elevator cap + hood, and optional roof.
+# @param trim_length bool "Trim length" false
+# @param length int "Length" 1024 4 1024
+# @param reverse bool "Reverse flow" false
+# @param lanes int "Lanes" 1 1 24
+# @param wall_height int "Wall height" 1 1 3
+# @param roof bool "Roof" false
+# @param open_inlet bool "Open inlet" false
+# @param open_outlet bool "Open outlet" true
+# @param cover_underside bool "Cover underside" true
+# @param wall_block block "Wall block" "minecraft:light_gray_stained_glass"
+# @param roof_block block "Roof block" "minecraft:light_gray_stained_glass"
+
+RING8 = [(-1, 0, -1), (0, 0, -1), (1, 0, -1), (-1, 0, 0), (1, 0, 0), (-1, 0, 1), (0, 0, 1), (1, 0, 1)]
+SIDES = [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)]
+def add(p, d): return (p[0] + d[0], p[1] + d[1], p[2] + d[2])
+def sub(p, q): return (p[0] - q[0], p[1] - q[1], p[2] - q[2])
+def neg(d): return (-d[0], -d[1], -d[2])
+def scale(d, s): return (d[0] * s, d[1] * s, d[2] * s)
+def dot(a, b): return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+def right_xz(d): return (-d[2], 0, d[0])
+def put(p, blk, grp):
+    geo.set(p[0], p[1], p[2], blk)
+    geo.add_to_group(grp, p[0], p[1], p[2])
+
+def safe_trim_cells(cells, target, enabled):
+    total = len(cells) - 1
+    if not enabled or total < 1 or target >= total: return cells
+    t = max(1, min(total, int(target)))
+    lo = t
+    while lo > 0 and cells[lo][1] != cells[lo - 1][1]: lo -= 1
+    hi = t
+    while hi < total and cells[hi + 1][1] != cells[hi][1]: hi += 1
+    if lo < hi and lo < t < hi:
+        snapped = hi if (t - lo) >= (hi - t) else lo
+        return cells[:snapped + 1]
+    return cells[:t + 1]
+
+def ortho_cells(cv, fallback_pts):
+    if cv is not None and len(cv.points) >= 2:
+        raw, closed = [(int(round(p[0])), int(round(p[1])), int(round(p[2]))) for p in cv.points], cv.closed
+    else:
+        raw, closed = fallback_pts, False
+    cells, n = [], len(raw)
+    segs = n if (closed and n > 2) else n - 1
+    for si in range(segs):
+        a, b = raw[si], raw[(si + 1) % n]
+        cur = a
+        if not cells or cells[-1] != cur: cells.append(cur)
+        for ax in (0, 2, 1):
+            step = 1 if b[ax] > cur[ax] else (-1 if b[ax] < cur[ax] else 0)
+            while cur[ax] != b[ax]:
+                cur = (cur[0] + (step if ax == 0 else 0), cur[1] + (step if ax == 1 else 0), cur[2] + (step if ax == 2 else 0))
+                cells.append(cur)
+    return cells
+
+def get_runs(cells):
+    runs, i = [], 0
+    while i < len(cells) - 1:
+        d = sub(cells[i + 1], cells[i]); j = i + 1
+        while j < len(cells) - 1 and sub(cells[j + 1], cells[j]) == d: j += 1
+        runs.append({"start": cells[i], "end": cells[j], "dir": d, "vert": d[1] != 0}); i = j
+    return runs
+
+def get_rights(runs):
+    fb = (0, 0, 1)
+    for r in runs:
+        if not r["vert"]: fb = right_xz(r["dir"]); break
+    out, prev_d, prev_r, flip = [], None, fb, False
+    for i, r in enumerate(runs):
+        if r["vert"]: out.append(prev_r); continue
+        d = r["dir"]
+        if prev_d is None: lr, flip = right_xz(d), False
+        elif i > 0 and runs[i - 1]["vert"]:
+            if d == prev_d: lr = prev_r
+            elif d == neg(prev_d): flip, lr = not flip, prev_r
+            else: lr = neg(right_xz(d)) if flip else right_xz(d)
+        else: lr = neg(right_xz(d)) if flip else right_xz(d)
+        prev_d, prev_r = d, lr; out.append(lr)
+    return out
+
+def vtx_off(runs, rights, idx, is_end, off):
+    pt = runs[idx]["end"] if is_end else runs[idx]["start"]
+    if runs[idx]["vert"]: return add(pt, scale(rights[idx], off))
+    if is_end and idx + 1 < len(runs) and not runs[idx + 1]["vert"]:
+        r0, r1 = rights[idx], rights[idx + 1]
+        if r0 != r1 and r0 != neg(r1): return add(pt, scale(add(r0, r1), off))
+    if not is_end and idx > 0 and not runs[idx - 1]["vert"]:
+        r0, r1 = rights[idx - 1], rights[idx]
+        if r0 != r1 and r0 != neg(r1): return add(pt, scale(add(r0, r1), off))
+    return add(pt, scale(rights[idx], off))
+
+def offset_pts(runs, rights, off):
+    pts, ok = [], True
+    for i, r in enumerate(runs):
+        s, e, d = vtx_off(runs, rights, i, False, off), vtx_off(runs, rights, i, True, off), r["dir"]
+        span = dot(sub(e, s), d)
+        if span < 1: ok = False; continue
+        for t in range(span + 1):
+            p = add(s, scale(d, t))
+            if not pts or pts[-1] != p: pts.append(p)
+    return pts, ok
+
+geo.clear()
+DEFAULT_ROUTE = [(0, 5, 0), (26, 5, 0), (26, 5, 16)]
+nlanes, wh = max(1, int(lanes)), max(1, int(wall_height))
+raw_cells = ortho_cells(curve1, DEFAULT_ROUTE)
+c_cells = safe_trim_cells(raw_cells, length, trim_length)
+is_closed_full = (curve1 is not None and len(curve1.points) >= 3 and curve1.closed and len(c_cells) == len(raw_cells))
+if True:
+    if len(c_cells) >= 2:
+        runs, rights = get_runs(c_cells), get_rights(get_runs(c_cells))
+        lane_offs = [2 * j - (nlanes - 1) for j in range(nlanes)]
+        wall_offs = [2 * j - nlanes for j in range(nlanes + 1)]
+        inside, open_ends, lane_lists = {}, {}, []
+        elev_tops, drop_mouths, drop_lands, elev_bases = {}, {}, {}, {}
+        for p in geo1.group("elev_top"): elev_tops[p] = True
+        for p in geo1.group("elev_base"): elev_bases[p] = True
+        for p in geo1.group("drop_mouth"): drop_mouths[p] = True
+        for p in geo1.group("drop_land"): drop_lands[p] = True
+
+        # Pre-reserve y-1 cells owned by 03_Deck's 3x3 transition plugs and y-2 soffit spine so zero merge overlaps occur.
+        plug_owned = {}
+        for bp in elev_bases:
+            for d in RING8: plug_owned[add(bp, d)] = True
+        for tp in elev_tops:
+            cy = (tp[0], tp[1] - 1, tp[2])
+            for d in RING8: plug_owned[add(cy, d)] = True
+        for mp in drop_mouths:
+            cy = (mp[0], mp[1] - 1, mp[2])
+            for d in RING8: plug_owned[add(cy, d)] = True
+        for lp in drop_lands:
+            cy = (lp[0], lp[1] - 1, lp[2])
+            for d in RING8: plug_owned[add(cy, d)] = True
+        if cover_underside:
+            for ip in geo1.group("ice"): plug_owned[(ip[0], ip[1] - 1, ip[2])] = True
+            for bp in elev_bases: plug_owned[(bp[0], bp[1] - 1, bp[2])] = True
+
+        for off in lane_offs:
+            lc, ok = offset_pts(runs, rights, off)
+            if not ok or len(lc) < 2: continue
+            if reverse: lc.reverse()
+            for p in lc: inside[p] = True
+            lane_lists.append(lc)
+            if open_inlet:
+                ep = add(lc[0], sub(lc[0], lc[1]))
+                for h in range(wh): open_ends[(ep[0], ep[1] + h, ep[2])] = True
+            if open_outlet:
+                ep = add(lc[-1], sub(lc[-1], lc[-2]))
+                for h in range(wh): open_ends[(ep[0], ep[1] + h, ep[2])] = True
+
+        walls, roofs = {}, {}
+        for off in wall_offs:
+            wc, ok = offset_pts(runs, rights, off)
+            if not ok: continue
+            for p in wc:
+                for h in range(wh):
+                    wp = (p[0], p[1] + h, p[2])
+                    if wp not in inside and wp not in open_ends: walls[wp] = True
+                if roof:
+                    rp = (p[0], p[1] + wh, p[2])
+                    if rp not in inside and rp not in open_ends: roofs[rp] = True
+
+        # Side walls, full rectangular shaft casings (with corners), mandatory 3x3 elevator cap + hood & optional roof.
+        for lc in lane_lists:
+            ln = len(lc)
+            for k, c in enumerate(lc):
+                is_vert_mid = (0 < k < ln - 1 and lc[k - 1][1] != c[1] and lc[k + 1][1] != c[1])
+                touches_vert = is_vert_mid or (k > 0 and lc[k - 1][1] != c[1]) or (k < ln - 1 and lc[k + 1][1] != c[1])
+                ring = RING8 if touches_vert else SIDES
+                for side in ring:
+                    nb = add(c, side)
+                    if nb not in inside and nb not in open_ends: walls[nb] = True
+                    if not is_vert_mid:
+                        for h in range(1, wh):
+                            nbh = (nb[0], nb[1] + h, nb[2])
+                            if nbh not in inside and nbh not in open_ends: walls[nbh] = True
+                if roof and not is_vert_mid:
+                    rp = (c[0], c[1] + wh, c[2])
+                    if rp not in inside and rp not in open_ends: roofs[rp] = True
+                # ALWAYS place a clean full-width 3x3 cap above every upward elevator + 1-block exit hood.
+                if c in elev_tops:
+                    for d in [(0, 0, 0)] + RING8:
+                        cap = (c[0] + d[0], c[1] + wh, c[2] + d[2])
+                        if cap not in inside: roofs[cap] = True
+                    if k < ln - 1 and sub(lc[k + 1], c)[1] == 0:
+                        ex = lc[k + 1]
+                        for d in [(0, 0, 0), (-sub(ex, c)[2], 0, sub(ex, c)[0]), (sub(ex, c)[2], 0, -sub(ex, c)[0])]:
+                            hood = (ex[0] + d[0], ex[1] + wh, ex[2] + d[2])
+                            if hood not in inside: roofs[hood] = True
+
+        # Flush rectangular closed end caps (full deck width, wall_height tall). Skip on closed loops.
+        in_open = open_outlet if reverse else open_inlet
+        out_open = open_inlet if reverse else open_outlet
+        if not is_closed_full and not in_open and not runs[0]["vert"]:
+            ep, lr = sub(runs[0]["start"], runs[0]["dir"]), rights[0]
+            for off in range(-nlanes, nlanes + 1):
+                cp = add(ep, scale(lr, off))
+                for h in range(wh):
+                    wp = (cp[0], cp[1] + h, cp[2])
+                    if wp not in inside: walls[wp] = True
+        if not is_closed_full and not out_open and not runs[-1]["vert"]:
+            ep, lr = add(runs[-1]["end"], runs[-1]["dir"]), rights[-1]
+            for off in range(-nlanes, nlanes + 1):
+                cp = add(ep, scale(lr, off))
+                for h in range(wh):
+                    wp = (cp[0], cp[1] + h, cp[2])
+                    if wp not in inside: walls[wp] = True
+
+        for wp in walls:
+            if wp not in plug_owned and not geo1.has(wp[0], wp[1], wp[2]): put(wp, wall_block, "wall")
+        for rp in roofs:
+            if rp not in plug_owned and not geo1.has(rp[0], rp[1], rp[2]): put(rp, roof_block, "roof")
+>>>
+
+  # ============================================================================
+  # STAGE 3: 03_Deck — y-1 beams, flush 3x3 transition plugs, y-2 soffit spine
+  # ============================================================================
+  s_deck = python name="03_Deck"
+code s_deck <<<
+# Stage 3: Builds y-1 side beams, flush end-cap bases, clean 3x3 smooth_stone
+# transition plugs around ALL 4 shaft ends (elev_base, elev_top, drop_mouth ring,
+# drop_land), and continuous y-2 soffit spine under blue_ice.
+# @param trim_length bool "Trim length" false
+# @param length int "Length" 1024 4 1024
+# @param reverse bool "Reverse flow" false
+# @param lanes int "Lanes" 1 1 24
+# @param open_inlet bool "Open inlet" false
+# @param open_outlet bool "Open outlet" true
+# @param floor_y int "Floor Y" 0 -64 256
+# @param cover_underside bool "Cover underside" true
+# @param beam_block block "Beam block" "minecraft:smooth_stone"
+
+RING8 = [(-1, 0, -1), (0, 0, -1), (1, 0, -1), (-1, 0, 0), (1, 0, 0), (-1, 0, 1), (0, 0, 1), (1, 0, 1)]
+def add(p, d): return (p[0] + d[0], p[1] + d[1], p[2] + d[2])
+def sub(p, q): return (p[0] - q[0], p[1] - q[1], p[2] - q[2])
+def neg(d): return (-d[0], -d[1], -d[2])
+def scale(d, s): return (d[0] * s, d[1] * s, d[2] * s)
+def dot(a, b): return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+def right_xz(d): return (-d[2], 0, d[0])
+def put(p, blk):
+    if not geo1.has(p[0], p[1], p[2]):
+        geo.set(p[0], p[1], p[2], blk)
+        geo.add_to_group("beam", p[0], p[1], p[2])
+
+def safe_trim_cells(cells, target, enabled):
+    total = len(cells) - 1
+    if not enabled or total < 1 or target >= total: return cells
+    t = max(1, min(total, int(target)))
+    lo = t
+    while lo > 0 and cells[lo][1] != cells[lo - 1][1]: lo -= 1
+    hi = t
+    while hi < total and cells[hi + 1][1] != cells[hi][1]: hi += 1
+    if lo < hi and lo < t < hi:
+        snapped = hi if (t - lo) >= (hi - t) else lo
+        return cells[:snapped + 1]
+    return cells[:t + 1]
+
+def ortho_cells(cv, fallback_pts):
+    if cv is not None and len(cv.points) >= 2:
+        raw, closed = [(int(round(p[0])), int(round(p[1])), int(round(p[2]))) for p in cv.points], cv.closed
+    else:
+        raw, closed = fallback_pts, False
+    cells, n = [], len(raw)
+    segs = n if (closed and n > 2) else n - 1
+    for si in range(segs):
+        a, b = raw[si], raw[(si + 1) % n]
+        cur = a
+        if not cells or cells[-1] != cur: cells.append(cur)
+        for ax in (0, 2, 1):
+            step = 1 if b[ax] > cur[ax] else (-1 if b[ax] < cur[ax] else 0)
+            while cur[ax] != b[ax]:
+                cur = (cur[0] + (step if ax == 0 else 0), cur[1] + (step if ax == 1 else 0), cur[2] + (step if ax == 2 else 0))
+                cells.append(cur)
+    return cells
+
+def get_runs(cells):
+    runs, i = [], 0
+    while i < len(cells) - 1:
+        d = sub(cells[i + 1], cells[i]); j = i + 1
+        while j < len(cells) - 1 and sub(cells[j + 1], cells[j]) == d: j += 1
+        runs.append({"start": cells[i], "end": cells[j], "dir": d, "vert": d[1] != 0}); i = j
+    return runs
+
+def get_rights(runs):
+    fb = (0, 0, 1)
+    for r in runs:
+        if not r["vert"]: fb = right_xz(r["dir"]); break
+    out, prev_d, prev_r, flip = [], None, fb, False
+    for i, r in enumerate(runs):
+        if r["vert"]: out.append(prev_r); continue
+        d = r["dir"]
+        if prev_d is None: lr, flip = right_xz(d), False
+        elif i > 0 and runs[i - 1]["vert"]:
+            if d == prev_d: lr = prev_r
+            elif d == neg(prev_d): flip, lr = not flip, prev_r
+            else: lr = neg(right_xz(d)) if flip else right_xz(d)
+        else: lr = neg(right_xz(d)) if flip else right_xz(d)
+        prev_d, prev_r = d, lr; out.append(lr)
+    return out
+
+def vtx_off(runs, rights, idx, is_end, off):
+    pt = runs[idx]["end"] if is_end else runs[idx]["start"]
+    if runs[idx]["vert"]: return add(pt, scale(rights[idx], off))
+    if is_end and idx + 1 < len(runs) and not runs[idx + 1]["vert"]:
+        r0, r1 = rights[idx], rights[idx + 1]
+        if r0 != r1 and r0 != neg(r1): return add(pt, scale(add(r0, r1), off))
+    if not is_end and idx > 0 and not runs[idx - 1]["vert"]:
+        r0, r1 = rights[idx - 1], rights[idx]
+        if r0 != r1 and r0 != neg(r1): return add(pt, scale(add(r0, r1), off))
+    return add(pt, scale(rights[idx], off))
+
+geo.clear()
+DEFAULT_ROUTE = [(0, 5, 0), (26, 5, 0), (26, 5, 16)]
+nlanes, fy = max(1, int(lanes)), int(floor_y)
+raw_cells = ortho_cells(curve1, DEFAULT_ROUTE)
+c_cells = safe_trim_cells(raw_cells, length, trim_length)
+is_closed_full = (curve1 is not None and len(curve1.points) >= 3 and curve1.closed and len(c_cells) == len(raw_cells))
+if True:
+    if len(c_cells) >= 2:
+        runs, rights = get_runs(c_cells), get_rights(get_runs(c_cells))
+        wall_offs = [2 * j - nlanes for j in range(nlanes + 1)]
+
+        # Collect dry drop chute holes so plugs NEVER block gravity drops.
+        chute_holes = {}
+        for mp in geo1.group("drop_mouth"):
+            chute_holes[(mp[0], mp[1] - 1, mp[2])] = True
+
+        # 1. y-1 beam frame directly beneath horizontal wall strips.
+        for idx, r in enumerate(runs):
+            if r["vert"]: continue
+            d = r["dir"]
+            for off in wall_offs:
+                s, e = vtx_off(runs, rights, idx, False, off), vtx_off(runs, rights, idx, True, off)
+                span = dot(sub(e, s), d)
+                if span < 1: continue
+                for t in range(span + 1):
+                    p = add(add(s, scale(d, t)), (0, -1, 0))
+                    if p not in chute_holes: put(p, beam_block)
+
+        # 2. Flush rectangular end-cap bases (supports closed inlet/outlet walls). Skip on closed loops.
+        in_open = open_outlet if reverse else open_inlet
+        out_open = open_inlet if reverse else open_outlet
+        if not is_closed_full and not in_open and not runs[0]["vert"]:
+            ep, lr = sub(runs[0]["start"], runs[0]["dir"]), rights[0]
+            for off in range(-nlanes, nlanes + 1): put(add(add(ep, scale(lr, off)), (0, -1, 0)), beam_block)
+        if not is_closed_full and not out_open and not runs[-1]["vert"]:
+            ep, lr = add(runs[-1]["end"], runs[-1]["dir"]), rights[-1]
+            for off in range(-nlanes, nlanes + 1): put(add(add(ep, scale(lr, off)), (0, -1, 0)), beam_block)
+
+        # 3. Clean full 3x3 smooth_stone transition plugs around ALL 4 vertical shaft junctions
+        #    (encases soul_sand, elev_top collar, drop_mouth ring, and drop_land blue_ice cleanly).
+        for bp in geo1.group("elev_base"):
+            for d in RING8:
+                p = add(bp, d)
+                if p not in chute_holes: put(p, beam_block)
+        for tp in geo1.group("elev_top"):
+            cy = (tp[0], tp[1] - 1, tp[2])
+            for d in RING8:
+                p = add(cy, d)
+                if p not in chute_holes: put(p, beam_block)
+        for mp in geo1.group("drop_mouth"):
+            cy = (mp[0], mp[1] - 1, mp[2])
+            for d in RING8:
+                p = add(cy, d)
+                if p not in chute_holes: put(p, beam_block)
+        for lp in geo1.group("drop_land"):
+            cy = (lp[0], lp[1] - 1, lp[2])
+            for d in RING8:
+                p = add(cy, d)
+                if p not in chute_holes: put(p, beam_block)
+
+        # 4. Continuous y-2 soffit spine beneath blue_ice lanes & elevator bases (hides ice from below).
+        if cover_underside:
+            for ip in geo1.group("ice"):
+                sp = (ip[0], ip[1] - 1, ip[2])
+                if sp[1] >= fy and sp not in chute_holes: put(sp, beam_block)
+            for bp in geo1.group("elev_base"):
+                sp = (bp[0], bp[1] - 1, bp[2])
+                if sp[1] >= fy and sp not in chute_holes: put(sp, beam_block)
+>>>
+
+  # ============================================================================
+  # STAGE 4: 04_Supports — Ribs, corner brackets/girders, piers & floor-stop
+  # ============================================================================
+  s_sup = python name="04_Supports"
+code s_sup <<<
+# Stage 4: Builds underside bracket ribs, corner L-brackets / diagonal girders,
+# portal or solid piers, and optional footings.
+# Optional geo1 (Support_Floor) stops pier columns flush on top of floors/roofs/terrain!
+# geo2 is the merged channel+walls+deck shell so supports never intrude into pipes.
+# @param trim_length bool "Trim length" false
+# @param length int "Length" 1024 4 1024
+# @param reverse bool "Reverse flow" false
+# @param lanes int "Lanes" 1 1 24
+# @param floor_y int "Floor Y" 0 -64 256
+# @param enable_ribs bool "Enable ribs" true
+# @param rib_spacing int "Rib spacing" 2 1 16
+# @param enable_piers bool "Enable piers" true
+# @param pier_style int "Pier style" 0 0 1
+# @param pier_every_n_ribs int "Pier every N ribs" 3 1 16
+# @param pier_at_corners bool "Pier at corners" true
+# @param pier_at_ends bool "Pier at ends" true
+# @param max_column_gap int "Max column gap" 7 1 32
+# @param girder_height int "Girder height" 1 1 4
+# @param column_width int "Column width" 1 1 3
+# @param column_depth int "Column depth" 1 1 3
+# @param pier_footings bool "Pier footings" false
+# @param girder_block block "Girder block" "minecraft:smooth_stone"
+# @param pier_block block "Pier block" "minecraft:smooth_stone"
+
+SIDES = [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)]
+def add(p, d): return (p[0] + d[0], p[1] + d[1], p[2] + d[2])
+def sub(p, q): return (p[0] - q[0], p[1] - q[1], p[2] - q[2])
+def neg(d): return (-d[0], -d[1], -d[2])
+def scale(d, s): return (d[0] * s, d[1] * s, d[2] * s)
+def dot(a, b): return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+def right_xz(d): return (-d[2], 0, d[0])
+def put(p, blk, grp):
+    geo.set(p[0], p[1], p[2], blk)
+    geo.add_to_group(grp, p[0], p[1], p[2])
+
+def safe_trim_cells(cells, target, enabled):
+    total = len(cells) - 1
+    if not enabled or total < 1 or target >= total: return cells
+    t = max(1, min(total, int(target)))
+    lo = t
+    while lo > 0 and cells[lo][1] != cells[lo - 1][1]: lo -= 1
+    hi = t
+    while hi < total and cells[hi + 1][1] != cells[hi][1]: hi += 1
+    if lo < hi and lo < t < hi:
+        snapped = hi if (t - lo) >= (hi - t) else lo
+        return cells[:snapped + 1]
+    return cells[:t + 1]
+
+def ortho_cells(cv, fallback_pts):
+    if cv is not None and len(cv.points) >= 2:
+        raw, closed = [(int(round(p[0])), int(round(p[1])), int(round(p[2]))) for p in cv.points], cv.closed
+    else:
+        raw, closed = fallback_pts, False
+    cells, n = [], len(raw)
+    segs = n if (closed and n > 2) else n - 1
+    for si in range(segs):
+        a, b = raw[si], raw[(si + 1) % n]
+        cur = a
+        if not cells or cells[-1] != cur: cells.append(cur)
+        for ax in (0, 2, 1):
+            step = 1 if b[ax] > cur[ax] else (-1 if b[ax] < cur[ax] else 0)
+            while cur[ax] != b[ax]:
+                cur = (cur[0] + (step if ax == 0 else 0), cur[1] + (step if ax == 1 else 0), cur[2] + (step if ax == 2 else 0))
+                cells.append(cur)
+    return cells
+
+def get_runs(cells):
+    runs, i = [], 0
+    while i < len(cells) - 1:
+        d = sub(cells[i + 1], cells[i]); j = i + 1
+        while j < len(cells) - 1 and sub(cells[j + 1], cells[j]) == d: j += 1
+        runs.append({"start": cells[i], "end": cells[j], "dir": d, "len": j - i, "vert": d[1] != 0}); i = j
+    return runs
+
+def get_rights(runs):
+    fb = (0, 0, 1)
+    for r in runs:
+        if not r["vert"]: fb = right_xz(r["dir"]); break
+    out, prev_d, prev_r, flip = [], None, fb, False
+    for i, r in enumerate(runs):
+        if r["vert"]: out.append(prev_r); continue
+        d = r["dir"]
+        if prev_d is None: lr, flip = right_xz(d), False
+        elif i > 0 and runs[i - 1]["vert"]:
+            if d == prev_d: lr = prev_r
+            elif d == neg(prev_d): flip, lr = not flip, prev_r
+            else: lr = neg(right_xz(d)) if flip else right_xz(d)
+        else: lr = neg(right_xz(d)) if flip else right_xz(d)
+        prev_d, prev_r = d, lr; out.append(lr)
+    return out
+
+def vtx_off(runs, rights, idx, is_end, off):
+    pt = runs[idx]["end"] if is_end else runs[idx]["start"]
+    if runs[idx]["vert"]: return add(pt, scale(rights[idx], off))
+    if is_end and idx + 1 < len(runs) and not runs[idx + 1]["vert"]:
+        r0, r1 = rights[idx], rights[idx + 1]
+        if r0 != r1 and r0 != neg(r1): return add(pt, scale(add(r0, r1), off))
+    if not is_end and idx > 0 and not runs[idx - 1]["vert"]:
+        r0, r1 = rights[idx - 1], rights[idx]
+        if r0 != r1 and r0 != neg(r1): return add(pt, scale(add(r0, r1), off))
+    return add(pt, scale(rights[idx], off))
+
+def col_offsets(nlanes, cw, max_gap, solid):
+    w = 2 * nlanes + 1
+    if solid or cw >= w: return [o for o in range(-nlanes, nlanes + 1)], True
+    k = 2
+    while k * cw < w and (w - k * cw + k - 2) // (k - 1) > max_gap: k += 1
+    if k * cw >= w: return [o for o in range(-nlanes, nlanes + 1)], True
+    span, g, starts, half = w - cw, k - 1, [0] * k, k // 2
+    for i in range(half):
+        p = (i * span + g // 2) // g
+        starts[i], starts[k - 1 - i] = p, span - p
+    if k % 2 == 1: starts[half] = span // 2
+    out, seen = [], {}
+    for st in starts:
+        for c in range(cw):
+            o = st + c - nlanes
+            if o not in seen: seen[o] = True; out.append(o)
+    return out, False
+
+def depth_offs(cd, s, slen, is_first, is_last):
+    if cd <= 1: return [0]
+    if cd == 2: return [-1, 0] if (s == slen and is_last and slen >= 1) or s >= slen else [0, 1]
+    return [dt for dt in range(-1 if s > 0 else 0, 2 if s < slen else 1)]
+
+def drop_col(px, top_y, pz, bot_y, drop_air, has_floor, footings, tang, lright, pblk):
+    lowest, hit_floor = None, False
+    for py in range(top_y, bot_y - 1, -1):
+        p = (px, py, pz)
+        if p in drop_air or geo2.has(px, py, pz): break
+        if has_floor and geo1.has(px, py, pz):
+            hit_floor = True
+            break
+        put(p, pblk, "pier")
+        lowest = py
+    if lowest is not None and pier_footings and (lowest == bot_y or hit_floor):
+        col_h = top_y - lowest + 1
+        if col_h >= 3: footings.append((px, lowest, pz, tang, lright, col_h))
+
+geo.clear()
+DEFAULT_ROUTE = [(0, 5, 0), (26, 5, 0), (26, 5, 16)]
+nlanes, fy = max(1, int(lanes)), int(floor_y)
+r_sp, p_ev = max(1, int(rib_spacing)), max(1, int(pier_every_n_ribs))
+gh, cw, cd, gap_max = max(1, int(girder_height)), min(max(1, int(column_width)), 2 * nlanes + 1), max(1, int(column_depth)), max(1, int(max_column_gap))
+solid_mode, has_floor = (int(pier_style) == 1), (geo1.count() > 0)
+c_cells = safe_trim_cells(ortho_cells(curve1, DEFAULT_ROUTE), length, trim_length)
+if True:
+    if len(c_cells) >= 2:
+        runs = get_runs(c_cells)
+        rights = get_rights(runs)
+        drop_air = {}
+        for off in [2 * j - (nlanes - 1) for j in range(nlanes)]:
+            lc = []
+            for i, r in enumerate(runs):
+                s, e, d = vtx_off(runs, rights, i, False, off), vtx_off(runs, rights, i, True, off), r["dir"]
+                sp = dot(sub(e, s), d)
+                if sp < 1: continue
+                for t in range(sp + 1):
+                    p = add(s, scale(d, t))
+                    if not lc or lc[-1] != p: lc.append(p)
+            if reverse: lc.reverse()
+            for k in range(1, len(lc) - 1):
+                if lc[k - 1][1] > lc[k][1]: drop_air[lc[k]] = True
+                if lc[k][1] > lc[k + 1][1]: drop_air[(lc[k][0], lc[k][1] - 1, lc[k][2])] = True
+
+        def free(p): return p not in drop_air and not geo2.has(p[0], p[1], p[2]) and not (has_floor and geo1.has(p[0], p[1], p[2]))
+        col_offs, is_solid = col_offsets(nlanes, cw, gap_max, solid_mode)
+        pier_period = r_sp * p_ev
+        corner_g, corner_c, placed_c, footings = {}, {}, {}, []
+
+        for idx in range(len(runs) - 1):
+            r0, r1, lr0, lr1 = runs[idx], runs[idx + 1], rights[idx], rights[idx + 1]
+            if r0["vert"] or r1["vert"] or lr0 == lr1 or lr0 == neg(lr1): continue
+            if not (enable_piers and pier_at_corners) and not enable_ribs: continue
+            cp, cy = r0["end"], r0["end"][1]
+            if nlanes == 1 and not is_solid:
+                osign = -1 if dot(lr0, r1["dir"]) > 0 else 1
+                ry = cy - 2
+                if ry >= fy:
+                    for mc in [add(cp, scale(add(lr0, lr1), osign)), add(cp, scale(lr0, osign)), add(cp, scale(lr1, osign))]:
+                        corner_g[(mc[0], mc[2], cy)] = True
+                        p = (mc[0], ry, mc[2])
+                        if free(p) and not geo.has(p[0], p[1], p[2]): put(p, pier_block, "rib")
+                continue
+            miter, seen_m, prev_m = [], {}, None
+            for off in range(-nlanes, nlanes + 1):
+                mc = add(cp, scale(add(lr0, lr1), off))
+                if prev_m is not None and abs(mc[0] - prev_m[0]) + abs(mc[2] - prev_m[2]) == 2:
+                    br = (prev_m[0], cy, mc[2])
+                    if br not in seen_m: seen_m[br] = True; miter.append(br)
+                if mc not in seen_m: seen_m[mc] = True; miter.append(mc)
+                prev_m = mc
+            if enable_piers and pier_at_corners:
+                g_bot = max(fy, cy - 1 - gh)
+                for mc in miter:
+                    corner_g[(mc[0], mc[2], cy)] = True
+                    for gy in range(cy - 2, g_bot - 1, -1):
+                        p = (mc[0], gy, mc[2])
+                        if free(p) and not geo.has(p[0], p[1], p[2]): put(p, girder_block, "girder")
+                ct = cy - 2 - gh
+                if ct >= fy:
+                    pts_c = miter if is_solid else [add(cp, scale(add(lr0, lr1), o)) for o in col_offs]
+                    for mc in pts_c:
+                        key = (mc[0], mc[2], ct)
+                        if key not in placed_c:
+                            placed_c[key] = True; corner_c[(mc[0], mc[2])] = True
+                            drop_col(mc[0], ct, mc[2], fy, drop_air, has_floor, footings, r0["dir"], lr0, pier_block)
+            elif enable_ribs and cy - 2 >= fy:
+                for mc in miter:
+                    corner_g[(mc[0], mc[2], cy)] = True
+                    p = (mc[0], cy - 2, mc[2])
+                    if free(p) and not geo.has(p[0], p[1], p[2]): put(p, pier_block, "rib")
+
+        for idx, r in enumerate(runs):
+            if r["vert"]: continue
+            d, lr, slen, cy = r["dir"], rights[idx], r["len"], r["start"][1]
+            is_fh = (idx == 0) or runs[idx - 1]["vert"]
+            is_lh = (idx == len(runs) - 1) or runs[idx + 1]["vert"]
+            pc = (not is_fh) and rights[idx - 1] != lr and rights[idx - 1] != neg(lr)
+            nc = (not is_lh) and rights[idx + 1] != lr and rights[idx + 1] != neg(lr)
+            anchor = (2 if pc else (slen - 2 if nc else 0)) if (nlanes == 1 and not is_solid) else 0
+            off_rng = {}
+            for o in range(-nlanes, nlanes + 1):
+                lo = dot(sub(vtx_off(runs, rights, idx, False, o), r["start"]), d) + (1 if pc else 0)
+                hi = dot(sub(vtx_off(runs, rights, idx, True, o), r["start"]), d) - (1 if nc else 0)
+                off_rng[o] = (lo, hi)
+            for s in range(-nlanes if pc else 0, (slen + nlanes if nc else slen) + 1):
+                is_end = (s == 0 and is_fh) or (s == slen and is_lh)
+                rel = s - anchor
+                is_rib = enable_ribs and (rel % r_sp == 0)
+                per = (rel % pier_period == 0)
+                if nlanes == 1 and not is_solid and per and not is_end and pier_at_ends:
+                    if (is_fh and 0 < s <= 2) or (is_lh and slen - 2 <= s < slen): per = False
+                is_pier = enable_piers and ((is_end and pier_at_ends) or per)
+                if not is_rib and not is_pier: continue
+                bp = add(r["start"], scale(d, s))
+                if is_pier:
+                    d_offs, g_bot = depth_offs(cd, s, slen, is_fh, is_lh), max(fy, cy - 1 - gh)
+                    for dt in d_offs:
+                        st_s, sp = s + dt, add(bp, scale(d, dt))
+                        for gy in range(cy - 2, g_bot - 1, -1):
+                            for o in range(-nlanes, nlanes + 1):
+                                if st_s < off_rng[o][0] or st_s > off_rng[o][1]: continue
+                                gp = add(sp, scale(lr, o))
+                                p = (gp[0], gy, gp[2])
+                                if (gp[0], gp[2], cy) not in corner_g and free(p) and not geo.has(p[0], p[1], p[2]):
+                                    put(p, girder_block, "girder")
+                    ct = cy - 2 - gh
+                    if ct >= fy:
+                        for dt in d_offs:
+                            st_s, sp = s + dt, add(bp, scale(d, dt))
+                            for o in col_offs:
+                                if st_s < off_rng[o][0] or st_s > off_rng[o][1]: continue
+                                cp = add(sp, scale(lr, o))
+                                near = False
+                                if nlanes >= 2:
+                                    if (cp[0], cp[2]) in corner_c: near = True
+                                    else:
+                                        for sd in SIDES:
+                                            if (cp[0] + sd[0], cp[2] + sd[2]) in corner_c: near = True; break
+                                key = (cp[0], cp[2], ct)
+                                if not near and key not in placed_c:
+                                    placed_c[key] = True
+                                    drop_col(cp[0], ct, cp[2], fy, drop_air, has_floor, footings, d, lr, pier_block)
+                elif is_rib and cy - 2 >= fy:
+                    for o in range(-nlanes, nlanes + 1):
+                        if s < off_rng[o][0] or s > off_rng[o][1]: continue
+                        rp = add(bp, scale(lr, o))
+                        p = (rp[0], cy - 2, rp[2])
+                        if (rp[0], rp[2], cy) not in corner_g and free(p) and not geo.has(p[0], p[1], p[2]):
+                            put(p, pier_block, "rib")
+
+        for fx, f_y, fz, tang, lr, col_h in footings:
+            for dt in (-1, 1):
+                p = (fx + tang[0] * dt, f_y, fz + tang[2] * dt)
+                if free(p) and not geo.has(p[0], p[1], p[2]): put(p, pier_block, "footing")
+            if col_h >= 6:
+                for dl in (-1, 1):
+                    p = (fx + lr[0] * dl, f_y, fz + lr[2] * dl)
+                    if free(p) and not geo.has(p[0], p[1], p[2]): put(p, pier_block, "footing")
+>>>
+
+  set s_flow curve1=route trim_length=trim_length length=length reverse=reverse lanes=lanes wall_height=wall_height open_inlet=open_inlet open_outlet=open_outlet
+  set s_flow reset_at_corners=reset_at_corners elevator_mode=elevator_mode floor_y=floor_y floor_block=floor_block divider_block=divider_block
+  set s_flow show_flow=show_flow show_route=show_route show_points=show_points show_length=show_length show_direction=show_direction show_connections=show_connections show_validation=show_validation
+
+  set s_walls curve1=route geometry=s_flow trim_length=trim_length length=length reverse=reverse lanes=lanes wall_height=wall_height roof=roof open_inlet=open_inlet open_outlet=open_outlet
+  set s_walls cover_underside=cover_underside wall_block=wall_block roof_block=roof_block
+
+  set s_deck curve1=route geometry=s_flow trim_length=trim_length length=length reverse=reverse lanes=lanes open_inlet=open_inlet open_outlet=open_outlet floor_y=floor_y cover_underside=cover_underside beam_block=beam_block
+
+  # Flow > Deck > Walls (plug_owned ensures 0 overlaps between Deck and Walls!)
+  m_wd    = merge name="Merge_Walls_Deck" upper=s_deck lower=s_walls
+  m_shell = merge name="Merge_Shell"      upper=s_flow lower=m_wd
+
+  set s_sup curve1=route geometry=support_floor geometry2=m_shell trim_length=trim_length length=length reverse=reverse lanes=lanes floor_y=floor_y
+  set s_sup enable_ribs=enable_ribs rib_spacing=rib_spacing enable_piers=enable_piers pier_style=pier_style pier_every_n_ribs=pier_every_n_ribs pier_at_corners=pier_at_corners pier_at_ends=pier_at_ends
+  set s_sup max_column_gap=max_column_gap girder_height=girder_height column_width=column_width column_depth=column_depth pier_footings=pier_footings girder_block=girder_block pier_block=pier_block
+
+  m_final = merge name="Merge_Final" upper=m_shell lower=s_sup
+  output m_final
+  arrange
+leave
+
+set water_pipeline Route=top_route
+connect top_trim_length       -> water_pipeline."Trim length"
+connect top_length            -> water_pipeline."Length"
+connect top_reverse           -> water_pipeline."Reverse flow"
+connect top_lanes             -> water_pipeline."Lanes"
+connect top_wall_height       -> water_pipeline."Wall height"
+connect top_roof              -> water_pipeline."Roof"
+connect top_open_inlet        -> water_pipeline."Open inlet"
+connect top_open_outlet       -> water_pipeline."Open outlet"
+connect top_reset_at_corners  -> water_pipeline."Reset at corners"
+connect top_elevator_mode     -> water_pipeline."Elevator mode"
+connect top_floor_y           -> water_pipeline."Floor Y"
+connect top_cover_underside   -> water_pipeline."Cover underside"
+connect top_enable_ribs       -> water_pipeline."Enable ribs"
+connect top_rib_spacing       -> water_pipeline."Rib spacing"
+connect top_enable_piers      -> water_pipeline."Enable piers"
+connect top_pier_style        -> water_pipeline."Pier style"
+connect top_pier_every_n_ribs -> water_pipeline."Pier every N ribs"
+connect top_pier_at_corners   -> water_pipeline."Pier at corners"
+connect top_pier_at_ends      -> water_pipeline."Pier at ends"
+connect top_max_column_gap    -> water_pipeline."Max column gap"
+connect top_girder_height     -> water_pipeline."Girder height"
+connect top_column_width      -> water_pipeline."Column width"
+connect top_column_depth      -> water_pipeline."Column depth"
+connect top_pier_footings     -> water_pipeline."Pier footings"
+connect top_beam_block        -> water_pipeline."Beam block"
+connect top_girder_block      -> water_pipeline."Girder block"
+connect top_pier_block        -> water_pipeline."Pier block"
+connect top_wall_block        -> water_pipeline."Wall block"
+connect top_roof_block        -> water_pipeline."Roof block"
+connect top_floor_block       -> water_pipeline."Floor block"
+connect top_divider_block     -> water_pipeline."Divider block"
+connect top_show_flow         -> water_pipeline."Show flow arrows"
+connect top_show_route        -> water_pipeline."Show route"
+connect top_show_points       -> water_pipeline."Show control points"
+connect top_show_length       -> water_pipeline."Show length handle"
+connect top_show_direction    -> water_pipeline."Show direction handle"
+connect top_show_connections  -> water_pipeline."Show connection points"
+connect top_show_validation   -> water_pipeline."Show validation guides"
+
+output water_pipeline
+display water_pipeline
+arrange

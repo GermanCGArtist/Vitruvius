@@ -327,7 +327,15 @@ public final class ReconcileCore {
         if (!o && localOnly != null && proj != null && (n instanceof ObjectNode || n instanceof AssemblyNode)
                 && !localOnly.contains(r.scene.ownerOf(n).id())) o = true;
         if (n instanceof ObjectNode ob) {
-            object(new Slot(ob.placementIds(), ob.id()), ob, o, r.scene.worldTransform(ob), proj, r, false, null, null);
+            Path source=resolve(proj,ob.file());
+            var components=MaterialParts.parts(ob,source);
+            if(components.isEmpty()){
+                object(new Slot(ob.placementIds(), ob.id()), ob, o, r.scene.worldTransform(ob), proj, r, false, null, null);
+            } else {
+                object(new Slot(ob.placementIds(),ob.id()),ob,true,r.scene.worldTransform(ob),proj,r,false,null,null);
+                var env=new CoreEnv(r.scene);
+                for(var part:components) visitRuntime(part,o,r.scene.worldTransform(ob),ob.id(),"",source.getParent(),proj,r,0,env,ob);
+            }
         } else if (n instanceof AssemblyNode a) {
             assembly(a, o, proj, r);
         } else if (n instanceof dev.vitruvius.editor.core.InstanceNode in) {
@@ -508,8 +516,10 @@ public final class ReconcileCore {
             it.remove();
         }
 
-        boolean enabled = bs == null || bs.enabled();
-        boolean render = !ob.wire() && (bs == null || bs.render() || (baseId != null && wireHidden.contains(baseId)));
+        boolean grouped=!ob.componentPath().isEmpty();
+        boolean visible=!grouped || dev.vitruvius.editor.core.ComponentGroups.isVisible(top,ob.componentPath());
+        boolean enabled=grouped?port.componentLayers() || visible:bs==null || bs.enabled();
+        boolean render = !ob.wire() && (grouped || bs == null || bs.render() || (baseId != null && wireHidden.contains(baseId)));
         Node owner = top != null ? top : r.scene.ownerOf(ob);
         for (var e : want.entrySet()) {
             String key = e.getKey();
@@ -518,7 +528,7 @@ public final class ReconcileCore {
             String id = ids.get(key);
             if (id != null && !r.claimed.add(id)) id = null;   // another node already owns this placement
             PlacementState st = id == null || !r.existing.contains(id) ? null : isBase ? bs : port.read(id);
-            (ob.wire() ? r.wires : r.cells).add(new CellRef(slotOf(s.base(), key), ob, base, key, t, owner, proj, ids));
+            if(visible) (ob.wire() ? r.wires : r.cells).add(new CellRef(slotOf(s.base(), key), ob, base, key, t, owner, proj, ids));
             Path cellFile = ob.wire() ? file : derivedOr(slotOf(s.base(), key), file);
             boolean wrongFile = st != null && !samePath(st.file(), cellFile);
             if (st == null || wrongFile) {
@@ -533,6 +543,7 @@ public final class ReconcileCore {
                 }
                 String nid = port.create(cellFile, t.pos(), t.rot(), t.mirror(), isBase ? ob.name() : ob.name() + " #" + key, enabled, render, id);
                 if (nid == null) continue;
+                if(grouped) port.component(nid,visible);
                 ids.put(key, nid);
                 r.claimed.add(nid);
                 r.existing.add(nid);
@@ -546,6 +557,7 @@ public final class ReconcileCore {
                 batch.add(nid);
                 continue;
             }
+            if(grouped) port.component(id,visible);
             if (isBase && !linked) {
                 // a wire cutter keeps its own placement hidden; un-wiring shows it again (only if this class hid it)
                 if (ob.wire() && st.render()) {
@@ -560,9 +572,9 @@ public final class ReconcileCore {
                 }
             }
             boolean tdiff = !st.transform().equals(t);
-            boolean sdiff = !isBase && (st.enabled() != enabled || st.render() != render);
+            boolean sdiff = (!isBase || grouped) && (st.enabled() != enabled || st.render() != render);
             if (tdiff || sdiff) {
-                port.update(id, t.pos(), t.rot(), t.mirror(), isBase ? st.enabled() : enabled, isBase ? st.render() : render);
+                port.update(id, t.pos(), t.rot(), t.mirror(), isBase && !grouped ? st.enabled() : enabled, isBase && !grouped ? st.render() : render);
                 r.updated++;
             }
             if (isBase) lastSeen.put(id, t);

@@ -20,6 +20,22 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class LiveSceneTest {
+    @Test void componentVisibilityKeepsMeshAndFiltersQueries(){
+        var scene=new LiveScene();
+        scene.putPlacement(new LivePlacement("road","road",null,cube("minecraft:stone",2,1,1),
+            Transform.IDENTITY,true,true,0,null,List.of(),Set.of()));
+        scene.component("road",true);
+        for(long key:List.copyOf(scene.dirtySections())) scene.clearDirtySection(key);
+        scene.component("road",false);
+        assertTrue(BlockPaletteGrid.isAir(scene.blockStateAt(0,0,0)));
+        int[] count={0};
+        scene.meshBlocks(0,0,0,"road",(x,y,z,b)->count[0]++);
+        assertEquals(2,count[0]);
+        scene.component("road",true);
+        assertEquals("minecraft:stone",scene.blockStateAt(0,0,0));
+        assertTrue(scene.dirtySections().isEmpty());
+    }
+
 
     private static Schematic cube(String blockState, int sx, int sy, int sz) {
         BlockPaletteGrid.Builder b = BlockPaletteGrid.builder(sx, sy, sz);

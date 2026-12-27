@@ -1,0 +1,624 @@
+# ==============================================================================
+# BRUTALIST DIAGRID BOT BASE — HDA v5 (PURE NATIVE VITRUVIUS NODES, ZERO PYTHON)
+#
+# v5 fixes:
+#   - 100% MIRROR SYMMETRY: 31x31 core (x=0..30, z=0..30, exact center 15) so
+#     all 8 identical 3x3 chamfered '+' columns (0, 15, 30) create TWO exact
+#     12-block bays per facade — identical left/right AND top/bottom!
+#   - TRUE SYMMETRIC 2-STORY X-DIAGRID: orthogonal-overlap 2x1 chord segments
+#     mirrored identically around x=7.5 and y=7.5 (zero diagonal gaps, zero
+#     asymmetric vertical offset!), with 8 solid-backed joint stair fillets per
+#     bay (16 per facade band).
+#   - CLEAN STAIRS (zero misplaced brick teeth!): removed the stray outer
+#     stone_bricks stringer blocks that were overwriting stair treads on both
+#     the interior stairwells and the stilt ramps.
+#   - SAFE STILT RAMP HEADROOM: moved NW stilt ramp to z=5..7 (under F2, 5-6
+#     blocks headroom!) and pier dock to z=4..8 (clear of middle column!).
+#   - INTERCHANGEABLE STAIRS (10 exposed HDA parameters!):
+#       * Stair_Block (default minecraft:stone) swaps ONLY sloped stair treads
+#         via REPLACE keepProperties=true, preserving facing=east/west if you
+#         pick any *_stairs block, with solid Floor_Block soffits & landings!
+#       * Joint_Stair_Block (default minecraft:cobblestone_stairs) swaps ALL
+#         rounded facade & knee-brace stair fillets via REPLACE keepProperties!
+# ==============================================================================
+
+# Top-level exposed HDA controls (shown directly in Properties -> Assembly Parameters!)
+top_stilt   = number_input      name="Stilt_Length"      integer=true value=8  paramUi.min=1 paramUi.max=48 paramUi.step=1 paramUi.folder="Dimensions" paramUi.unit="blocks" paramUi.tooltip="Height from water dock up to Story 1 open sky-deck."
+top_found   = number_input      name="Foundation_Extra"  integer=true value=12 paramUi.min=0 paramUi.max=48 paramUi.step=1 paramUi.folder="Dimensions" paramUi.unit="blocks" paramUi.tooltip="Extra column & pier depth extending below water docks into seabed."
+top_beds    = number_input      name="Bed_Stories"       integer=true value=1  paramUi.min=0 paramUi.max=10 paramUi.step=1 paramUi.folder="Dimensions" paramUi.unit="floors" paramUi.tooltip="65 complete red beds per floor (5 = 325 beds for 256 bots)."
+top_dumps   = number_input      name="Dump_Stories"      integer=true value=6  paramUi.min=0 paramUi.max=16 paramUi.step=1 paramUi.folder="Dimensions" paramUi.unit="floors" paramUi.tooltip="280 double chests per floor (~967k blocks/floor; 6 = 5.8M blocks)."
+top_fillets = number_input      name="Rounded_Joints"    integer=true value=1  paramUi.min=0 paramUi.max=1  paramUi.step=1 paramUi.folder="Features"   paramUi.tooltip="1 = rounded stair fillets on diagrid & knee joints, 0 = sharp."
+top_canopy  = number_input      name="Crown_Canopy"      integer=true value=1  paramUi.min=0 paramUi.max=1  paramUi.step=1 paramUi.folder="Features"   paramUi.tooltip="1 = cantilevered 35x35 brutalist roof crown, 0 = flush roof."
+top_lattice = block_state_input name="Lattice_Block"     block="minecraft:stone_bricks"       paramUi.folder="Materials" paramUi.tooltip="Columns, diagrid trusses, rims, ribs, and guard walls."
+top_floor   = block_state_input name="Floor_Block"       block="minecraft:stone"              paramUi.folder="Materials" paramUi.tooltip="Recessed floor slabs, landings, stair soffits, and docks."
+top_stair   = block_state_input name="Stair_Block"       block="minecraft:stone"              paramUi.folder="Materials" paramUi.tooltip="Sloped stair treads (accepts full blocks or bare *_stairs IDs)."
+top_joint   = block_state_input name="Joint_Stair_Block" block="minecraft:cobblestone_stairs" paramUi.folder="Materials" paramUi.tooltip="Rounded diagrid & knee joint fillets (bare *_stairs ID)."
+
+hda = assembly name="Brutalist_Bot_Base_HDA"
+enter hda fresh
+
+  # ----------------------------------------------------------------------------
+  # 1. EXPOSED HDA PARAMETERS (10 controls on the outer node!)
+  # ----------------------------------------------------------------------------
+  p_stilt   = number_input name="Stilt_Length"      integer=true value=8
+  p_found   = number_input name="Foundation_Extra"  integer=true value=12
+  p_beds    = number_input name="Bed_Stories"       integer=true value=1
+  p_dumps   = number_input name="Dump_Stories"      integer=true value=6
+  p_fillets = number_input name="Rounded_Joints"    integer=true value=1
+  p_canopy  = number_input name="Crown_Canopy"      integer=true value=1
+  p_lattice = block_state_input name="Lattice_Block"     block="minecraft:stone_bricks"
+  p_floor   = block_state_input name="Floor_Block"       block="minecraft:stone"
+  p_stair   = block_state_input name="Stair_Block"       block="minecraft:stone"
+  p_joint   = block_state_input name="Joint_Stair_Block" block="minecraft:cobblestone_stairs"
+
+  # ----------------------------------------------------------------------------
+  # 2. REUSABLE 3x3 CHAMFERED '+' COLUMN SLICE (centered on 0,0 -> 5 blocks)
+  # ----------------------------------------------------------------------------
+  chamf_slice = assembly name="Chamfered_Col_3x3_Slice"
+  enter chamf_slice fresh
+    lat = block_state_input name="Lattice" block="minecraft:stone_bricks"
+    bx  = shape name="Cross_X" shape=BOX size=[3,1,1] block=lat fill=lat
+    bxp = transform name="Cross_X_P" geometry=bx offset=[-1,0,0]
+    bz  = shape name="Cross_Z" shape=BOX size=[1,1,3] block=lat fill=lat
+    bzp = transform name="Cross_Z_P" geometry=bz offset=[0,0,-1]
+    out = merge name="Plus_3x3" upper=bzp lower=bxp
+    output out
+    arrange
+  leave
+  connect p_lattice -> chamf_slice.Lattice
+
+  col_bot_y = math name="Col_Bot_Y" math=ADD ref.a="=0 - ch(\"Stilt_Length/value\") - ch(\"Foundation_Extra/value\")" b=0
+  col_tot_h = math name="Col_Total_H" math=ADD ref.a="=16 + (ch(\"Bed_Stories/value\") + ch(\"Dump_Stories/value\")) * 8 + ch(\"Stilt_Length/value\") + ch(\"Foundation_Extra/value\")" b=0
+  col_raw   = array name="Chamfer_Col_Raw" geometry=chamf_slice step=[0,1,0] count=col_tot_h
+  col_bv    = vector name="Col_Base_Offset" x=0 y=col_bot_y z=0
+  col_full  = transform name="Chamfer_Col_Full" geometry=col_raw offset=col_bv
+
+  # 8 symmetric load-bearing 3x3 chamfered columns on exact grid (0, 15, 30)!
+  c_nw = transform name="Col_NW_0_0"   geometry=col_full offset=[0,0,0]
+  c_ne = transform name="Col_NE_30_0"  geometry=col_full offset=[30,0,0]
+  c_sw = transform name="Col_SW_0_30"  geometry=col_full offset=[0,0,30]
+  c_se = transform name="Col_SE_30_30" geometry=col_full offset=[30,0,30]
+  c_n  = transform name="Col_N_15_0"   geometry=col_full offset=[15,0,0]
+  c_s  = transform name="Col_S_15_30"  geometry=col_full offset=[15,0,30]
+  c_w  = transform name="Col_W_0_15"   geometry=col_full offset=[0,0,15]
+  c_e  = transform name="Col_E_30_15"  geometry=col_full offset=[30,0,15]
+
+  cm1 = merge upper=c_ne lower=c_nw
+  cm2 = merge upper=c_sw lower=cm1
+  cm3 = merge upper=c_se lower=cm2
+  cm4 = merge upper=c_n  lower=cm3
+  cm5 = merge upper=c_s  lower=cm4
+  cm6 = merge upper=c_w  lower=cm5
+  cols_8 = merge name="Columns_8_Chamfered" upper=c_e lower=cm6
+
+  # 4 symmetric interior spine piers (13, 17 -> centered on 15,15!)
+  sp_h   = math name="Spine_H" math=ADD ref.a="=ch(\"Stilt_Length/value\") + ch(\"Foundation_Extra/value\")" b=0
+  sp_vox = shape name="Spine_Vox" shape=BOX size=[1,1,1] block=p_lattice fill=p_lattice
+  sp_raw = array name="Spine_Col_Raw" geometry=sp_vox step=[0,1,0] count=sp_h
+  sp_p0  = transform name="Spine_Col_Pos" geometry=sp_raw offset=col_bv
+  si1 = transform name="Spine_13_13" geometry=sp_p0 offset=[13,0,13]
+  si2 = transform name="Spine_17_13" geometry=sp_p0 offset=[17,0,13]
+  si3 = transform name="Spine_13_17" geometry=sp_p0 offset=[13,0,17]
+  si4 = transform name="Spine_17_17" geometry=sp_p0 offset=[17,0,17]
+  sm1 = merge upper=si2 lower=si1
+  sm2 = merge upper=si3 lower=sm1
+  sm3 = merge upper=si4 lower=sm2
+  all_cols = merge name="All_Columns_And_Foundations" upper=sm3 lower=cols_8
+
+  # ----------------------------------------------------------------------------
+  # 3. SYMMETRIC 45-DEGREE KNEE BRACES UNDER STORY 1 (orthogonal-overlap 2x1!)
+  #    Exact mirror symmetry around x=7.5 (left bay 0..15) & x=15 (facade 0..30)
+  # ----------------------------------------------------------------------------
+  kb_vox = shape name="Knee_Seg_2x1" shape=BOX size=[2,1,1] block=p_lattice fill=p_lattice
+  kb_r   = array name="Knee_UpRight" geometry=kb_vox step=[1,1,0] count=5
+  kb_rp  = transform name="Knee_R_Pos" geometry=kb_r offset=[1,-6,0]
+  kb_l   = array name="Knee_UpLeft" geometry=kb_vox step=[-1,1,0] count=5
+  kb_lp  = transform name="Knee_L_Pos" geometry=kb_l offset=[13,-6,0]
+  stilt_neg = math name="Stilt_Neg_Y" math=ADD ref.a="=0 - ch(\"Stilt_Length/value\")" b=0
+  kb_bv  = vector name="Knee_Bot_V" x=0 y=stilt_neg z=0
+  kb_m0  = merge upper=kb_lp lower=kb_rp
+  kb_bay = clip name="Knee_Bot_Clip" geometry=kb_m0 clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=kb_bv
+
+  # Interchangeable Joint_Stair_Block fillets (solid-backed in col-slab corner!)
+  kf_r   = block name="KF_R" block="minecraft:cobblestone_stairs[facing=west,half=top]"
+  kf_l   = block name="KF_L" block="minecraft:cobblestone_stairs[facing=east,half=top]"
+  kf_p1  = transform name="KF_NW_P" geometry=kf_r offset=[2,-2,0]
+  kf_p2  = transform name="KF_MidL_P" geometry=kf_l offset=[13,-2,0]
+  kf_m   = merge upper=kf_p2 lower=kf_p1
+  kf_rep = replace name="KF_Material" geometry=kf_m match="minecraft:cobblestone_stairs" block=p_joint percent=100 keepProperties=true
+  kf_on  = array name="KF_Toggle" geometry=kf_rep step=[0,0,0] count=p_fillets
+  kb_h1  = merge upper=kf_on lower=kb_bay
+  kb_h2  = transform name="Knee_Half_Right" geometry=kb_h1 offset=[15,0,0]
+  kb_n   = merge name="Knees_North" upper=kb_h2 lower=kb_h1
+
+  kb_s = transform name="Knees_South" geometry=kb_n turns=2 offset=[30,0,30]
+  kb_e = transform name="Knees_East"  geometry=kb_n turns=1 offset=[30,0,0]
+  kb_w = transform name="Knees_West"  geometry=kb_n turns=3 offset=[0,0,30]
+  kbm1 = merge upper=kb_s lower=kb_n
+  kbm2 = merge upper=kb_e lower=kbm1
+  knees_all = merge name="All_Column_Knee_Braces" upper=kb_w lower=kbm2
+
+  # ----------------------------------------------------------------------------
+  # 4. CLEAN 3-WIDE SOLID-SOFFIT STAIRWELL (ZERO misplaced stringer blocks!)
+  #    Soffit & landing use Floor_Block; sloped treads use Stair_Block via
+  #    REPLACE keepProperties=true so real *_stairs orient East (F1) / West (F2)!
+  # ----------------------------------------------------------------------------
+  stair_nw = assembly name="Stairwell_Solid_8"
+  enter stair_nw fresh
+    flr = block_state_input name="Floor" block="minecraft:stone"
+    str = block_state_input name="Stair" block="minecraft:stone"
+
+    # Flight 1: x=4..7, y=0..3, z=1..3 (ascending +X / east)
+    f1_sof_b = shape name="F1_Soffit" shape=BOX size=[1,1,3] block=flr fill=flr
+    f1_trd_b = shape name="F1_Tread" shape=BOX size=[1,1,3] block="minecraft:cobblestone_stairs[facing=east,half=bottom]" fill="minecraft:cobblestone_stairs[facing=east,half=bottom]"
+    f1_trd_p = transform name="F1_Tread_P" geometry=f1_trd_b offset=[0,1,0]
+    f1_unit  = merge name="F1_Unit" upper=f1_trd_p lower=f1_sof_b
+    f1_row   = array name="F1_Steps" geometry=f1_unit step=[1,1,0] count=4
+    f1_pos   = transform name="F1_Pos" geometry=f1_row offset=[4,-1,1]
+
+    # Mid Landing: x=8..10, z=1..7, thick 2-block solid slab at y=2..3 (Floor_Block)
+    ml_b   = shape name="MidLanding" shape=BOX size=[3,2,7] block=flr fill=flr
+    ml_pos = transform name="MidLanding_Pos" geometry=ml_b offset=[8,2,1]
+
+    # Clean solid safety divider wall (x=4..7, z=4, y=0..7) — NO bricks on treads!
+    dv_b   = shape name="Divider_Wall" shape=BOX size=[4,8,1] block=flr fill=flr
+    dv_pos = transform name="Divider_Pos" geometry=dv_b offset=[4,0,4]
+
+    # Flight 2: x=7..4, y=4..7, z=5..7 (ascending -X / west)
+    f2_sof_b = shape name="F2_Soffit" shape=BOX size=[1,1,3] block=flr fill=flr
+    f2_trd_b = shape name="F2_Tread" shape=BOX size=[1,1,3] block="minecraft:cobblestone_stairs[facing=west,half=bottom]" fill="minecraft:cobblestone_stairs[facing=west,half=bottom]"
+    f2_trd_p = transform name="F2_Tread_P" geometry=f2_trd_b offset=[0,1,0]
+    f2_unit  = merge name="F2_Unit" upper=f2_trd_p lower=f2_sof_b
+    f2_row   = array name="F2_Steps" geometry=f2_unit step=[-1,1,0] count=4
+    f2_pos   = transform name="F2_Pos" geometry=f2_row offset=[7,3,5]
+
+    m1 = merge upper=ml_pos lower=f1_pos
+    m2 = merge upper=dv_pos lower=m1
+    m3 = merge upper=f2_pos lower=m2
+    # Apply Stair_Block ONLY to the sloped tread markers (keeps facing & half!)
+    sr = replace name="Apply_Stair_Block" geometry=m3 match="minecraft:cobblestone_stairs" block=str percent=100 keepProperties=true
+    cl = clip name="Clip_Above_0" geometry=sr clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=[0,0,0]
+    output cl
+    arrange
+  leave
+  connect p_floor -> stair_nw.Floor
+  connect p_stair -> stair_nw.Stair
+
+  stair_se    = transform name="Stairwell_SE" geometry=stair_nw turns=2 offset=[30,0,30]
+  dual_stairs = merge name="Dual_Stairs_8" upper=stair_se lower=stair_nw
+
+  # ----------------------------------------------------------------------------
+  # 5. STRAIGHT, CLEAN, MONOLITHIC STILT RAMPS (z=5..7 -> 5-6 blocks headroom!)
+  #    Walk straight off water pier dock (z=4..8) UP -X onto Story 1 deck!
+  #    Zero misplaced brick teeth; Stair_Block swaps treads with facing=west/east!
+  # ----------------------------------------------------------------------------
+  rmp_sof_b = shape name="Ramp_Soffit_3W" shape=BOX size=[1,2,3] block=p_floor fill=p_floor
+  rmp_trd_b = shape name="Ramp_Tread_3W" shape=BOX size=[1,1,3] block="minecraft:cobblestone_stairs[facing=west,half=bottom]" fill="minecraft:cobblestone_stairs[facing=west,half=bottom]"
+  rmp_trd_p = transform name="Ramp_Tread_P" geometry=rmp_trd_b offset=[0,2,0]
+  rmp_unit  = merge name="Ramp_Unit" upper=rmp_trd_p lower=rmp_sof_b
+  rmp_rep   = replace name="Ramp_Stair_Mat" geometry=rmp_unit match="minecraft:cobblestone_stairs" block=p_stair percent=100 keepProperties=true
+  rmp_arr   = array name="Ramp_Steps" geometry=rmp_rep step=[1,-1,0] count=p_stilt
+  # Top tread at x=4, y=-1 (z=5..7, completely under F2 -> 5-6 clear headroom!)
+  rmp_raw   = transform name="Ramp_NW_Raw" geometry=rmp_arr offset=[4,-3,5]
+  rmp_cl    = clip name="Ramp_NW_Clipped" geometry=rmp_raw clipRelativeToBounds=false clipX=OFF clipY=KEEP_POSITIVE clipZ=OFF center=kb_bv
+  rmp_se    = transform name="Ramp_SE_Clipped" geometry=rmp_cl turns=2 offset=[30,0,30]
+  stilt_ramps = merge name="Stilt_Ramps_Straight" upper=rmp_se lower=rmp_cl
+
+  # 5x5 water pier docks flush at bottom of ramp: x=4+Stilt_Length..+4, z=4..8
+  # Completely clear of middle column (15,0) and corner columns!
+  dk_cnt  = math name="Dock_Show" math=ADD ref.a="=if(ch(\"Stilt_Length/value\") >= 1, 1, 0)" b=0
+  dk_pad  = shape name="Dock_Pad_5x5" shape=BOX size=[5,1,5] block=p_floor fill=p_floor
+  dk_rim  = shape name="Dock_Rim_5x5" shape=FRAME size=[5,1,5] thickness=1 block=p_lattice fill=""
+  dk_unit = merge name="Dock_Unit" upper=dk_rim lower=dk_pad
+  dt_b    = block name="Dock_Torch" block="minecraft:torch"
+  dt_p    = transform name="DT_P" geometry=dt_b offset=[4,1,4]
+  dk_u2   = merge upper=dt_p lower=dk_unit
+  dk_x    = math name="Dock_X" math=ADD ref.a="=4 + ch(\"Stilt_Length/value\")" b=0
+  dk_v    = vector name="Dock_NW_Offset" x=dk_x y=stilt_neg z=4
+  dk_nw   = transform name="Dock_NW_Pos" geometry=dk_u2 offset=dk_v
+  dk_se   = transform name="Dock_SE_Pos" geometry=dk_nw turns=2 offset=[30,0,30]
+
+  dp_vox  = shape name="Dock_Pier_Vox" shape=BOX size=[1,1,1] block=p_lattice fill=p_lattice
+  dp_col  = array name="Dock_Pier_Col" geometry=dp_vox step=[0,1,0] count=p_found
+  dp_y    = math name="Dock_Pier_Y" math=ADD ref.a="=0 - ch(\"Stilt_Length/value\") - ch(\"Foundation_Extra/value\")" b=0
+  dp_x    = math name="Dock_Pier_X" math=ADD ref.a="=8 + ch(\"Stilt_Length/value\")" b=0
+  dp_v1   = vector name="DP_V1" x=dp_x y=dp_y z=4
+  dp_v2   = vector name="DP_V2" x=dp_x y=dp_y z=8
+  dp_1    = transform name="Dock_Pier_NW1" geometry=dp_col offset=dp_v1
+  dp_2    = transform name="Dock_Pier_NW2" geometry=dp_col offset=dp_v2
+  dp_nw   = merge upper=dp_2 lower=dp_1
+  dp_se   = transform name="Dock_Pier_SE" geometry=dp_nw turns=2 offset=[30,0,30]
+  dk_all1 = merge upper=dk_se lower=dk_nw
+  dk_all2 = merge upper=dp_nw lower=dk_all1
+  dk_all3 = merge upper=dp_se lower=dk_all2
+  docks_pos = array name="Water_Pier_Docks" geometry=dk_all3 step=[0,0,0] count=dk_cnt
+
+  # ----------------------------------------------------------------------------
+  # 6. REUSABLE 31x31 FLOOR SLAB (centered ribs at 13 & 17 around 15!)
+  # ----------------------------------------------------------------------------
+  slab_base = assembly name="Slab_Core_31"
+  enter slab_base fresh
+    lat = block_state_input name="Lattice" block="minecraft:stone_bricks"
+    flr = block_state_input name="Floor"   block="minecraft:stone"
+
+    s_core = shape name="Floor_Core" shape=BOX size=[31,1,31] block=flr fill=flr
+    s_rim  = shape name="Brick_Rim" shape=FRAME size=[31,1,31] thickness=1 block=lat fill=""
+    bx     = shape name="Rib_X" shape=BOX size=[29,1,1] block=lat fill=lat
+    bx1    = transform name="Rib_X13" geometry=bx offset=[1,0,13]
+    bx2    = transform name="Rib_X17" geometry=bx offset=[1,0,17]
+    bz     = shape name="Rib_Z" shape=BOX size=[1,1,29] block=lat fill=lat
+    bz1    = transform name="Rib_Z13" geometry=bz offset=[13,0,1]
+    bz2    = transform name="Rib_Z17" geometry=bz offset=[17,0,1]
+
+    cnw_b  = shape name="Cut_NW_Box" shape=BOX size=[7,1,7] block=flr fill=flr
+    cnw    = transform name="Cut_NW_Pos" geometry=cnw_b offset=[4,0,1]
+    cse    = transform name="Cut_SE_Pos" geometry=cnw_b offset=[20,0,23]
+
+    m1 = merge upper=s_rim lower=s_core
+    m2 = merge upper=bx1   lower=m1
+    m3 = merge upper=bx2   lower=m2
+    m4 = merge upper=bz1   lower=m3
+    m5 = merge upper=bz2   lower=m4
+    c1 = cut name="Cut_NW" geometry=m5 cutter=cnw
+    c2 = cut name="Cut_SE" geometry=c1 cutter=cse
+    output c2
+    arrange
+  leave
+  connect p_lattice -> slab_base.Lattice
+  connect p_floor   -> slab_base.Floor
+
+  rim_1_b  = shape name="Rim_Overhang_33" shape=FRAME size=[33,1,33] thickness=1 block=p_lattice fill=""
+  rim_1_p  = transform name="Rim_OH_33_Pos" geometry=rim_1_b offset=[-1,0,-1]
+  slab_oh1 = merge name="Slab_Overhang_1" upper=rim_1_p lower=slab_base
+
+  # ----------------------------------------------------------------------------
+  # 7. 100% SYMMETRIC 2-STORY X-DIAGRID (x=0..15 & x=15..30, y=0..15!)
+  #    Exact mirror symmetry BOTH left<->right (x=7.5) AND top<->bottom (y=7.5)!
+  #    Orthogonal-overlap 2x1 chord segments = zero diagonal air gaps!
+  #    All 8 fillets per bay are 100% solid-backed and use Joint_Stair_Block!
+  # ----------------------------------------------------------------------------
+  diag_fac = assembly name="Diagrid_Facade_31x16"
+  enter diag_fac fresh
+    lat = block_state_input name="Lattice" block="minecraft:stone_bricks"
+    jnt = block_state_input name="Joint"   block="minecraft:cobblestone_stairs"
+    fil = number_input name="Fillets" integer=true value=1
+
+    d_seg = shape name="Diag_2x1" shape=BOX size=[2,1,1] block=lat fill=lat
+    # Upper V arms (y=9..13 -> exact mirror of lower arms!)
+    ul_a  = array name="Arm_UL" geometry=d_seg step=[-1,1,0] count=5
+    ul_p  = transform name="Arm_UL_P" geometry=ul_a offset=[5,9,0]
+    ur_a  = array name="Arm_UR" geometry=d_seg step=[1,1,0] count=5
+    ur_p  = transform name="Arm_UR_P" geometry=ur_a offset=[9,9,0]
+    # Lower ^ arms (y=6..2 -> exact mirror of upper arms!)
+    dl_a  = array name="Arm_DL" geometry=d_seg step=[-1,-1,0] count=5
+    dl_p  = transform name="Arm_DL_P" geometry=dl_a offset=[5,6,0]
+    dr_a  = array name="Arm_DR" geometry=d_seg step=[1,-1,0] count=5
+    dr_p  = transform name="Arm_DR_P" geometry=dr_a offset=[9,6,0]
+
+    am1   = merge upper=ur_p lower=ul_p
+    am2   = merge upper=dl_p lower=am1
+    x_raw = merge name="X_Arms_Symmetric" upper=dr_p lower=am2
+
+    # 2x2x2 central gusset (x=7..8, y=7..8, z=0..1) — exact center (7.5, 7.5)!
+    nd_b   = shape name="Node_Gusset_2x2x2" shape=BOX size=[2,2,2] block=lat fill=lat
+    nd_p   = transform name="Node_Gusset_Pos" geometry=nd_b offset=[7,7,0]
+    x_node = merge name="X_With_Node" upper=nd_p lower=x_raw
+
+    # 8 solid-backed joint stair fillets per bay (4 at gusset + 4 at col joints)
+    s_eb = block name="Stair_EB" block="minecraft:cobblestone_stairs[facing=east,half=bottom]"
+    s_wb = block name="Stair_WB" block="minecraft:cobblestone_stairs[facing=west,half=bottom]"
+    s_et = block name="Stair_ET" block="minecraft:cobblestone_stairs[facing=east,half=top]"
+    s_wt = block name="Stair_WT" block="minecraft:cobblestone_stairs[facing=west,half=top]"
+    # Gusset concave fillets (backed by diagonal arm + gusset/band)
+    g_ul = transform name="G_UL" geometry=s_wb offset=[7,9,0]
+    g_ur = transform name="G_UR" geometry=s_eb offset=[8,9,0]
+    g_dl = transform name="G_DL" geometry=s_wt offset=[7,6,0]
+    g_dr = transform name="G_DR" geometry=s_et offset=[8,6,0]
+    # Column-to-slab/curb haunch fillets (backed by column + slab/curb)
+    c_ul = transform name="C_UL" geometry=s_wt offset=[2,14,0]
+    c_ur = transform name="C_UR" geometry=s_et offset=[13,14,0]
+    c_dl = transform name="C_DL" geometry=s_wb offset=[2,1,0]
+    c_dr = transform name="C_DR" geometry=s_eb offset=[13,1,0]
+
+    fm1 = merge upper=g_ur lower=g_ul
+    fm2 = merge upper=g_dl lower=fm1
+    fm3 = merge upper=g_dr lower=fm2
+    fm4 = merge upper=c_ul lower=fm3
+    fm5 = merge upper=c_ur lower=fm4
+    fm6 = merge upper=c_dl lower=fm5
+    fm7 = merge upper=c_dr lower=fm6
+    f_rep  = replace name="Joint_Material" geometry=fm7 match="minecraft:cobblestone_stairs" block=jnt percent=100 keepProperties=true
+    f_cond = array name="Fillets_Toggle" geometry=f_rep step=[0,0,0] count=fil
+
+    x_left  = merge name="X_Left" upper=f_cond lower=x_node
+    x_right = transform name="X_Right" geometry=x_left offset=[15,0,0]
+    fac_x   = merge name="Facade_Two_X" upper=x_right lower=x_left
+    output fac_x
+    arrange
+  leave
+  connect p_lattice -> diag_fac.Lattice
+  connect p_joint   -> diag_fac.Joint
+  connect p_fillets -> diag_fac.Fillets
+
+  df_s = transform name="Diagrid_South" geometry=diag_fac turns=2 offset=[30,0,30]
+  df_e = transform name="Diagrid_East"  geometry=diag_fac turns=1 offset=[30,0,0]
+  df_w = transform name="Diagrid_West"  geometry=diag_fac turns=3 offset=[0,0,30]
+  dm1  = merge upper=df_s lower=diag_fac
+  dm2  = merge upper=df_e lower=dm1
+  dm3  = merge upper=df_w lower=dm2
+
+  dg_cnt   = math name="Diagrid_Bands" math=ADD ref.a="=ceil((16 + (ch(\"Bed_Stories/value\") + ch(\"Dump_Stories/value\")) * 8) / 16)" b=0
+  dg_arr   = array name="Diagrid_Stack" geometry=dm3 step=[0,16,0] count=dg_cnt
+  dg_top_y = math name="Diagrid_Top_Y" math=ADD ref.a="=15 + (ch(\"Bed_Stories/value\") + ch(\"Dump_Stories/value\")) * 8" b=0
+  dg_cv    = vector name="Diagrid_Clip_V" x=0 y=dg_top_y z=0
+  diagrid_all = clip name="Diagrid_Clipped" geometry=dg_arr clipRelativeToBounds=false clipX=OFF clipY=KEEP_NEGATIVE clipZ=OFF center=dg_cv
+
+  # ----------------------------------------------------------------------------
+  # 8. REUSABLE 1-HIGH PERIMETER CURB + STAIRWELL GUARDS (NO SOLID WALLS!)
+  # ----------------------------------------------------------------------------
+  curb_b  = shape name="Curb_1H" shape=FRAME size=[31,1,31] thickness=1 block=p_lattice fill=""
+  g_nw1_b = shape name="CG_Z8" shape=BOX size=[8,2,1] block=p_lattice fill=p_lattice
+  g_nw1   = transform name="CG_Z8_P" geometry=g_nw1_b offset=[4,0,8]
+  g_nw2_b = shape name="CG_X11" shape=BOX size=[1,2,8] block=p_lattice fill=p_lattice
+  g_nw2   = transform name="CG_X11_P" geometry=g_nw2_b offset=[11,0,1]
+  cg_nw   = merge upper=g_nw2 lower=g_nw1
+  cg_se   = transform name="CG_SE" geometry=cg_nw turns=2 offset=[30,0,30]
+  cg_m1   = merge upper=cg_nw lower=curb_b
+  cg_m2   = merge upper=cg_se lower=cg_m1
+
+  snw_b   = block name="Sign_NW_B" block="minecraft:oak_wall_sign[facing=south]" signText="STAIRWELL NW\nUP / DOWN\nSAFE RAMP"
+  snw     = transform name="Sign_NW" geometry=snw_b offset=[10,1,9]
+  sse_b   = block name="Sign_SE_B" block="minecraft:oak_wall_sign[facing=north]" signText="STAIRWELL SE\nUP / DOWN\nSAFE RAMP"
+  sse     = transform name="Sign_SE" geometry=sse_b offset=[20,1,21]
+  ct_b    = block name="Craft_B" block="minecraft:crafting_table"
+  ct_p    = transform name="Craft_P" geometry=ct_b offset=[15,0,15]
+  cs_b    = block name="Craft_Sign_B" block="minecraft:oak_sign[rotation=0]" signText="CRAFTING\nSTATION\n(ALL FLOORS)"
+  cs_p    = transform name="Craft_Sign_P" geometry=cs_b offset=[15,1,15]
+  um1     = merge upper=snw lower=cg_m2
+  um2     = merge upper=sse lower=um1
+  um3     = merge upper=ct_p lower=um2
+  story_frame = merge name="Story_Curb_And_Guards" upper=cs_p lower=um3
+
+  # ----------------------------------------------------------------------------
+  # 9. STORY 1 — OPEN-AIR ELEVATED SKY-DECK TERRACE
+  # ----------------------------------------------------------------------------
+  s1_slab = transform name="S1_Slab_OH1" geometry=slab_oh1 offset=[0,-1,0]
+  tr_b    = block name="Torch_B" block="minecraft:torch"
+  s1_tx   = array name="S1_Torch_X" geometry=tr_b step=[9,0,0] count=3
+  s1_tz   = array name="S1_Torch_Z" geometry=s1_tx step=[0,0,7] count=2
+  s1_tp   = transform name="S1_Torches" geometry=s1_tz offset=[6,0,12]
+  s1_m1   = merge upper=story_frame lower=s1_slab
+  story1  = merge name="Story1_SkyDeck_Open" upper=s1_tp lower=s1_m1
+
+  # ----------------------------------------------------------------------------
+  # 10. DOUBLE CHEST STACKS (verified MC 26.3 LEFT/RIGHT pairing, 4 high!)
+  # ----------------------------------------------------------------------------
+  dc_n = assembly name="DoubleChest_N_4H"
+  enter dc_n fresh
+    cl = block name="NL" block="minecraft:chest[facing=north,type=left]"
+    cr = block name="NR" block="minecraft:chest[facing=north,type=right]"
+    crp = transform name="NR_P" geometry=cr offset=[1,0,0]
+    pair = merge upper=crp lower=cl
+    st = array name="Stack_4H" geometry=pair step=[0,1,0] count=4
+    output st
+    arrange
+  leave
+
+  dc_s = assembly name="DoubleChest_S_4H"
+  enter dc_s fresh
+    cr = block name="SR" block="minecraft:chest[facing=south,type=right]"
+    cl = block name="SL" block="minecraft:chest[facing=south,type=left]"
+    clp = transform name="SL_P" geometry=cl offset=[1,0,0]
+    pair = merge upper=clp lower=cr
+    st = array name="Stack_4H" geometry=pair step=[0,1,0] count=4
+    output st
+    arrange
+  leave
+
+  # ----------------------------------------------------------------------------
+  # 11. STORY 2 — ELEVATED OPS HUB
+  # ----------------------------------------------------------------------------
+  s2_slab = transform name="S2_Slab_Flush" geometry=slab_base offset=[0,-1,0]
+  row_n4  = array name="Row_N_4DC" geometry=dc_n step=[2,0,0] count=4
+  row_s4  = array name="Row_S_4DC" geometry=dc_s step=[2,0,0] count=4
+  sup1    = transform name="Supply_A" geometry=row_n4 offset=[3,0,21]
+  sup2    = transform name="Supply_B" geometry=row_n4 offset=[3,0,25]
+  ret1    = transform name="Return_A" geometry=row_s4 offset=[19,0,6]
+  ret2    = transform name="Return_B" geometry=row_s4 offset=[19,0,10]
+  scaf    = transform name="Scaffold" geometry=row_s4 offset=[3,0,11]
+  mat     = transform name="Material" geometry=row_n4 offset=[19,0,20]
+  fu_b    = block name="Furnace" block="minecraft:furnace[facing=north]"
+  fu_a    = array name="Furnaces_4" geometry=fu_b step=[1,0,0] count=4
+  fu_p    = transform name="Furnaces_P" geometry=fu_a offset=[3,0,28]
+  sm_b    = block name="Smoker" block="minecraft:smoker[facing=north]"
+  sm_a    = array name="Smokers_4" geometry=sm_b step=[1,0,0] count=4
+  sm_p    = transform name="Smokers_P" geometry=sm_a offset=[7,0,28]
+  bf_b    = block name="Blast" block="minecraft:blast_furnace[facing=north]"
+  bf_p    = transform name="Blast_P" geometry=bf_b offset=[11,0,28]
+  ct2_p   = transform name="Craft2_P" geometry=ct_b offset=[15,0,14]
+  sg_supA = block name="HubSign_SupA" block="minecraft:oak_wall_sign[facing=east]" signText="SUPPLY A\n16 DC\nTOOLS & GEAR"
+  sg_supB = block name="HubSign_SupB" block="minecraft:oak_wall_sign[facing=east]" signText="SUPPLY B\n16 DC\nTOOLS & GEAR"
+  sg_scaf = block name="HubSign_Scaf" block="minecraft:oak_wall_sign[facing=east]" signText="SCAFFOLD\n16 DC\nTEMP BLOCKS"
+  sg_retA = block name="HubSign_RetA" block="minecraft:oak_wall_sign[facing=west]" signText="RETURN A\n16 DC\nBOT DUMP"
+  sg_retB = block name="HubSign_RetB" block="minecraft:oak_wall_sign[facing=west]" signText="RETURN B\n16 DC\nBOT DUMP"
+  sg_mat  = block name="HubSign_Mat"  block="minecraft:oak_wall_sign[facing=west]" signText="MATERIAL\n16 DC\nBUILD STOCK"
+  hg1     = transform name="Sign_SupA" geometry=sg_supA offset=[11,1,21]
+  hg2     = transform name="Sign_SupB" geometry=sg_supB offset=[11,1,25]
+  hg3     = transform name="Sign_Scaf" geometry=sg_scaf offset=[11,1,11]
+  hg4     = transform name="Sign_RetA" geometry=sg_retA offset=[18,1,6]
+  hg5     = transform name="Sign_RetB" geometry=sg_retB offset=[18,1,10]
+  hg6     = transform name="Sign_Mat"  geometry=sg_mat  offset=[18,1,20]
+  hg7_b   = block name="Sign_Smelt_B" block="minecraft:oak_sign[rotation=8]" signText="SMELTING\n4 FURNACE\n4 SMOKER\n1 BLAST"
+  hg7     = transform name="Sign_Smelt" geometry=hg7_b offset=[11,1,28]
+  ht1     = transform name="HT1" geometry=tr_b offset=[7,0,23]
+  ht2     = transform name="HT2" geometry=tr_b offset=[23,0,8]
+  ht3     = transform name="HT3" geometry=tr_b offset=[7,0,13]
+  ht4     = transform name="HT4" geometry=tr_b offset=[23,0,18]
+  ht5     = transform name="HT5" geometry=tr_b offset=[14,0,5]
+  ht6     = transform name="HT6" geometry=tr_b offset=[16,0,25]
+
+  h1 = merge upper=story_frame lower=s2_slab
+  h2 = merge upper=sup1 lower=h1
+  h3 = merge upper=sup2 lower=h2
+  h4 = merge upper=ret1 lower=h3
+  h5 = merge upper=ret2 lower=h4
+  h6 = merge upper=scaf lower=h5
+  h7 = merge upper=mat  lower=h6
+  h8 = merge upper=fu_p lower=h7
+  h9 = merge upper=sm_p lower=h8
+  h10 = merge upper=bf_p lower=h9
+  h11 = merge upper=ct2_p lower=h10
+  h12 = merge upper=hg1 lower=h11
+  h13 = merge upper=hg2 lower=h12
+  h14 = merge upper=hg3 lower=h13
+  h15 = merge upper=hg4 lower=h14
+  h16 = merge upper=hg5 lower=h15
+  h17 = merge upper=hg6 lower=h16
+  h18 = merge upper=hg7 lower=h17
+  h19 = merge upper=ht1 lower=h18
+  h20 = merge upper=ht2 lower=h19
+  h21 = merge upper=ht3 lower=h20
+  h22 = merge upper=ht4 lower=h21
+  h23 = merge upper=ht5 lower=h22
+  h24 = merge upper=ht6 lower=h23
+  story2 = transform name="Story2_OpsHub" geometry=h24 offset=[0,8,0]
+
+  # ----------------------------------------------------------------------------
+  # 12. BED STORY (65 beds/story, arrayed by Bed_Stories!)
+  # ----------------------------------------------------------------------------
+  b_blk  = block name="Red_Bed" block="minecraft:red_bed[facing=east,part=foot]" completeBeds=true
+  b_row5 = array name="Bed_Row_5" geometry=b_blk step=[2,0,0] count=5
+  bw_az  = array name="Bed_West_6R" geometry=b_row5 step=[0,0,3] count=6
+  bw_p   = transform name="Bed_West_P" geometry=bw_az offset=[3,0,12]
+  be_az  = array name="Bed_East_7R" geometry=b_row5 step=[0,0,3] count=7
+  be_p   = transform name="Bed_East_P" geometry=be_az offset=[18,0,3]
+  bt_wx  = array name="BT_X" geometry=tr_b step=[6,0,0] count=2
+  bt_wz  = array name="BT_WZ" geometry=bt_wx step=[0,0,6] count=3
+  bt_wp  = transform name="BT_WP" geometry=bt_wz offset=[5,0,13]
+  bt_ez  = array name="BT_EZ" geometry=bt_wx step=[0,0,6] count=4
+  bt_ep  = transform name="BT_EP" geometry=bt_ez offset=[19,0,2]
+  bm1 = merge upper=story_frame lower=s1_slab
+  bm2 = merge upper=bw_p  lower=bm1
+  bm3 = merge upper=be_p  lower=bm2
+  bm4 = merge upper=bt_wp lower=bm3
+  bed_unit = merge name="Bed_Story_Unit" upper=bt_ep lower=bm4
+
+  bed_arr  = array name="Bed_Stories_Array" geometry=bed_unit step=[0,8,0] count=p_beds
+  beds_pos = transform name="Bed_Stories_Pos" geometry=bed_arr offset=[0,16,0]
+
+  # ----------------------------------------------------------------------------
+  # 13. BULK DUMP STORAGE (280 DC/story = 967k blocks/story!)
+  # ----------------------------------------------------------------------------
+  wn_5  = array name="Wing_N_5DC" geometry=dc_n step=[2,0,0] count=5
+  ws_5  = array name="Wing_S_5DC" geometry=dc_s step=[2,0,0] count=5
+  ws_5p = transform name="Wing_S_P" geometry=ws_5 offset=[0,0,1]
+  wing  = merge name="Wing_40DC" upper=ws_5p lower=wn_5
+  fw_w1 = transform name="Row13_W" geometry=wing offset=[3,0,13]
+  fw_e1 = transform name="Row13_E" geometry=wing offset=[18,0,13]
+  fw_w2 = transform name="Row18_W" geometry=wing offset=[3,0,18]
+  fw_e2 = transform name="Row18_E" geometry=wing offset=[18,0,18]
+  eo_1  = transform name="Row03_E" geometry=wing offset=[18,0,3]
+  eo_2  = transform name="Row08_E" geometry=wing offset=[18,0,8]
+  wo_1  = transform name="Row23_W" geometry=wing offset=[3,0,23]
+  dump_se_sg = block name="DumpSign_E" block="minecraft:oak_wall_sign[facing=east]" signText="BULK DUMP\n40 DC / BAY\nBOT STORAGE"
+  dump_sw_sg = block name="DumpSign_W" block="minecraft:oak_wall_sign[facing=west]" signText="BULK DUMP\n40 DC / BAY\nBOT STORAGE"
+  sgw_a = array name="RowSigns_W" geometry=dump_se_sg step=[0,0,5] count=3
+  sgw_p = transform name="RowSigns_WP" geometry=sgw_a offset=[13,1,13]
+  sge_a = array name="RowSigns_E" geometry=dump_sw_sg step=[0,0,5] count=4
+  sge_p = transform name="RowSigns_EP" geometry=sge_a offset=[17,1,4]
+  dtx   = array name="DT_X" geometry=tr_b step=[5,0,0] count=2
+  dtwz  = array name="DT_WZ" geometry=dtx step=[0,0,5] count=4
+  dtwp  = transform name="DT_WP" geometry=dtwz offset=[5,0,11]
+  dtez  = array name="DT_EZ" geometry=dtx step=[0,0,5] count=5
+  dtep  = transform name="DT_EP" geometry=dtez offset=[20,0,2]
+
+  dm_1 = merge upper=story_frame lower=s2_slab
+  dm_2 = merge upper=fw_w1 lower=dm_1
+  dm_3 = merge upper=fw_e1 lower=dm_2
+  dm_4 = merge upper=fw_w2 lower=dm_3
+  dm_5 = merge upper=fw_e2 lower=dm_4
+  dm_6 = merge upper=eo_1  lower=dm_5
+  dm_7 = merge upper=eo_2  lower=dm_6
+  dm_8 = merge upper=wo_1  lower=dm_7
+  dm_9 = merge upper=sgw_p lower=dm_8
+  dm_10 = merge upper=sge_p lower=dm_9
+  dm_11 = merge upper=dtwp  lower=dm_10
+  dump_unit = merge name="Dump_Story_Unit" upper=dtep lower=dm_11
+
+  dump_arr = array name="Dump_Stories_Array" geometry=dump_unit step=[0,8,0] count=p_dumps
+  dump_y   = math name="Dump_Start_Y" math=MULTIPLY_ADD a=p_beds b=8 c=16
+  dump_vec = vector name="Dump_Offset" x=0 y=dump_y z=0
+  dumps_pos = transform name="Dump_Stories_Pos" geometry=dump_arr offset=dump_vec
+
+  # ----------------------------------------------------------------------------
+  # 14. INTERIOR TOWER STAIRS (y=0 .. top dump floor)
+  # ----------------------------------------------------------------------------
+  ts_cnt = math name="Tower_Stairs_Count" math=ADD ref.a="=1 + ch(\"Bed_Stories/value\") + ch(\"Dump_Stories/value\")" b=0
+  tower_stairs = array name="Tower_Stairs" geometry=dual_stairs step=[0,8,0] count=ts_cnt
+
+  # ----------------------------------------------------------------------------
+  # 15. SLEEK CANTILEVERED ROOF CROWN (31x31 core, 35x35 canopy, center 15!)
+  # ----------------------------------------------------------------------------
+  rc_base = shape name="Roof_Floor" shape=BOX size=[31,1,31] block=p_floor fill=p_floor
+  rc_rim  = shape name="Roof_Brick_Rim" shape=FRAME size=[31,1,31] thickness=1 block=p_lattice fill=""
+  rc_bx   = shape name="Roof_RibX" shape=BOX size=[29,1,1] block=p_lattice fill=p_lattice
+  rc_bx1  = transform name="RRX_13" geometry=rc_bx offset=[1,0,13]
+  rc_bx2  = transform name="RRX_17" geometry=rc_bx offset=[1,0,17]
+  rc_bz   = shape name="Roof_RibZ" shape=BOX size=[1,1,29] block=p_lattice fill=p_lattice
+  rc_bz1  = transform name="RRZ_13" geometry=rc_bz offset=[13,0,1]
+  rc_bz2  = transform name="RRZ_17" geometry=rc_bz offset=[17,0,1]
+  rc_tx   = array name="Roof_Torch_X" geometry=tr_b step=[6,0,0] count=5
+  rc_tz   = array name="Roof_Torch_Z" geometry=rc_tx step=[0,0,6] count=5
+  rc_tp   = transform name="Roof_Torches" geometry=rc_tz offset=[3,1,3]
+
+  cn_b    = shape name="Canopy_35" shape=FRAME size=[35,1,35] thickness=2 block=p_lattice fill=""
+  cn_p    = transform name="Canopy_35_P" geometry=cn_b offset=[-2,0,-2]
+  cp_b    = shape name="Canopy_Parapet" shape=FRAME size=[35,1,35] thickness=1 block=p_lattice fill=""
+  cp_p    = transform name="Canopy_Parapet_P" geometry=cp_b offset=[-2,1,-2]
+  cn_all  = merge upper=cp_p lower=cn_p
+  cn_on   = array name="Canopy_Toggle" geometry=cn_all step=[0,0,0] count=p_canopy
+
+  rm1 = merge upper=rc_rim lower=rc_base
+  rm2 = merge upper=rc_bx1 lower=rm1
+  rm3 = merge upper=rc_bx2 lower=rm2
+  rm4 = merge upper=rc_bz1 lower=rm3
+  rm5 = merge upper=rc_bz2 lower=rm4
+  rm6 = merge upper=cn_on  lower=rm5
+  roof_unit = merge name="Roof_Crown_Unit" upper=rc_tp lower=rm6
+
+  roof_y   = math name="Roof_Y" math=ADD ref.a="=15 + (ch(\"Bed_Stories/value\") + ch(\"Dump_Stories/value\")) * 8" b=0
+  roof_vec = vector name="Roof_Offset" x=0 y=roof_y z=0
+  roof_pos = transform name="Roof_Pos" geometry=roof_unit offset=roof_vec
+
+  # ----------------------------------------------------------------------------
+  # 16. FINAL HDA MERGE
+  # ----------------------------------------------------------------------------
+  o1 = merge upper=story2       lower=story1
+  o2 = merge upper=beds_pos     lower=o1
+  o3 = merge upper=dumps_pos    lower=o2
+  o4 = merge upper=tower_stairs lower=o3
+  o5 = merge upper=diagrid_all  lower=o4
+  o6 = merge upper=knees_all    lower=o5
+  o7 = merge upper=all_cols     lower=o6
+  o8 = merge upper=roof_pos     lower=o7
+  o9 = merge upper=stilt_ramps  lower=o8
+  hda_out = merge name="HDA_OUT" upper=docks_pos lower=o9
+
+  output hda_out
+  arrange
+leave
+
+connect top_stilt   -> hda.Stilt_Length
+connect top_found   -> hda.Foundation_Extra
+connect top_beds    -> hda.Bed_Stories
+connect top_dumps   -> hda.Dump_Stories
+connect top_fillets -> hda.Rounded_Joints
+connect top_canopy  -> hda.Crown_Canopy
+connect top_lattice -> hda.Lattice_Block
+connect top_floor   -> hda.Floor_Block
+connect top_stair   -> hda.Stair_Block
+connect top_joint   -> hda.Joint_Stair_Block
+
+output hda
+display hda
+arrange

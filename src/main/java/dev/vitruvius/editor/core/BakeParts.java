@@ -38,9 +38,14 @@ public final class BakeParts {
     }
 
     private static void walk(Node n, Transform parentWorld, Path base, AssemblyBounds.Env env, String prefix, int depth, Node holder, List<Part> out) {
-        if (n.hidden() || depth > AssemblyBounds.MAX_DEPTH) return;
+        if (!ComponentGroups.isExported(holder==null?n:holder,n.componentPath()) || n.hidden() || depth > AssemblyBounds.MAX_DEPTH) return;
         if (n instanceof ObjectNode o) {
             Transform w = parentWorld.then(o.transform());
+            var split=env.components(o,base);
+            if(split!=null){
+                for(var child:split.parts()) walk(child,w,split.base(),env,prefix,depth+1,o,out);
+                return;
+            }
             out.add(new Part(o, prefix, base, w, holder));
             Vec3i size = env.size(o, base);
             if (size == null) return;

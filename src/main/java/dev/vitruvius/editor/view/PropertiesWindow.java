@@ -501,6 +501,7 @@ public final class PropertiesWindow {
     // ------------------------------------------------------------------------------------------ object, assembly, area
 
     private static void objectBody(EditorSession s, ObjectNode o, boolean locked) {
+        if(ImGui.collapsingHeader("Components")) ComponentPanel.draw(s,o,"");
         if (ImGui.button("Edit in assembly workbench")) s.workbench.editSchematic(s,s.fileOf(o));
         blocksSection(s, o);
         if (!o.wire()) frontSection(s, o);
@@ -514,6 +515,7 @@ public final class PropertiesWindow {
     }
 
     private static void assemblyBody(EditorSession s, AssemblyNode a, boolean locked) {
+        if(ImGui.collapsingHeader("Components")) ComponentPanel.draw(s,a,"");
         float sc = Ui.s();
         Ui.section("Assembly");
         if (a.isLinked() && ImGui.button("Open procedural workbench")) s.workbench.openFile(s.linkTarget(a,null));
@@ -1072,8 +1074,18 @@ public final class PropertiesWindow {
                             if (!chosen.equals(val)) s.setAssetControl(a, key, new com.google.gson.JsonPrimitive(chosen));
                         });
             }
+            case GEOMETRY_INPUT -> {
+                var file=new ImString(hasOverride?ov.getAsString():"",512);
+                if(ImGui.inputTextWithHint("##source","Bundled .litematic path",file,ImGuiInputTextFlags.EnterReturnsTrue))
+                    s.setAssetControl(a,key,file.get().isBlank()?null:new com.google.gson.JsonPrimitive(file.get()));
+            }
             case CURVE_INPUT -> {
                 var data = dev.vitruvius.editor.workbench.Curve.parseOverride(hasOverride ? ov : null);
+                if("Highway_Route".equals(gn.name) || data.alignment()!=null){
+                    if(data.alignment()==null) data=new dev.vitruvius.editor.workbench.Curve.OverrideData(
+                        data.points(),data.closed(),false,data.terrain(),new dev.vitruvius.editor.workbench.AlignmentData.Settings());
+                    AlignmentProfilePanel.draw(s,a,key,data);
+                }
                 boolean editing = s.curveEdit.isEditing(a.id(), key);
                 Ui.smallDim(String.format(java.util.Locale.ROOT, "%d points · %.1f blocks%s%s",
                         data.points().size(),
@@ -1089,25 +1101,42 @@ public final class PropertiesWindow {
                     ImGui.sameLine();
                     if (ImGui.smallButton("Edit Pts")) s.curveEdit.startEdit(s, a, key, data);
                     ImGui.sameLine();
-                    if (ImGui.smallButton(data.smooth() ? "Smooth ✓" : "Smooth")) {
+                    if (data.alignment()==null && ImGui.smallButton(data.smooth() ? "Smooth ✓" : "Smooth")) {
                         s.setAssetControl(a, key, dev.vitruvius.editor.workbench.Curve.toOverrideJson(
                                 data.points(), data.closed(), !data.smooth()));
                     }
                     ImGui.sameLine();
                     if (ImGui.smallButton(data.closed() ? "Closed ✓" : "Closed")) {
                         s.setAssetControl(a, key, dev.vitruvius.editor.workbench.Curve.toOverrideJson(
-                                data.points(), !data.closed(), data.smooth()));
+                                new dev.vitruvius.editor.workbench.Curve.OverrideData(data.points(), !data.closed(), data.smooth(),data.terrain(),data.alignment())));
                     }
                     if (ImGui.smallButton("Drop to Terrain")) {
-                        s.curveEdit.startEdit(s, a, key, data);
+                        boolean wasActive = s.curveEdit.isEditing(a.id(), key);
+                        if (!wasActive) s.curveEdit.startEdit(s, a, key, data);
                         s.curveEdit.conformToTerrain(s);
-                        s.curveEdit.finish(s);
+                        if (!wasActive) s.curveEdit.finish(s);
                     }
+                    ImGui.sameLine();
+                    if (ImGui.smallButton("+Y")) {
+                        var raised = new java.util.ArrayList<dev.vitruvius.editor.workbench.Vec3d>(data.points().size());
+                        for (var pt : data.points()) raised.add(new dev.vitruvius.editor.workbench.Vec3d(pt.x(), pt.y() + 1, pt.z()));
+                        s.setAssetControl(a, key, dev.vitruvius.editor.workbench.Curve.toOverrideJson(
+                                new dev.vitruvius.editor.workbench.Curve.OverrideData(raised, data.closed(), data.smooth(), data.terrain(), data.alignment())));
+                    }
+                    Ui.tooltip("Raise the entire curve by 1 block.");
+                    ImGui.sameLine();
+                    if (ImGui.smallButton("-Y")) {
+                        var lowered = new java.util.ArrayList<dev.vitruvius.editor.workbench.Vec3d>(data.points().size());
+                        for (var pt : data.points()) lowered.add(new dev.vitruvius.editor.workbench.Vec3d(pt.x(), pt.y() - 1, pt.z()));
+                        s.setAssetControl(a, key, dev.vitruvius.editor.workbench.Curve.toOverrideJson(
+                                new dev.vitruvius.editor.workbench.Curve.OverrideData(lowered, data.closed(), data.smooth(), data.terrain(), data.alignment())));
+                    }
+                    Ui.tooltip("Lower the entire curve by 1 block.");
                     ImGui.sameLine();
                     if (ImGui.smallButton("Reverse")) {
                         var rev = new java.util.ArrayList<>(data.points());
                         java.util.Collections.reverse(rev);
-                        s.setAssetControl(a, key, dev.vitruvius.editor.workbench.Curve.toOverrideJson(rev, data.closed(), data.smooth()));
+                        s.setAssetControl(a, key, dev.vitruvius.editor.workbench.Curve.toOverrideJson(new dev.vitruvius.editor.workbench.Curve.OverrideData(rev,data.closed(),data.smooth(),data.terrain(),data.alignment())));
                     }
                     ImGui.sameLine();
                     if (ImGui.smallButton("Clear")) {
@@ -1591,6 +1620,7 @@ public final class PropertiesWindow {
     }
 
     private static void folderBody(EditorSession s, FolderNode f) {
+        if(ImGui.collapsingHeader("Component Layers")) ComponentPanel.draw(s,f,"");
         float sc = Ui.s();
         int count = 0;
         for (Node x : f.subtree()) if (x instanceof ObjectNode) count++;

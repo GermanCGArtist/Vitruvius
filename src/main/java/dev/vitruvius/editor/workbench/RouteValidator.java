@@ -164,7 +164,7 @@ public final class RouteValidator {
                 if (Math.abs(w.index() - v.index()) <= d || w.segment() == v.segment()) continue;
                 int a = Math.min(v.segment(), w.segment()), b = Math.max(v.segment(), w.segment());
                 // a corner shorter than the clearance is met by its own neighbours: the pair around it carries the finding
-                if (b - a < 2) continue;
+                if (b - a < 2 || (r.route.curve.closed() && r.route.segments.size() - (b - a) < 2)) continue;
                 int[] known = found.computeIfAbsent((long) a << 32 | b, k -> new int[]{gap});
                 known[0] = Math.min(known[0], gap);
             }

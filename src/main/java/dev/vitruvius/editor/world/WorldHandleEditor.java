@@ -78,11 +78,31 @@ public final class WorldHandleEditor {
             int col = argb(g.color(), (float) Math.clamp(g.opacity(), 0.2, 1.0));
             if (g.points().size() >= 2 && (g.kind() == Guide.Kind.LINE || g.kind() == Guide.Kind.ARROW || g.kind() == Guide.Kind.DIMENSION)) {
                 int segs = g.closed() && g.points().size() > 2 ? g.points().size() : g.points().size() - 1;
+                float width = (float) Math.clamp(g.width(), 1.0, 4.0);
                 for (int i = 0; i < segs; i++) {
                     Vec3d p0 = WorldCurveEditor.localToWorld(world, g.frame().point(g.points().get(i)));
                     Vec3d p1 = WorldCurveEditor.localToWorld(world, g.frame().point(g.points().get((i + 1) % g.points().size())));
-                    Gizmos.line(center(p0), center(p1), col, (float) Math.clamp(g.width(), 1.0, 4.0)).setAlwaysOnTop();
+                    Vec3 fromPoint = center(p0), b = center(p1);
+                    Gizmos.line(fromPoint, b, col, width).setAlwaysOnTop();
+                    if (g.kind() == Guide.Kind.ARROW) {
+                        double len = fromPoint.distanceTo(b);
+                        if (len >= 0.75 && (i == segs - 1 || (g.size() > 0 && i % Math.max(1, (int) Math.round(g.size())) == 0))) {
+                            Vec3 dir = b.subtract(fromPoint).scale(1.0 / len);
+                            Vec3 ref = Math.abs(dir.y) > 0.9 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
+                            Vec3 side = dir.cross(ref).normalize().scale(0.32);
+                            Vec3 back = b.subtract(dir.scale(0.45));
+                            Gizmos.line(b, back.add(side), col, width).setAlwaysOnTop();
+                            Gizmos.line(b, back.subtract(side), col, width).setAlwaysOnTop();
+                        }
+                    }
                 }
+            } else if (g.kind() == Guide.Kind.BOX && g.points().size() >= 2) {
+                Vec3d p0 = WorldCurveEditor.localToWorld(world, g.frame().point(g.points().get(0)));
+                Vec3d p1 = WorldCurveEditor.localToWorld(world, g.frame().point(g.points().get(1)));
+                AABB box = new AABB(
+                        Math.min(p0.x(), p1.x()), Math.min(p0.y(), p1.y()), Math.min(p0.z(), p1.z()),
+                        Math.max(p0.x(), p1.x()) + 1, Math.max(p0.y(), p1.y()) + 1, Math.max(p0.z(), p1.z()) + 1);
+                Gizmos.cuboid(box, GizmoStyle.stroke(col, (float) Math.clamp(g.width(), 1.0, 4.0))).setAlwaysOnTop();
             } else {
                 Vec3d p0 = WorldCurveEditor.localToWorld(world, g.frame().point(g.points().getFirst()));
                 Vec3 c = center(p0);
@@ -118,7 +138,8 @@ public final class WorldHandleEditor {
             String controlId = extractRootControlId(primary.path());
             if (controlId == null) continue;
             Vec3d wp = WorldCurveEditor.localToWorld(world, h.worldPosition());
-            Vec3d wa = rotateDir(world, h.worldAxis()).normalize();
+            Vec3d rawAxis = rotateDir(world, h.worldAxis());
+            Vec3d wa = rawAxis.length() > 1e-6 ? rawAxis.normalize() : new Vec3d(1, 0, 0);
             list.add(new ActiveHandle(h, controlId, h.kind == Handle.Kind.POSITION, wp, wa));
         }
         visible = list;
@@ -243,8 +264,8 @@ public final class WorldHandleEditor {
             }
             return;
         }
-        // Closest point on handle axis ray to mouse ray
-        Vec3d w0 = ro.sub(dragAnchorWorld);
+        // Closest point on handle axis ray through block center to mouse ray
+        Vec3d w0 = ro.sub(handleAnchorCenter(dragAnchorWorld));
         double b = rd.dot(dragAxisWorld);
         double denom = 1 - b * b;
         if (Math.abs(denom) < 1e-6) return;
@@ -277,6 +298,11 @@ public final class WorldHandleEditor {
             case CCW_90 -> new Vec3d(rz, d.y(), -rx);
             default -> new Vec3d(rx, d.y(), rz);
         };
+    }
+
+    /** Center of the handle block where axis handles are rendered and dragged. */
+    static Vec3d handleAnchorCenter(Vec3d blockPos) {
+        return new Vec3d(blockPos.x() + 0.5, blockPos.y() + 0.5, blockPos.z() + 0.5);
     }
 
     private static Vec3 center(Vec3d p) { return new Vec3(p.x() + 0.5, p.y() + 0.5, p.z() + 0.5); }

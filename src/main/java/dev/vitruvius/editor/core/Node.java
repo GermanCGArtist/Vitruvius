@@ -26,6 +26,25 @@ public abstract class Node {
     private Node parent;
     private final List<Node> children = new ArrayList<>();
     private JsonObject extra = new JsonObject();
+    private ComponentGroups.ComponentVisibility visibility;
+    protected static final com.google.gson.Gson COMPONENT_JSON=new com.google.gson.Gson();
+    public ComponentGroups.ComponentVisibility componentVisibility(){
+        if(visibility==null) visibility=extra.has("componentVisibility")?
+            COMPONENT_JSON.fromJson(extra.get("componentVisibility"),ComponentGroups.ComponentVisibility.class):
+            ComponentGroups.ComponentVisibility.EMPTY;
+        return visibility;
+    }
+    public void setComponentVisibility(ComponentGroups.ComponentVisibility value){
+        visibility=value;
+        if(value==null || value.equals(ComponentGroups.ComponentVisibility.EMPTY)) extra.remove("componentVisibility");
+        else extra.add("componentVisibility",COMPONENT_JSON.toJsonTree(value));
+    }
+    public String componentPath(){return extra.has("componentPath")?extra.get("componentPath").getAsString():"";}
+    public int componentCount(){return extra.has("componentCount")?extra.get("componentCount").getAsInt():0;}
+    public void setComponent(String path,int count){
+        extra.addProperty("componentPath",path);
+        extra.addProperty("componentCount",count);
+    }
 
     protected Node(UUID id, String name) {
         this.id = Objects.requireNonNull(id, "id");
@@ -86,6 +105,7 @@ public abstract class Node {
     }
 
     public void setExtra(JsonObject extra) {
+        visibility=null;
         this.extra = extra == null ? new JsonObject() : extra;
     }
 

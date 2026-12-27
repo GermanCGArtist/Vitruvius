@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Set;
 
 /** Library definitions and the immutable copies used by projects. */
 public final class ProceduralAssets {
@@ -49,6 +50,7 @@ public final class ProceduralAssets {
     public static boolean supported(AssemblyGraph.Node node) {
         return switch (node.op) {
             case NUMBER_INPUT, VECTOR_INPUT, BLOCK_STATE_INPUT, CURVE_INPUT -> true;
+            case GEOMETRY_INPUT -> Set.of("Custom_Portal","Custom_Pier","Custom_Road_Overlay").contains(node.name);
             default -> false;
         };
     }
