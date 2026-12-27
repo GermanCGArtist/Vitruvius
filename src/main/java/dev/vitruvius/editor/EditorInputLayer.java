@@ -197,10 +197,10 @@ public final class EditorInputLayer implements UiLayer {
             s.assetPointControl = null;
             return;
         }
-        if (s.curveEdit.onKey(s, key)) return;
+        if (s.curveEdit.onKey(s, key, mods)) return;
         boolean layerRepeat = key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN
                 || key == GLFW.GLFW_KEY_LEFT_BRACKET || key == GLFW.GLFW_KEY_RIGHT_BRACKET;
-        if (action == GLFW.GLFW_REPEAT && !s.gizmo.typedActive() && !s.boxEdit.typedActive() && !layerRepeat) return;
+        if (action == GLFW.GLFW_REPEAT && !s.gizmo.typedActive() && !s.boxEdit.typedActive() && !s.curveEdit.typedActive() && !layerRepeat) return;
         if (!s.libraryPlacementKey(key)) s.onKey(key, mods);
     }
 

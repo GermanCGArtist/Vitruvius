@@ -87,4 +87,31 @@ class CurveOverrideAndWorldMathTest {
         assertNull(WorldHandleEditor.extractRootControlId("sub/node/value"));
         assertNull(WorldHandleEditor.extractRootControlId("abc-123/offset"));
     }
+
+    @Test void modalAxisAndPlaneMathAndTypedDistanceWork() {
+        Vec3d anchor = new Vec3d(10, 64, 20);
+        // Closest point on +X line through (10.5, 64.5, 20.5) from ray at x=22.5 pointing -Z
+        assertEquals(new Vec3d(22, 64, 20),
+                WorldCurveEditor.closestAxisPoint(new double[]{22.5, 64.5, 40.5}, new double[]{0, 0, -1}, anchor, 0));
+        // Mid-air +Y line through (10.5, 64.5, 20.5) from ray at y=76.5 pointing -X
+        assertEquals(new Vec3d(10, 76, 20),
+                WorldCurveEditor.closestAxisPoint(new double[]{30.5, 76.5, 20.5}, new double[]{-1, 0, 0}, anchor, 1));
+        // Parallel ray returns anchor safely
+        assertEquals(anchor,
+                WorldCurveEditor.closestAxisPoint(new double[]{30, 64, 20}, new double[]{1, 0, 0}, anchor, 0));
+
+        // XZ plane (normalAxis=1) keeps anchor.y
+        assertEquals(new Vec3d(15, 64, 28),
+                WorldCurveEditor.intersectAxisPlane(new double[]{15.5, 80.5, 28.5}, new double[]{0, -1, 0}, anchor, 1));
+        // Parallel to plane returns null
+        assertNull(WorldCurveEditor.intersectAxisPlane(new double[]{15, 80, 28}, new double[]{1, 0, 0}, anchor, 1));
+
+        assertNull(WorldCurveEditor.parseTypedOffset(""));
+        assertNull(WorldCurveEditor.parseTypedOffset("-"));
+        assertNull(WorldCurveEditor.parseTypedOffset("."));
+        assertEquals(-16.5, WorldCurveEditor.parseTypedOffset("-16.5"), 1e-9);
+        assertEquals(new Vec3d(36, 64, 20), WorldCurveEditor.applyTypedDistance(anchor, 0, new Vec3d(0, 0, 1), 26));
+        assertEquals(new Vec3d(10, 76, 20), WorldCurveEditor.applyTypedDistance(anchor, 1, new Vec3d(1, 0, 0), 12));
+        assertEquals(new Vec3d(10, 64, 4), WorldCurveEditor.applyTypedDistance(anchor, -1, new Vec3d(0, 0, -5), 16));
+    }
 }
