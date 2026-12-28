@@ -3051,6 +3051,10 @@ public final class WorkbenchWindow {
         @Override public List<String> scope() { return scope; }
         @Override public String edit(String what,Runnable change) { return apply(what,change); }
         @Override public String displayed() { return flag; }
+        @Override public String selectedNode() { return selected==null?flag:selected.id; }
+        @Override public CompletableFuture<byte[]> render(GraphEvaluator.Geometry g,String preset,int size) {
+            return ViewportCapture.capture(g,preset,size,view);
+        }
         @Override public void display(Node n) { preview(n); nodes.select(n); selected=n; }
         @Override public void enter(Node group) { WorkbenchWindow.this.enter(group); }
         @Override public boolean leave() { if (scope.isEmpty()) return false; WorkbenchWindow.this.leave(); return true; }

@@ -59,7 +59,16 @@ public final class GraphEvaluator {
     }
     /** Most iterations one Repeat node may run. */
     public static final int MAX_ITERATIONS = 4096;
+    // Full position multiplicities are only needed by MCP. Keep ordinary viewport samples bounded.
+    static final ScopedValue<Boolean> INSPECT = ScopedValue.newInstance();
     public static final class Geometry {
+        final Map<Vec3i,Integer> collisions = INSPECT.isBound() ? new LinkedHashMap<>() : null;
+        final Map<Vec3i,String> sourcesAtCollision = INSPECT.isBound() ? new HashMap<>() : null;
+        void indexCollision(Vec3i p, int count, String source) {
+            if (collisions == null) return;
+            collisions.merge(p, count, Integer::sum);
+            if (source != null) sourcesAtCollision.put(p, source);
+        }
         public final Map<Vec3i,Cell> blocks = new LinkedHashMap<>();
         public final Set<Vec3i> cuts = new LinkedHashSet<>();
         public final Map<Vec3i,String> winners = new HashMap<>();
@@ -107,6 +116,7 @@ public final class GraphEvaluator {
         void recordOverlap(Vec3i p) { recordOverlap(p, null); }
         void recordOverlap(Vec3i p, String nodeName) {
             overlaps++;
+            indexCollision(p, 1, nodeName);
             if (overlapPositions.size() < MAX_OVERLAP_POSITIONS && overlapPosSet.add(p)) overlapPositions.add(p);
             if (nodeName != null && !nodeName.isBlank()
                     && (overlapNodes.containsKey(p) || overlapNodes.size() < MAX_OVERLAP_POSITIONS)) {
@@ -743,14 +753,18 @@ public final class GraphEvaluator {
         if (dest.blocks.isEmpty() && sourceName != null) dest.initialSource = sourceName;
         Map<String,String> states = stateTransform == null ? null : new HashMap<>();
         int survivingSourceOverlaps = 0;
-        for (Vec3i op : source.overlapPositions) {
+        boolean indexed = dest.collisions != null && source.collisions != null && !source.collisions.isEmpty();
+        for (Vec3i op : indexed ? source.collisions.keySet() : source.overlapPositions) {
             Vec3i moved = move.apply(op);
             if (!includes.test(moved)) continue;
-            survivingSourceOverlaps++;
-            dest.copyOverlap(moved, source.overlapNodes.get(op));
+            int events = indexed ? source.collisions.get(op) : 1;
+            String who = indexed ? source.sourcesAtCollision.get(op) : source.overlapNodes.get(op);
+            survivingSourceOverlaps += events;
+            dest.indexCollision(moved, events, who);
+            dest.copyOverlap(moved, who);
         }
         if (source.overlaps > 0) {
-            if (source.overlapPositions.size() >= source.overlaps) dest.overlaps += survivingSourceOverlaps;
+            if (indexed || source.overlapPositions.size() >= source.overlaps) dest.overlaps += survivingSourceOverlaps;
             else dest.overlaps += copyRegions ? source.overlaps : survivingSourceOverlaps;
         }
         for (var entry : source.blocks.entrySet()) {

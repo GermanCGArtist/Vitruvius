@@ -546,6 +546,8 @@ public final class AssemblyGraph {
     public List<Node> nodes = new ArrayList<>();
     public List<NetworkBox> boxes = new ArrayList<>();
     public String output;
+    /** Optional MCP inspection rules for this assembly level, saved with the document. */
+    List<GeometryAnalyzer.Rule> inspectionRules;
     public Node add(Op op, String name) {
         Node node = new Node(op, name);
         if (op==Op.ASSEMBLY || op==Op.REPEAT) {
@@ -580,6 +582,7 @@ public final class AssemblyGraph {
         copy.version = version;
         copy.layout = layout;
         copy.output = output;
+        copy.inspectionRules = inspectionRules == null ? null : new ArrayList<>(inspectionRules);
         copy.nodes = new ArrayList<>(nodes.size());
         for (Node node : nodes) copy.nodes.add(node.copy());
         copy.boxes = new ArrayList<>(boxes == null ? 0 : boxes.size());

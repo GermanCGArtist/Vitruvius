@@ -135,7 +135,7 @@ class WorkbenchToolsTest {
                 .getAsJsonObject().getAsJsonObject("result").getAsJsonArray("tools");
         Set<String> names = new HashSet<>();
         list.forEach(t -> names.add(t.getAsJsonObject().get("name").getAsString()));
-        assertEquals(Set.of("get_graph", "list_node_types", "run_script", "preview", "inspect_blocks", "level", "history", "document"), names);
+        assertEquals(Set.of("get_graph", "list_node_types", "run_script", "inspect", "preview", "inspect_blocks", "level", "history", "document"), names);
         assertTrue(list.toString().length() < 7000, "tool list costs tokens on every request: " + list.toString().length());
     }
 
@@ -399,5 +399,44 @@ class WorkbenchToolsTest {
         assertNotNull(emptyImg);
         assertFalse(Arrays.equals(fullBytes, clipBytes), "clip_y=0 must change preview PNG");
         assertEquals(64, emptyImg.getWidth());
+    }
+
+    @Test void inspectionDiffAndRulesSurviveRepeatedReads() {
+        var baseline=call("run_script","{\"script\":\"a = block\\noutput a\",\"replace\":true}");
+        assertTrue(text(baseline).contains("baseline"),text(baseline));
+        var configured=call("inspect","{\"mode\":\"add_rule\",\"rule\":{\"check\":\"connectivity\"}}");
+        assertFalse(configured.get("isError").getAsBoolean(),text(configured));
+        assertEquals(host.root.inspectionRules,host.root.copy().inspectionRules);
+        assertEquals(host.root.inspectionRules,AssemblyGraph.JSON.fromJson(
+                AssemblyGraph.JSON.toJson(host.root),AssemblyGraph.class).inspectionRules);
+        var edit=call("run_script","{\"script\":\"b = array geometry=@A step=[3,0,0] count=3\\noutput b\"}");
+        assertTrue(text(edit).contains("+2 -0 ~0"),text(edit));
+        assertTrue(text(edit).contains("FAIL connectivity"),text(edit));
+        assertTrue(text(call("inspect","{\"mode\":\"diff\",\"box\":[0,0,0,3,0,0]}")).contains("outside +1"));
+        assertTrue(text(call("inspect","{\"mode\":\"slice\",\"axis\":\"y\",\"at\":0}")).contains("0 6 oak_planks"));
+        var image=call("inspect","{\"mode\":\"semantic\",\"views\":[\"bottom\",\"front\"],\"color\":\"diff\"}");
+        assertEquals(2,image.getAsJsonArray("content").size(),text(image));
+        assertTrue(text(call("inspect","{\"mode\":\"diff\"}")).contains("+2 -0"));
+        call("inspect","{\"mode\":\"clear_rules\"}");
+        assertNull(host.root.inspectionRules);
+    }
+
+    @Test void inspectKeepsStableIssuesAndDoesNotMutateGraph() {
+        var edit=call("run_script","{\"script\":\"a = block block=minecraft:stone_brick_wall\\noutput a\",\"replace\":true}");
+        assertTrue(text(edit).contains("#1 isolated_post"),text(edit));
+        int undo=host.undo.size();
+        var sheet=call("inspect","{\"target\":\"issue:1,2\"}");
+        assertEquals(2,sheet.getAsJsonArray("content").size(),text(sheet));
+        var result=call("inspect","{\"target\":\"issue:1\"}");
+        assertEquals(2,result.getAsJsonArray("content").size(),text(result));
+        String key=text(result).split("image=")[1];
+        var repeated=call("inspect","{\"target\":\"issue:1\",\"if_same\":\""+key+"\"}");
+        assertEquals(1,repeated.getAsJsonArray("content").size());
+        assertTrue(text(repeated).contains("unchanged"));
+        assertTrue(text(call("inspect","{}")).contains("#1 isolated_post"));
+        assertEquals(undo,host.undo.size());
+        var fixed=call("run_script","{\"script\":\"set @A block=minecraft:stone\"}");
+        assertTrue(text(fixed).contains("resolved=2"),text(fixed));
+        assertTrue(call("inspect","{\"target\":\"issue:1\"}").get("isError").getAsBoolean());
     }
 }

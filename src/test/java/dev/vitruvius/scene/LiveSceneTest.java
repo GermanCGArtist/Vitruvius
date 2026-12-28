@@ -27,11 +27,12 @@ final class LiveSceneTest {
         scene.addChangeListener(() -> notifications[0]++);
         scene.batchUpdates(() -> {
             scene.putPlacement(new LivePlacement("road","road",null,cube("minecraft:stone",2,1,1),
-                    Transform.IDENTITY,true,true,0,null,List.of(),Set.of()));
+                    Transform.IDENTITY,true,true,2,null,List.of(),Set.of()));
             scene.component("road",true);
             scene.putPlacement(new LivePlacement("stripe","stripe",null,cube("minecraft:white_concrete",1,1,1),
-                    Transform.IDENTITY,true,true,2,null,List.of(),Set.of()));
-            scene.updatePlacementRules("stripe",-1,owner,List.of());
+                    Transform.IDENTITY,true,true,3,null,List.of(),Set.of()));
+            // Move the stripe from behind the road to the front. Nonpositive orders tie by UUID.
+            scene.updatePlacementRules("stripe",1,owner,List.of());
             scene.component("stripe",true);
         });
         assertEquals(1,notifications[0]);

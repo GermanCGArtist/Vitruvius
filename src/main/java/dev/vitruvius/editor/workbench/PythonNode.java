@@ -467,6 +467,10 @@ public final class PythonNode {
         out.regions.addAll(source.regions);
         out.curves.addAll(source.curves);
         out.overlaps = source.overlaps;
+        if (source.collisions != null && out.collisions != null) {
+            out.collisions.putAll(source.collisions);
+            out.sourcesAtCollision.putAll(source.sourcesAtCollision);
+        }
         for (Vec3i p : source.overlapPositions) out.copyOverlap(p, source.overlapNodes.get(p));
         source.groups.forEach((k, v) -> out.groups.put(k, new LinkedHashSet<>(v)));
         out.notes.addAll(source.notes, Placement.IDENTITY);

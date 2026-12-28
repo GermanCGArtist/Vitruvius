@@ -18,7 +18,7 @@ import java.util.zip.DeflaterOutputStream;
 public final class PreviewImage {
     private PreviewImage() {}
 
-    public enum View { ISO_SE, ISO_SW, ISO_NW, ISO_NE, TOP, FRONT, SIDE }
+    public enum View { ISO_SE, ISO_SW, ISO_NW, ISO_NE, ISO_BOTTOM_SE, ISO_BOTTOM_SW, ISO_BOTTOM_NW, ISO_BOTTOM_NE, TOP, BOTTOM, FRONT, SIDE }
 
     /** Cutaway and sign-rendering options for {@link #render(GraphEvaluator.Geometry, View, int, Options)}. */
     public record Options(Integer minY, Integer maxY, Integer clipY, boolean showSigns) {
@@ -70,9 +70,51 @@ public final class PreviewImage {
             }
         }
         if (colors.isEmpty()) return emptyPng();
+        if (signs.isEmpty()) colors=shapes(geometry,colors);
         return switch (view) {
-            case TOP, FRONT, SIDE -> flat(colors, signs, view, maxSize);
+            case TOP, BOTTOM, FRONT, SIDE -> flat(colors, signs, view, maxSize);
             default -> iso(colors, signs, view, maxSize);
+        };
+    }
+
+    /** Four samples per axis for small headless close-ups. Avoid expanding entire builds. */
+    static Map<Vec3i,Integer> shapes(GraphEvaluator.Geometry g,Map<Vec3i,Integer> colors) {
+        if (colors.size()>2048 || colors.keySet().stream().map(g.blocks::get).filter(Objects::nonNull)
+                .noneMatch(c->GeometryAnalyzer.partial(c) && !GeometryAnalyzer.type(c).endsWith("glass"))) return colors;
+        Map<Vec3i,Integer> detail=new HashMap<>();
+        for (var entry:colors.entrySet()) {
+            Vec3i p=entry.getKey();
+            var cell=g.blocks.get(p);
+            String state=cell==null?"":cell.state(), name=GeometryAnalyzer.type(cell);
+            boolean rail=GeometryAnalyzer.rail(cell), torch=name.endsWith("torch");
+            boolean slab=name.endsWith("_slab") && !state.contains("type=double");
+            boolean stairs=name.endsWith("_stairs");
+            boolean top=state.contains("half=top") || state.contains("type=top");
+            for (int x=0;x<4;x++) for (int y=0;y<4;y++) for (int z=0;z<4;z++) {
+                boolean middleX=x==1 || x==2, middleZ=z==1 || z==2;
+                if (rail && !(middleX && middleZ)) {
+                    String dir=middleX?(z==0?"north":"south"):middleZ?(x==0?"west":"east"):null;
+                    if (dir==null || !(state.contains(dir+"=true") || state.contains(dir+"=tall")
+                            || y<3 && state.contains(dir+"=low"))) continue;
+                }
+                if (torch && (x!=1 || z!=1 || y==3)) continue;
+                if ((slab || stairs) && (y>=2)!=top) {
+                    if (slab) continue;
+                    boolean raised=state.contains("facing=east")?x>=2:state.contains("facing=west")?x<2:
+                            state.contains("facing=south")?z>=2:z<2;
+                    if (!raised) continue;
+                }
+                detail.put(new Vec3i(4*p.x()+x,4*p.y()+y,4*p.z()+z),torch && y==2?0xffdd33:entry.getValue());
+            }
+        }
+        return detail;
+    }
+
+    static byte[] renderColors(Map<Vec3i,Integer> colors,View view,int size) {
+        if (colors.isEmpty()) return emptyPng();
+        return switch(view) {
+            case TOP, BOTTOM, FRONT, SIDE -> flat(colors,List.of(),view,size);
+            default -> iso(colors,List.of(),view,size);
         };
     }
 
@@ -87,6 +129,10 @@ public final class PreviewImage {
     private static Vec3i turn(Vec3i p, View view) {
         // looking from +X +Z (south-east); the other corners turn the model first
         return switch (view) {
+            case ISO_BOTTOM_SE -> new Vec3i(p.x(),-p.y(),p.z());
+            case ISO_BOTTOM_SW -> new Vec3i(p.z(),-p.y(),-p.x());
+            case ISO_BOTTOM_NE -> new Vec3i(-p.z(),-p.y(),p.x());
+            case ISO_BOTTOM_NW -> new Vec3i(-p.x(),-p.y(),-p.z());
             case ISO_SW -> new Vec3i(p.z(), p.y(), -p.x());
             case ISO_NW -> new Vec3i(-p.x(), p.y(), -p.z());
             case ISO_NE -> new Vec3i(-p.z(), p.y(), p.x());
@@ -96,6 +142,10 @@ public final class PreviewImage {
 
     private static Vec3d turnDir(Vec3d d, View view) {
         return switch (view) {
+            case ISO_BOTTOM_SE -> new Vec3d(d.x(),-d.y(),d.z());
+            case ISO_BOTTOM_SW -> new Vec3d(d.z(),-d.y(),-d.x());
+            case ISO_BOTTOM_NE -> new Vec3d(-d.z(),-d.y(),d.x());
+            case ISO_BOTTOM_NW -> new Vec3d(-d.x(),-d.y(),-d.z());
             case ISO_SW -> new Vec3d(d.z(), d.y(), -d.x());
             case ISO_NW -> new Vec3d(-d.x(), d.y(), -d.z());
             case ISO_NE -> new Vec3d(-d.z(), d.y(), d.x());
@@ -117,7 +167,8 @@ public final class PreviewImage {
         // screen: u = (x - z) * s, v = (x + z) * s / 2 - y * s
         double unitsW = dx + dz, unitsH = (dx + dz) / 2.0 + dy;
         double s = Math.min(24, (maxSize - 16) / Math.max(unitsW, unitsH));
-        s = Math.max(s, 0.25);
+        if (dx<=0 || dy<=0 || dz<=0 || unitsW<=0 || unitsH<=0)
+            throw new IllegalArgumentException("Invalid preview extent, use a smaller crop");
         int w = (int) Math.ceil(unitsW * s) + 16, h = (int) Math.ceil(unitsH * s) + 16;
         double ox = dz * s + 8, oy = dy * s + 8;
         int[] px = new int[w * h];
@@ -218,6 +269,8 @@ public final class PreviewImage {
             minD = Math.min(minD, abd[2]); maxD = Math.max(maxD, abd[2]);
         }
         int cols = maxA - minA + 1, rows = maxB - minB + 1;
+        if (cols<=0 || rows<=0 || (long)cols*rows>16_000_000L || Math.max(cols,rows)>100000)
+            throw new IllegalArgumentException("Preview extent too large, use a smaller crop");
         int s = Math.max(1, Math.min(24, (maxSize - 16) / Math.max(cols, rows)));
         int[] depth = new int[cols * rows], cell = new int[cols * rows];
         Arrays.fill(depth, Integer.MIN_VALUE);
@@ -241,6 +294,7 @@ public final class PreviewImage {
         if (!signs.isEmpty()) {
             Vec3d toCam = switch (view) {
                 case TOP -> new Vec3d(0, 1, 0);
+                case BOTTOM -> new Vec3d(0, -1, 0);
                 case FRONT -> new Vec3d(0, 0, 1);
                 default -> new Vec3d(1, 0, 0);
             };
@@ -266,6 +320,7 @@ public final class PreviewImage {
     /** Picture column, picture row (down) and depth towards the viewer. */
     private static int[] project(Vec3i p, View view) {
         return switch (view) {
+            case BOTTOM -> new int[]{p.x(), -p.z(), -p.y()};
             case TOP -> new int[]{p.x(), p.z(), p.y()};          // north up, east right
             case FRONT -> new int[]{p.x(), -p.y(), p.z()};       // from the south, looking north
             default -> new int[]{-p.z(), -p.y(), p.x()};         // SIDE: from the east, looking west

@@ -47,6 +47,11 @@ public final class WorkbenchTools {
         boolean dirty();
         /** The live preview of the window: blocks, error, whether it is updating. */
         JsonObject previewState();
+        default java.util.concurrent.CompletableFuture<byte[]> render(GraphEvaluator.Geometry g, String view, int size) {
+            return java.util.concurrent.CompletableFuture.completedFuture(
+                    PreviewImage.render(g, PreviewImage.View.valueOf(view.toUpperCase(Locale.ROOT)),size));
+        }
+        default String selectedNode() { return displayed(); }
         /** Saves under {@code name} in the document's folder (null: the open file); returns the path. */
         Path save(String name) throws Exception;
         /** Saves under {@code name} in the document's folder, replacing an existing file only when {@code overwrite} is true. */
@@ -76,9 +81,10 @@ public final class WorkbenchTools {
     public static final String INSTRUCTIONS = """
             Vitruvius Assembly Workbench: a Houdini-style node graph that builds Minecraft block structures, edited live \
             (each change one undoable step). Cheapest way to work: get_graph once, then ONE run_script per change \
-            (it can make, set, wire and delete many nodes and returns a text summary). Use preview with views or \
+            (it can make, set, wire and delete many nodes and returns a text summary). Read new issues, then inspect by ID only if needed. Use preview with views or \
             run_script image=true only when you must see it; inspect_blocks gives exact blocks as text. Blocks, Y up.""";
 
+    private final Inspection inspection = new Inspection();
     private final java.util.function.Supplier<Host> hosts;
 
     public WorkbenchTools(Host host) { this(() -> host); }
@@ -103,17 +109,27 @@ public final class WorkbenchTools {
                 + "parameters with defaults and allowed values.",
                 schema(str("type", "A node type, such as ARRAY or 'shape generator'", false)), this::nodeTypes));
         server.add(new Tool("run_script", "Build or change the graph with a graph script, as ONE undoable step. Prefer one script per "
-                + "change over many calls. Returns a short text summary (blocks, size, errors), no image unless image=true.\n" + SCRIPT_HELP,
-                schema(str("script", "The script", true), bool("evaluate", "Evaluate and summarize the result; default true", false),
+                + "change. Example: a = block block=minecraft:stone; output a. Use list_node_types type=script for syntax.",
+                schema(str("script", "The script", true), bool("detail","Full log and summary",false), bool("evaluate", "Evaluate and summarize the result; default true", false),
                         bool("image", "Also render an isometric PNG (costs many tokens); default false", false),
                         bool("replace", "Clear the open level first, replacing it in one undo step; default false", false)),
                 this::runScript));
+        server.add(new Tool("inspect","Spatial checks and close-ups. Text by default. See docs/inspection.md.",
+                schema(str("target","displayed, selection, node:name, group:name, issue:ID[,ID...], last_edit or player",false),
+                        str("mode","diagnostics, groups, query, slice, profile, diff, semantic, render, rules, add_rule, clear_rules",false),
+                        obj("rule","{check:continuity|connectivity|interior|clearance|intersection|orientation|symmetry|floating|overlaps,group?,other?,min?,max?,facing?}",false),
+                        arr("box","Inclusive [x0,y0,z0,x1,y1,z1]",false),str("axis","Slice normal x/y/z",false),
+                        num("at","Slice coordinate",false),num("offset","Skip findings or runs",false),
+                        arr("views","1-4 presets or yaw,pitch in degrees",false),num("size","Sheet pixels, default 384",false),
+                        str("if_same","Prior image ID to suppress unchanged PNG",false),
+                        str("color","material, overlaps, groups, diff",false)),this::inspect));
         server.add(new Tool("preview", "Evaluates a node (default: the displayed one): text summary with block count, bounds, "
                 + "most used blocks, errors pinned to the failing node. Images only when 'views' is given (they cost many tokens).",
                 schema(str("node", "Node ID or name; default the displayed node", false),
-                        arr("views", "Render these as PNG: iso_se, iso_sw, iso_nw, iso_ne, top, front, side", false),
+                        arr("views", "Render these as PNG: iso_se, iso_sw, iso_nw, iso_ne, top, bottom, front, side", false),
                         num("size", "Longer image side in pixels, 128..1024; default 384", false),
                         bool("detail", "Add time and blocks per node", false),
+                        arr("box","Inclusive XYZ crop",false),
                         num("clip_y", "Cutaway max Y (inclusive)", false),
                         num("min_y", "Cutaway min Y (inclusive)", false),
                         num("max_y", "Cutaway max Y (inclusive)", false)), this::preview));
@@ -194,6 +210,7 @@ public final class WorkbenchTools {
 
     private Result nodeTypes(JsonObject a) {
         String type = str(a, "type");
+        if ("script".equalsIgnoreCase(type)) return Result.ok(SCRIPT_HELP);
         if (type == null) {
             StringBuilder out = new StringBuilder();
             for (Op op : Op.values()) {
@@ -238,7 +255,7 @@ public final class WorkbenchTools {
 
     // ------------------------------------------------------------------ editing
 
-    private Result runScript(JsonObject a) throws Exception {
+    private synchronized Result runScript(JsonObject a) throws Exception {
         String script = require(a, "script");
         boolean replace = bool(a, "replace");
         GraphScript.Outcome[] outcome = new GraphScript.Outcome[1];
@@ -261,7 +278,16 @@ public final class WorkbenchTools {
         if (error != null) return Result.fail(error + "\nNothing was changed.");
         StringBuilder out = new StringBuilder("OK: ").append(String.join("; ", outcome[0].log()));
         if (hasVal(a, "evaluate") && !a.get("evaluate").getAsBoolean()) return Result.ok(out.toString());
-        Evaluated e = evaluate(snapshot(null), false);
+        Snapshot snap=snapshot(null);
+        Evaluated e = evaluate(snap, false);
+        if (e.geometry()!=null && e.summary().has("blocks")) {
+            String changes=inspection.update(host().call(()->host().root()),snap,e.geometry(),true);
+            if (!bool(a,"detail")) {
+                if (out.length()>240) out=new StringBuilder("OK: "+outcome[0].log().size()+" operations");
+                for (String key:List.of("most_used","groups","ms","handles","size")) e.summary().remove(key);
+            }
+            out.append('\n').append(changes);
+        }
         out.append('\n').append(flat(e.summary()));
         if (!bool(a, "image") || e.geometry() == null) return Result.ok(out.toString());
         return new Result(out.toString(), false, List.of(PreviewImage.render(e.geometry(), PreviewImage.View.ISO_SE, 384)));
@@ -387,7 +413,8 @@ public final class WorkbenchTools {
         GraphEvaluator.Geometry geometry = null;
         long start = System.nanoTime();
         try {
-            Object value = evaluator.evaluate(s.nodeId());
+            GraphEvaluator target=evaluator;
+            Object value = ScopedValue.where(GraphEvaluator.INSPECT,true).call(()->target.evaluate(s.nodeId()));
             o.addProperty("ms", (System.nanoTime() - start) / 1_000_000);
             if (value instanceof GraphEvaluator.Geometry geo) {
                 geometry = geo;
@@ -399,12 +426,12 @@ public final class WorkbenchTools {
                     o.addProperty("size", xyz(new Vec3i(b.maxExclusive().x() - b.min().x(), b.maxExclusive().y() - b.min().y(), b.maxExclusive().z() - b.min().z())));
                 }
                 if (geo.overlaps > 0) o.addProperty("overlaps", geo.overlaps);
-                if (!geo.overlapPositions.isEmpty()) {
+                if ((detail || geo.overlapPositions.size()<=3) && !geo.overlapPositions.isEmpty()) {
                     JsonArray ops = new JsonArray();
                     geo.overlapPositions.stream().limit(32).forEach(p -> ops.add(p.x() + "," + p.y() + "," + p.z()));
                     o.add("overlap_positions", ops);
                 }
-                if (!geo.overlapNodes.isEmpty()) {
+                if ((detail || geo.overlapNodes.size()<=3) && !geo.overlapNodes.isEmpty()) {
                     JsonObject on = new JsonObject();
                     geo.overlapNodes.entrySet().stream().limit(16)
                             .forEach(e -> on.addProperty(e.getKey().x() + "," + e.getKey().y() + "," + e.getKey().z(), e.getValue()));
@@ -414,7 +441,7 @@ public final class WorkbenchTools {
                 if (!geo.notes.guides.isEmpty()) o.addProperty("guides", geo.notes.guides.size());
                 if (!geo.notes.handles.isEmpty()) {
                     JsonArray handles = new JsonArray();
-                    geo.notes.handles.stream().limit(40).forEach(h -> {
+                    geo.notes.handles.stream().limit(detail?40:4).forEach(h -> {
                         String why = new HandleDrag(s.root(), h).problem();
                         handles.add(h.id + " " + h.kind.name().toLowerCase(Locale.ROOT) + (why == null ? "" : " (disabled: " + why + ")"));
                     });
@@ -422,7 +449,7 @@ public final class WorkbenchTools {
                 }
                 if (!geo.notes.diagnostics.isEmpty()) {
                     JsonArray problems = new JsonArray();
-                    Diagnostic.lines(geo, s.root()).stream().limit(40).forEach(problems::add);
+                    Diagnostic.lines(geo, s.root()).stream().distinct().limit(detail?40:5).forEach(problems::add);
                     o.add("problems", problems);
                     o.addProperty("placement_blocked", Diagnostic.blockReason(geo) != null);
                 }
@@ -482,6 +509,134 @@ public final class WorkbenchTools {
         return new Evaluated(o, geometry);
     }
 
+    private static Box clip(JsonObject a) {
+        if (!hasVal(a,"box")) return null;
+        int[] v=intArray(a,"box",6);
+        Vec3i lo=new Vec3i(v[0],v[1],v[2]), hi=new Vec3i(v[3],v[4],v[5]);
+        for (int i=0;i<3;i++) if (lo.get(i)>hi.get(i) || hi.get(i)==Integer.MAX_VALUE)
+            throw new IllegalArgumentException("Invalid inclusive box");
+        return new Box(lo,hi.add(GeometryAnalyzer.ONE));
+    }
+
+    private static GeometryAnalyzer.Rule rule(JsonObject a) {
+        if (!hasVal(a,"rule")) throw new IllegalArgumentException("rule is required");
+        JsonObject r=a.getAsJsonObject("rule");
+        return new GeometryAnalyzer.Rule(require(r,"check"),str(r,"group"),str(r,"other"),
+                hasVal(r,"min")?intVal(r,"min"):3,hasVal(r,"max")?r.get("max").getAsDouble():0.1,str(r,"facing"));
+    }
+
+    private static String automaticView(GeometryAnalyzer.Issue finding) {
+        return finding.kind().startsWith("floating")?"side":finding.kind().startsWith("overlap")?"iso_se":"top";
+    }
+
+    private synchronized Result inspect(JsonObject a) throws Exception {
+        String target=Objects.requireNonNullElse(str(a,"target"),"displayed");
+        boolean issue=target.startsWith("issue:");
+        String mode=Objects.requireNonNullElse(str(a,"mode"),issue || target.equals("player") || hasVal(a,"views")?"render":"diagnostics");
+        if (mode.equals("rules")) return host().call(()->Result.ok(AssemblyGraph.JSON.toJson(
+                Objects.requireNonNullElse(host().level().inspectionRules,List.of()))));
+        if (mode.equals("add_rule") || mode.equals("clear_rules")) {
+            GeometryAnalyzer.Rule setting=mode.equals("add_rule")?rule(a):null;
+            String error=host().call(()->host().edit("Inspection rules",()->{
+                AssemblyGraph g=host().level();
+                if (setting==null) g.inspectionRules=null;
+                else {
+                    if (g.inspectionRules==null) g.inspectionRules=new ArrayList<>();
+                    if (g.inspectionRules.size()>=16) throw new IllegalArgumentException("Maximum 16 rules per level");
+                    if (!g.inspectionRules.contains(setting)) g.inspectionRules.add(setting);
+                }
+            }));
+            return error==null?Result.ok("OK"):Result.fail(error);
+        }
+        String node=target.startsWith("node:")?target.substring(5):target.equals("selection")?host().call(()->host().selectedNode()):null;
+        if (node==null && !issue && !target.startsWith("group:") && !Set.of("displayed","last_edit","player").contains(target))
+            return Result.fail("Unknown target "+target);
+        Snapshot s=snapshot(node);
+        Evaluated e=evaluate(s,false);
+        GraphEvaluator.Geometry g=e.geometry();
+        if (g==null || !e.summary().has("blocks")) return Result.fail(flat(e.summary()));
+        Inspection state=node==null?inspection:new Inspection();
+        state.update(host().call(()->host().root()),s,g,false);
+        int offset=Math.clamp(Objects.requireNonNullElse(optInt(a,"offset"),0),0,10000000);
+        Box b=clip(a);
+        String preset=target.equals("player")?"player":"iso_se";
+        Box focus=null;
+        if (issue && target.contains(",")) {
+            String[] ids=target.substring(6).split(",",-1);
+            if (ids.length>4 || !mode.equals("render") || hasVal(a,"views") || b!=null || hasVal(a,"color"))
+                return Result.fail("Use 2-4 issue IDs in render mode with automatic views and crops");
+            int tile=Math.clamp(Objects.requireNonNullElse(optInt(a,"size"),512),256,1536)/2;
+            List<byte[]> images=new ArrayList<>();
+            List<String> labels=new ArrayList<>();
+            for (String id:ids) {
+                var finding=state.issues.get(Integer.parseInt(id.trim()));
+                if (finding==null) return Result.fail("Issue no longer active. Run inspect.");
+                String view=automaticView(finding);
+                var region=Inspection.crop(g,GeometryAnalyzer.expand(finding.box(),3));
+                images.add(host().call(()->host().render(region,view,tile)).get(30,java.util.concurrent.TimeUnit.SECONDS));
+                labels.add("#"+id+" "+view);
+            }
+            return imageResult(a,String.join(", ",labels),InspectionImages.sheet(images,labels,tile));
+        }
+        if (issue) {
+            var finding=state.issues.get(Integer.parseInt(target.substring(6)));
+            if (finding==null) return Result.fail("Issue no longer active. Run inspect.");
+            focus=GeometryAnalyzer.expand(finding.box(),3);
+            preset=automaticView(finding);
+        } else if (target.startsWith("group:")) {
+            Set<Vec3i> group=g.groups.get(target.substring(6));
+            if (group==null || group.isEmpty()) return Result.fail("Unknown or empty group");
+            focus=GeometryAnalyzer.box(group);
+        } else if (target.equals("last_edit")) {
+            if (state.delta==null || state.delta.box()==null) return Result.fail("No changed blocks since baseline");
+            focus=GeometryAnalyzer.expand(state.delta.box(),1);
+        }
+        if (focus!=null) b=b==null?focus:focus.intersect(b).orElseThrow(()->new IllegalArgumentException("Crop misses target"));
+        switch (mode) {
+            case "diagnostics": return Result.ok(state.list(b,offset));
+            case "groups": {
+                StringJoiner rows=new StringJoiner("\n");
+                g.groups.entrySet().stream().skip(offset).limit(20).forEach(entry->rows.add(entry.getKey()+" "+entry.getValue().size()
+                        +" "+GeometryAnalyzer.bounds(GeometryAnalyzer.box(entry.getValue()))));
+                return Result.ok("groups="+g.groups.size()+"\n"+rows);
+            }
+            case "query": return Result.ok(rule(a).report(g,b,List.copyOf(state.issues.values())));
+            case "diff": return state.previous==null?Result.fail("No prior evaluation"):
+                    Result.ok(b==null?state.delta.toString():"outside "+GeometryAnalyzer.diff(state.previous,g,b));
+            case "slice","profile": return Result.ok(Inspection.slice(g,b,Objects.requireNonNullElse(str(a,"axis"),
+                    mode.equals("profile")?"z":"y"),optInt(a,"at"),offset));
+            case "semantic","render": break;
+            default: return Result.fail("Unknown mode "+mode);
+        }
+        int size=Math.clamp(Objects.requireNonNullElse(optInt(a,"size"),384),128,1536);
+        List<String> views=hasVal(a,"views")?strings(a,"views"):List.of(preset);
+        if (views.isEmpty() || views.size()>4) return Result.fail("Provide 1 to 4 views");
+        String color=Objects.requireNonNullElse(str(a,"color"),"material");
+        boolean semantic=mode.equals("semantic") || !color.equals("material");
+        GraphEvaluator.Geometry crop=Inspection.crop(g,b);
+        if (crop.blocks.isEmpty() && !color.equals("diff")) return Result.fail("Empty crop");
+        int tile=views.size()==1?size:size/2;
+        List<byte[]> images=new ArrayList<>();
+        String legend="";
+        if (semantic) {
+            var painted=InspectionImages.colors(state,crop,b,color);
+            legend=painted.legend();
+            var shaped=PreviewImage.shapes(crop,painted.colors());
+            for (String view:views) images.add(PreviewImage.renderColors(shaped,PreviewImage.View.valueOf(view.toUpperCase(Locale.ROOT)),tile));
+        } else {
+            for (String view:views) images.add(host().call(()->host().render(crop,view,tile)).get(30,java.util.concurrent.TimeUnit.SECONDS));
+        }
+        return imageResult(a,String.join(", ",views)+" "+GeometryAnalyzer.bounds(b==null?crop.bounds():b)+legend,
+                InspectionImages.sheet(images,views,tile));
+    }
+
+    private static Result imageResult(JsonObject args,String label,byte[] image) throws Exception {
+        byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(image);
+        String id=HexFormat.of().formatHex(digest,0,8);
+        if (id.equals(str(args,"if_same"))) return Result.ok(label+" unchanged "+id);
+        return new Result(label+" image="+id,false,List.of(image));
+    }
+
     private Result preview(JsonObject a) throws Exception {
         Snapshot s = snapshot(str(a, "node"));
         Evaluated e = evaluate(s, bool(a, "detail"));
@@ -496,7 +651,7 @@ public final class WorkbenchTools {
             PreviewImage.View view;
             try { view = PreviewImage.View.valueOf(v.trim().toUpperCase(Locale.ROOT)); }
             catch (IllegalArgumentException x) { throw new IllegalArgumentException("Unknown view " + v + "; use " + Arrays.toString(PreviewImage.View.values())); }
-            images.add(PreviewImage.render(e.geometry(), view, Math.clamp(size, 128, 1024), opts));
+            images.add(PreviewImage.render(Inspection.crop(e.geometry(),clip(a)), view, Math.clamp(size, 128, 1024), opts));
         }
         return new Result(flat(e.summary()) + "\nimages: " + String.join(", ", views) + " (iso_se looks from south-east: +X right-down, +Z left-down)", false, images);
     }
@@ -533,7 +688,8 @@ public final class WorkbenchTools {
         Integer requestedY = optInt(a, "y");
 
         Snapshot s = snapshot(str(a, "node"));
-        Evaluated e = evaluate(s, false);
+        Evaluated e = evaluate(s, true);
+        e.summary().remove("per_node");
         GraphEvaluator.Geometry geo = e.geometry();
         if (geo == null) return Result.ok(flat(e.summary()));
 
@@ -718,14 +874,18 @@ public final class WorkbenchTools {
             o.addProperty("overlaps", 0);
         } else {
             List<Vec3i> scopedOverlaps = new ArrayList<>();
-            for (Vec3i p : geo.overlapPositions) {
-                if (scope.contains(p)) scopedOverlaps.add(p);
+            boolean indexed=geo.collisions!=null && !geo.collisions.isEmpty();
+            int events=0;
+            for (Vec3i p : indexed?geo.collisions.keySet():geo.overlapPositions) {
+                if (!scope.contains(p)) continue;
+                events+=indexed?geo.collisions.get(p):1;
+                if (scopedOverlaps.size()<32) scopedOverlaps.add(p);
             }
-            o.addProperty("overlaps", scopedOverlaps.size());
-            if (geo.overlapPositions.size() >= GraphEvaluator.Geometry.MAX_OVERLAP_POSITIONS) {
+            o.addProperty("overlaps", events);
+            if (!indexed && geo.overlapPositions.size() >= GraphEvaluator.Geometry.MAX_OVERLAP_POSITIONS) {
                 o.addProperty("overlap_positions_capped", true);
             }
-            if (geo.overlaps != scopedOverlaps.size()) {
+            if (geo.overlaps != events) {
                 o.addProperty("geometry_overlaps", geo.overlaps);
             }
             if (!scopedOverlaps.isEmpty()) {
@@ -734,7 +894,7 @@ public final class WorkbenchTools {
                 o.add("overlap_positions", ops);
                 JsonObject on = new JsonObject();
                 for (Vec3i p : scopedOverlaps) {
-                    String who = geo.overlapNodes.get(p);
+                    String who = indexed?geo.sourcesAtCollision.get(p):geo.overlapNodes.get(p);
                     if (who != null) {
                         on.addProperty(p.x() + "," + p.y() + "," + p.z(), who);
                         if (on.size() >= 16) break;

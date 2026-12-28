@@ -55,8 +55,9 @@ every answer on each request. The cheapest way to build is one `run_script` call
 |---|---|
 | `get_graph` | Header (document, level, displayed node, preview state) and one text line per node, or `format="script"` to dump a runnable GraphScript (including subnets and Python code blocks) |
 | `list_node_types` | Every node type with its sockets, one line each; with `type`, its parameters, defaults and allowed values |
-| `run_script` | A graph script (below): make, set, wire and delete many nodes at once, one undo step. Answers with a short text summary (blocks, size, errors); `image=true` adds a rendered PNG, `evaluate=false` skips the summary |
-| `preview` | Text summary of a node: blocks, bounds, most used blocks, errors pinned to the failing node. Pass `views` (isometric from any corner, top, front, side) to get PNG images, `detail` for time per node |
+| `run_script` | A graph script (below): make, set, wire and delete many nodes at once, one undo step. Answers with a short text summary (blocks, bounds, changes, new issues and errors); `image=true` adds a rendered PNG, `evaluate=false` skips the summary |
+| `inspect` | [Spatial inspection](../inspection.md) with checks, saved rules, slices, edit diffs and cropped Minecraft renders |
+| `preview` | Text summary of a node: blocks, bounds, most used blocks, errors pinned to the failing node. Pass `views` (isometric from any corner, top, bottom, front, side) to get PNG images, `detail` for time per node |
 | `inspect_blocks` | Exact blocks: a text map of one layer with a legend, or the blocks in a box |
 | `level` | `enter` a group node to edit its subnet, or `up` to leave |
 | `history` | `undo` or `redo` |

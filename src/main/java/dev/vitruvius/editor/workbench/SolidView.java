@@ -205,6 +205,11 @@ final class SolidView {
     private float lastW, lastH;
 
     /** The camera as text, for the in-game self-test. */
+    FaceSet.Camera captureAngle() { return new FaceSet.Camera(yaw,pitch); }
+    FaceSet.Eye captureEye() { return perspective ? new FaceSet.Eye(eyeX,eyeY,eyeZ,yaw,pitch,tanX,tanY) : null; }
+    double[] captureFrame() {
+        return new double[]{u(centerX,centerZ),v(centerX,centerY,centerZ),lastW/scale,lastH/scale};
+    }
     String state() { return String.format(java.util.Locale.ROOT,"%.3f %.3f %.3f %.3f %.3f %.3f",centerX,centerY,centerZ,pixels,yaw,pitch)+(perspective?" persp":""); }
 
     /** Rasterize the current camera projection for a library thumbnail. */
