@@ -41,6 +41,7 @@ public final class ThumbnailCache {
         volatile SoftReference<ThumbFile.Thumb> thumbRef;
         volatile boolean loading;
         volatile boolean failed;
+        volatile String failureReason;
         GpuTexture tex;
         GpuTextureView view;
         long texId;
@@ -57,6 +58,10 @@ public final class ThumbnailCache {
 
         public boolean failed() {
             return failed;
+        }
+
+        public String failureReason() {
+            return failureReason;
         }
 
         public boolean ready() {
@@ -146,20 +151,39 @@ public final class ThumbnailCache {
         }
     }
 
+    /** Invalidates cached thumbnail and failure entries for a file so the next request reloads it. */
+    public synchronized void invalidate(Path file) {
+        if (file == null) return;
+        keyCache.remove(file);
+        entries.entrySet().removeIf(en -> file.equals(en.getValue().file) || en.getKey().startsWith("url:" + file + "#"));
+    }
+
     private void load(Entry e) {
         try {
             Path cached = cacheDir.resolve(e.key + ".vthumb");
             ThumbFile.Thumb t = ThumbFile.read(cached);
             if (t == null) {
                 try {
-                    t = make(e.file);
+                    if (e.file.toString().toLowerCase(java.util.Locale.ROOT).endsWith(".lasm")) {
+                        var res = dev.vitruvius.editor.workbench.AssetLibraryPanel.thumbnailResult(e.file);
+                        if (!res.ok()) {
+                            e.failureReason = res.reason();
+                            e.failed = true;
+                            return;
+                        }
+                        t = res.thumb();
+                    } else {
+                        t = make(e.file);
+                    }
                     ThumbFile.write(cached, t);
                 } catch (Throwable ex) {
                     LOG.debug("[vitruvius] no thumbnail for {}: {}", e.file, ex.toString());
+                    e.failureReason = ex.getMessage();
                     e.failed = true;
                     return;
                 }
             }
+            e.failureReason = null;
             e.info = t.info();
             e.thumbRef = new SoftReference<>(t);
         } finally {

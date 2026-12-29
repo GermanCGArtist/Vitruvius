@@ -167,7 +167,8 @@ public final class ProceduralAssets {
             assembly.extra.add("asset", meta);
             packageSources(assembly.graph, base, staging, staging, new HashMap<>());
             AssemblyIo.write(assembly, staging.resolve(DEFINITION));
-            Files.write(staging.resolve(PREVIEW), png);
+            byte[] normalizedPng = dev.vitruvius.editor.assets.ThumbnailPolicy.normalizeForWrite(png);
+            Files.write(staging.resolve(PREVIEW), normalizedPng);
             if (server) {
                 var player = Minecraft.getInstance().player;
                 var client = LiskovSyncClient.get();

@@ -117,7 +117,7 @@ public final class AssetLibraryPanel {
         float thumbSize = 38 * sc;
         ImDrawList dl = ImGui.getWindowDrawList();
         for (var entry : entries) {
-            if (!entry.name().toLowerCase(Locale.ROOT).contains(query)) continue;
+            if (!dev.vitruvius.editor.assets.CatalogUtils.matchesSearch(entry.name(), query)) continue;
             ImGui.pushID(entry.file().toString());
             var image = thumbnails.remote(entry.file() + "#" + entry.revision(), () -> thumbnail(entry));
             long texture = thumbnails.texture(image);
@@ -159,7 +159,10 @@ public final class AssetLibraryPanel {
             }
             if (hot && !authoring) {
                 Vec3i known = GhostPreviewCache.shared().knownSize(entry.file());
-                String tip = entry.name() + (known != null ? " (" + known.x() + "×" + known.y() + "×" + known.z() + ")" : "")
+                var badge = dev.vitruvius.editor.assets.CatalogUtils.classifyBadge(session.schematicsDir(), entry.file(), server);
+                String dims = known != null ? " (" + known.x() + "×" + known.y() + "×" + known.z() + ")" : "";
+                String tip = dev.vitruvius.editor.assets.CatalogUtils.buildTooltip(
+                        entry.name() + dims, entry.file().getFileName().toString(), badge, image == null ? null : image.failureReason())
                         + "\nDrag into the viewport to place (R rotate · M mirror · Esc cancel)";
                 ImGui.setTooltip(tip);
             }
@@ -219,29 +222,47 @@ public final class AssetLibraryPanel {
         return thumbnail(entry.file());
     }
 
-    public static ThumbFile.Thumb thumbnail(Path file) {
+    public static dev.vitruvius.editor.assets.ThumbnailPolicy.ReadResult thumbnailResult(Path file) {
+        if (file == null) return dev.vitruvius.editor.assets.ThumbnailPolicy.ReadResult.failure("Missing assembly path");
         String name = file.getFileName().toString();
-        Path preview = file.resolveSibling(name.substring(0,name.length()-5)+".png");
-        if (!Files.isRegularFile(preview)) preview = file.resolveSibling(ProceduralAssets.PREVIEW);
-        try {
-            // Generated previews are small PNGs. Check dimensions before allocating the raster.
-            if (Files.size(preview) > 2_000_000) return null;
-            try (var input = javax.imageio.ImageIO.createImageInputStream(preview.toFile())) {
-                if (input == null) return null;
-                var reader = javax.imageio.ImageIO.getImageReadersByFormatName("png").next();
-                try {
-                    reader.setInput(input);
-                    int w = reader.getWidth(0), h = reader.getHeight(0);
-                    if (w < 1 || h < 1 || w > 384 || h > 384) return null;
-                    var image = reader.read(0);
-                    return new ThumbFile.Thumb(new ThumbFile.Info(name, "", "", 0, 0, 0, 0),
-                            w, h, image.getRGB(0, 0, w, h, null, 0, w));
-                } finally {
-                    reader.dispose();
-                }
-            }
-        } catch (IOException | RuntimeException e) {
-            return null;
+        boolean isDedicated = name.equalsIgnoreCase(ProceduralAssets.DEFINITION);
+        Path primary = name.length() > 5 && name.toLowerCase(Locale.ROOT).endsWith(".lasm")
+                ? file.resolveSibling(name.substring(0, name.length() - 5) + ".png")
+                : file.resolveSibling(name + ".png");
+        String primaryErr = null;
+        if (Files.isRegularFile(primary)) {
+            var res = dev.vitruvius.editor.assets.ThumbnailPolicy.readPng(primary, name);
+            if (res.ok()) return res;
+            primaryErr = res.reason();
         }
+        Path shared = file.resolveSibling(ProceduralAssets.PREVIEW);
+        boolean allowShared = isDedicated || countLasmSiblings(file.getParent()) <= 1;
+        if (Files.isRegularFile(shared)) {
+            if (allowShared) {
+                var res = dev.vitruvius.editor.assets.ThumbnailPolicy.readPng(shared, name);
+                if (res.ok()) return res;
+                return dev.vitruvius.editor.assets.ThumbnailPolicy.ReadResult.failure(
+                        primaryErr != null ? primaryErr + "; fallback: " + res.reason() : res.reason());
+            }
+            return dev.vitruvius.editor.assets.ThumbnailPolicy.ReadResult.failure(
+                    primaryErr != null ? primaryErr + "; shared preview.png not used for multiple loose assemblies"
+                            : "Shared preview.png not used for multiple loose assemblies");
+        }
+        return dev.vitruvius.editor.assets.ThumbnailPolicy.ReadResult.failure(
+                primaryErr != null ? primaryErr : "Missing preview PNG");
+    }
+
+    public static int countLasmSiblings(Path dir) {
+        if (dir == null || !Files.isDirectory(dir)) return 0;
+        try (var stream = Files.list(dir)) {
+            return (int) stream.filter(p -> Files.isRegularFile(p)
+                    && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".lasm")).count();
+        } catch (IOException | RuntimeException e) {
+            return 0;
+        }
+    }
+
+    public static ThumbFile.Thumb thumbnail(Path file) {
+        return thumbnailResult(file).thumb();
     }
 }

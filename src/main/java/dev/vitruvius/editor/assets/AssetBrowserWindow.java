@@ -57,6 +57,7 @@ public final class AssetBrowserWindow {
     private static final ImBoolean PREVIEW_OPEN = new ImBoolean(false);
 
     private static ThumbnailCache cache;
+    private static PreviewRegenerator.Job regenJob;
     private static boolean online;
     private static final java.util.EnumMap<dev.vitruvius.editor.view.Workspaces.Kind, BrowserState> views =
             new java.util.EnumMap<>(dev.vitruvius.editor.view.Workspaces.Kind.class);
@@ -173,6 +174,17 @@ public final class AssetBrowserWindow {
             if (ImGui.smallButton("Refresh##library")) {
                 listedKey = "";
                 if (serverLibrary) dev.vitruvius.editor.workbench.ProceduralAssets.downloadServerAssets();
+            }
+            ImGui.sameLine();
+            if (regenJob != null && regenJob.running()) {
+                ImGui.textUnformatted("Previews " + regenJob.done() + "/" + regenJob.total());
+                ImGui.sameLine();
+                if (ImGui.smallButton("Cancel##regen")) regenJob.cancel();
+            } else if (ImGui.smallButton("Regenerate missing")) {
+                List<Path> lasmTargets = listed.stream()
+                        .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".lasm"))
+                        .toList();
+                regenJob = PreviewRegenerator.start(lasmTargets, false, cache(s));
             }
             refresh(s);
             // ---- top: path, search, size
@@ -291,7 +303,7 @@ public final class AssetBrowserWindow {
                     metadata.put(p,info);
                     name += " " + info.name;
                 }
-                if (name.toLowerCase(Locale.ROOT).contains(q)) files.add(p);
+                if (CatalogUtils.matchesSearch(name, q)) files.add(p);
             });
         } catch (IOException | RuntimeException e) {
             // a folder that went away: show nothing
@@ -346,15 +358,37 @@ public final class AssetBrowserWindow {
             String name = p.getFileName().toString();
             int dot = name.lastIndexOf('.');
             String label = assembly ? definitions.get(p).name : dot > 0 ? name.substring(0, dot) : name;
-            dl.pushClipRect(x, y + tile, x + tile, y + tile + fh + 4 * sc, true);
-            dl.addText(x + 2 * sc, y + tile + 2 * sc, Ui.c(hot ? MubTheme.FG : MubTheme.DIM), label);
+            CatalogUtils.SourceBadge badge = CatalogUtils.classifyBadge(s.schematicsDir(), p, serverLibrary);
+            int maxChars = Math.max(6, (int) (tile / Math.max(6f, 6.2f * sc)));
+            String shownLabel = CatalogUtils.clipLabel(label, maxChars);
+            dl.pushClipRect(x, y, x + tile, y + tile, true);
+            MubTheme.push(MubTheme.small());
+            float bw = ImGui.calcTextSizeX(badge.label) + 6 * sc;
+            float bh = ImGui.getFontSize() + 2 * sc;
+            dl.addRectFilled(x + 2 * sc, y + 2 * sc, x + 2 * sc + bw, y + 2 * sc + bh, Ui.c(0x101418, 0.82f), 2 * sc);
+            dl.addText(x + 5 * sc, y + 3 * sc, Ui.c(badge.color), badge.label);
+            ImGui.popFont();
             dl.popClipRect();
-            if (assembly && hot) ImGui.setTooltip(rel + "\nDrag to link assembly");
-            else if (hot && e != null && e.info() != null) {
+            dl.pushClipRect(x, y + tile, x + tile, y + tile + fh + 4 * sc, true);
+            dl.addText(x + 2 * sc, y + tile + 2 * sc, Ui.c(hot ? MubTheme.FG : MubTheme.DIM), shownLabel);
+            dl.popClipRect();
+            if (assembly && hot) {
+                ImGui.setTooltip(CatalogUtils.buildTooltip(label, rel, badge, e == null ? null : e.failureReason())
+                        + "\nDrag to link assembly · Right-click to regenerate preview");
+            } else if (hot && e != null && e.info() != null) {
                 var info = e.info();
-                ImGui.setTooltip(info.name() + "\n" + info.sizeText() + ", " + info.blocks() + " blocks"
+                ImGui.setTooltip(CatalogUtils.buildTooltip(info.name(), rel, badge, null)
+                        + "\n" + info.sizeText() + ", " + info.blocks() + " blocks"
                         + (info.author().isBlank() || info.author().equals("Unknown") ? "" : "\nby " + info.author())
-                        + "\n" + rel + "\n\nDrag into the view to place it, double-click for a 3D preview");
+                        + "\n\nDrag into the view to place it, double-click for a 3D preview");
+            } else if (hot && e != null && e.failed()) {
+                ImGui.setTooltip(CatalogUtils.buildTooltip(label, rel, badge, e.failureReason()));
+            }
+            if (assembly && ImGui.beginPopupContextItem("tile_ctx")) {
+                if (ImGui.menuItem("Regenerate preview")) {
+                    regenJob = PreviewRegenerator.start(List.of(p), true, c);
+                }
+                ImGui.endPopup();
             }
             boolean inspect = workspace == dev.vitruvius.editor.view.Workspaces.Kind.ASSETS
                     ? clicked && dragging == null : hot && ImGui.isMouseDoubleClicked(0);

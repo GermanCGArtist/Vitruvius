@@ -34,10 +34,30 @@ public final class ThumbFile {
 
     public record Thumb(Info info, int width, int height, int[] argb) {}
 
-    /** The cache key of a schematic file as it is now. */
+    /** The cache key of a schematic or assembly file as it is now. */
     public static String key(Path file) throws IOException {
         long size = Files.size(file), mtime = Files.getLastModifiedTime(file).toMillis();
-        return key(file.toAbsolutePath().normalize().toString(), size, mtime);
+        String base = file.toAbsolutePath().normalize().toString();
+        String lower = base.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".lasm")) {
+            String name = file.getFileName().toString();
+            Path primary = file.resolveSibling(name.substring(0, name.length() - 5) + ".png");
+            Path shared = file.resolveSibling("preview.png");
+            String pSig = fileSig(primary);
+            String sSig = fileSig(shared);
+            int siblings = dev.vitruvius.editor.workbench.AssetLibraryPanel.countLasmSiblings(file.getParent());
+            return key(base + "|p=" + pSig + "|s=" + sSig + "|sib=" + (siblings > 1 ? 2 : siblings), size, mtime);
+        }
+        return key(base, size, mtime);
+    }
+
+    private static String fileSig(Path p) {
+        if (p == null || !Files.isRegularFile(p)) return "-";
+        try {
+            return Files.size(p) + "@" + Files.getLastModifiedTime(p).toMillis();
+        } catch (IOException e) {
+            return "err";
+        }
     }
 
     static String key(String path, long size, long mtime) {
