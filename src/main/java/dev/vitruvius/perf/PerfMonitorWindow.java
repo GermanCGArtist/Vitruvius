@@ -142,16 +142,18 @@ public final class PerfMonitorWindow implements UiLayer {
     private void drawTopBar(PerfMonitor pm, float sc) {
         PerfMonitor.MemorySnapshot mem = pm.memorySnapshot();
         double vitMs = pm.avgVitruviusFrameMs();
+        double otherMs = pm.otherFrameMs();
         double budgetPct = (vitMs / 16.6667) * 100.0;
 
-        ImGui.text(String.format(Locale.ROOT, "FPS %.0f  |  Frame %.1f / %.1f ms (avg/p95)  |  ",
+        ImGui.text(String.format(Locale.ROOT, "FPS %.0f  |  Frame %.1f / %.1f ms  |  ",
                 pm.avgFps(), pm.avgFrameMs(), pm.p95FrameMs()));
         ImGui.sameLine(0, 0);
         pushBudgetColor(vitMs);
         ImGui.text(String.format(Locale.ROOT, "Vitruvius %.2f ms (%.0f%%)", vitMs, budgetPct));
         ImGui.popStyleColor();
         ImGui.sameLine(0, 0);
-        ImGui.text(String.format(Locale.ROOT, "  |  Heap %d/%d MB  |  GC %d (%dms)",
+        ImGui.text(String.format(Locale.ROOT, "  |  MC/GPU %.1f ms  |  Heap %d/%d MB  |  GC %d (%dms)",
+                otherMs,
                 mem.heapUsedBytes() / (1024L * 1024L),
                 mem.heapMaxBytes() / (1024L * 1024L),
                 mem.gcCount(),

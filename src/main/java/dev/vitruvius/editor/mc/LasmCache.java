@@ -139,19 +139,32 @@ public final class LasmCache {
         return parts(file, base, null);
     }
 
+    private record FileStat(long mtime, long size, long checkedNs) {}
+    private static final long STAT_TTL_NS = 1_000_000_000L;
+    private final Map<Path, FileStat> statCache = new HashMap<>();
+
     public synchronized List<Node> parts(Path file, Path base, AssemblyNode instance) {
         Map<String, JsonElement> overrides = instance == null ? Map.of() : Map.copyOf(instance.paramOverrides());
         Key key = new Key(file, overrides.isEmpty() ? null : instance.id());
         long mtime, size;
-        try {
-            mtime = Files.getLastModifiedTime(file).toMillis();
-            size = Files.size(file);
-        } catch (IOException e) {
-            cancel(key);
-            if(cache.remove(key)!=null) revision++;
-            failures.remove(key);
-            report(file, "cannot read " + file + ": " + e.getMessage());
-            return null;
+        long now = System.nanoTime();
+        FileStat cachedStat = this == SHARED ? statCache.get(file) : null;
+        if (cachedStat != null && now - cachedStat.checkedNs() < STAT_TTL_NS) {
+            mtime = cachedStat.mtime();
+            size = cachedStat.size();
+        } else {
+            try {
+                mtime = Files.getLastModifiedTime(file).toMillis();
+                size = Files.size(file);
+                if (this == SHARED) statCache.put(file, new FileStat(mtime, size, now));
+            } catch (IOException e) {
+                if (this == SHARED) statCache.remove(file);
+                cancel(key);
+                if(cache.remove(key)!=null) revision++;
+                failures.remove(key);
+                report(file, "cannot read " + file + ": " + e.getMessage());
+                return null;
+            }
         }
         Request request = new Request(base,mtime,size,overrides);
         Job previous = pending.get(key);
@@ -228,6 +241,7 @@ public final class LasmCache {
 
     public synchronized void invalidate(Path file) {
         if (file == null) return;
+        statCache.remove(file);
         for (Key key : List.copyOf(pending.keySet())) if(key.file.equals(file)) cancel(key);
         revision++;
         routes.keySet().removeIf(k -> k.file().equals(file));
@@ -240,6 +254,7 @@ public final class LasmCache {
     public synchronized void clear() {
         List.copyOf(pending.keySet()).forEach(this::cancel);
         revision++;
+        statCache.clear();
         routes.clear();
         cache.clear();
         failures.clear();

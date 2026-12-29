@@ -623,6 +623,10 @@ public final class PerfMonitor {
         }
     }
 
+    public double otherFrameMs() {
+        return Math.max(0.0, avgFrameMs() - avgVitruviusFrameMs());
+    }
+
     public double avgVitruviusTickMs() {
         synchronized (lock) {
             if (tickRing.size == 0) return 0.0;
@@ -659,11 +663,12 @@ public final class PerfMonitor {
         MemorySnapshot mem = memorySnapshot();
         return String.format(
                 Locale.ROOT,
-                "fps=%.1f frameAvg=%.2fms frameP95=%.2fms vitFrame=%.2fms vitTick=%.2fms draws=%d cached=%d vram=%.1fMB heap=%d/%dMB gc=%d",
+                "fps=%.1f frameAvg=%.2fms frameP95=%.2fms vitFrame=%.2fms otherFrame=%.2fms vitTick=%.2fms draws=%d cached=%d vram=%.1fMB heap=%d/%dMB gc=%d",
                 avgFps(),
                 avgFrameMs(),
                 p95FrameMs(),
                 avgVitruviusFrameMs(),
+                otherFrameMs(),
                 avgVitruviusTickMs(),
                 getCounter(PerfCounter.DRAW_CALLS),
                 getCounter(PerfCounter.SECTIONS_CACHED),
@@ -813,6 +818,7 @@ public final class PerfMonitor {
         summary.addProperty("frameP99Ms", round2(p99FrameMs()));
         summary.addProperty("frameMaxMs", round2(maxFrameMs()));
         summary.addProperty("vitruviusFrameAvgMs", round2(avgVitruviusFrameMs()));
+        summary.addProperty("otherFrameMs", round2(otherFrameMs()));
         summary.addProperty("vitruviusTickAvgMs", round2(avgVitruviusTickMs()));
         summary.addProperty("frameSamples", frameSampleCount());
         summary.addProperty("paused", paused);

@@ -155,6 +155,7 @@ public final class SectionMeshCache {
     }
 
     private long visibilityVersion;
+    private boolean lastHasHiddenComponents;
     private record Layers(CpuLayer solid,CpuLayer cutout,CpuLayer translucent){}
     private record PendingBlockUpload(
             long key, int sx, int sy, int sz,
@@ -204,6 +205,7 @@ public final class SectionMeshCache {
         diffBatchDone = 0;
         lastSceneVersion = -1L;
         lastShowDiffs = false;
+        lastHasHiddenComponents = false;
     }
 
     public void invalidateSection(long sectionKey) {
@@ -298,6 +300,11 @@ public final class SectionMeshCache {
         boolean diffsEnabledNow = showDiffs && !lastShowDiffs;
         lastShowDiffs = showDiffs;
         long sceneVer = scene.version();
+        boolean hasHidden = scene.hasHiddenComponents();
+        boolean hiddenModeChanged = hasHidden != lastHasHiddenComponents;
+        if (hiddenModeChanged) {
+            lastHasHiddenComponents = hasHidden;
+        }
         if(visibilityVersion!=scene.visibilityVersion()){
             visibilityVersion=scene.visibilityVersion();
             if(showDiffs) dirtyDiffs.addAll(sections.keySet());
@@ -309,7 +316,7 @@ public final class SectionMeshCache {
         }
 
         var perf = dev.vitruvius.perf.PerfMonitor.get();
-        if (layersChanged || sceneChanged) {
+        if (layersChanged || sceneChanged || hiddenModeChanged) {
             if (layersChanged) perf.incCounter(dev.vitruvius.perf.PerfCounter.INVALIDATE_LAYER);
             else perf.incCounter(dev.vitruvius.perf.PerfCounter.INVALIDATE_SCENE);
             Set<Long> populated = scene.populatedSections();
@@ -344,7 +351,7 @@ public final class SectionMeshCache {
                     scene.clearDirtySection(dirtyKey);
                 }
                 for (long key : populated) {
-                    if (!sections.containsKey(key)) {
+                    if (!sections.containsKey(key) || (hiddenModeChanged && !scene.componentsIn(key).isEmpty())) {
                         toBuild.add(key);
                         if (showDiffs) dirtyDiffs.add(key);
                     }
@@ -496,19 +503,22 @@ public final class SectionMeshCache {
             try {
                 LiveScene scene = LiveScene.shared();
                 LayerView layers = VitruviusLayerState.shared().read();
+                boolean separateComponents = scene.hasHiddenComponents();
                 SectionMeshBuilder.SectionMesh built =
-                        SectionMeshBuilder.buildLayer(sx,sy,sz,scene,layers,worldSnap,null,true);
+                        SectionMeshBuilder.buildLayer(sx,sy,sz,scene,layers,worldSnap,null,separateComponents);
                 VertexFormat blockFormat = RenderTypes.solidMovingBlock().format();
                 CpuLayer solid = packQuads(sx, sy, sz, built.solid(), blockFormat);
                 CpuLayer cutout = packQuads(sx, sy, sz, built.cutout(), blockFormat);
                 CpuLayer translucent = packQuads(sx, sy, sz, built.translucent(), blockFormat);
                 Set<UUID> owners = scene.ownerIdsInSection(sx, sy, sz);
                 List<LiveScene.SectionSign> signs = scene.signLabelsInSection(sx, sy, sz);
-                var groups=new java.util.LinkedHashMap<String,Layers>();
-                for(String id:scene.componentsIn(key)){
-                    var part=SectionMeshBuilder.buildLayer(sx,sy,sz,scene,layers,worldSnap,id,true);
-                    if(!part.isEmpty()) groups.put(id,new Layers(packQuads(sx,sy,sz,part.solid(),blockFormat),
-                        packQuads(sx,sy,sz,part.cutout(),blockFormat),packQuads(sx,sy,sz,part.translucent(),blockFormat)));
+                Map<String,Layers> groups = separateComponents ? new java.util.LinkedHashMap<>() : Map.of();
+                if (separateComponents) {
+                    for(String id:scene.componentsIn(key)){
+                        var part=SectionMeshBuilder.buildLayer(sx,sy,sz,scene,layers,worldSnap,id,true);
+                        if(!part.isEmpty()) groups.put(id,new Layers(packQuads(sx,sy,sz,part.solid(),blockFormat),
+                            packQuads(sx,sy,sz,part.cutout(),blockFormat),packQuads(sx,sy,sz,part.translucent(),blockFormat)));
+                    }
                 }
                 pendingUploads.add(new PendingBlockUpload(key,sx,sy,sz,solid,cutout,translucent,owners,signs,groups));
                 long durNs = System.nanoTime() - tStart;

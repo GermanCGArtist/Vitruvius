@@ -51,6 +51,7 @@ public final class LiveScene {
     private final AtomicLong visibilityVersion=new AtomicLong();
 
     public long visibilityVersion(){return visibilityVersion.get();}
+    public boolean hasHiddenComponents(){return !hiddenComponents.isEmpty();}
     public boolean componentVisible(String id){return id==null || !hiddenComponents.contains(id);}
     public synchronized void component(String id,boolean visible){
         boolean added=components.add(id);

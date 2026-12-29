@@ -77,6 +77,8 @@ public final class Reconciler {
 
     private static volatile Map<String, ObjectNode> baseOwners = Map.of();
     private static volatile Map<String, String> copyParents = Map.of();
+    private static int lastNodeCount = -1;
+    private static int lastRulesSyncTick = -100;
 
     private static void init() {
         if (pm != null) return;
@@ -179,22 +181,34 @@ public final class Reconciler {
             var perf = dev.vitruvius.perf.PerfMonitor.get();
             LiveScene live = LiveScene.shared();
             final ReconcileCore.Result[] resultHolder = new ReconcileCore.Result[1];
+            final boolean[] needRulesHolder = new boolean[1];
+            final int nodeCount = pm.scene().allNodes().size();
             live.batchUpdates(() -> {
-                resultHolder[0] = core.reconcile(pm.scene(), world, dim, tick);
-                syncLiveSceneRules();
+                ReconcileCore.Result res = core.reconcile(pm.scene(), world, dim, tick);
+                resultHolder[0] = res;
+                boolean dirty = res != null && (res.created() > 0 || res.updated() > 0 || res.removed() > 0 || res.adopted() > 0);
+                boolean need = dirty || lastNodeCount != nodeCount || baseOwners.isEmpty() || (tick - lastRulesSyncTick >= 20);
+                needRulesHolder[0] = need;
+                if (need) {
+                    syncLiveSceneRules();
+                }
             });
             live.drainEmphasis();
             ManagedPlacements.publish(core.managedIds());
             dev.vitruvius.editor.sync.LiskovShare.get().tick(pm.scene());
             pm.tick();
-            publishOwners();
+            if (needRulesHolder[0]) {
+                publishOwners();
+                lastNodeCount = nodeCount;
+                lastRulesSyncTick = tick;
+            }
             saveRuntime(false);
             long durNs = System.nanoTime() - tStart;
             ReconcileCore.Result res = resultHolder[0];
             boolean dirty = res != null && (res.created() > 0 || res.updated() > 0 || res.removed() > 0 || res.adopted() > 0);
             perf.incCounter(dev.vitruvius.perf.PerfCounter.RECONCILE_PASSES);
             if (dirty) perf.incCounter(dev.vitruvius.perf.PerfCounter.RECONCILE_DIRTY_PASSES);
-            perf.setCounter(dev.vitruvius.perf.PerfCounter.SCENE_NODES, pm.scene().allNodes().size());
+            perf.setCounter(dev.vitruvius.perf.PerfCounter.SCENE_NODES, nodeCount);
             perf.setCounter(dev.vitruvius.perf.PerfCounter.LIVE_PLACEMENTS, live.placements().size());
             perf.setCounter(dev.vitruvius.perf.PerfCounter.LIVE_SECTIONS, live.populatedSections().size());
             if (durNs >= 2_000_000L || perf.isTracing()) {
@@ -227,6 +241,8 @@ public final class Reconciler {
         sinceJoin = 0;
         baseOwners = Map.of();
         copyParents = Map.of();
+        lastNodeCount = -1;
+        lastRulesSyncTick = -100;
     }
 
     private static void enter(String world, String dim) {
@@ -242,6 +258,8 @@ public final class Reconciler {
             lastRuntime = RuntimeStore.read(runtimeFile(world));
             core.restoreRuntime(lastRuntime);
             core.scheduleFullRebuild(tick + 40, tick + 200);
+            lastNodeCount = -1;
+            lastRulesSyncTick = -100;
             ready = true;
         } catch (Throwable t) {
             fail("entering the world", t);

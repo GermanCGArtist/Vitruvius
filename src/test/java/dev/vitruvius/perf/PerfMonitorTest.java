@@ -155,5 +155,29 @@ class PerfMonitorTest {
         assertTrue(snap.has("spikes"));
         assertTrue(snap.has("events"));
         assertTrue(snap.has("trace"));
+        assertTrue(snap.getAsJsonObject("summary").has("otherFrameMs"));
+    }
+
+    @Test
+    void commitsPostEndMainSlotsOnNextBeginFrame() {
+        PerfMonitor pm = new PerfMonitor();
+        pm.beginFrame();
+        pm.record(PerfSlot.RENDER_PREP, 1_000_000L);
+        pm.record(PerfSlot.RENDER_DRAW, 2_000_000L);
+        // Simulate slots recorded after END_MAIN (gizmos, editor UI, perf monitor)
+        pm.record(PerfSlot.RENDER_GIZMOS, 1_500_000L);
+        pm.record(PerfSlot.UI_EDITOR, 3_000_000L);
+        pm.record(PerfSlot.UI_PERF, 500_000L);
+        // Next frame's beginFrame() commits the previous frame instead of dropping post-END_MAIN timings
+        pm.beginFrame();
+
+        assertEquals(1, pm.frameSampleCount());
+        assertEquals(8.0, pm.avgVitruviusFrameMs(), 0.01);
+        assertTrue(pm.otherFrameMs() >= 0.0);
+
+        var stats = pm.frameStats();
+        assertEquals(1.5, stats.stream().filter(s -> s.slot() == PerfSlot.RENDER_GIZMOS).findFirst().orElseThrow().avgMs(), 0.01);
+        assertEquals(3.0, stats.stream().filter(s -> s.slot() == PerfSlot.UI_EDITOR).findFirst().orElseThrow().avgMs(), 0.01);
+        assertEquals(0.5, stats.stream().filter(s -> s.slot() == PerfSlot.UI_PERF).findFirst().orElseThrow().avgMs(), 0.01);
     }
 }

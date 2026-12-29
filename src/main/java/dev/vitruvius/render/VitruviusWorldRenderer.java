@@ -278,11 +278,9 @@ public final class VitruviusWorldRenderer {
     }
 
     private static void onEndMain(LevelRenderContext ctx) {
-        var perf = dev.vitruvius.perf.PerfMonitor.get();
         if (drewThisFrame) {
             pendingFrame = null;
             drewThisFrame = false;
-            perf.endFrame();
             return;
         }
         PreparedFrame frame = pendingFrame;
@@ -290,23 +288,15 @@ public final class VitruviusWorldRenderer {
         if (frame == null) {
             frame = prepareFrame(ctx.levelState().cameraRenderState);
         }
-        if (frame == null) {
-            perf.endFrame();
-            return;
-        }
+        if (frame == null) return;
 
         Minecraft mc = Minecraft.getInstance();
         GpuDevice device = RenderSystem.tryGetDevice();
-        if (device == null) {
-            perf.endFrame();
-            return;
-        }
+        if (device == null) return;
         RenderTarget target = mc.gameRenderer.mainRenderTarget();
-        if (target == null || target.getColorTextureView() == null) {
-            perf.endFrame();
-            return;
-        }
+        if (target == null || target.getColorTextureView() == null) return;
 
+        var perf = dev.vitruvius.perf.PerfMonitor.get();
         long tDraw0 = System.nanoTime();
         CommandEncoder encoder = device.createCommandEncoder();
         try (RenderPass pass = target.getDepthTextureView() != null
@@ -320,7 +310,6 @@ public final class VitruviusWorldRenderer {
         long tDraw1 = System.nanoTime();
         perf.record(dev.vitruvius.perf.PerfSlot.RENDER_DRAW, tDraw1 - tDraw0, tDraw0);
         perf.incCounter(dev.vitruvius.perf.PerfCounter.FALLBACK_DRAWS);
-        perf.endFrame();
         long total = frame.syncNs() + frame.prepNs() + (tDraw1 - tDraw0);
         if (total > 8_000_000L && tDraw1 - lastPerfLogNs > 3_000_000_000L) {
             lastPerfLogNs = tDraw1;
