@@ -26,13 +26,27 @@ public final class EvaluationCache {
     /** An input read: a wire, or the parameter key whose reference was followed; and the value it gave. */
     record Dep(String wire, String reference, Object value) {}
 
-    /** Fast comparable signature wrapping canonical JSON and precomputed hash code. */
-    record Signature(JsonElement json, int hash) {
-        Signature(JsonElement json) { this(json, json.hashCode()); }
+    /** Fast comparable signature backed by immutable field snapshots and precomputed hash code. */
+    record Signature(Object[] fields, int hash) {
+        Signature(JsonElement json) {
+            this(new Object[]{json}, json.hashCode());
+        }
+        Signature(Object[] fields) {
+            this(fields, computeHash(fields));
+        }
+        private static int computeHash(Object[] fields) {
+            int h = 1;
+            for (Object o : fields) h = 31 * h + (o == null ? 0 : o.hashCode());
+            return h;
+        }
         @Override public boolean equals(Object o) {
             if (this == o) return true;
-            if (!(o instanceof Signature other)) return false;
-            return hash == other.hash && json.equals(other.json);
+            if (!(o instanceof Signature other) || hash != other.hash || fields.length != other.fields.length) return false;
+            for (int i = 0; i < fields.length; i++) {
+                Object a = fields[i], b = other.fields[i];
+                if (a != b && !Objects.equals(a, b)) return false;
+            }
+            return true;
         }
         @Override public int hashCode() { return hash; }
     }
@@ -59,6 +73,8 @@ public final class EvaluationCache {
         final long maxBlocks;
         final Object lock = new Object();
         final LinkedHashMap<SlotKey, Entry> lru = new LinkedHashMap<>(64, 0.75f, true);
+        /** Identity ref-counts so shared Geometry objects (SWITCH/OUTPUT/NULL/DOT) are only weighed once. */
+        final IdentityHashMap<Object, Integer> geometryRefs = new IdentityHashMap<>();
         final AtomicLong hits = new AtomicLong();
         final AtomicLong misses = new AtomicLong();
         final AtomicLong evictions = new AtomicLong();
@@ -70,9 +86,33 @@ public final class EvaluationCache {
             this.maxBlocks = Math.max(0L, maxBlocks);
         }
 
+        private void accountAddLocked(Entry entry) {
+            if (entry.value instanceof GraphEvaluator.Geometry g) {
+                int count = geometryRefs.getOrDefault(g, 0);
+                geometryRefs.put(g, count + 1);
+                if (count == 0) totalBlocks += entry.weight;
+            } else {
+                totalBlocks += entry.weight;
+            }
+        }
+
+        private void accountRemoveLocked(Entry entry) {
+            if (entry.value instanceof GraphEvaluator.Geometry g) {
+                Integer count = geometryRefs.get(g);
+                if (count == null || count <= 1) {
+                    geometryRefs.remove(g);
+                    if (count != null) totalBlocks -= entry.weight;
+                } else {
+                    geometryRefs.put(g, count - 1);
+                }
+            } else {
+                totalBlocks -= entry.weight;
+            }
+        }
+
         void removeLocked(SlotKey key) {
             Entry removed = lru.remove(key);
-            if (removed != null) totalBlocks -= removed.weight;
+            if (removed != null) accountRemoveLocked(removed);
         }
 
         void touchLocked(SlotKey key) {
@@ -81,8 +121,8 @@ public final class EvaluationCache {
 
         void putLocked(SlotKey key, Entry entry) {
             Entry prev = lru.put(key, entry);
-            if (prev != null) totalBlocks -= prev.weight;
-            totalBlocks += entry.weight;
+            if (prev != null) accountRemoveLocked(prev);
+            accountAddLocked(entry);
             evictLocked();
         }
 
@@ -93,7 +133,7 @@ public final class EvaluationCache {
                 SlotKey key = oldest.getKey();
                 Entry entry = oldest.getValue();
                 it.remove();
-                totalBlocks -= entry.weight;
+                accountRemoveLocked(entry);
                 key.owner.removeVariantLocked(key.nodeId, entry);
                 evictions.incrementAndGet();
             }

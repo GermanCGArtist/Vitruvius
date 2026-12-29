@@ -755,33 +755,83 @@ public final class GraphEvaluator {
     private boolean nodeUsesDraft(Node n) {
         return n.op == Op.CURVE || n.op == Op.CURVE_CIRCLE || (n.connectPanes && supportsNeighborConnections(n.op));
     }
+    private static final java.util.Set<String> LAYOUT_FIELDS =
+            java.util.Set.of("canvasX", "canvasY", "collapsed", "boxes", "layout");
+    private static final java.lang.reflect.Field[] NODE_SIG_FIELDS = collectNodeSignatureFields();
+    private static java.lang.reflect.Field[] collectNodeSignatureFields() {
+        List<java.lang.reflect.Field> fields = new ArrayList<>();
+        for (Class<?> c = Node.class; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (var f : c.getDeclaredFields()) {
+                int mod = f.getModifiers();
+                if (java.lang.reflect.Modifier.isStatic(mod) || java.lang.reflect.Modifier.isTransient(mod)) continue;
+                if (LAYOUT_FIELDS.contains(f.getName())) continue;
+                f.setAccessible(true);
+                fields.add(f);
+            }
+        }
+        return fields.toArray(new java.lang.reflect.Field[0]);
+    }
+
     /**
      * Everything compute() reads from the node itself, or null when the node must not be cached. Canvas layout
      * is left out, so moving or collapsing nodes reuses their results.
+     * Snapshots non-layout fields directly without Gson reflection for fast warm cache validation.
      */
     private EvaluationCache.Signature signature(Node n) {
         if (n.parameter() && parameter != null) return null;  // its value comes from outside this graph
-        JsonObject json = AssemblyGraph.JSON.toJsonTree(n).getAsJsonObject();
-        stripLayout(json);
-        if (routeKey != null) json.add("#route", routeKey);
-        if (slice != null) json.add("#chunk", AssemblyGraph.JSON.toJsonTree(slice));
-        json.addProperty("#budget", limit);
-        json.addProperty("#sources", String.valueOf(sources.cacheKey()));
-        if (draft && nodeUsesDraft(n)) json.addProperty("#draft", true);
-        if (n.op != Op.SWITCH) {
-            JsonObject upstream = new JsonObject();                // merge winners use the upstream node's name
+        Object stamp = null;
+        if (n.op == Op.SOURCE) {
+            stamp = sources.stamp(n.path);
+            if (stamp == null) return null;
+        }
+        int baseLen = NODE_SIG_FIELDS.length;
+        int extra = 5; // routeKey, slice, limit, sources.cacheKey, draft flag, (plus upstream, stamp)
+        Object[] snap = new Object[baseLen + extra + 2];
+        for (int i = 0; i < baseLen; i++) {
+            try {
+                snap[i] = snapshotFieldValue(NODE_SIG_FIELDS[i].get(n));
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException("Failed to read node field for cache signature", e);
+            }
+        }
+        int idx = baseLen;
+        snap[idx++] = routeKey;
+        snap[idx++] = slice;
+        snap[idx++] = limit;
+        snap[idx++] = sources.cacheKey();
+        snap[idx++] = (draft && nodeUsesDraft(n)) ? Boolean.TRUE : Boolean.FALSE;
+        if (n.op != Op.SWITCH && !n.inputs.isEmpty()) {
+            Map<String, String> upstream = new HashMap<>(n.inputs.size() * 2);
             for (var input : n.inputs.entrySet()) {
                 Node from = graph.find(input.getValue());
-                upstream.addProperty(input.getKey(), from.op + " " + from.name);
+                upstream.put(input.getKey(), from.op + " " + from.name);
             }
-            json.add("#upstream", upstream);
+            snap[idx++] = upstream;
+        } else {
+            snap[idx++] = null;
         }
-        if (n.op == Op.SOURCE) {
-            Object stamp = sources.stamp(n.path);
-            if (stamp == null) return null;
-            json.add("#stamp", new JsonPrimitive(stamp.toString()));
+        snap[idx] = stamp == null ? null : stamp.toString();
+        return new EvaluationCache.Signature(snap);
+    }
+
+    private static Object snapshotFieldValue(Object val) {
+        if (val == null || val instanceof String || val instanceof Number || val instanceof Boolean
+                || val instanceof Enum<?> || val instanceof Vec3d || val instanceof Vec3i) {
+            return val;
         }
-        return new EvaluationCache.Signature(json);
+        if (val instanceof Map<?, ?> m) {
+            return m.isEmpty() ? Map.of() : new LinkedHashMap<>(m);
+        }
+        if (val instanceof List<?> l) {
+            return l.isEmpty() ? List.of() : new ArrayList<>(l);
+        }
+        if (val instanceof Set<?> s) {
+            return s.isEmpty() ? Set.of() : new LinkedHashSet<>(s);
+        }
+        // Fallback for nested mutable spec/config objects (guide, check, spline, paramUi, assembly).
+        JsonElement json = AssemblyGraph.JSON.toJsonTree(val);
+        stripLayout(json);
+        return json;
     }
     private static void stripLayout(JsonElement json) {
         if (json.isJsonObject()) {
