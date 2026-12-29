@@ -37,7 +37,9 @@ public final class Patterns {
         long h = mix64(slot.seed() ^ (x * 0x9E3779B97F4A7C15L));
         h = mix64(h ^ (y * 0xC2B2AE3D27D4EB4FL));
         h = mix64(h ^ (z * 0x165667B19E3779F9L));
-        long r = ((h >>> 32) * total) >>> 32;
+        // Scale the unsigned sample in two parts so large weight totals cannot wrap.
+        long sample = h >>> 32;
+        long r = sample * (total >>> 32) + ((sample * (total & 0xffffffffL)) >>> 32);
         for (int i = 0; i < entries.size(); i++) {
             r -= entries.get(i).weight();
             if (r < 0) return i;

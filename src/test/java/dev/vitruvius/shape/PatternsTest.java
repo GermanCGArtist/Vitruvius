@@ -120,4 +120,15 @@ class PatternsTest {
         BlockSlot noMortar = slot(PatternMode.BRICK, entries("a", "b"), 2, 1, 1, Axis.Y, 1, 0, false);
         assertEquals(0, Patterns.pick(noMortar, 0, 0, 0, 8, 8, 1));
     }
+
+    @Test
+    void mixPreservesRatiosWhenTotalExceedsUnsignedInt() {
+        var large = slot(PatternMode.MIX, List.of(new BlockEntry("a", Integer.MAX_VALUE),
+                new BlockEntry("b", Integer.MAX_VALUE), new BlockEntry("c", Integer.MAX_VALUE)),
+                1, 1, 1, Axis.Y, 1, 42, false);
+        var small = slot(PatternMode.MIX, entries("a", "b", "c"), 1, 1, 1, Axis.Y, 1, 42, false);
+        for (int x = 0; x < 128; x++) {
+            assertEquals(Patterns.pick(small, x, 0, 0, 128, 1, 1), Patterns.pick(large, x, 0, 0, 128, 1, 1));
+        }
+    }
 }

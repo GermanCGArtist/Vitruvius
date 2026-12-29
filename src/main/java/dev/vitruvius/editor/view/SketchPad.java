@@ -246,7 +246,7 @@ public final class SketchPad {
     /** Whether (c, r) may hold a pixel: the drawing stays within the size limit. */
     private static boolean fits(int c, int r) {
         if (bb[0] == Integer.MAX_VALUE) return true;
-        return Math.max(bb[2], c) - Math.min(bb[0], c) < Sketch.MAX && Math.max(bb[3], r) - Math.min(bb[1], r) < Sketch.MAX;
+        return (long) Math.max(bb[2], c) - Math.min(bb[0], c) < Sketch.MAX && (long) Math.max(bb[3], r) - Math.min(bb[1], r) < Sketch.MAX;
     }
 
     private static void set(int c, int r, String value) {
@@ -373,14 +373,36 @@ public final class SketchPad {
             minC = Math.min(minC, Sketch.col(k));
             minR = Math.min(minR, Sketch.row(k));
         }
-        begin();
-        sel.clear();
+        Map<Long, String> targets = new HashMap<>();
         for (var e : clipboard.entrySet()) {
             int c = Sketch.col(at) + Sketch.col(e.getKey()) - minC, r = Sketch.row(at) + Sketch.row(e.getKey()) - minR;
-            set(c, r, e.getValue());
-            sel.add(Sketch.key(c, r));
+            targets.put(Sketch.key(c, r), e.getValue());
+        }
+        if (!beginTransform(targets)) return;
+        sel.clear();
+        for (var e : targets.entrySet()) {
+            set(Sketch.col(e.getKey()), Sketch.row(e.getKey()), e.getValue());
+            sel.add(e.getKey());
         }
         commit();
+    }
+
+    /** Check the entire destination before changing either the drawing or selection. */
+    private static boolean beginTransform(Map<Long, String> targets) {
+        begin();
+        for (long k : targets.keySet()) {
+            int c = Sketch.col(k), r = Sketch.row(k);
+            if (!fits(c, r)) {
+                message = "The edit would exceed the drawing limit (" + Sketch.MAX + " pixels)";
+                commit();  // discard the unchanged snapshot
+                return false;
+            }
+            bb[0] = Math.min(bb[0], c);
+            bb[1] = Math.min(bb[1], r);
+            bb[2] = Math.max(bb[2], c);
+            bb[3] = Math.max(bb[3], r);
+        }
+        return true;
     }
 
     /** Sets (value) or clears (null) every selected pixel as one undo step. */
@@ -400,22 +422,19 @@ public final class SketchPad {
             minR = Math.min(minR, Sketch.row(k));
             maxR = Math.max(maxR, Sketch.row(k));
         }
-        Map<Long, String> moved = new HashMap<>();
-        for (long k : sel) {
-            String v = px.get(k);
-            if (v != null) moved.put(k, v);
-        }
-        begin();
-        for (long k : sel) set(Sketch.col(k), Sketch.row(k), null);
+        Map<Long, String> targets = new HashMap<>();
         Set<Long> ns = new HashSet<>();
         for (long k : sel) {
             int c = Sketch.col(k), r = Sketch.row(k);
-            int nc = horizontal ? minC + maxC - c : c, nr = horizontal ? r : minR + maxR - r;
-            ns.add(Sketch.key(nc, nr));
+            long dest = Sketch.key(horizontal ? minC + maxC - c : c, horizontal ? r : minR + maxR - r);
+            ns.add(dest);
+            String v = px.get(k);
+            if (v != null) targets.put(dest, v);
         }
-        for (var e : moved.entrySet()) {
-            int c = Sketch.col(e.getKey()), r = Sketch.row(e.getKey());
-            set(horizontal ? minC + maxC - c : c, horizontal ? r : minR + maxR - r, e.getValue());
+        if (!beginTransform(targets)) return;
+        for (long k : sel) set(Sketch.col(k), Sketch.row(k), null);
+        for (var e : targets.entrySet()) {
+            set(Sketch.col(e.getKey()), Sketch.row(e.getKey()), e.getValue());
         }
         sel.clear();
         sel.addAll(ns);
