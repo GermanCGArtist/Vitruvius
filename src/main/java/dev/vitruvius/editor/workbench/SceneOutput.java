@@ -280,6 +280,11 @@ public final class SceneOutput {
         }
     }
 
+    private record GroupMeta(String path, dev.vitruvius.editor.core.Box bounds, String fingerprint, int blockCount) {}
+    /** Lightweight metadata memo keyed weakly by immutable Geometry identity (auto-freed on cache eviction). */
+    private static final Map<GraphEvaluator.Geometry, List<GroupMeta>> SPLIT_META_MEMO =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
     public static SplitResult splitBlocks(
             GraphEvaluator.Geometry result,
             Path base,
@@ -297,6 +302,40 @@ public final class SceneOutput {
         if (cancel.getAsBoolean() || Thread.currentThread().isInterrupted()) {
             if (telemetry != null) telemetry.recordCancellation();
             throw new java.util.concurrent.CancellationException("Split cancelled");
+        }
+        var prevFingerprints = opts.previousFingerprints();
+        if (result.isImmutable() && !prevFingerprints.isEmpty()) {
+            List<GroupMeta> cachedMeta = SPLIT_META_MEMO.get(result);
+            if (cachedMeta != null) {
+                boolean allUnchanged = true;
+                for (GroupMeta m : cachedMeta) {
+                    String prevFp = prevFingerprints.get(m.path());
+                    if (!m.fingerprint().equals(prevFp)) { allUnchanged = false; break; }
+                    if (writeDisk) {
+                        Path out = base.resolve(".cache/assemblies/" + stable(scope + slot, m.path()) + ".litematic");
+                        if (!java.nio.file.Files.isRegularFile(out)) { allUnchanged = false; break; }
+                    }
+                }
+                if (allUnchanged) {
+                    var parts = new ArrayList<ObjectNode>(cachedMeta.size());
+                    var fingerprints = new LinkedHashMap<String, String>(cachedMeta.size());
+                    for (GroupMeta m : cachedMeta) {
+                        fingerprints.put(m.path(), m.fingerprint());
+                        Path output = base != null ? base.resolve(".cache/assemblies/" + stable(scope + slot, m.path()) + ".litematic") : null;
+                        var part = new ObjectNode(stable(scope, m.path()), m.path().isEmpty() ? name : name + " " + m.path());
+                        if (!m.path().isEmpty()) part.setComponent(m.path(), m.blockCount());
+                        if (output != null && base != null) part.setFile(base.relativize(output).toString().replace('\\', '/'));
+                        part.setTransform(Transform.IDENTITY.withPos(m.bounds().min()));
+                        part.extra().addProperty("fingerprint", m.fingerprint());
+                        if (isDraft) part.extra().addProperty("draft", true);
+                        if (!writeDisk) part.extra().addProperty("inMemory", true);
+                        if (telemetry != null) telemetry.recordSkippedDiskWrite();
+                        parts.add(part);
+                    }
+                    if (telemetry != null) telemetry.addSplitNanos(System.nanoTime() - splitStart);
+                    return new SplitResult(parts, fingerprints, Map.of(), 0, cachedMeta.size());
+                }
+            }
         }
         var primary = new HashMap<dev.vitruvius.editor.core.Vec3i, String>(Math.max(16, (int) (result.blocks.size() * 4L / 3L) + 1));
         int visited = 0;
@@ -327,9 +366,9 @@ public final class SceneOutput {
         var parts = new ArrayList<ObjectNode>(groups.size());
         var fingerprints = new LinkedHashMap<String, String>(groups.size());
         var schematics = new LinkedHashMap<String, Schematic>(groups.size());
+        var metaList = result.isImmutable() ? new ArrayList<GroupMeta>(groups.size()) : null;
         int diskWrites = 0;
         int skippedDiskWrites = 0;
-        var prevFingerprints = opts.previousFingerprints();
         for (var entry : groups.entrySet()) {
             if (cancel.getAsBoolean() || Thread.currentThread().isInterrupted()) {
                 if (telemetry != null) telemetry.recordCancellation();
@@ -342,6 +381,7 @@ public final class SceneOutput {
             var origin = bounds.min();
             var fp = fpInfo.fingerprint();
             fingerprints.put(path, fp);
+            if (metaList != null) metaList.add(new GroupMeta(path, bounds, fp, geo.blocks.size()));
 
             Path output = base != null ? base.resolve(".cache/assemblies/" + stable(scope + slot, path) + ".litematic") : null;
             String prevFp = prevFingerprints.get(path);
@@ -382,6 +422,7 @@ public final class SceneOutput {
             }
             parts.add(part);
         }
+        if (metaList != null) SPLIT_META_MEMO.put(result, List.copyOf(metaList));
         if (telemetry != null) telemetry.addSplitNanos(System.nanoTime() - splitStart);
         return new SplitResult(parts, fingerprints, schematics, diskWrites, skippedDiskWrites);
     }
