@@ -88,6 +88,18 @@ public final class GraphEvaluator {
         transient String initialSource;
         /** Houdini-style named groups of block positions; a group only counts positions that still hold a block. */
         public final Map<String,Set<Vec3i>> groups = new LinkedHashMap<>();
+        private volatile boolean immutable;
+        private volatile boolean draft;
+        public boolean isImmutable() { return immutable; }
+        public boolean isDraft() { return draft; }
+        void freeze() { immutable = true; }
+        void markDraft(boolean value) {
+            if (immutable && draft != value) throw new IllegalStateException("Cannot change draft flag on immutable Geometry");
+            draft = value;
+        }
+        private void ensureMutable() {
+            if (immutable) throw new IllegalStateException("Cached Geometry is immutable");
+        }
         public Box bounds() {
             Box bounds = Box.ofSize(Vec3i.ZERO);
             if (!blocks.isEmpty()) {
@@ -107,14 +119,15 @@ public final class GraphEvaluator {
             }
             return bounds;
         }
-        void erase(Vec3i p) { blocks.remove(p); winners.remove(p); cuts.add(p); ungroup(p); }
-        public void put(Vec3i p, Cell cell) { cuts.remove(p); winners.remove(p); blocks.put(p,cell); ungroup(p); }
+        void erase(Vec3i p) { ensureMutable(); blocks.remove(p); winners.remove(p); cuts.add(p); ungroup(p); }
+        public void put(Vec3i p, Cell cell) { ensureMutable(); cuts.remove(p); winners.remove(p); blocks.put(p,cell); ungroup(p); }
         /** Deletes a block outright (Blast): unlike a cut, nothing below it is erased when merged. */
-        void delete(Vec3i p) { blocks.remove(p); winners.remove(p); ungroup(p); }
+        void delete(Vec3i p) { ensureMutable(); blocks.remove(p); winners.remove(p); ungroup(p); }
         private void ungroup(Vec3i p) { if (!groups.isEmpty()) for (Set<Vec3i> g : groups.values()) g.remove(p); }
-        void group(String name, Vec3i p) { groups.computeIfAbsent(name, k -> new LinkedHashSet<>()).add(p); }
+        void group(String name, Vec3i p) { ensureMutable(); groups.computeIfAbsent(name, k -> new LinkedHashSet<>()).add(p); }
         void recordOverlap(Vec3i p) { recordOverlap(p, null); }
         void recordOverlap(Vec3i p, String nodeName) {
+            ensureMutable();
             overlaps++;
             indexCollision(p, 1, nodeName);
             if (overlapPositions.size() < MAX_OVERLAP_POSITIONS && overlapPosSet.add(p)) overlapPositions.add(p);
@@ -124,6 +137,7 @@ public final class GraphEvaluator {
             }
         }
         void copyOverlap(Vec3i p, String nodeName) {
+            ensureMutable();
             if (overlapPositions.size() < MAX_OVERLAP_POSITIONS && overlapPosSet.add(p)) overlapPositions.add(p);
             if (nodeName != null && !nodeName.isBlank()
                     && (overlapNodes.containsKey(p) || overlapNodes.size() < MAX_OVERLAP_POSITIONS)) {
@@ -154,6 +168,8 @@ public final class GraphEvaluator {
          * of a source node is reused only while the file is unchanged. Null means the source is never cached.
          */
         default Object stamp(String path) { return null; }
+        /** Identifies the source implementation so cached results never collide across incompatible source loaders. */
+        default Object cacheKey() { return getClass().getName(); }
     }
     /**
      * What one node produced in the last evaluation, for the node editor's info line.
@@ -203,6 +219,9 @@ public final class GraphEvaluator {
     private EvaluationCache cache;
     /** Polled during evaluation: a superseded preview stops early instead of finishing work nobody will see. */
     private BooleanSupplier cancelled = () -> false;
+    private long generation;
+    private boolean draft;
+    private EvaluationTelemetry telemetry;
     /** One frame per node being evaluated: the inputs it reads, the work its inputs did, and whether it may be cached. */
     private static final class Frame {
         final Node node; final List<EvaluationCache.Dep> deps = new ArrayList<>(); long inputWork; boolean opaque;
@@ -211,6 +230,8 @@ public final class GraphEvaluator {
     private final Deque<Frame> frames = new ArrayDeque<>();
     /** IDs of the nodes this evaluator computed rather than took from the cache, in order. */
     final List<String> computed = new ArrayList<>();
+    /** Count of non-parameter nodes actually recomputed in this evaluator (used to detect fully-reused assemblies). */
+    private int realComputed;
     /** Budget used so far, reused results included. */
     int work() { return work[0]; }
     /** The assembly node this evaluator is inside of; null at the root. */
@@ -242,6 +263,24 @@ public final class GraphEvaluator {
     }
     /** Reuses and fills the cache: results of unchanged nodes carry over between runs. */
     public GraphEvaluator cached(EvaluationCache cache) { this.cache=cache; return this; }
+    /** Applies shared evaluation options (generation ID, cancellation, cache, draft mode, telemetry). */
+    public GraphEvaluator options(EvaluationOptions options) {
+        if (options == null) return this;
+        this.generation = options.generation();
+        this.cancelled = options.cancelled();
+        this.cache = options.cache();
+        this.draft = options.draft();
+        this.telemetry = options.telemetry();
+        return this;
+    }
+    /** Sets the monotonic generation ID associated with this evaluation. */
+    public GraphEvaluator generation(long generation) { this.generation = generation; return this; }
+    public long generation() { return generation; }
+    /** Enables lightweight non-exportable draft evaluation (skips decorative neighbor passes, coarser curves). */
+    public GraphEvaluator draft(boolean draft) { this.draft = draft; return this; }
+    public boolean isDraft() { return draft; }
+    /** Attaches a thread-safe telemetry collector for hits, misses, regenerated nodes, skips, and timings. */
+    public GraphEvaluator telemetry(EvaluationTelemetry telemetry) { this.telemetry = telemetry; return this; }
     /** Samples every field node it computes over the node's preview square, for thumbnails (see {@link #fieldImages()}). */
     public GraphEvaluator withFieldImages() { if (images == null) images = new LinkedHashMap<>(); return this; }
     /** The preview images of this evaluator's field nodes, keyed by node id; empty unless {@link #withFieldImages()}. */
@@ -286,7 +325,10 @@ public final class GraphEvaluator {
     }
 
     private void checkCancelled() {
-        if (cancelled.getAsBoolean()) throw new CancellationException("Evaluation cancelled");
+        if (cancelled.getAsBoolean()) {
+            if (telemetry != null) telemetry.recordCancellation();
+            throw new CancellationException("Evaluation cancelled");
+        }
     }
     /** One pass of a Repeat body: the index port gets {@code index}, a fed-back port gets {@code carried}. */
     private GraphEvaluator iteration(Node node, int index, Node feedbackPort, Geometry carried) {
@@ -367,6 +409,9 @@ public final class GraphEvaluator {
         slice=parent.slice;
         this.resolving = parent.resolving;
         this.cancelled = parent.cancelled;
+        this.generation = parent.generation;
+        this.draft = parent.draft;
+        this.telemetry = parent.telemetry;
         if (parent.images != null) this.images = new LinkedHashMap<>();
     }
 
@@ -400,7 +445,7 @@ public final class GraphEvaluator {
                     yield portDefault(port);
                 }
                 case BLOCK_STATE -> el.isJsonPrimitive() ? el.getAsString() : portDefault(port);
-                case CURVE -> Curve.fromOverrideJson(el);
+                case CURVE -> Curve.fromOverrideJson(el, draft ? Curve.DRAFT_SMOOTH_STEPS : Curve.SMOOTH_STEPS);
                 default -> portDefault(port);
             };
             return clampPort(port, resolved);
@@ -422,7 +467,15 @@ public final class GraphEvaluator {
         }
         return value;
     }
-    public Geometry geometry(String id) { return (Geometry)evaluate(id); }
+    public Geometry geometry(String id) {
+        if (parent != null || telemetry == null) return (Geometry) evaluate(id);
+        long start = System.nanoTime();
+        try {
+            return (Geometry) evaluate(id);
+        } finally {
+            telemetry.addEvalNanos(System.nanoTime() - start);
+        }
+    }
     public Object evaluate(String wire) {
         String id = sourceId(wire);
         Node n = graph.find(id);
@@ -599,23 +652,42 @@ public final class GraphEvaluator {
         inputTime.push(inputs);
         long start = System.nanoTime();
         try {
-            Object held = n.frozen && cache != null ? cache.frozen.get(id) : null;
-            JsonElement signature = cache == null || held != null ? null : signature(n);
-            Object value = held != null ? held : signature == null ? null : reuse(n, cache.entries.get(id), signature);
-            if (cache != null) {
-                if (value != null) cache.recordHit();
-                else cache.recordMiss();
+            Object held = n.frozen && cache != null ? cache.getFrozen(id, draft) : null;
+            boolean skipParentCache = n.op == Op.ASSEMBLY && !n.bypassed && !n.frozen;
+            EvaluationCache.Signature signature = cache == null || held != null || skipParentCache ? null : signature(n);
+            Object value = held != null ? held : signature == null ? null : reuse(n, cache.candidates(id, signature));
+            if (held != null) {
+                if (cache != null) cache.recordHit(id, new EvaluationCache.Entry(signature, held, List.of(), 0L, 0L, -1L));
+                if (telemetry != null) telemetry.recordCacheHit();
+            } else if (value != null && telemetry != null) {
+                telemetry.recordCacheHit();
             }
-            if (n.frozen && cache != null && held == null && value != null) cache.frozen.put(id, value);
+            if (n.frozen && cache != null && held == null && value != null) cache.putFrozen(id, value, draft);
             if (value == null) {
+                int childComputedBefore = -1;
+                if (skipParentCache && n.assembly != null) {
+                    GraphEvaluator c = child(n);
+                    childComputedBefore = c.realComputed;
+                }
+                if (signature != null && cache != null) cache.recordMiss();
+                if (signature != null && telemetry != null) telemetry.recordCacheMiss();
                 frame.deps.clear();
                 value = compute(n);
-                computed.add(id);
-                if (n.frozen && cache != null) cache.frozen.put(id, value);
+                if (draft && value instanceof Geometry g && !g.isImmutable()) g.markDraft(true);
+                boolean assemblyReusedAll = false;
+                if (skipParentCache && childComputedBefore >= 0) {
+                    GraphEvaluator c = children.get(n.id);
+                    assemblyReusedAll = c != null && c.realComputed == childComputedBefore;
+                }
+                if (!assemblyReusedAll) {
+                    computed.add(id);
+                    if (!(n.parameter() && parameter != null)) realComputed++;
+                    if (telemetry != null && !(n.parameter() && parameter != null)) telemetry.recordRegeneratedNode();
+                }
+                if (n.frozen && cache != null) cache.putFrozen(id, value, draft);
                 if (signature != null && !frame.opaque)
-                    cache.putEntry(id, new EvaluationCache.Entry(signature, value, List.copyOf(frame.deps),
-                            work[0] - before - frame.inputWork));
-                else if (cache != null) cache.removeEntry(id);
+                    cache.put(id, signature, value, List.copyOf(frame.deps), work[0] - before - frame.inputWork);
+                else if (cache != null && !skipParentCache) cache.remove(id);
             }
             memo.put(id,value);
             stats.put(id, describe(value, ownTime(start, inputs)));
@@ -623,16 +695,16 @@ public final class GraphEvaluator {
                 images.put(id, Field.Image.sample(field, n.previewX, n.previewY, n.previewZ, n.previewSize));
             return value;
         } catch (NodeError e) {
-            if (cache != null) cache.removeEntry(id);
+            if (cache != null) cache.remove(id);
             if (e.graph == graph || ownedByAncestor(e)) throw e;          // an upstream node already owns it
             throw new NodeError(graph, n, null, e.getMessage(), e);        // failed inside this nested assembly
         } catch (SocketError e) {
-            if (cache != null) cache.removeEntry(id);
+            if (cache != null) cache.remove(id);
             throw new NodeError(graph, n, e.socket, e.getMessage(), e);
         } catch (CancellationException e) {
             throw e;                                                       // superseded preview, not a node failure
         } catch (RuntimeException e) {
-            if (cache != null) cache.removeEntry(id);
+            if (cache != null) cache.remove(id);
             throw new NodeError(graph, n, null, Objects.toString(e.getMessage(), e.getClass().getSimpleName()), e);
         } finally {
             frames.pop();
@@ -657,58 +729,108 @@ public final class GraphEvaluator {
         return false;
     }
     /** The cached value when every input read last time still gives the same value, else null. */
-    private Object reuse(Node n, EvaluationCache.Entry entry, JsonElement signature) {
-        if (entry == null || !entry.signature().equals(signature)) return null;
-        for (var dep : entry.deps()) {
-            Object now = dep.reference() == null ? evaluate(dep.wire()) : reference(n, dep.reference(), n.refs.get(dep.reference()));
-            if (!same(now, dep.value())) return null;
+    private Object reuse(Node n, List<EvaluationCache.Entry> candidates) {
+        if (candidates.isEmpty()) return null;
+        for (EvaluationCache.Entry entry : candidates) {
+            boolean matched = true;
+            for (var dep : entry.deps()) {
+                Object now = dep.reference() == null ? evaluate(dep.wire()) : reference(n, dep.reference(), n.refs.get(dep.reference()));
+                if (!sameValue(now, dep.value())) { matched = false; break; }
+            }
+            if (matched) {
+                cache.recordHit(n.id, entry);
+                budget(entry.cost());                                  // the budget counts reused work as if it ran again
+                return entry.value();
+            }
         }
-        budget(entry.cost());                                  // the budget counts reused work as if it ran again
-        return entry.value();
+        return null;
     }
     /** Geometry is compared by identity (an unchanged node keeps its object), plain values by equality. */
-    private static boolean same(Object now, Object before) {
+    static boolean sameValue(Object now, Object before) {
         return now == before || (!(now instanceof Geometry) && Objects.equals(now, before));
     }
+    static void freezeIfGeometry(Object value) {
+        if (value instanceof Geometry g) g.freeze();
+    }
+    private boolean nodeUsesDraft(Node n) {
+        return n.op == Op.CURVE || n.op == Op.CURVE_CIRCLE || (n.connectPanes && supportsNeighborConnections(n.op));
+    }
+    private static final java.util.Set<String> LAYOUT_FIELDS =
+            java.util.Set.of("canvasX", "canvasY", "collapsed", "boxes", "layout");
+    private static final java.lang.reflect.Field[] NODE_SIG_FIELDS = collectNodeSignatureFields();
+    private static java.lang.reflect.Field[] collectNodeSignatureFields() {
+        List<java.lang.reflect.Field> fields = new ArrayList<>();
+        for (Class<?> c = Node.class; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (var f : c.getDeclaredFields()) {
+                int mod = f.getModifiers();
+                if (java.lang.reflect.Modifier.isStatic(mod) || java.lang.reflect.Modifier.isTransient(mod)) continue;
+                if (LAYOUT_FIELDS.contains(f.getName())) continue;
+                f.setAccessible(true);
+                fields.add(f);
+            }
+        }
+        return fields.toArray(new java.lang.reflect.Field[0]);
+    }
+
     /**
      * Everything compute() reads from the node itself, or null when the node must not be cached. Canvas layout
      * is left out, so moving or collapsing nodes reuses their results.
+     * Snapshots non-layout fields directly without Gson reflection for fast warm cache validation.
      */
-    private static final Map<String, JsonObject> BASE_SIG_CACHE = Collections.synchronizedMap(
-            new LinkedHashMap<>(64, 0.75f, true) {
-                @Override protected boolean removeEldestEntry(Map.Entry<String, JsonObject> eldest) {
-                    return size() > 512;
-                }
-            });
-
-    private JsonElement signature(Node n) {
+    private EvaluationCache.Signature signature(Node n) {
         if (n.parameter() && parameter != null) return null;  // its value comes from outside this graph
-        String baseKey = n.id + "|" + n.op.name() + "|" + (n.code == null ? 0 : n.code.hashCode())
-                + "|" + Objects.hashCode(n.name) + "|" + Objects.hashCode(n.path)
-                + "|" + Objects.hashCode(n.block) + "|" + n.value + "|" + n.seed + "|" + n.bypassed;
-        JsonObject cached = n.op == Op.PYTHON && n.inputs.size() <= 8 ? BASE_SIG_CACHE.get(baseKey) : null;
-        JsonObject json;
-        if (cached != null) {
-            json = cached.deepCopy();
-        } else {
-            json = AssemblyGraph.JSON.toJsonTree(n).getAsJsonObject();
-            stripLayout(json);
-            if (n.op == Op.PYTHON && n.inputs.size() <= 8) BASE_SIG_CACHE.put(baseKey, json.deepCopy());
-        }
-        if (routeKey != null) json.add("#route", routeKey);
-        if (slice != null) json.add("#chunk", AssemblyGraph.JSON.toJsonTree(slice));
-        json.addProperty("#budget", limit);
-        JsonObject upstream = new JsonObject();                // merge winners use the upstream node's name
-        for (var input : n.inputs.entrySet()) {
-            Node from = graph.find(input.getValue());
-            upstream.addProperty(input.getKey(), from.op + " " + from.name);
-        }
-        json.add("#upstream", upstream);
+        Object stamp = null;
         if (n.op == Op.SOURCE) {
-            Object stamp = sources.stamp(n.path);
+            stamp = sources.stamp(n.path);
             if (stamp == null) return null;
-            json.add("#stamp", new JsonPrimitive(stamp.toString()));
         }
+        int baseLen = NODE_SIG_FIELDS.length;
+        int extra = 5; // routeKey, slice, limit, sources.cacheKey, draft flag, (plus upstream, stamp)
+        Object[] snap = new Object[baseLen + extra + 2];
+        for (int i = 0; i < baseLen; i++) {
+            try {
+                snap[i] = snapshotFieldValue(NODE_SIG_FIELDS[i].get(n));
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException("Failed to read node field for cache signature", e);
+            }
+        }
+        int idx = baseLen;
+        snap[idx++] = routeKey;
+        snap[idx++] = slice;
+        snap[idx++] = limit;
+        snap[idx++] = sources.cacheKey();
+        snap[idx++] = (draft && nodeUsesDraft(n)) ? Boolean.TRUE : Boolean.FALSE;
+        if (n.op != Op.SWITCH && !n.inputs.isEmpty()) {
+            Map<String, String> upstream = new HashMap<>(n.inputs.size() * 2);
+            for (var input : n.inputs.entrySet()) {
+                Node from = graph.find(input.getValue());
+                upstream.put(input.getKey(), from.op + " " + from.name);
+            }
+            snap[idx++] = upstream;
+        } else {
+            snap[idx++] = null;
+        }
+        snap[idx] = stamp == null ? null : stamp.toString();
+        return new EvaluationCache.Signature(snap);
+    }
+
+    private static Object snapshotFieldValue(Object val) {
+        if (val == null || val instanceof String || val instanceof Number || val instanceof Boolean
+                || val instanceof Enum<?> || val instanceof Vec3d || val instanceof Vec3i) {
+            return val;
+        }
+        if (val instanceof Map<?, ?> m) {
+            return m.isEmpty() ? Map.of() : new LinkedHashMap<>(m);
+        }
+        if (val instanceof List<?> l) {
+            return l.isEmpty() ? List.of() : new ArrayList<>(l);
+        }
+        if (val instanceof Set<?> s) {
+            return s.isEmpty() ? Set.of() : new LinkedHashSet<>(s);
+        }
+        // Fallback for nested mutable spec/config objects (guide, check, spline, paramUi, assembly).
+        JsonElement json = AssemblyGraph.JSON.toJsonTree(val);
+        stripLayout(json);
         return json;
     }
     private static void stripLayout(JsonElement json) {
@@ -788,7 +910,9 @@ public final class GraphEvaluator {
             if (indexed || source.overlapPositions.size() >= source.overlaps) dest.overlaps += survivingSourceOverlaps;
             else dest.overlaps += copyRegions ? source.overlaps : survivingSourceOverlaps;
         }
+        int visited = 0;
         for (var entry : source.blocks.entrySet()) {
+            if ((visited++ & 4095) == 0) checkCancelled();
             Vec3i p = move.apply(entry.getKey());
             if (!includes.test(p)) continue;
             if (dest.blocks.containsKey(p)) {
@@ -806,12 +930,14 @@ public final class GraphEvaluator {
         for (var group : source.groups.entrySet()) {
             Set<Vec3i> into = dest.groups.computeIfAbsent(group.getKey(), k -> new LinkedHashSet<>());
             for (Vec3i p : group.getValue()) {
+                if ((visited++ & 4095) == 0) checkCancelled();
                 if (!source.blocks.containsKey(p)) continue;
                 Vec3i target = move.apply(p);
                 if (includes.test(target)) into.add(target);
             }
         }
         for (Vec3i p : source.cuts) {
+            if ((visited++ & 4095) == 0) checkCancelled();
             Vec3i target = move.apply(p);
             if (includes.test(target)) dest.erase(target);
         }
@@ -819,7 +945,9 @@ public final class GraphEvaluator {
             dest.notes.addAll(source.notes, move == UnaryOperator.<Vec3i>identity() && stateTransform == null ? Placement.IDENTITY : Placement.of(move));
         if (copyRegions) for (Region r : source.regions) dest.regions.add(new Region(r.metadata,r.box.transformed(move)));
     }
-    record Locations(List<Vec3i> points) {}
+    record Locations(List<Vec3i> points) {
+        Locations { points = List.copyOf(points); }
+    }
     /**
      * Houdini's bypass flag: the first wired input of the node's own output type passes through unchanged, and with no
      * such input the node gives an empty value (no blocks, 0, air). A bypassed Switch passes its first wired input.
@@ -1169,11 +1297,12 @@ public final class GraphEvaluator {
             case SWITCH -> {
                 int inputs = Math.clamp(n.switchInputs,1,MAX_SWITCH_INPUTS);
                 int index = Math.clamp(intNumber(n,"index",n.value),0,inputs-1);
+                if (telemetry != null && inputs > 1) telemetry.recordSkippedBranches(inputs - 1L);
                 return input(n,"in"+index,null,()->empty(n.type()));
             }
             case CURVE -> {
                 if (n.curvePoints.size() > 4096) throw new IllegalArgumentException("Too many curve points");
-                return SplineData.of(n).curve(SplineSpec.type(n),origin(n));
+                return SplineData.of(n).curve(SplineSpec.type(n),origin(n),draft ? Curve.DRAFT_SMOOTH_STEPS : Curve.SMOOTH_STEPS);
             }
             case CURVE_LINE -> { return new Curve(List.of(vec3d(n,"start",n.vector),vec3d(n,"end",n.otherVector)),false); }
             case CURVE_CIRCLE -> { return Curve.circle(vec3d(n,"center",n.vector),scalar(n,"radius",n.value),Math.clamp(n.axis,0,2),n.mathC); }
@@ -1545,7 +1674,7 @@ public final class GraphEvaluator {
             }
             case OUTPUT -> { return geo(n,"geometry"); }
         }
-        if (n.connectPanes && supportsNeighborConnections(n.op)) sources.connectNeighbors(result);
+        if (!draft && n.connectPanes && supportsNeighborConnections(n.op)) sources.connectNeighbors(result);
         return result;
     }
     /** Whether the {@code cells} cells in front of {@code p} along {@code normal} hold no block (air counts as free). */

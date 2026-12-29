@@ -73,6 +73,13 @@ public final class ExportScene {
         this.fileOf = fileOf;
     }
 
+    /** Hard guard preventing interactive draft preview geometry from ever being exported or saved as final. */
+    public static void requireNotDraft(LivePlacement placement) {
+        if (placement != null && placement.isDraft()) {
+            throw new IllegalStateException("Draft preview geometry cannot be exported or saved as final: " + placement.name());
+        }
+    }
+
     /**
      * Every visible copy in the worlds and dimensions these parts stand in.
      *

@@ -23,9 +23,27 @@ public enum PerfCounter {
     DIFF_QUEUE_UPLOAD("Diff pending upload", "Meshing", ""),
     SECTIONS_MESHED_TOTAL("Sections meshed total", "Meshing", ""),
     DIFFS_BUILT_TOTAL("Diffs built total", "Meshing", ""),
+    MESH_UPLOADS_TOTAL("Chunk uploads total", "Meshing", ""),
+    MESH_SECTIONS_REUSED("Sections reused", "Meshing", ""),
     INVALIDATE_SCENE("Invalidations (scene)", "Meshing", ""),
     INVALIDATE_LAYER("Invalidations (layer)", "Meshing", ""),
     INVALIDATE_WORLD("Invalidations (world)", "Meshing", ""),
+    RENDER_STALLS("Render stalls (>16ms)", "Renderer", ""),
+
+    // Interactive Preview
+    PREVIEW_QUEUE_DEPTH("Preview queue depth", "Preview", ""),
+    PREVIEW_COALESCED_EDITS("Coalesced edits", "Preview", ""),
+    PREVIEW_CANCELLED("Cancelled evals", "Preview", ""),
+    PREVIEW_STALE_REJECTED("Stale results rejected", "Preview", ""),
+    PREVIEW_CACHE_HITS("Eval cache hits", "Preview", ""),
+    PREVIEW_CACHE_MISSES("Eval cache misses", "Preview", ""),
+    PREVIEW_CACHE_EVICTIONS("Eval cache evictions", "Preview", ""),
+    PREVIEW_REGENERATED_NODES("Regenerated nodes", "Preview", ""),
+    PREVIEW_SKIPPED_BRANCHES("Skipped switch branches", "Preview", ""),
+    PREVIEW_DISK_WRITES("Preview disk writes", "Preview", ""),
+    PREVIEW_DISK_WRITES_SKIPPED("Skipped disk writes", "Preview", ""),
+    PREVIEW_DRAFT_BUILDS("Draft preview builds", "Preview", ""),
+    PREVIEW_COMMIT_BUILDS("Full-detail builds", "Preview", ""),
 
     // Scene & Reconciler
     SCENE_NODES("Scene nodes", "Scene", ""),

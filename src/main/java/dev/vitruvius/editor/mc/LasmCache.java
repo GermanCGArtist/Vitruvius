@@ -1,28 +1,41 @@
 package dev.vitruvius.editor.mc;
 
-import dev.vitruvius.editor.core.Node;
-import dev.vitruvius.editor.core.AssemblyNode;
 import com.google.gson.JsonElement;
-import java.util.UUID;
-import dev.vitruvius.editor.workbench.*;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonSyntaxException;
+import dev.vitruvius.editor.core.AssemblyNode;
 import dev.vitruvius.editor.core.Box;
+import dev.vitruvius.editor.core.ComponentGroups;
+import dev.vitruvius.editor.core.Node;
 import dev.vitruvius.editor.io.AssemblyIo;
+import dev.vitruvius.editor.workbench.*;
+import dev.vitruvius.perf.PerfCounter;
+import dev.vitruvius.perf.PerfMonitor;
+import dev.vitruvius.schematic.Schematic;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Caches read-only linked parts until the source or its instance overrides change.
- * Unmodified instances share the default evaluation.
+ * Unmodified instances share the default evaluation, and all instances of a source file
+ * share a bounded thread-safe {@link EvaluationCache} for unchanged upstream nodes.
+ *
+ * <p>Live editor evaluations ({@link #shared()}) coalesce rapid interactive edits, assign
+ * monotonic generation IDs to cancel superseded work and reject late completions, skip
+ * disk writes via in-memory {@link Schematic}s, reuse unchanged components by content
+ * fingerprint, and keep the last valid preview visible during in-flight rebuilds or
+ * transient invalid inputs.
  */
 public final class LasmCache {
     private static final LasmCache SHARED = new LasmCache();
+    private static final long COALESCE_DELAY_MS = 45L;
 
     public static LasmCache shared() { return SHARED; }
 
@@ -35,56 +48,152 @@ public final class LasmCache {
             dev.vitruvius.editor.core.Box bounds
     ) {}
 
+    /** Classifies why a linked assembly failed to load or validate so UI never mislabels bad params as unreadable files. */
+    public enum FailureKind { NONE, UNREADABLE, PARSE_ERROR, VALIDATION_BLOCKED, EVAL_ERROR }
+
+    /** Structured diagnostic/failure state for a linked assembly instance. */
+    public record ProblemInfo(
+            FailureKind kind,
+            String summary,
+            List<Diagnostic> diagnostics,
+            List<String> affectedControls,
+            boolean stalePreviewRetained
+    ) {
+        public ProblemInfo {
+            diagnostics = diagnostics == null ? List.of() : List.copyOf(diagnostics);
+            affectedControls = affectedControls == null ? List.of() : List.copyOf(affectedControls);
+        }
+    }
+
     private record Key(Path file, UUID instance) {}
-    private record Chunk(AlignmentChunker.Slice slice,SceneOutput.Result result) {}
-    private record RouteCache(Path base,long mtime,long size,Map<String,JsonElement> controls,
-                              TerrainProfile terrain,List<Chunk> chunks) {}
-    private final Map<Key,RouteCache> routes=new java.util.concurrent.ConcurrentHashMap<>();
-    private final Map<Key, EvaluationCache> evalCaches = new HashMap<>();
-    private final Map<Key, Map<String, String>> partDigests = new HashMap<>();
-    private final Map<Key, Long> generations = new HashMap<>();
-    private final Set<Key> draggingKeys = new HashSet<>();
-    private final Map<Key, Path> lastBaseByKey = new HashMap<>();
-    private static final java.util.concurrent.ExecutorService WORKER =
-            java.util.concurrent.Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("Vitruvius assemblies").factory());
-    private record Request(Path base, long mtime, long size, Map<String, JsonElement> overrides, boolean dragging,
-                           dev.vitruvius.editor.core.ComponentGroups.GroupingMode groupingMode, long generation) {}
-    private record Job(Request request, java.util.concurrent.Future<?> future) {}
-    private final Map<Key, Job> pending = new HashMap<>();
+    private record Chunk(AlignmentChunker.Slice slice, SceneOutput.Result result,
+                         Map<String, String> fingerprints, Map<String, Schematic> schematics) {}
+    private record RouteCache(Path base, long mtime, long size, Map<String, JsonElement> controls,
+                              TerrainProfile terrain, boolean draft, ComponentGroups.GroupingMode groupingMode,
+                              List<Chunk> chunks) {}
+    private record Request(Path base, long mtime, long size, Map<String, JsonElement> overrides, boolean draft,
+                           ComponentGroups.GroupingMode groupingMode) {}
+
+    private static final class KeyState {
+        long latestGen;
+        Request latestRequest;
+        AtomicBoolean cancelFlag = new AtomicBoolean();
+        ScheduledFuture<?> coalesceTask;
+        Future<?> runningTask;
+    }
+
+    private record Entry(
+            Path base,
+            long mtime,
+            long size,
+            Map<String, JsonElement> overrides,
+            List<Node> parts,
+            Metadata meta,
+            boolean draft,
+            long generation,
+            ComponentGroups.GroupingMode groupingMode,
+            Map<String, String> fingerprints,
+            Map<String, Schematic> schematics
+    ) {}
+
+    private record FailedEntry(
+            Path base,
+            long mtime,
+            long size,
+            Map<String, JsonElement> overrides,
+            boolean draft,
+            ComponentGroups.GroupingMode groupingMode,
+            String message
+    ) {}
+
+    private record Evaluation(
+            SceneOutput.Result result,
+            RouteCache route,
+            boolean draft,
+            long generation,
+            Map<String, String> fingerprints,
+            Map<String, Schematic> schematics,
+            EvaluationTelemetry telemetry
+    ) {}
+
+    private static final ExecutorService WORKER =
+            Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("Vitruvius assemblies").factory());
+    private static final ScheduledExecutorService COALESCER =
+            Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("Vitruvius assembly coalescer").factory());
+
+    private final Map<Key, RouteCache> routes = new ConcurrentHashMap<>();
+    private final Map<Path, EvaluationCache> evalCaches = new ConcurrentHashMap<>();
+    private final Map<Key, KeyState> states = new HashMap<>();
+    private final Set<UUID> interactiveInstances = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> forceFullInstances = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Long> editTimestamps = new ConcurrentHashMap<>();
+    private final AtomicLong nextGeneration = new AtomicLong(1L);
     private volatile long revision;
+
+    private final Map<Key, Entry> cache = new HashMap<>();
+    private final Map<Key, FailedEntry> failures = new HashMap<>();
+    private final Set<Path> reported = new HashSet<>();
+    /** Why the last read of a file (or one instance of it) gave no parts. */
+    private final Map<Key, String> problems = new HashMap<>();
+    private final Map<Key, ProblemInfo> problemInfos = new HashMap<>();
+    private final Map<Key, Path> lastBaseByKey = new HashMap<>();
+
     public long revision() { return revision; }
 
-    private void cancel(Key key) {
-        Job old = pending.remove(key);
-        if (old != null) old.future.cancel(true);
+    /** Marks an assembly instance as being interactively dragged (enables draft previews + coalescing). */
+    public void beginInteractive(UUID instanceId) {
+        if (instanceId == null) return;
+        forceFullInstances.remove(instanceId);
+        interactiveInstances.add(instanceId);
+    }
+
+    /** Ends an interactive drag and forces an immediate full-detail rebuild on the next poll. */
+    public void endInteractive(UUID instanceId) {
+        if (instanceId == null) return;
+        boolean wasInteractive = interactiveInstances.remove(instanceId);
+        if (wasInteractive) {
+            forceFullInstances.add(instanceId);
+            revision++;
+        }
+    }
+
+    /** Records when a user edit occurred so {@link PerfMonitor} can track input-to-preview latency. */
+    public void noteEditTimestamp(UUID instanceId, long inputNanoTime) {
+        if (instanceId != null && inputNanoTime > 0L) {
+            editTimestamps.put(instanceId, inputNanoTime);
+        }
     }
 
     /** Marks whether an instance is actively being dragged (enables optional native draft mode). */
     public synchronized void setDragging(Path file, AssemblyNode instance, boolean dragging) {
-        if (file == null) return;
-        boolean hasOverrides = instance != null && !instance.paramOverrides().isEmpty();
+        if (file == null || instance == null) return;
+        boolean hasOverrides = !instance.paramOverrides().isEmpty();
         Key key = new Key(file, hasOverrides ? instance.id() : null);
-        // Also track instance-keyed drag state when overrides are toggled during drag
-        Key instKey = instance == null ? key : new Key(file, instance.id());
+        Key instKey = new Key(file, instance.id());
         if (dragging) {
-            draggingKeys.add(key);
-            draggingKeys.add(instKey);
+            beginInteractive(instance.id());
         } else {
-            boolean was = draggingKeys.remove(key) | draggingKeys.remove(instKey);
+            boolean was = interactiveInstances.contains(instance.id());
+            endInteractive(instance.id());
             if (was) {
                 Path base = lastBaseByKey.getOrDefault(key, lastBaseByKey.get(instKey));
                 if (base != null && this != SHARED) {
-                    // Standalone synchronous callers automatically rebuild full detail on release
                     parts(file, base, instance);
                 } else if (base != null) {
-                    // Live async editor immediately invalidates draft entry & triggers full rebuild
                     Entry prev = cache.get(key);
                     if (prev != null && prev.draft()) {
-                        long gen = nextGen(key);
-                        Request req = new Request(base, prev.mtime, prev.size, prev.overrides, false, prev.groupingMode(), gen);
-                        cancel(key);
-                        var task = WORKER.submit(() -> load(key, req));
-                        pending.put(key, new Job(req, task));
+                        forceFullInstances.remove(instance.id());
+                        ComponentGroups.GroupingMode mode = instance.groupingMode();
+                        Request req = new Request(base, prev.mtime, prev.size, prev.overrides, false, mode);
+                        cancelState(key, false);
+                        long gen = nextGeneration.incrementAndGet();
+                        KeyState state = new KeyState();
+                        state.latestGen = gen;
+                        state.latestRequest = req;
+                        state.cancelFlag = new AtomicBoolean();
+                        states.put(key, state);
+                        state.runningTask = WORKER.submit(() -> load(key, req, gen, state.cancelFlag, prev));
+                        updateQueueDepth();
                     }
                 }
             }
@@ -102,135 +211,290 @@ public final class LasmCache {
         for (var e : cache.entrySet()) {
             if (e.getValue().base != null && e.getValue().base.toAbsolutePath().normalize().equals(norm)) victims.add(e.getKey());
         }
-        for (var e : pending.entrySet()) {
-            if (e.getValue().request.base != null && e.getValue().request.base.toAbsolutePath().normalize().equals(norm)) victims.add(e.getKey());
+        for (var e : states.entrySet()) {
+            if (e.getValue().latestRequest != null && e.getValue().latestRequest.base != null
+                    && e.getValue().latestRequest.base.toAbsolutePath().normalize().equals(norm)) {
+                victims.add(e.getKey());
+            }
         }
+        Set<Path> victimFiles = new HashSet<>();
         for (Key k : victims) {
-            cancel(k);
+            cancelState(k, false);
             cache.remove(k);
             failures.remove(k);
             problems.remove(k);
+            problemInfos.remove(k);
             routes.remove(k);
-            evalCaches.remove(k);
-            partDigests.remove(k);
-            draggingKeys.remove(k);
             lastBaseByKey.remove(k);
-            generations.remove(k);
+            victimFiles.add(k.file().toAbsolutePath().normalize());
         }
-        if (!victims.isEmpty()) revision++;
+        for (Path f : victimFiles) {
+            boolean stillUsed = false;
+            for (Key k : cache.keySet()) {
+                if (k.file().toAbsolutePath().normalize().equals(f)) { stillUsed = true; break; }
+            }
+            if (!stillUsed) evalCaches.remove(f);
+        }
+        if (!victims.isEmpty()) {
+            updateQueueDepth();
+            revision++;
+        }
     }
 
-    private long nextGen(Key key) {
-        long next = generations.getOrDefault(key, 0L) + 1L;
-        generations.put(key, next);
-        return next;
+    /** Cancels any queued or running evaluation for an assembly instance and drops its cached state. */
+    public synchronized void cancelInstance(UUID instanceId) {
+        if (instanceId == null) return;
+        interactiveInstances.remove(instanceId);
+        forceFullInstances.remove(instanceId);
+        editTimestamps.remove(instanceId);
+        for (Key key : List.copyOf(states.keySet())) {
+            if (instanceId.equals(key.instance())) {
+                cancelState(key, false);
+            }
+        }
+        routes.keySet().removeIf(k -> instanceId.equals(k.instance()));
+        cache.keySet().removeIf(k -> instanceId.equals(k.instance()));
+        failures.keySet().removeIf(k -> instanceId.equals(k.instance()));
+        problems.keySet().removeIf(k -> instanceId.equals(k.instance()));
+        problemInfos.keySet().removeIf(k -> instanceId.equals(k.instance()));
+        lastBaseByKey.keySet().removeIf(k -> instanceId.equals(k.instance()));
+        updateQueueDepth();
+        revision++;
     }
 
-    private static boolean sameTerrain(TerrainProfile a,TerrainProfile b,AlignmentChunker.Slice slice){
-        if(a==b) return true;
-        if(a==null || b==null || a.swathHalfWidth()!=b.swathHalfWidth() || !a.dimension().equals(b.dimension())) return false;
+    /** Returns the cached in-memory schematic for a component path, or null if absent. */
+    public synchronized Schematic schematic(Path file, AssemblyNode instance, String componentPath) {
+        Entry e = entryFor(file, instance);
+        if (e == null || e.schematics() == null) return null;
+        return e.schematics().get(componentPath == null ? "" : componentPath);
+    }
+
+    /** Returns the cached content fingerprint for a component path, or null if absent. */
+    public synchronized String fingerprint(Path file, AssemblyNode instance, String componentPath) {
+        Entry e = entryFor(file, instance);
+        if (e == null || e.fingerprints() == null) return null;
+        return e.fingerprints().get(componentPath == null ? "" : componentPath);
+    }
+
+    /** Whether the currently cached preview for this file/instance is interactive draft geometry. */
+    public synchronized boolean isDraft(Path file, AssemblyNode instance) {
+        Entry e = entryFor(file, instance);
+        return e != null && e.draft();
+    }
+
+    /** Monotonic generation ID of the currently cached preview for this file/instance (0 if none). */
+    public synchronized long generation(Path file, AssemblyNode instance) {
+        Entry e = entryFor(file, instance);
+        return e == null ? 0L : e.generation();
+    }
+
+    private Entry entryFor(Path file, AssemblyNode instance) {
+        if (file == null) return null;
+        boolean hasOverrides = instance != null && !instance.paramOverrides().isEmpty();
+        return cache.get(new Key(file, hasOverrides ? instance.id() : null));
+    }
+
+    private EvaluationCache evalCacheFor(Path file) {
+        if (file == null) return null;
+        return evalCaches.computeIfAbsent(file.toAbsolutePath().normalize(), f -> new EvaluationCache());
+    }
+
+    private void cancelState(Key key, boolean countAsCoalesced) {
+        KeyState state = states.remove(key);
+        if (state == null) return;
+        if (state.coalesceTask != null && state.coalesceTask.cancel(false)) {
+            if (countAsCoalesced) PerfMonitor.get().incCounter(PerfCounter.PREVIEW_COALESCED_EDITS);
+        }
+        state.cancelFlag.set(true);
+        if (state.runningTask != null && !state.runningTask.isDone()) {
+            state.runningTask.cancel(true);
+            PerfMonitor.get().incCounter(PerfCounter.PREVIEW_CANCELLED);
+        }
+    }
+
+    private void updateQueueDepth() {
+        long depth = 0L;
+        for (KeyState s : states.values()) {
+            if ((s.coalesceTask != null && !s.coalesceTask.isDone())
+                    || (s.runningTask != null && !s.runningTask.isDone())) {
+                depth++;
+            }
+        }
+        PerfMonitor.get().setCounter(PerfCounter.PREVIEW_QUEUE_DEPTH, depth);
+    }
+
+    private static boolean sameTerrain(TerrainProfile a, TerrainProfile b, AlignmentChunker.Slice slice) {
+        if (a == b) return true;
+        if (a == null || b == null || a.swathHalfWidth() != b.swathHalfWidth() || !a.dimension().equals(b.dimension())) return false;
         // Allow for pier depth and portal overhangs just beyond the boundary stations.
-        var list=slice.stations();
-        for(int i=0;i<list.size();i++){
-            var s=list.get(i);
-            int pad=i==0 || i==list.size()-1 || i>0 && list.get(i-1).dx()!=s.dx()?8:0;
-            for(int t=-pad;t<=pad;t++) for(int d=-a.swathHalfWidth();d<=a.swathHalfWidth();d++){
-                int x=s.x()+s.dx()*t-s.dz()*d,z=s.z()+s.dz()*t+s.dx()*d;
-                if(!a.at(x,z).equals(b.at(x,z))) return false;
+        var list = slice.stations();
+        for (int i = 0; i < list.size(); i++) {
+            var s = list.get(i);
+            int pad = i == 0 || i == list.size() - 1 || i > 0 && list.get(i - 1).dx() != s.dx() ? 8 : 0;
+            for (int t = -pad; t <= pad; t++) for (int d = -a.swathHalfWidth(); d <= a.swathHalfWidth(); d++) {
+                int x = s.x() + s.dx() * t - s.dz() * d, z = s.z() + s.dz() * t + s.dx() * d;
+                if (!a.at(x, z).equals(b.at(x, z))) return false;
             }
         }
         return true;
     }
 
-    private record Evaluation(SceneOutput.Result result, RouteCache route) {}
+    private Evaluation evaluate(
+            SceneOutput.OutputFiles files,
+            Key key,
+            Path base,
+            long mtime,
+            long size,
+            AssemblyIo.Lasm assembly,
+            Request request,
+            long gen,
+            AtomicBoolean cancelFlag,
+            Entry prevEntry
+    ) throws IOException {
+        boolean writeDisk = this != SHARED;
+        EvaluationCache evalCache = this == SHARED ? evalCacheFor(key.file()) : null;
+        EvaluationTelemetry telemetry = new EvaluationTelemetry();
+        boolean draft = request.draft();
+        ComponentGroups.GroupingMode groupingMode = request.groupingMode() == null
+                ? ComponentGroups.GroupingMode.AUTHORED : request.groupingMode();
+        Map<String, JsonElement> overrides = draft
+                ? withDraftOverride(assembly, request.overrides())
+                : request.overrides();
+        Map<String, String> prevFingerprints = (prevEntry != null && prevEntry.draft() == draft
+                && prevEntry.groupingMode() == groupingMode && prevEntry.fingerprints() != null)
+                ? prevEntry.fingerprints() : Map.of();
+        Map<String, Schematic> prevSchematics = (prevEntry != null && prevEntry.draft() == draft
+                && prevEntry.groupingMode() == groupingMode && prevEntry.schematics() != null)
+                ? prevEntry.schematics() : Map.of();
 
-    private Evaluation evaluate(SceneOutput.OutputFiles files, Key key, Path base, long mtime, long size, AssemblyIo.Lasm assembly,
-                                Map<String, JsonElement> overrides, boolean draft,
-                                dev.vitruvius.editor.core.ComponentGroups.GroupingMode groupingMode,
-                                EvaluationCache evalCache, Map<String, String> prevDigests, Map<String, String> outDigests) throws IOException {
         for (var e : overrides.entrySet()) {
             if (!e.getValue().isJsonObject() || !e.getValue().getAsJsonObject().has("alignment")) continue;
             var d = Curve.parseOverride(e.getValue());
-            if (d.alignment() == null || d.points().size() < 2 || assembly.graph.nodes.stream().noneMatch(n -> n.id.equals(e.getKey()) && "Highway_Route".equals(n.name))) continue;
+            if (d.alignment() == null || d.points().size() < 2
+                    || assembly.graph.nodes.stream().noneMatch(n -> n.id.equals(e.getKey()) && "Highway_Route".equals(n.name))) {
+                continue;
+            }
             var controls = new HashMap<>(overrides);
             controls.remove(e.getKey());
             var old = routes.get(key);
             boolean reuse = old != null && old.base.equals(base) && old.mtime == mtime && old.size == size
-                    && old.controls.equals(controls);
+                    && old.draft == draft && old.groupingMode == groupingMode && old.controls.equals(controls);
             var all = AlignmentData.stations(new Curve(d.points(), d.closed()), d.terrain(), d.alignment());
-            var chunks = new java.util.ArrayList<Chunk>();
-            var parts = new java.util.ArrayList<Node>();
+            var chunks = new ArrayList<Chunk>();
+            var parts = new ArrayList<Node>();
             var notes = new Annotations();
+            Map<String, String> allFingerprints = new LinkedHashMap<>();
+            Map<String, Schematic> allSchematics = new LinkedHashMap<>();
             Box bounds = null;
-            int blocks = 0, regions = 0, writes = 0, reused = 0;
+            int blocks = 0, regions = 0;
             long time = 0;
             for (var slice : AlignmentChunker.split(all, d.alignment())) {
+                if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                    throw new CancellationException("Superseded evaluation");
+                }
                 var prev = reuse && slice.index() < old.chunks.size() ? old.chunks.get(slice.index()) : null;
                 boolean hit = prev != null && prev.slice.equals(slice) && sameTerrain(old.terrain, d.terrain(), slice);
-                var result = hit ? prev.result : SceneOutput.evaluate(key.file, base, assembly, overrides, slice, "#" + key.instance, files, evalCache, null, null, draft, groupingMode);
-                chunks.add(new Chunk(slice, result));
-                parts.addAll(result.parts());
-                notes.addAll(result.notes(), Placement.IDENTITY);
-                bounds = bounds == null ? result.bounds() : bounds.union(result.bounds());
-                blocks += result.blockCount();
-                regions += result.regionCount();
-                if (!hit) { time += result.evalNanos(); writes += result.diskWrites(); reused += result.reusedParts(); }
+                SceneOutput.Result sliceResult;
+                Map<String, String> sliceFps;
+                Map<String, Schematic> sliceSchems;
+                if (hit) {
+                    sliceResult = prev.result;
+                    sliceFps = prev.fingerprints;
+                    sliceSchems = prev.schematics;
+                } else {
+                    EvaluationOptions opts = EvaluationOptions.preview(
+                            gen, () -> cancelFlag.get() || Thread.currentThread().isInterrupted(),
+                            evalCache, draft, writeDisk,
+                            prev != null ? prev.fingerprints : Map.of(),
+                            telemetry
+                    );
+                    SceneOutput.DetailedResult detailed = SceneOutput.evaluateDetailed(
+                            key.file(), base, assembly, overrides, slice, "#" + key.instance(), files, opts, groupingMode);
+                    sliceResult = detailed.result();
+                    sliceFps = detailed.componentFingerprints() != null ? detailed.componentFingerprints() : Map.of();
+                    sliceSchems = mergeSchematics(sliceFps, prev != null ? prev.schematics : Map.of(), detailed.componentSchematics());
+                    time += sliceResult.evalNanos();
+                }
+                chunks.add(new Chunk(slice, sliceResult, sliceFps, sliceSchems));
+                parts.addAll(sliceResult.parts());
+                notes.addAll(sliceResult.notes(), Placement.IDENTITY);
+                bounds = bounds == null ? sliceResult.bounds() : bounds.union(sliceResult.bounds());
+                blocks += sliceResult.blockCount();
+                regions += sliceResult.regionCount();
+                allFingerprints.putAll(sliceFps);
+                allSchematics.putAll(sliceSchems);
             }
-            return new Evaluation(new SceneOutput.Result(List.copyOf(parts), blocks, regions, time, notes, bounds, writes, reused),
-                    new RouteCache(base, mtime, size, controls, d.terrain(), chunks));
+            return new Evaluation(
+                    new SceneOutput.Result(List.copyOf(parts), blocks, regions, time, notes, bounds),
+                    new RouteCache(base, mtime, size, controls, d.terrain(), draft, groupingMode, chunks),
+                    draft, gen, Map.copyOf(allFingerprints), Map.copyOf(allSchematics), telemetry
+            );
         }
-        return new Evaluation(SceneOutput.evaluate(key.file, base, assembly, overrides, null, "#" + key.instance, files, evalCache, draft ? null : prevDigests, draft ? null : outDigests, draft, groupingMode), null);
+
+        EvaluationOptions opts = EvaluationOptions.preview(
+                gen, () -> cancelFlag.get() || Thread.currentThread().isInterrupted(),
+                evalCache, draft, writeDisk, prevFingerprints, telemetry
+        );
+        SceneOutput.DetailedResult detailed = SceneOutput.evaluateDetailed(
+                key.file(), base, assembly, overrides, null, "#" + key.instance(), files, opts, groupingMode);
+        Map<String, String> fps = detailed.componentFingerprints() != null ? detailed.componentFingerprints() : Map.of();
+        Map<String, Schematic> schems = mergeSchematics(fps, prevSchematics, detailed.componentSchematics());
+        return new Evaluation(detailed.result(), null, detailed.draft(), detailed.generation(), fps, schems, telemetry);
     }
 
-    public enum FailureKind { UNREADABLE, PARSE_ERROR, VALIDATION_BLOCKED, EVAL_ERROR }
-
-    /** Structured diagnostic and stale-preview state for a linked assembly evaluation failure. */
-    public record ProblemInfo(
-            FailureKind kind,
-            String summary,
-            List<Diagnostic> diagnostics,
-            List<String> affectedControls,
-            boolean stalePreviewRetained,
-            boolean draft
-    ) {}
-
-    private record Entry(Path base, long mtime, long size, Map<String, JsonElement> overrides, List<Node> parts, Metadata meta, boolean draft,
-                         dev.vitruvius.editor.core.ComponentGroups.GroupingMode groupingMode) {}
-    private record FailedEntry(Path base, long mtime, long size, Map<String, JsonElement> overrides,
-                               dev.vitruvius.editor.core.ComponentGroups.GroupingMode groupingMode, ProblemInfo info) {}
-
-    private final Map<Key, Entry> cache = new HashMap<>();
-    private final Map<Key, FailedEntry> failures = new HashMap<>();
-    private final Set<Path> reported = new HashSet<>();
-    /** Why the last read of a file (or one instance of it) failed. */
-    private final Map<Key, ProblemInfo> problems = new HashMap<>();
-
-    /** Why {@link #parts} failed or kept a stale preview for this file and instance, or null. */
-    public synchronized ProblemInfo problemInfo(Path file, AssemblyNode instance) {
-        if (file == null) return null;
-        boolean hasOverrides = instance != null && !instance.paramOverrides().isEmpty();
-        Key key = new Key(file, hasOverrides ? instance.id() : null);
-        ProblemInfo info = problems.get(key);
-        if (info != null) return info;
-        return hasOverrides ? problems.get(new Key(file, null)) : null;
+    private static Map<String, Schematic> mergeSchematics(
+            Map<String, String> currentFingerprints,
+            Map<String, Schematic> previousSchematics,
+            Map<String, Schematic> updatedSchematics
+    ) {
+        if ((updatedSchematics == null || updatedSchematics.isEmpty())
+                && (previousSchematics == null || previousSchematics.isEmpty())) {
+            return Map.of();
+        }
+        Map<String, Schematic> merged = new LinkedHashMap<>();
+        for (String compPath : currentFingerprints.keySet()) {
+            Schematic s = updatedSchematics != null ? updatedSchematics.get(compPath) : null;
+            if (s == null && previousSchematics != null) {
+                s = previousSchematics.get(compPath);
+            }
+            if (s != null) merged.put(compPath, s);
+        }
+        if (updatedSchematics != null) {
+            for (var e : updatedSchematics.entrySet()) {
+                merged.putIfAbsent(e.getKey(), e.getValue());
+            }
+        }
+        return Map.copyOf(merged);
     }
 
-    /** Why {@link #parts} returned null (or a stale preview) for this file and instance, or null. */
+    /** Why {@link #parts} returned null (or retained a stale preview) for this file and instance, or null. */
     public synchronized String problem(Path file, AssemblyNode instance) {
         ProblemInfo info = problemInfo(file, instance);
         return info == null ? null : info.summary();
     }
 
-    /** Non-null reason when exporting or copying this assembly into the world must be refused. */
+    /** Structured diagnostic/failure info for this file and instance, matching the {@link #parts} key rule. */
+    public synchronized ProblemInfo problemInfo(Path file, AssemblyNode instance) {
+        if (file == null) return null;
+        boolean hasOverrides = instance != null && !instance.paramOverrides().isEmpty();
+        Key key = new Key(file, hasOverrides ? instance.id() : null);
+        ProblemInfo own = problemInfos.get(key);
+        if (own != null) return own;
+        return hasOverrides ? problemInfos.get(new Key(file, null)) : null;
+    }
+
+    /** Returns a reason why exporting or copying this instance must be refused (invalid, stale, or draft), or null. */
     public synchronized String exportBlockReason(Path file, AssemblyNode instance) {
-        if (file == null) return "Assembly link is missing";
         ProblemInfo info = problemInfo(file, instance);
         if (info != null) {
-            return (info.stalePreviewRetained() ? "Stale preview retained after error: " : "") + info.summary();
+            return info.stalePreviewRetained()
+                    ? "Preview is stale because current parameters are invalid: " + info.summary()
+                    : info.summary();
         }
-        boolean hasOverrides = instance != null && !instance.paramOverrides().isEmpty();
-        Entry e = cache.get(new Key(file, hasOverrides ? instance.id() : null));
-        if (e != null && e.draft()) return "Draft preview output cannot be exported or copied into the world";
+        Entry e = entryFor(file, instance);
+        if (e != null && e.draft()) {
+            return "Draft preview output cannot be exported or copied as final";
+        }
         return null;
     }
 
@@ -257,15 +521,16 @@ public final class LasmCache {
 
     public synchronized List<Node> parts(Path file, Path base, AssemblyNode instance) {
         Map<String, JsonElement> overrides = instance == null ? Map.of() : Map.copyOf(instance.paramOverrides());
-        if (instance != null && overrides.isEmpty()) {
+        UUID instanceId = overrides.isEmpty() ? null : instance.id();
+        Key key = new Key(file, instanceId);
+        if (overrides.isEmpty() && instance != null) {
             Key instKey = new Key(file, instance.id());
-            if (problems.remove(instKey) != null) revision++;
             failures.remove(instKey);
+            problems.remove(instKey);
+            problemInfos.remove(instKey);
         }
-        Key key = new Key(file, overrides.isEmpty() ? null : instance.id());
-        lastBaseByKey.put(key, base);
-        boolean dragging = draggingKeys.contains(key) || (instance != null && draggingKeys.contains(new Key(file, instance.id())));
-        var groupingMode = instance != null ? instance.groupingMode() : dev.vitruvius.editor.core.ComponentGroups.GroupingMode.AUTHORED;
+        if (base != null) lastBaseByKey.put(key, base);
+        ComponentGroups.GroupingMode groupingMode = instance == null ? ComponentGroups.GroupingMode.AUTHORED : instance.groupingMode();
         long mtime, size;
         long now = System.nanoTime();
         FileStat cachedStat = this == SHARED ? statCache.get(file) : null;
@@ -279,200 +544,285 @@ public final class LasmCache {
                 if (this == SHARED) statCache.put(file, new FileStat(mtime, size, now));
             } catch (IOException e) {
                 if (this == SHARED) statCache.remove(file);
-                cancel(key);
+                cancelState(key, false);
+                updateQueueDepth();
                 if (cache.remove(key) != null) revision++;
                 failures.remove(key);
-                ProblemInfo info = new ProblemInfo(FailureKind.UNREADABLE, "file unreadable: " + e.getMessage(),
-                        List.of(), List.of(), false, false);
-                problems.put(key, info);
+                String msg = "file unreadable: " + e.getMessage();
+                problems.put(key, msg);
+                problemInfos.put(key, new ProblemInfo(FailureKind.UNREADABLE, msg, List.of(), List.of(), false));
                 report(file, "cannot read " + file + ": " + e.getMessage());
                 return null;
             }
         }
+
+        boolean draft = instance != null && interactiveInstances.contains(instance.id());
+        boolean forceFull = instance != null && !draft && forceFullInstances.remove(instance.id());
+        Request request = new Request(base, mtime, size, overrides, draft, groupingMode);
+
         Entry e = cache.get(key);
-        if (e != null && e.base.equals(base) && e.mtime == mtime && e.size == size && e.overrides.equals(overrides)
+        boolean cacheHit = !forceFull && e != null
+                && e.base.equals(base) && e.mtime == mtime && e.size == size
+                && e.overrides.equals(overrides)
                 && e.groupingMode == groupingMode
-                && (e.draft() == dragging || (!e.draft() && dragging))) {
+                && (draft || !e.draft);
+        if (cacheHit) {
             failures.remove(key);
-            if (problems.remove(key) != null) revision++;
+            problems.remove(key);
+            problemInfos.remove(key);
             return e.parts;
         }
+
         FailedEntry f = failures.get(key);
-        if (f != null && f.base.equals(base) && f.mtime == mtime && f.size == size && f.overrides.equals(overrides)
-                && f.groupingMode == groupingMode && !dragging) {
-            return f.info().stalePreviewRetained() && e != null ? e.parts : null;
-        }
-        Job previous = pending.get(key);
-        if (previous != null && previous.request.base.equals(base) && previous.request.mtime == mtime
-                && previous.request.size == size && previous.request.overrides.equals(overrides)
-                && previous.request.groupingMode == groupingMode
-                && previous.request.dragging == dragging) {
+        if (!forceFull && f != null && f.base.equals(base) && f.mtime == mtime && f.size == size
+                && f.overrides.equals(overrides) && f.draft == draft && f.groupingMode == groupingMode) {
+            // Keep the last valid preview visible during transient invalid curves/parameters.
             return e == null ? null : e.parts;
         }
-        long gen = nextGen(key);
-        Request request = new Request(base, mtime, size, overrides, dragging, groupingMode, gen);
-        if (previous != null) cancel(key);
-        // The live editor polls on each reconcile. Standalone importers need a complete result.
-        if (this != SHARED) return load(key, request);
-        var task = WORKER.submit(() -> load(key, request));
-        pending.put(key, new Job(request, task));
+
+        // Standalone importers need a synchronous, disk-backed, full-detail result.
+        if (this != SHARED) {
+            long gen = nextGeneration.incrementAndGet();
+            return load(key, request, gen, new AtomicBoolean(), e);
+        }
+
+        KeyState existingState = states.get(key);
+        if (!forceFull && existingState != null && existingState.latestRequest.equals(request)) {
+            return e == null ? null : e.parts;
+        }
+
+        // Cancel any superseded queued or running evaluation for this key.
+        cancelState(key, true);
+
+        long gen = nextGeneration.incrementAndGet();
+        KeyState state = new KeyState();
+        state.latestGen = gen;
+        state.latestRequest = request;
+        state.cancelFlag = new AtomicBoolean();
+        states.put(key, state);
+
+        Entry snapshotEntry = e;
+        if (draft) {
+            state.coalesceTask = COALESCER.schedule(() -> dispatchIfCurrent(key, state, request, gen, snapshotEntry),
+                    COALESCE_DELAY_MS, TimeUnit.MILLISECONDS);
+        } else {
+            state.runningTask = WORKER.submit(() -> load(key, request, gen, state.cancelFlag, snapshotEntry));
+        }
+        updateQueueDepth();
+        // Always keep the last valid preview visible while the new generation evaluates.
         return e == null ? null : e.parts;
     }
 
-    private boolean current(Key key, Request request) {
-        if (this != SHARED) {
-            return request.generation == generations.getOrDefault(key, request.generation);
+    private void dispatchIfCurrent(Key key, KeyState state, Request request, long gen, Entry prevEntry) {
+        synchronized (this) {
+            if (states.get(key) != state || state.latestGen != gen || state.cancelFlag.get()) {
+                return;
+            }
+            state.coalesceTask = null;
+            state.runningTask = WORKER.submit(() -> load(key, request, gen, state.cancelFlag, prevEntry));
+            updateQueueDepth();
         }
-        Job job = pending.get(key);
-        return job != null && job.request == request && request.generation == generations.getOrDefault(key, request.generation);
     }
 
-    private List<Node> load(Key key, Request request) {
+    private boolean isCurrentLocked(Key key, long gen) {
+        if (this != SHARED) return true;
+        KeyState state = states.get(key);
+        return state != null && state.latestGen == gen && !state.cancelFlag.get();
+    }
+
+    private List<Node> load(Key key, Request request, long gen, AtomicBoolean cancelFlag, Entry prevEntry) {
         Path file = key.file, base = request.base;
         long mtime = request.mtime, size = request.size;
         var overrides = request.overrides;
-        AssemblyIo.Lasm assembly;
-        try {
-            assembly = AssemblyIo.read(file);
-        } catch (IOException | RuntimeException ex) {
-            synchronized (this) {
-                if (!current(key, request)) return null;
-                pending.remove(key);
-                revision++;
-                cache.remove(key);
-                evalCaches.remove(key);
-                partDigests.remove(key);
-                boolean parseErr = ex instanceof dev.vitruvius.editor.io.FormatException
-                        || ex instanceof com.google.gson.JsonParseException;
-                FailureKind kind = parseErr ? FailureKind.PARSE_ERROR : FailureKind.UNREADABLE;
-                String message = (parseErr ? "parse error: " : "file unreadable: ") + ex.getMessage();
-                ProblemInfo info = new ProblemInfo(kind, message, List.of(), List.of(), false, false);
-                failures.put(key, new FailedEntry(base, mtime, size, overrides, request.groupingMode, info));
-                problems.put(key, info);
-                report(file, "cannot read " + file + ": " + ex.getMessage());
+        long evalStartNs = System.nanoTime();
+        long inputNs = key.instance != null ? editTimestamps.getOrDefault(key.instance, evalStartNs) : evalStartNs;
+        try (var files = new SceneOutput.OutputFiles()) {
+            if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                PerfMonitor.get().incCounter(PerfCounter.PREVIEW_STALE_REJECTED);
                 return null;
             }
-        }
-        EvaluationCache evalCache;
-        Map<String, String> prevDigests;
-        boolean draftMode = false;
-        Map<String, JsonElement> effectiveOverrides = overrides;
-        synchronized (this) {
-            Entry prev = cache.get(key);
-            if (prev != null && (prev.mtime != mtime || prev.size != size || !prev.base.equals(base))) {
-                evalCaches.remove(key);
-                partDigests.remove(key);
-            } else if (prev != null && prev.groupingMode != request.groupingMode) {
-                partDigests.remove(key);
-            }
-            evalCache = evalCaches.computeIfAbsent(key, k -> new EvaluationCache());
-            prevDigests = partDigests.get(key);
-        }
-        if (request.dragging && assembly.graph != null) {
-            var draftNode = DraftCapability.detect(assembly);
-            if (draftNode.isPresent()) {
-                String did = draftNode.get().id;
-                JsonElement curVal = overrides.getOrDefault(did, overrides.get(draftNode.get().name));
-                boolean alreadyDraft = curVal != null && curVal.isJsonPrimitive()
-                        && curVal.getAsJsonPrimitive().isNumber() && curVal.getAsDouble() != 0.0;
-                if (!alreadyDraft) {
-                    draftMode = true;
-                    effectiveOverrides = new HashMap<>(overrides);
-                    effectiveOverrides.put(did, new com.google.gson.JsonPrimitive(1));
+            AssemblyIo.Lasm assembly;
+            try {
+                assembly = AssemblyIo.read(file);
+            } catch (dev.vitruvius.editor.io.FormatException | JsonParseException | IllegalStateException parseEx) {
+                synchronized (this) {
+                    if (!isCurrentLocked(key, gen)) {
+                        PerfMonitor.get().incCounter(PerfCounter.PREVIEW_STALE_REJECTED);
+                        return null;
+                    }
+                    states.remove(key);
+                    updateQueueDepth();
+                    cache.remove(key);
+                    String msg = "parse error: " + parseEx.getMessage();
+                    failures.put(key, new FailedEntry(base, mtime, size, overrides, request.draft, request.groupingMode, msg));
+                    problems.put(key, msg);
+                    problemInfos.put(key, new ProblemInfo(FailureKind.PARSE_ERROR, msg, List.of(), List.of(), false));
+                    revision++;
+                    report(file, "cannot parse " + file + ": " + parseEx.getMessage());
+                    return null;
                 }
             }
-        }
-        Map<String, String> outDigests = draftMode ? null : new HashMap<>();
-        try (var files = new SceneOutput.OutputFiles()) {
             RouteCache route = null;
             List<Node> parts;
             Metadata meta;
+            boolean isDraftResult = false;
+            Map<String, String> fingerprints = Map.of();
+            Map<String, Schematic> schematics = Map.of();
+            EvaluationTelemetry telemetry = null;
             if (assembly.graph == null) {
                 parts = List.copyOf(assembly.nodes);
                 meta = null;
             } else {
-                var evaluated = evaluate(files, key, base, mtime, size, assembly, effectiveOverrides, draftMode, request.groupingMode, evalCache, prevDigests, outDigests);
+                var evaluated = evaluate(files, key, base, mtime, size, assembly, request, gen, cancelFlag, prevEntry);
                 route = evaluated.route;
                 var eval = evaluated.result;
                 parts = eval.parts();
                 meta = new Metadata(eval.blockCount(), eval.regionCount(), eval.evalNanos(), eval.notes(), eval.bounds());
+                isDraftResult = evaluated.draft;
+                fingerprints = evaluated.fingerprints;
+                schematics = evaluated.schematics;
+                telemetry = evaluated.telemetry;
             }
             synchronized (this) {
-                if (!current(key, request)) return null;
-                files.publish();
-                pending.remove(key);
+                if (!isCurrentLocked(key, gen)) {
+                    PerfMonitor.get().incCounter(PerfCounter.PREVIEW_STALE_REJECTED);
+                    return null;
+                }
+                if (this != SHARED) {
+                    files.publish();
+                }
+                states.remove(key);
                 if (route == null) routes.remove(key);
                 else routes.put(key, route);
-                if (!draftMode && outDigests != null) partDigests.put(key, outDigests);
-                cache.put(key, new Entry(base, mtime, size, overrides, parts, meta, draftMode, request.groupingMode));
+                cache.put(key, new Entry(base, mtime, size, overrides, parts, meta, isDraftResult, gen,
+                        request.groupingMode, fingerprints, schematics));
                 failures.remove(key);
                 reported.remove(file);
                 problems.remove(key);
+                problemInfos.remove(key);
+                recordTelemetry(key.file(), telemetry, isDraftResult, System.nanoTime() - inputNs);
+                updateQueueDepth();
                 revision++;
                 return parts;
             }
-        } catch (java.util.concurrent.CancellationException cex) {
+        } catch (CancellationException | InterruptedIOException ex) {
+            synchronized (this) {
+                if (isCurrentLocked(key, gen)) {
+                    states.remove(key);
+                    updateQueueDepth();
+                }
+                PerfMonitor.get().incCounter(PerfCounter.PREVIEW_STALE_REJECTED);
+            }
             return null;
         } catch (IOException | RuntimeException ex) {
             synchronized (this) {
-                if (!current(key, request)) return null;
-                pending.remove(key);
-                revision++;
-                boolean blocked = ex instanceof SceneOutput.Blocked;
-                FailureKind kind = blocked ? FailureKind.VALIDATION_BLOCKED : FailureKind.EVAL_ERROR;
-                List<Diagnostic> diags = blocked ? ((SceneOutput.Blocked) ex).diagnostics() : List.of();
-                List<String> affected = blocked ? ((SceneOutput.Blocked) ex).affectedControls() : List.of();
-                if (!blocked && ex instanceof GraphEvaluator.NodeError ne && ne.graph != null) {
-                    Origin orig = new Origin(List.of(), ne.nodeId);
-                    Diagnostic d = new Diagnostic("node_error", Diagnostic.Severity.ERROR,
-                            "Evaluation error", ne.reason, orig, null, List.of(), List.of(), List.of(),
-                            List.of(), List.of(), "Inspect or reset affected parameters.", List.of(), true, Placement.IDENTITY);
-                    diags = List.of(d);
-                    affected = EvaluationReport.resolveAffectedControlIds(assembly.graph, d);
+                if (!isCurrentLocked(key, gen)) {
+                    PerfMonitor.get().incCounter(PerfCounter.PREVIEW_STALE_REJECTED);
+                    return null;
                 }
-                Entry prevValid = cache.get(key);
-                boolean retained = prevValid != null && !prevValid.parts.isEmpty();
-                String message = blocked ? ex.getMessage() : "invalid parameters: " + ex.getMessage();
-                ProblemInfo info = new ProblemInfo(kind, message, diags, affected, retained, false);
-                failures.put(key, new FailedEntry(base, mtime, size, overrides, request.groupingMode, info));
-                problems.put(key, info);
-                report(file, (blocked ? "not placed, " : "evaluation failed, ") + file + ": " + ex.getMessage());
-                return retained ? prevValid.parts : null;
+                states.remove(key);
+                updateQueueDepth();
+                Entry kept = cache.get(key);
+                boolean keepStale = kept != null && (ex instanceof SceneOutput.Blocked
+                        || !(ex instanceof IOException || ex instanceof dev.vitruvius.editor.io.FormatException || ex instanceof JsonParseException));
+                if (!keepStale) {
+                    cache.remove(key);
+                    kept = null;
+                }
+                FailureKind kind;
+                String message;
+                List<Diagnostic> diags = List.of();
+                List<String> controls = List.of();
+                if (ex instanceof SceneOutput.Blocked b) {
+                    kind = FailureKind.VALIDATION_BLOCKED;
+                    message = b.getMessage();
+                    diags = b.diagnostics();
+                    controls = b.affectedControls();
+                } else if (ex instanceof dev.vitruvius.editor.io.FormatException || ex instanceof JsonSyntaxException || ex instanceof JsonParseException) {
+                    kind = FailureKind.PARSE_ERROR;
+                    message = "parse error: " + ex.getMessage();
+                } else if (ex instanceof IOException) {
+                    kind = FailureKind.UNREADABLE;
+                    message = "file unreadable: " + ex.getMessage();
+                } else {
+                    kind = FailureKind.EVAL_ERROR;
+                    message = "evaluation error: " + ex.getMessage();
+                }
+                failures.put(key, new FailedEntry(base, mtime, size, overrides, request.draft, request.groupingMode, message));
+                problems.put(key, message);
+                problemInfos.put(key, new ProblemInfo(kind, message, diags, controls, kept != null));
+                revision++;
+                report(file, (kind == FailureKind.VALIDATION_BLOCKED ? "not placed, " : "cannot read ") + file + ": " + ex.getMessage());
+                return kept == null ? null : kept.parts;
             }
+        }
+    }
+
+    private void recordTelemetry(Path file, EvaluationTelemetry telemetry, boolean draft, long latencyNs) {
+        var perf = PerfMonitor.get();
+        perf.recordPreviewLatency(latencyNs, draft);
+        if (draft) perf.incCounter(PerfCounter.PREVIEW_DRAFT_BUILDS);
+        else perf.incCounter(PerfCounter.PREVIEW_COMMIT_BUILDS);
+        if (telemetry != null) {
+            var snap = telemetry.snapshot();
+            perf.addCounter(PerfCounter.PREVIEW_CACHE_HITS, snap.cacheHits());
+            perf.addCounter(PerfCounter.PREVIEW_CACHE_MISSES, snap.cacheMisses());
+            perf.addCounter(PerfCounter.PREVIEW_REGENERATED_NODES, snap.regeneratedNodes());
+            perf.addCounter(PerfCounter.PREVIEW_SKIPPED_BRANCHES, snap.skippedBranches());
+            perf.addCounter(PerfCounter.PREVIEW_DISK_WRITES, snap.diskWrites());
+            perf.addCounter(PerfCounter.PREVIEW_DISK_WRITES_SKIPPED, snap.skippedDiskWrites());
+        }
+        EvaluationCache ec = file == null ? null : evalCaches.get(file.toAbsolutePath().normalize());
+        if (ec != null) {
+            var st = ec.stats();
+            perf.setCounter(PerfCounter.PREVIEW_CACHE_EVICTIONS, st.evictions());
         }
     }
 
     public synchronized void invalidate(Path file) {
         if (file == null) return;
         statCache.remove(file);
-        for (Key key : List.copyOf(pending.keySet())) if (key.file.equals(file)) cancel(key);
+        evalCaches.remove(file.toAbsolutePath().normalize());
+        for (Key key : List.copyOf(states.keySet())) {
+            if (key.file.equals(file)) cancelState(key, false);
+        }
+        updateQueueDepth();
         revision++;
         routes.keySet().removeIf(k -> k.file().equals(file));
-        evalCaches.keySet().removeIf(k -> k.file().equals(file));
-        partDigests.keySet().removeIf(k -> k.file().equals(file));
-        generations.keySet().removeIf(k -> k.file().equals(file));
-        draggingKeys.removeIf(k -> k.file().equals(file));
-        lastBaseByKey.keySet().removeIf(k -> k.file().equals(file));
         cache.keySet().removeIf(k -> k.file().equals(file));
         failures.keySet().removeIf(k -> k.file().equals(file));
         problems.keySet().removeIf(k -> k.file().equals(file));
+        problemInfos.keySet().removeIf(k -> k.file().equals(file));
+        lastBaseByKey.keySet().removeIf(k -> k.file().equals(file));
         reported.remove(file);
     }
 
     public synchronized void clear() {
-        List.copyOf(pending.keySet()).forEach(this::cancel);
+        for (Key key : List.copyOf(states.keySet())) {
+            cancelState(key, false);
+        }
+        updateQueueDepth();
         revision++;
         statCache.clear();
-        routes.clear();
         evalCaches.clear();
-        partDigests.clear();
-        generations.clear();
-        draggingKeys.clear();
-        lastBaseByKey.clear();
+        interactiveInstances.clear();
+        forceFullInstances.clear();
+        editTimestamps.clear();
+        routes.clear();
         cache.clear();
         failures.clear();
         problems.clear();
+        problemInfos.clear();
+        lastBaseByKey.clear();
         reported.clear();
+    }
+
+    private static Map<String, JsonElement> withDraftOverride(AssemblyIo.Lasm assembly, Map<String, JsonElement> overrides) {
+        var cap = DraftCapability.detect(assembly);
+        if (cap.isEmpty()) return overrides;
+        var next = new LinkedHashMap<>(overrides);
+        next.put(cap.get().id, new com.google.gson.JsonPrimitive(1));
+        return next;
     }
 
     private void report(Path file, String msg) {

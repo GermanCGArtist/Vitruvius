@@ -103,6 +103,8 @@ public final class SectionMeshCache {
         public GpuLayer cutout;
         public GpuLayer translucent;
         public GpuLayer diffs;
+        private long solidHash, cutoutHash, translucentHash, diffsHash;
+        private boolean hasSolid, hasCutout, hasTranslucent, hasDiffsFlag;
         public final Map<String,GpuSection> components=new java.util.LinkedHashMap<>();
         private void clearComponents(){
             components.values().forEach(GpuSection::close);
@@ -137,11 +139,71 @@ public final class SectionMeshCache {
             this.solid = newSolid;
             this.cutout = newCutout;
             this.translucent = newTranslucent;
+            this.hasSolid = newSolid != null;
+            this.hasCutout = newCutout != null;
+            this.hasTranslucent = newTranslucent != null;
+            this.solidHash = this.cutoutHash = this.translucentHash = 0L;
+        }
+
+        void replaceBlocksFromCpu(GpuDevice device, CpuLayer sCpu, CpuLayer cCpu, CpuLayer tCpu) {
+            boolean reusedAny = false;
+            long sh = cpuLayerHash(sCpu);
+            if (!matchesLayer(hasSolid, solidHash, sCpu, sh)) {
+                closeLayer(solid);
+                this.solid = uploadLayerCounted(device, "solid", sx, sy, sz, sCpu);
+                this.hasSolid = this.solid != null;
+                this.solidHash = sh;
+            } else if (this.solid != null) {
+                reusedAny = true;
+            }
+            long ch = cpuLayerHash(cCpu);
+            if (!matchesLayer(hasCutout, cutoutHash, cCpu, ch)) {
+                closeLayer(cutout);
+                this.cutout = uploadLayerCounted(device, "cutout", sx, sy, sz, cCpu);
+                this.hasCutout = this.cutout != null;
+                this.cutoutHash = ch;
+            } else if (this.cutout != null) {
+                reusedAny = true;
+            }
+            long th = cpuLayerHash(tCpu);
+            if (!matchesLayer(hasTranslucent, translucentHash, tCpu, th)) {
+                closeLayer(translucent);
+                this.translucent = uploadLayerCounted(device, "translucent", sx, sy, sz, tCpu);
+                this.hasTranslucent = this.translucent != null;
+                this.translucentHash = th;
+            } else if (this.translucent != null) {
+                reusedAny = true;
+            }
+            if (reusedAny) {
+                dev.vitruvius.perf.PerfMonitor.get().incCounter(dev.vitruvius.perf.PerfCounter.MESH_SECTIONS_REUSED);
+            }
         }
 
         void replaceDiffs(GpuLayer newDiffs) {
             closeLayer(diffs);
             this.diffs = newDiffs;
+            this.hasDiffsFlag = newDiffs != null;
+            this.diffsHash = 0L;
+        }
+
+        void replaceDiffsFromCpu(GpuDevice device, CpuLayer dCpu) {
+            long dh = cpuLayerHash(dCpu);
+            if (matchesLayer(hasDiffsFlag, diffsHash, dCpu, dh)) {
+                if (this.diffs != null) {
+                    dev.vitruvius.perf.PerfMonitor.get().incCounter(dev.vitruvius.perf.PerfCounter.MESH_SECTIONS_REUSED);
+                }
+                return;
+            }
+            closeLayer(diffs);
+            this.diffs = uploadLayerCounted(device, "diff", sx, sy, sz, dCpu);
+            this.hasDiffsFlag = this.diffs != null;
+            this.diffsHash = dh;
+        }
+
+        private static boolean matchesLayer(boolean hasExisting, long existingHash, CpuLayer cpu, long cpuHash) {
+            boolean cpuEmpty = cpu == null || cpu.isEmpty();
+            if (cpuEmpty) return !hasExisting;
+            return hasExisting && existingHash != 0L && existingHash == cpuHash;
         }
 
         @Override
@@ -422,19 +484,26 @@ public final class SectionMeshCache {
                         p.key(),
                         k -> new GpuSection(k, p.sx(), p.sy(), p.sz())
                 );
-                sec.replaceBlocks(
-                        uploadLayer(device, "solid", p.sx(), p.sy(), p.sz(), p.solid()),
-                        uploadLayer(device, "cutout", p.sx(), p.sy(), p.sz(), p.cutout()),
-                        uploadLayer(device, "translucent", p.sx(), p.sy(), p.sz(), p.translucent())
-                );
-                sec.clearComponents();
-                for(var entry:p.components().entrySet()){
-                    var part=new GpuSection(p.key(),p.sx(),p.sy(),p.sz());
-                    var cpu=entry.getValue();
-                    part.replaceBlocks(uploadLayer(device,"solid",p.sx(),p.sy(),p.sz(),cpu.solid()),
-                        uploadLayer(device,"cutout",p.sx(),p.sy(),p.sz(),cpu.cutout()),
-                        uploadLayer(device,"translucent",p.sx(),p.sy(),p.sz(),cpu.translucent()));
-                    sec.components.put(entry.getKey(),part);
+                sec.replaceBlocksFromCpu(device, p.solid(), p.cutout(), p.translucent());
+                if (p.components().isEmpty()) {
+                    sec.clearComponents();
+                } else {
+                    // Reuse unchanged component GPU sections by layer hash; close removed components.
+                    sec.components.entrySet().removeIf(e -> {
+                        if (!p.components().containsKey(e.getKey())) {
+                            e.getValue().close();
+                            return true;
+                        }
+                        return false;
+                    });
+                    for (var entry : p.components().entrySet()) {
+                        var part = sec.components.computeIfAbsent(
+                                entry.getKey(),
+                                k -> new GpuSection(p.key(), p.sx(), p.sy(), p.sz())
+                        );
+                        var cpu = entry.getValue();
+                        part.replaceBlocksFromCpu(device, cpu.solid(), cpu.cutout(), cpu.translucent());
+                    }
                 }
                 sec.ownerIds = p.ownerIds();
                 sec.signs = p.signs();
@@ -452,7 +521,7 @@ public final class SectionMeshCache {
                 while (diffUploads-- > 0 && (pendingDiff = pendingDiffUploads.poll()) != null) {
                     GpuSection sec = sections.get(pendingDiff.key());
                     if (sec != null) {
-                        sec.replaceDiffs(uploadLayer(device, "diff", pendingDiff.sx(), pendingDiff.sy(), pendingDiff.sz(), pendingDiff.diff()));
+                        sec.replaceDiffsFromCpu(device, pendingDiff.diff());
                     }
                     diffBatchDone++;
                     if (System.nanoTime() - diffStartNs >= DIFF_UPLOAD_BUDGET_NS) break;
@@ -763,6 +832,29 @@ public final class SectionMeshCache {
         bb.addVertex(x1, y1, z1).setColor(argb);
         bb.addVertex(x2, y2, z2).setColor(argb);
         bb.addVertex(x3, y3, z3).setColor(argb);
+    }
+
+    static long cpuLayerHash(CpuLayer cpu) {
+        if (cpu == null || cpu.isEmpty()) return 0L;
+        byte[] bytes = cpu.bytes();
+        long h = 0xcbf29ce484222325L;
+        h ^= cpu.indexCount();
+        h *= 0x100000001b3L;
+        h ^= bytes.length;
+        h *= 0x100000001b3L;
+        for (int i = 0; i < bytes.length; i++) {
+            h ^= (bytes[i] & 0xFFL);
+            h *= 0x100000001b3L;
+        }
+        return h == 0L ? 1L : h;
+    }
+
+    private static GpuLayer uploadLayerCounted(GpuDevice device, String kind, int sx, int sy, int sz, CpuLayer cpu) {
+        GpuLayer layer = uploadLayer(device, kind, sx, sy, sz, cpu);
+        if (layer != null) {
+            dev.vitruvius.perf.PerfMonitor.get().incCounter(dev.vitruvius.perf.PerfCounter.MESH_UPLOADS_TOTAL);
+        }
+        return layer;
     }
 
     static GpuLayer uploadLayer(GpuDevice device, String kind, int sx, int sy, int sz, CpuLayer cpu) {

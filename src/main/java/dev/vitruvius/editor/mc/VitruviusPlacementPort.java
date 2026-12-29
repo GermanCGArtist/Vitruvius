@@ -110,18 +110,37 @@ public final class VitruviusPlacementPort implements PlacementPort {
             String name,
             boolean enabled,
             boolean render) {
+        return putInMemory(preferredId, schematic, origin, rot, mirror, name, enabled, render, false, null);
+    }
+
+    @Override
+    public String putInMemory(
+            String preferredId,
+            Schematic schematic,
+            Vec3i origin,
+            Rot rot,
+            Mirror mirror,
+            String name,
+            boolean enabled,
+            boolean render,
+            boolean draft,
+            String fingerprint) {
         if (schematic == null) return null;
         String id = (preferredId != null && !preferredId.isBlank()) ? preferredId : UUID.randomUUID().toString();
         Transform transform = new Transform(origin, rot, mirror).canonical();
         PlacementState st = new PlacementState(null, transform.pos(), transform.rot(), transform.mirror(), enabled, render, name);
         states.put(id, st);
         LivePlacement existing = scene.placement(id);
+        boolean sameContent = existing != null && (existing.schematic() == schematic
+                || (fingerprint != null && fingerprint.equals(existing.contentFingerprint())));
         if (existing != null
-                && existing.schematic() == schematic
+                && sameContent
+                && existing.isDraft() == draft
                 && existing.transform().equals(transform)
                 && existing.enabled() == enabled
                 && existing.render() == render
                 && Objects.equals(existing.name(), name)) {
+            dev.vitruvius.perf.PerfMonitor.get().incCounter(dev.vitruvius.perf.PerfCounter.MESH_SECTIONS_REUSED);
             return id;
         }
         int front = existing != null ? existing.frontOrder() : 0;
@@ -129,7 +148,7 @@ public final class VitruviusPlacementPort implements PlacementPort {
         List<LivePlacement.BooleanRule> bools = existing != null ? existing.booleans() : List.of();
         Set<String> disabled = existing != null ? existing.disabledRegions() : Set.of();
         scene.putPlacement(new LivePlacement(
-                id, name, null, schematic, transform, enabled, render, front, owner, bools, disabled));
+                id, name, null, schematic, transform, enabled, render, front, owner, bools, disabled, draft, fingerprint));
         return id;
     }
 

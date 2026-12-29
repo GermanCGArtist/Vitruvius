@@ -14,6 +14,8 @@ public record Curve(List<Vec3d> points, boolean closed, Control control) {
     public static final Curve EMPTY = new Curve(List.of(), false);
     /** Segments per control span of a smoothed curve. */
     static final int SMOOTH_STEPS = 10;
+    /** Coarser segments per control span used in interactive draft preview mode. */
+    static final int DRAFT_SMOOTH_STEPS = 4;
 
     /**
      * The control points a curve was made from, in order, with IDs that stay with a point when others are inserted or
@@ -146,8 +148,13 @@ public record Curve(List<Vec3d> points, boolean closed, Control control) {
 
     /** A Catmull-Rom spline through the control points. */
     public static Curve smooth(List<Vec3d> control, boolean closed) {
+        return smooth(control, closed, SMOOTH_STEPS);
+    }
+
+    static Curve smooth(List<Vec3d> control, boolean closed, int steps) {
         int n = control.size();
         if (n < 3) return new Curve(control, closed);
+        int sCount = Math.max(1, steps);
         List<Vec3d> out = new ArrayList<>();
         int spans = closed ? n : n - 1;
         for (int i = 0; i < spans; i++) {
@@ -155,7 +162,7 @@ public record Curve(List<Vec3d> points, boolean closed, Control control) {
             Vec3d p1 = control.get(i);
             Vec3d p2 = control.get((i + 1) % n);
             Vec3d p3 = control.get(closed ? (i + 2) % n : Math.min(n - 1, i + 2));
-            for (int s = 0; s < SMOOTH_STEPS; s++) out.add(catmullRom(p0, p1, p2, p3, (double) s / SMOOTH_STEPS));
+            for (int s = 0; s < sCount; s++) out.add(catmullRom(p0, p1, p2, p3, (double) s / sCount));
         }
         if (!closed) out.add(control.getLast());
         return new Curve(out, closed);
@@ -163,15 +170,20 @@ public record Curve(List<Vec3d> points, boolean closed, Control control) {
 
     /** A cubic Bezier spline; {@code in} and {@code out} are each point's tangent handles relative to the point. */
     public static Curve bezier(List<Vec3d> control, List<Vec3d> in, List<Vec3d> out, boolean closed) {
+        return bezier(control, in, out, closed, SMOOTH_STEPS);
+    }
+
+    static Curve bezier(List<Vec3d> control, List<Vec3d> in, List<Vec3d> out, boolean closed, int steps) {
         int n = control.size();
         if (n < 2) return new Curve(control, closed);
+        int sCount = Math.max(1, steps);
         List<Vec3d> path = new ArrayList<>();
         int spans = segments(n, closed && n > 2);
         for (int i = 0; i < spans; i++) {
             int j = (i + 1) % n;
             Vec3d a = control.get(i), b = a.add(out.get(i)), d = control.get(j), c = d.add(in.get(j));
-            for (int s = 0; s < SMOOTH_STEPS; s++) {
-                double t = (double) s / SMOOTH_STEPS, u = 1 - t;
+            for (int s = 0; s < sCount; s++) {
+                double t = (double) s / sCount, u = 1 - t;
                 path.add(a.scale(u*u*u).add(b.scale(3*u*u*t)).add(c.scale(3*u*t*t)).add(d.scale(t*t*t)));
             }
         }
@@ -293,12 +305,17 @@ public record Curve(List<Vec3d> points, boolean closed, Control control) {
 
     /** Builds a {@link Curve} (optionally Catmull-Rom smoothed) from a {@code paramOverrides} JSON element. */
     public static Curve fromOverrideJson(JsonElement el) {
+        return fromOverrideJson(el, SMOOTH_STEPS);
+    }
+
+    static Curve fromOverrideJson(JsonElement el, int smoothSteps) {
         OverrideData data = parseOverride(el);
         if (data.points().isEmpty()) return EMPTY;
         List<Integer> ids = new ArrayList<>(data.points().size());
         for (int i = 0; i < data.points().size(); i++) ids.add(i);
         if (data.smooth() && data.points().size() >= 3) {
-            return smooth(data.points(), data.closed()).controlled(data.points(), ids, SMOOTH_STEPS, null);
+            int steps = Math.max(1, smoothSteps);
+            return smooth(data.points(), data.closed(), steps).controlled(data.points(), ids, steps, null);
         }
         return new Curve(data.points(), data.closed()).controlled(data.points(), ids, 1, null);
     }

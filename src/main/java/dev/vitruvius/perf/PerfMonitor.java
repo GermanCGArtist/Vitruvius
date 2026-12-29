@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicLongArray;
 public final class PerfMonitor {
     public static final int HISTORY_FRAMES = 300;
     public static final int HISTORY_TICKS = 200;
+    public static final int HISTORY_PREVIEW_LATENCY = 200;
     public static final int MAX_EVENTS = 512;
     public static final int MAX_SPIKES = 20;
     public static final int MAX_TRACE_SPANS = 100_000;
@@ -207,6 +208,13 @@ public final class PerfMonitor {
 
     private volatile WorkbenchEvalSnapshot lastWorkbenchEval;
 
+    private final long[] previewLatencyNs = new long[HISTORY_PREVIEW_LATENCY];
+    private int previewLatencyHead;
+    private int previewLatencySize;
+    private long previewLatencyPeakNs;
+    private long lastDraftLatencyNs;
+    private long lastFullLatencyNs;
+
     // Memory / GC polling (throttled to >= 500ms)
     private long lastMemPollNs;
     private long prevHeapUsed;
@@ -357,6 +365,53 @@ public final class PerfMonitor {
             Arrays.fill(events, null);
             eventHead = 0;
             eventSize = 0;
+            Arrays.fill(previewLatencyNs, 0L);
+            previewLatencyHead = 0;
+            previewLatencySize = 0;
+            previewLatencyPeakNs = 0L;
+            lastDraftLatencyNs = 0L;
+            lastFullLatencyNs = 0L;
+        }
+    }
+
+    // ------------------------------------------------------------------ Preview latency
+
+    public void recordPreviewLatency(long durationNs, boolean draft) {
+        long dur = Math.max(0L, durationNs);
+        synchronized (lock) {
+            previewLatencyNs[previewLatencyHead] = dur;
+            previewLatencyHead = (previewLatencyHead + 1) % HISTORY_PREVIEW_LATENCY;
+            if (previewLatencySize < HISTORY_PREVIEW_LATENCY) previewLatencySize++;
+            if (dur > previewLatencyPeakNs) previewLatencyPeakNs = dur;
+            if (draft) lastDraftLatencyNs = dur;
+            else lastFullLatencyNs = dur;
+        }
+    }
+
+    public double avgPreviewLatencyMs() {
+        synchronized (lock) {
+            if (previewLatencySize == 0) return 0.0;
+            double sum = 0.0;
+            for (int i = 0; i < previewLatencySize; i++) sum += previewLatencyNs[i];
+            return (sum / previewLatencySize) / 1e6;
+        }
+    }
+
+    public double p95PreviewLatencyMs() {
+        synchronized (lock) {
+            return percentilePositive(previewLatencyNs, previewLatencySize, 0.95) / 1e6;
+        }
+    }
+
+    public double maxPreviewLatencyMs() {
+        synchronized (lock) {
+            return previewLatencyPeakNs / 1e6;
+        }
+    }
+
+    public int previewLatencySampleCount() {
+        synchronized (lock) {
+            return previewLatencySize;
         }
     }
 
@@ -665,13 +720,15 @@ public final class PerfMonitor {
         MemorySnapshot mem = memorySnapshot();
         return String.format(
                 Locale.ROOT,
-                "fps=%.1f frameAvg=%.2fms frameP95=%.2fms vitFrame=%.2fms otherFrame=%.2fms vitTick=%.2fms draws=%d cached=%d vram=%.1fMB heap=%d/%dMB gc=%d",
+                "fps=%.1f frameAvg=%.2fms frameP95=%.2fms vitFrame=%.2fms otherFrame=%.2fms vitTick=%.2fms previewAvg=%.2fms previewP95=%.2fms draws=%d cached=%d vram=%.1fMB heap=%d/%dMB gc=%d",
                 avgFps(),
                 avgFrameMs(),
                 p95FrameMs(),
                 avgVitruviusFrameMs(),
                 otherFrameMs(),
                 avgVitruviusTickMs(),
+                avgPreviewLatencyMs(),
+                p95PreviewLatencyMs(),
                 getCounter(PerfCounter.DRAW_CALLS),
                 getCounter(PerfCounter.SECTIONS_CACHED),
                 getCounter(PerfCounter.VRAM_BYTES) / (1024.0 * 1024.0),
@@ -822,6 +879,10 @@ public final class PerfMonitor {
         summary.addProperty("vitruviusFrameAvgMs", round2(avgVitruviusFrameMs()));
         summary.addProperty("otherFrameMs", round2(otherFrameMs()));
         summary.addProperty("vitruviusTickAvgMs", round2(avgVitruviusTickMs()));
+        summary.addProperty("previewLatencyAvgMs", round2(avgPreviewLatencyMs()));
+        summary.addProperty("previewLatencyP95Ms", round2(p95PreviewLatencyMs()));
+        summary.addProperty("previewLatencyMaxMs", round2(maxPreviewLatencyMs()));
+        summary.addProperty("previewLatencySamples", previewLatencySampleCount());
         summary.addProperty("frameSamples", frameSampleCount());
         summary.addProperty("paused", paused);
         root.add("summary", summary);

@@ -58,7 +58,7 @@ public final class WorkbenchWindow {
     /** One preview evaluation: the geometry (null when it failed) and what each node of the evaluated scope made. */
     private record Evaluation(GraphEvaluator.Geometry geometry,Map<String,GraphEvaluator.NodeStats> stats,Map<String,Field.Image> images,
                               List<String> scope,String error,GraphEvaluator.NodeError nodeError,GraphEvaluator.Geometry ghost,String trace,
-                              Map<String,Map<String,Object>> readouts) {}
+                              Map<String,Map<String,Object>> readouts,long generation,boolean draft,EvaluationTelemetry.Snapshot telemetry) {}
     /** Geometry of the templated nodes, drawn see-through in the preview; null when none. */
     private GraphEvaluator.Geometry ghost;
     /** Optional read-only snapshot of nearby Minecraft world blocks for contextual editing in the workbench. */
@@ -70,6 +70,11 @@ public final class WorkbenchWindow {
     private List<String> statsScope=List.of();
     /** Tells a superseded preview evaluation to stop, so the newest edit is evaluated next instead of queueing behind it. */
     private java.util.concurrent.atomic.AtomicBoolean pendingStop=new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicLong previewGeneration=new java.util.concurrent.atomic.AtomicLong(1L);
+    private long pendingGeneration;
+    private long pendingStartNs;
+    private boolean lastPreviewWasDraft;
+    private boolean wasOverlayBusy;
     /** Node results from earlier previews, so an edit only recomputes what it affects; only the worker thread uses it. */
     private final EvaluationCache previewCache=new EvaluationCache();
     /** Houdini's Copy Parameter: where it lives, for Paste Relative Reference. */
@@ -655,11 +660,19 @@ public final class WorkbenchWindow {
     }
     private void refresh() {
         checkDiskReload();
+        var perf=dev.vitruvius.perf.PerfMonitor.get();
         boolean live=overlay.busy();                                          // a drag: show every finished result, then evaluate the newest state
+        if (wasOverlayBusy && !live && lastPreviewWasDraft) {
+            changed=true;                                                     // automatic full-detail rebuild on drag release
+        }
+        wasOverlayBusy=live;
         if (pending!=null && pending.isDone()) {
-            if (!changed || live) {
-                try {
-                    Evaluation result=pending.join();
+            boolean stale = (changed && !live);
+            try {
+                Evaluation result=pending.join();
+                if (stale || result.generation()!=pendingGeneration) {
+                    perf.incCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_STALE_REJECTED);
+                } else {
                     nodeStats=result.stats(); fieldImages=result.images(); statsScope=result.scope(); assemblyReadouts=result.readouts();
                     previewNodeError=result.nodeError(); previewErrorScope=result.scope();
                     failure=result.error(); failureTrace=result.trace();
@@ -667,35 +680,60 @@ public final class WorkbenchWindow {
                     else {
                         preview=result.geometry();
                         ghost=result.ghost();
+                        lastPreviewWasDraft=result.draft();
                         if (fitOnPreviewArrival) { view.fit(); fitOnPreviewArrival=false; }
                     }
+                    perf.recordPreviewLatency(System.nanoTime()-pendingStartNs,result.draft());
+                    if (result.draft()) perf.incCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_DRAFT_BUILDS);
+                    else perf.incCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_COMMIT_BUILDS);
+                    if (result.telemetry()!=null) {
+                        var t=result.telemetry();
+                        perf.addCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_CACHE_HITS,t.cacheHits());
+                        perf.addCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_CACHE_MISSES,t.cacheMisses());
+                        perf.addCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_REGENERATED_NODES,t.regeneratedNodes());
+                        perf.addCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_SKIPPED_BRANCHES,t.skippedBranches());
+                    }
+                    var cs=previewCache.stats();
+                    perf.setCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_CACHE_EVICTIONS,cs.evictions());
                 }
-                catch (CompletionException e) {
+            }
+            catch (CompletionException e) {
+                if (!stale) {
                     previewError=Objects.toString(e.getCause().getMessage(),e.getCause().getClass().getSimpleName());
                     failure=previewError; failureTrace=trace(e.getCause());
                     previewNodeError=null;
                 }
-                catch (CancellationException ignored) { }
+            }
+            catch (CancellationException ignored) {
+                perf.incCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_STALE_REJECTED);
             }
             pending=null;
+            perf.setCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_QUEUE_DEPTH,0L);
         }
         if (changed && pending!=null && !live) {
             pending.cancel(true);
             pendingStop.set(true);
             pending=null;
+            perf.incCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_CANCELLED);
+            perf.setCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_QUEUE_DEPTH,0L);
         }
         if (changed && pending==null
                 && (lastNumericChange==0 || System.nanoTime()-lastNumericChange>=NUMERIC_PREVIEW_DELAY)) {
             AssemblyGraph snapshot=root.copy(); String id=flag; Path base=directory; var path=List.copyOf(scope);
             var stop=new java.util.concurrent.atomic.AtomicBoolean(); var cache=previewCache;
+            long gen=previewGeneration.incrementAndGet();
+            boolean draft=live;
             pendingStop=stop;
+            pendingGeneration=gen;
+            pendingStartNs=System.nanoTime();
             pending=CompletableFuture.supplyAsync(()->{
                 synchronized (cache) {                                      // one run at a time uses the cache
                     cache.keyedBy(base);
-                    try { return evaluateWithStats(snapshot,path,base,id,stop::get,cache); }
+                    try { return evaluateWithStats(snapshot,path,base,id,stop::get,cache,gen,draft); }
                     finally { cache.retain(snapshot); }
                 }
             },WORKER);
+            perf.setCounter(dev.vitruvius.perf.PerfCounter.PREVIEW_QUEUE_DEPTH,1L);
             changed=false; previewError="";                                  // the last preview stays up until the new one is ready
         }
     }
@@ -1523,24 +1561,26 @@ public final class WorkbenchWindow {
     }
     /** Like evaluate, but keeps what each node of the innermost scope made, also when the evaluation fails. */
     private static Evaluation evaluateWithStats(AssemblyGraph graph,List<String> scope,Path dir,String id,
-                                                java.util.function.BooleanSupplier cancelled,EvaluationCache cache) {
+                                                java.util.function.BooleanSupplier cancelled,EvaluationCache cache,
+                                                long generation,boolean draft) {
         long tStart=System.nanoTime();
         String graphLabel=scope.isEmpty()?(dir!=null?dir.getFileName().toString():"Workbench"):String.join("/",scope);
-        GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir)).cached(cache).withFieldImages();
-        evaluator.cancelWhen(cancelled);
+        EvaluationTelemetry telemetry=new EvaluationTelemetry();
+        EvaluationOptions opts=EvaluationOptions.preview(generation,cancelled,cache,draft,false,Map.of(),telemetry);
+        GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir)).options(opts).withFieldImages();
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
         try {
             var shown=previewGeometry(evaluator.evaluate(id),graph,id);
             var stats=Map.copyOf(evaluator.stats());
             recordWorkbenchPerf(graph,graphLabel,tStart,stats);
-            return new Evaluation(shown,stats,Map.copyOf(evaluator.fieldImages()),scope,null,null,templates(evaluator,graph,id),null,collectReadouts(evaluator,graph));
+            return new Evaluation(shown,stats,Map.copyOf(evaluator.fieldImages()),scope,null,null,templates(evaluator,graph,id),null,collectReadouts(evaluator,graph),generation,draft,telemetry.snapshot());
         }
         catch (RuntimeException e) {
             // a node failure in the shown graph gets a badge; one in an enclosing graph has no node on screen to badge
             var nodeError=e instanceof GraphEvaluator.NodeError ne && ne.graph==graph?ne:null;
             var stats=Map.copyOf(evaluator.stats());
             recordWorkbenchPerf(graph,graphLabel,tStart,stats);
-            return new Evaluation(null,stats,Map.copyOf(evaluator.fieldImages()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError,null,trace(e),Map.of());
+            return new Evaluation(null,stats,Map.copyOf(evaluator.fieldImages()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError,null,trace(e),Map.of(),generation,draft,telemetry.snapshot());
         }
     }
     private static void recordWorkbenchPerf(AssemblyGraph graph,String label,long tStart,Map<String,GraphEvaluator.NodeStats> stats) {
@@ -1639,7 +1679,9 @@ public final class WorkbenchWindow {
         if (!ImGui.beginPopupModal("Bake output")) return;
         ImGui.text("Source   "+(bakeId.equals(root.output)?root:graph).find(bakeId).name);
         ImGui.text(bakeResult.blocks.size()+" blocks   /   "+bakeResult.regions.size()+" role boxes");
-        String blocked=Diagnostic.blockReason(bakeResult);
+        String blocked=bakeResult.isDraft()
+                ? "Draft preview geometry cannot be exported or saved as final."
+                : Diagnostic.blockReason(bakeResult);
         if (blocked!=null) ImGui.textWrapped("This cannot be exported yet. "+blocked);
         ImGui.beginDisabled(blocked!=null);
         ImGui.inputText("File name",exportName);

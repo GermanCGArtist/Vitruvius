@@ -825,6 +825,7 @@ public final class EditorSession {
     }
 
     public void setAssetControl(AssemblyNode assembly, String key, com.google.gson.JsonElement value) {
+        LasmCache.shared().noteEditTimestamp(assembly.id(), System.nanoTime());
         var controls = new java.util.LinkedHashMap<>(assembly.paramOverrides());
         if (value == null) controls.remove(key);
         else controls.put(key, value);

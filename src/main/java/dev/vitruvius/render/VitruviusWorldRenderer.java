@@ -269,6 +269,9 @@ public final class VitruviusWorldRenderer {
         long tDraw1 = System.nanoTime();
         perf.record(dev.vitruvius.perf.PerfSlot.RENDER_DRAW, tDraw1 - tDraw0, tDraw0);
         long total = frame.syncNs() + frame.prepNs() + (tDraw1 - tDraw0);
+        if (total >= 16_000_000L) {
+            perf.incCounter(dev.vitruvius.perf.PerfCounter.RENDER_STALLS);
+        }
         if (total > 8_000_000L && tDraw1 - lastPerfLogNs > 3_000_000_000L) {
             lastPerfLogNs = tDraw1;
             System.out.printf("[Vitruvius perf] sync=%.2fms prep=%.2fms draw=%.2fms draws=%d cachedSections=%d signs=%d%n",
@@ -311,6 +314,9 @@ public final class VitruviusWorldRenderer {
         perf.record(dev.vitruvius.perf.PerfSlot.RENDER_DRAW, tDraw1 - tDraw0, tDraw0);
         perf.incCounter(dev.vitruvius.perf.PerfCounter.FALLBACK_DRAWS);
         long total = frame.syncNs() + frame.prepNs() + (tDraw1 - tDraw0);
+        if (total >= 16_000_000L) {
+            perf.incCounter(dev.vitruvius.perf.PerfCounter.RENDER_STALLS);
+        }
         if (total > 8_000_000L && tDraw1 - lastPerfLogNs > 3_000_000_000L) {
             lastPerfLogNs = tDraw1;
             System.out.printf("[Vitruvius perf] fallback sync=%.2fms prep=%.2fms draw=%.2fms draws=%d cachedSections=%d signs=%d%n",

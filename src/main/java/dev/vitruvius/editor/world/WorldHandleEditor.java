@@ -67,6 +67,10 @@ public final class WorldHandleEditor {
 
     public void renderGizmos(EditorSession s, Minecraft mc) {
         if (!enabled || s.curveEdit.active() || s.boxEdit.active() || s.gizmo.owningMouse()) {
+            if (dragIndex >= 0 && visibleFor != null) {
+                dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(visibleFor);
+                dragIndex = -1;
+            }
             visible = List.of();
             visibleFor = null;
             return;
@@ -202,12 +206,9 @@ public final class WorldHandleEditor {
     public boolean onMouseButton(EditorSession s, Minecraft mc, int button, int action) {
         if (!enabled || visible.isEmpty() || visibleFor == null) return false;
         if (action == GLFW.GLFW_RELEASE && button == GLFW.GLFW_MOUSE_BUTTON_LEFT && dragIndex >= 0) {
+            if (visibleFor != null) dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(visibleFor);
             dragIndex = -1;
             dragText = "";
-            if (s.scene().byId(visibleFor) instanceof AssemblyNode released && released.isLinked()) {
-                java.nio.file.Path target = s.linkTarget(released, null);
-                if (target != null) LasmCache.shared().setDragging(target, released, false);
-            }
             s.undoStack().breakMerge();
             return true;
         }
@@ -224,10 +225,9 @@ public final class WorldHandleEditor {
             return true;
         }
         dragIndex = hoverIndex;
-        java.nio.file.Path target = s.linkTarget(a, null);
-        if (target != null) LasmCache.shared().setDragging(target, a, true);
         dragAnchorWorld = ah.worldPos();
         dragAxisWorld = ah.worldAxis();
+        dev.vitruvius.editor.mc.LasmCache.shared().beginInteractive(a.id());
         var cur = a.paramOverrides().get(ah.controlId());
         if (ah.isVector()) {
             dragStartWorld = ah.worldPos();

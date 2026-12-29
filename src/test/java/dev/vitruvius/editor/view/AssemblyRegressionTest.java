@@ -131,12 +131,14 @@ class AssemblyRegressionTest {
                 assertNotNull(parts,cache.problem(file,node));
                 var part = (ObjectNode)parts.getFirst();
                 assertEquals(x,part.transform().pos().x());
+                assertTrue(part.extra().has("inMemory") && part.extra().get("inMemory").getAsBoolean(),
+                        "Live LasmCache preview must stay in memory");
+                assertNotNull(cache.schematic(file,node,""), "In-memory schematic must be present for latest revision");
                 if (path!=null) assertEquals(path,part.file());
                 path=part.file();
             }
-            try (var files=Files.list(root.resolve(".cache/assemblies"))) {
-                assertEquals(1,files.count());
-            }
+            assertFalse(Files.exists(root.resolve(".cache/assemblies")),
+                    "Live LasmCache interactive preview must not write stale files to .cache/assemblies");
         } finally { cache.invalidate(file); }
     }
 

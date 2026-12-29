@@ -275,12 +275,32 @@ public final class LiveScene {
     public void putPlacement(LivePlacement placement) {
         Objects.requireNonNull(placement, "placement");
         synchronized (this) {
-            LivePlacement prev = placements.put(placement.id(), placement);
+            LivePlacement prev = placements.get(placement.id());
+            if (prev != null && sameEffectivePlacement(prev, placement)) {
+                dev.vitruvius.perf.PerfMonitor.get().incCounter(dev.vitruvius.perf.PerfCounter.MESH_SECTIONS_REUSED);
+                return;
+            }
+            placements.put(placement.id(), placement);
             Box affected = prev == null ? placement.worldBox() : prev.worldBox().union(placement.worldBox());
             reevaluateBox(affected);
             version.incrementAndGet();
         }
         notifyListeners();
+    }
+
+    private static boolean sameEffectivePlacement(LivePlacement a, LivePlacement b) {
+        if (a == b) return true;
+        if (a.isDraft() != b.isDraft()) return false;
+        boolean sameContent = a.schematic() == b.schematic()
+                || (a.contentFingerprint() != null && a.contentFingerprint().equals(b.contentFingerprint()));
+        return sameContent
+                && a.transform().equals(b.transform())
+                && a.enabled() == b.enabled()
+                && a.render() == b.render()
+                && a.frontOrder() == b.frontOrder()
+                && Objects.equals(a.ownerId(), b.ownerId())
+                && a.booleans().equals(b.booleans())
+                && a.disabledRegions().equals(b.disabledRegions());
     }
 
     public void removePlacement(String id) {

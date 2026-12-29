@@ -323,6 +323,40 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
         return toSchematic(g, name, author, false);
     }
 
+    /** Single-pass schematic builder using precomputed origin/bounds with cooperative cancellation. */
+    static Schematic toSchematic(
+            Geometry g,
+            String name,
+            String author,
+            Vec3i origin,
+            Box bounds,
+            java.util.function.BooleanSupplier cancelled) throws IOException {
+        if (g.blocks.isEmpty()) throw new IOException("Output contains no blocks");
+        if (bounds.volume() <= 0 || bounds.volume() > 16_000_000) throw new IOException("Output bounds exceed schematic capacity");
+        Vec3i sz = bounds.size();
+        BlockPaletteGrid.Builder builder = BlockPaletteGrid.builder(sz.x(), sz.y(), sz.z());
+        List<CompoundTag> bes = new ArrayList<>();
+        int visited = 0;
+        for (var entry : g.blocks.entrySet()) {
+            if ((visited++ & 4095) == 0 && cancelled != null && cancelled.getAsBoolean()) {
+                throw new java.util.concurrent.CancellationException("Schematic build cancelled");
+            }
+            Vec3i p = entry.getKey().sub(origin);
+            Cell cell = entry.getValue();
+            builder.set(p.x(), p.y(), p.z(), cell.state());
+            if (cell.blockEntity() instanceof CompoundTag tag) {
+                CompoundTag copy = tag.copy();
+                copy.putInt("x", p.x());
+                copy.putInt("y", p.y());
+                copy.putInt("z", p.z());
+                bes.add(copy);
+            }
+        }
+        long now = System.currentTimeMillis();
+        SchematicRegion region = new SchematicRegion("Output", 0, 0, 0, builder.build(), bes, List.of());
+        return new Schematic(name, author, "", now, now, sz.x(), sz.y(), sz.z(), Map.of("Output", region), 0, 0, 0);
+    }
+
     // Scene instances supply their own translation. File exports must retain the graph origin.
     private static Schematic toSchematic(Geometry g, String name, String author, boolean preserveOrigin) throws IOException {
         if (g.blocks.isEmpty()) throw new IOException("Output contains no blocks");
