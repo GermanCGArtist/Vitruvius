@@ -596,7 +596,20 @@ public final class EditorSession {
         toast(ToastQueue.Level.ERROR, name + " was not placed. " + why);
         return true;
     }
-    /** Why a linked assembly shows nothing, or null. */
+    /** Structured failure/stale-preview info for a linked assembly, or null. */
+    public LasmCache.ProblemInfo linkProblemInfo(AssemblyNode a) {
+        Path target = linkTarget(a, null);
+        return target == null ? null : lasms.problemInfo(target, a);
+    }
+
+    /** Why exporting or copying this linked assembly must be refused (invalid, stale, or draft), or null. */
+    public String linkExportBlockReason(AssemblyNode a) {
+        if (a == null || !a.isLinked()) return null;
+        Path target = linkTarget(a, null);
+        return target == null ? "Assembly link is missing" : lasms.exportBlockReason(target, a);
+    }
+
+    /** Why a linked assembly shows nothing (or a stale preview), or null. */
     public String linkProblem(AssemblyNode a) {
         Path target = linkTarget(a, null);
         return target == null ? null : lasms.problem(target, a);

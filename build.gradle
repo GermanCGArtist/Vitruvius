@@ -86,3 +86,21 @@ tasks.register('previewBenchmark', JavaExec) {
     }
     jvmArgs '-Xmx4g'
 }
+
+tasks.register('previewPerfBenchmark', JavaExec) {
+    group = 'verification'
+    description = 'Run P1 headless preview profiler (-PbenchOut=<dir> -PbenchLabel=<name> -PbenchWarmup=<n> -PbenchWarmEdits=<n> -PbenchDragEdits=<n> -PbenchMemoryEdits=<n>)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.vitruvius.editor.workbench.PreviewPerfBenchmark'
+    def outDir = providers.gradleProperty('benchOut').getOrElse('tmp/bench/baseline')
+    def label = providers.gradleProperty('benchLabel').getOrElse('baseline')
+    args = [
+        '--out', file(outDir).absolutePath,
+        '--label', label,
+        '--warmup', providers.gradleProperty('benchWarmup').getOrElse('3'),
+        '--warm-edits', providers.gradleProperty('benchWarmEdits').getOrElse('30'),
+        '--drag-edits', providers.gradleProperty('benchDragEdits').getOrElse('100'),
+        '--memory-edits', providers.gradleProperty('benchMemoryEdits').getOrElse('100')
+    ]
+    jvmArgs '-Xmx4g'
+}

@@ -63,10 +63,10 @@ public final class WorkbenchCli {
         out.println("""
                 Vitruvius Assembly Workbench CLI
                 Usage:
-                  validate <file.lasm|script.vgs>
+                  validate <file.lasm|script.vgs> [--strict] [--report out.json|-]
                   dump <file.lasm>
-                  run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y] [--manifest out.manifest.json]
-                  eval <file.lasm> [--node name] [--stats] [--slice y] [--manifest out.manifest.json]
+                  run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y] [--manifest out.manifest.json] [--overrides file.json|project.vproj] [--strict] [--report out.json|-]
+                  eval <file.lasm> [--node name] [--stats] [--slice y] [--manifest out.manifest.json] [--overrides file.json|project.vproj] [--strict] [--report out.json|-]
                   types [type]
                   example [name] [out.lasm]     list the examples, print one as a script, or write it""");
     }
@@ -83,19 +83,41 @@ public final class WorkbenchCli {
     }
 
     private static int cmdValidate(String[] args, PrintStream out) throws IOException {
-        if (args.length < 2) throw new IllegalArgumentException("Usage: validate <file.lasm|script.vgs>");
+        if (args.length < 2) throw new IllegalArgumentException("Usage: validate <file.lasm|script.vgs> [--strict] [--report out.json|-]");
         Path file = Path.of(args[1]);
-        if(file.toString().endsWith(".vgs") && args[0].equals("validate")){
-            var graph=VgsReload.load(file).graph();
-            graph.validate();
-            out.println("OK: "+file+" ("+graph.nodes.size()+" nodes)");
-            return 0;
+        boolean strict = false;
+        String reportArg = null;
+        for (int i = 2; i < args.length; i++) {
+            switch (args[i]) {
+                case "--strict" -> strict = true;
+                case "--report" -> reportArg = needArg(args, ++i, "--report");
+                default -> throw new IllegalArgumentException("Unknown option: " + args[i]);
+            }
         }
-        AssemblyIo.Lasm lasm = AssemblyIo.read(file);
-        if (lasm.graph == null) throw new IllegalArgumentException(file + " has no procedural workbench graph");
-        lasm.graph.validate();
-        out.println("OK: " + lasm.name + " (" + lasm.graph.nodes.size() + " nodes)");
-        return 0;
+        try {
+            if (file.toString().endsWith(".vgs")) {
+                var graph = VgsReload.load(file).graph();
+                graph.validate();
+                if (reportArg != null) writeReport(reportArg, EvaluationReport.fromError("OK", null).toJson(), out);
+                out.println("OK: " + file + " (" + graph.nodes.size() + " nodes)");
+                return 0;
+            }
+            AssemblyIo.Lasm lasm = readLasmWithClassification(file, reportArg, out);
+            if (lasm == null) return 1;
+            if (lasm.graph == null) {
+                if (reportArg != null) writeReport(reportArg, EvaluationReport.fromError("UNREADABLE", file + " has no procedural workbench graph").toJson(), out);
+                throw new IllegalArgumentException(file + " has no procedural workbench graph");
+            }
+            lasm.graph.validate();
+            if (strict || reportArg != null) {
+                return evaluateAndPrint(lasm.graph, file.toAbsolutePath().normalize().getParent(), null, false, null, null, Map.of(), strict, reportArg, out);
+            }
+            out.println("OK: " + lasm.name + " (" + lasm.graph.nodes.size() + " nodes)");
+            return 0;
+        } catch (IllegalArgumentException | IOException e) {
+            if (reportArg != null) writeReport(reportArg, EvaluationReport.fromError("PARSE_ERROR", e.getMessage()).toJson(), out);
+            throw e;
+        }
     }
 
     private static int cmdDump(String[] args, PrintStream out) throws IOException {
@@ -109,11 +131,11 @@ public final class WorkbenchCli {
     }
 
     private static int cmdRun(String[] args, InputStream in, PrintStream out) throws IOException {
-        if (args.length < 2) throw new IllegalArgumentException("Usage: run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y] [--manifest out.manifest.json]");
+        if (args.length < 2) throw new IllegalArgumentException("Usage: run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y] [--manifest out.manifest.json] [--overrides file] [--strict] [--report out.json|-]");
         String scriptArg = args[1];
-        Path inFile = null, outFile = null, manifestFile = null;
-        boolean doEval = false, doStats = false;
-        String nodeKey = null;
+        Path inFile = null, outFile = null, manifestFile = null, overridesFile = null;
+        boolean doEval = false, doStats = false, strict = false;
+        String nodeKey = null, reportArg = null;
         Integer sliceY = null;
         for (int i = 2; i < args.length; i++) {
             switch (args[i]) {
@@ -124,6 +146,9 @@ public final class WorkbenchCli {
                 case "--node" -> { nodeKey = needArg(args, ++i, "--node"); doEval = true; }
                 case "--slice" -> { sliceY = Integer.parseInt(needArg(args, ++i, "--slice")); doEval = true; }
                 case "--manifest" -> { manifestFile = Path.of(needArg(args, ++i, "--manifest")); doEval = true; }
+                case "--overrides" -> { overridesFile = Path.of(needArg(args, ++i, "--overrides")); doEval = true; }
+                case "--strict" -> { strict = true; doEval = true; }
+                case "--report" -> { reportArg = needArg(args, ++i, "--report"); doEval = true; }
                 default -> throw new IllegalArgumentException("Unknown option: " + args[i]);
             }
         }
@@ -133,7 +158,8 @@ public final class WorkbenchCli {
 
         AssemblyIo.Lasm lasm;
         if (inFile != null) {
-            lasm = AssemblyIo.read(inFile);
+            lasm = readLasmWithClassification(inFile, reportArg, out);
+            if (lasm == null) return 1;
             if (lasm.graph == null) throw new IllegalArgumentException(inFile + " has no procedural workbench graph");
         } else {
             lasm = new AssemblyIo.Lasm(outFile != null ? stripLasm(outFile.getFileName().toString()) : "Assembly");
@@ -154,31 +180,77 @@ public final class WorkbenchCli {
                     : scriptArg.equals("-") ? Path.of(".").toAbsolutePath().normalize()
                     : Path.of(scriptArg).toAbsolutePath().normalize().getParent();
             String target = nodeKey != null ? nodeKey : outcome.display();
-            return evaluateAndPrint(lasm.graph, baseDir, target, doStats, sliceY, manifestFile, out);
+            Map<String, JsonElement> overrides = loadOverrides(overridesFile);
+            return evaluateAndPrint(lasm.graph, baseDir, target, doStats, sliceY, manifestFile, overrides, strict, reportArg, out);
         }
         return 0;
     }
 
     private static int cmdEval(String[] args, PrintStream out) throws IOException {
-        if (args.length < 2) throw new IllegalArgumentException("Usage: eval <file.lasm> [--node name] [--stats] [--slice y] [--manifest out.manifest.json]");
+        if (args.length < 2) throw new IllegalArgumentException("Usage: eval <file.lasm> [--node name] [--stats] [--slice y] [--manifest out.manifest.json] [--overrides file] [--strict] [--report out.json|-]");
         Path file = Path.of(args[1]).toAbsolutePath().normalize();
-        String nodeKey = null;
-        boolean doStats = false;
+        String nodeKey = null, reportArg = null;
+        boolean doStats = false, strict = false;
         Integer sliceY = null;
-        Path manifestFile = null;
+        Path manifestFile = null, overridesFile = null;
         for (int i = 2; i < args.length; i++) {
             switch (args[i]) {
                 case "--node" -> nodeKey = needArg(args, ++i, "--node");
                 case "--stats" -> doStats = true;
                 case "--slice" -> sliceY = Integer.parseInt(needArg(args, ++i, "--slice"));
                 case "--manifest" -> manifestFile = Path.of(needArg(args, ++i, "--manifest"));
+                case "--overrides" -> overridesFile = Path.of(needArg(args, ++i, "--overrides"));
+                case "--strict" -> strict = true;
+                case "--report" -> reportArg = needArg(args, ++i, "--report");
                 default -> throw new IllegalArgumentException("Unknown option: " + args[i]);
             }
         }
-        AssemblyIo.Lasm lasm = AssemblyIo.read(file);
-        if (lasm.graph == null) throw new IllegalArgumentException(file + " has no procedural workbench graph");
+        AssemblyIo.Lasm lasm = readLasmWithClassification(file, reportArg, out);
+        if (lasm == null) return 1;
+        if (lasm.graph == null) {
+            if (reportArg != null) writeReport(reportArg, EvaluationReport.fromError("UNREADABLE", file + " has no procedural workbench graph").toJson(), out);
+            throw new IllegalArgumentException(file + " has no procedural workbench graph");
+        }
         lasm.graph.validate();
-        return evaluateAndPrint(lasm.graph, file.getParent(), nodeKey, doStats, sliceY, manifestFile, out);
+        Map<String, JsonElement> overrides = loadOverrides(overridesFile);
+        return evaluateAndPrint(lasm.graph, file.getParent(), nodeKey, doStats, sliceY, manifestFile, overrides, strict, reportArg, out);
+    }
+
+    private static AssemblyIo.Lasm readLasmWithClassification(Path file, String reportArg, PrintStream out) throws IOException {
+        try {
+            return AssemblyIo.read(file);
+        } catch (dev.vitruvius.editor.io.FormatException | com.google.gson.JsonParseException e) {
+            if (reportArg != null) writeReport(reportArg, EvaluationReport.fromError("PARSE_ERROR", e.getMessage()).toJson(), out);
+            throw new IllegalArgumentException("Parse error: " + e.getMessage(), e);
+        } catch (IOException e) {
+            if (reportArg != null) writeReport(reportArg, EvaluationReport.fromError("UNREADABLE", e.getMessage()).toJson(), out);
+            throw e;
+        }
+    }
+
+    private static Map<String, JsonElement> loadOverrides(Path overridesFile) throws IOException {
+        if (overridesFile == null) return Map.of();
+        String text = Files.readString(overridesFile, StandardCharsets.UTF_8);
+        JsonObject root = JsonParser.parseString(text).getAsJsonObject();
+        if (root.has("nodes") && root.get("nodes").isJsonArray() && !root.getAsJsonArray("nodes").isEmpty()) {
+            JsonObject first = root.getAsJsonArray("nodes").get(0).getAsJsonObject();
+            if (first.has("paramOverrides") && first.get("paramOverrides").isJsonObject()) {
+                root = first.getAsJsonObject("paramOverrides");
+            }
+        }
+        Map<String, JsonElement> map = new LinkedHashMap<>();
+        for (var e : root.entrySet()) map.put(e.getKey(), e.getValue().deepCopy());
+        return map;
+    }
+
+    private static void writeReport(String target, String json, PrintStream out) throws IOException {
+        if ("-".equals(target)) {
+            out.println(json);
+        } else {
+            Path p = Path.of(target);
+            if (p.getParent() != null) Files.createDirectories(p.getParent());
+            Files.writeString(p, json, StandardCharsets.UTF_8);
+        }
     }
 
     private static int cmdTypes(String[] args, PrintStream out) {
@@ -212,9 +284,10 @@ public final class WorkbenchCli {
         return 0;
     }
 
-    private static int evaluateAndPrint(AssemblyGraph graph, Path baseDir, String nodeKey, boolean doStats, Integer sliceY, Path manifestFile, PrintStream out) throws IOException {
+    private static int evaluateAndPrint(AssemblyGraph graph, Path baseDir, String nodeKey, boolean doStats, Integer sliceY, Path manifestFile,
+                                        Map<String, JsonElement> overrides, boolean strict, String reportArg, PrintStream out) throws IOException {
         Node target = nodeKey == null || nodeKey.isBlank() ? graph.find(graph.output) : GraphOps.require(graph, nodeKey);
-        GraphEvaluator evaluator = new GraphEvaluator(graph, new HeadlessSources(baseDir));
+        GraphEvaluator evaluator = new GraphEvaluator(graph, new HeadlessSources(baseDir), overrides == null || overrides.isEmpty() ? null : overrides);
         long start = System.nanoTime();
         Object value;
         try {
@@ -222,41 +295,48 @@ public final class WorkbenchCli {
         } catch (NodeError e) {
             Node failing = e.graph == null ? null : e.graph.nodes.stream().filter(n -> n.id.equals(e.nodeId)).findFirst().orElse(null);
             String who = failing == null ? e.nodeId : failing.name + " [" + e.nodeId + "]";
-            throw new IllegalArgumentException("Node error at " + who + (e.socket != null ? "." + e.socket : "") + ": " + e.reason, e);
+            String msg = "Node error at " + who + (e.socket != null ? "." + e.socket : "") + ": " + e.reason;
+            if (reportArg != null) writeReport(reportArg, EvaluationReport.fromError("EVAL_ERROR", msg).toJson(), out);
+            throw new IllegalArgumentException(msg, e);
         }
         long ms = (System.nanoTime() - start) / 1_000_000;
-        out.print("node=" + target.name + ", ms=" + ms);
         if (value instanceof Geometry geo) {
-            Box b = geo.bounds();
-            out.print(", blocks=" + geo.blocks.size());
-            if (!geo.blocks.isEmpty() || !geo.regions.isEmpty()) {
-                out.print(", bounds_min=[" + b.min().x() + "," + b.min().y() + "," + b.min().z() + "]"
-                        + ", bounds_max=[" + (b.maxExclusive().x() - 1) + "," + (b.maxExclusive().y() - 1) + "," + (b.maxExclusive().z() - 1) + "]"
-                        + ", size=[" + b.size().x() + "," + b.size().y() + "," + b.size().z() + "]");
+            if (reportArg != null) {
+                writeReport(reportArg, EvaluationReport.fromGeometry(graph, geo, ms).toJson(), out);
             }
-            if (!geo.regions.isEmpty()) out.print(", regions=" + geo.regions.size());
-            if (geo.overlaps > 0) out.print(", overlaps=" + geo.overlaps);
-            out.println();
-            if (!geo.overlapPositions.isEmpty()) {
-                StringJoiner j = new StringJoiner(", ");
-                geo.overlapPositions.stream().limit(32).forEach(p -> {
-                    String who = geo.overlapNodes.get(p);
-                    j.add(p.x() + "," + p.y() + "," + p.z() + (who == null ? "" : " (" + who + ")"));
-                });
-                if (geo.overlapPositions.size() > 32) j.add("+" + (geo.overlapPositions.size() - 32) + " more");
-                out.println("overlap_positions: [" + j + "]");
+            if (!"-".equals(reportArg)) {
+                Box b = geo.bounds();
+                out.print("node=" + target.name + ", ms=" + ms);
+                out.print(", blocks=" + geo.blocks.size());
+                if (!geo.blocks.isEmpty() || !geo.regions.isEmpty()) {
+                    out.print(", bounds_min=[" + b.min().x() + "," + b.min().y() + "," + b.min().z() + "]"
+                            + ", bounds_max=[" + (b.maxExclusive().x() - 1) + "," + (b.maxExclusive().y() - 1) + "," + (b.maxExclusive().z() - 1) + "]"
+                            + ", size=[" + b.size().x() + "," + b.size().y() + "," + b.size().z() + "]");
+                }
+                if (!geo.regions.isEmpty()) out.print(", regions=" + geo.regions.size());
+                if (geo.overlaps > 0) out.print(", overlaps=" + geo.overlaps);
+                out.println();
+                if (!geo.overlapPositions.isEmpty()) {
+                    StringJoiner j = new StringJoiner(", ");
+                    geo.overlapPositions.stream().limit(32).forEach(p -> {
+                        String who = geo.overlapNodes.get(p);
+                        j.add(p.x() + "," + p.y() + "," + p.z() + (who == null ? "" : " (" + who + ")"));
+                    });
+                    if (geo.overlapPositions.size() > 32) j.add("+" + (geo.overlapPositions.size() - 32) + " more");
+                    out.println("overlap_positions: [" + j + "]");
+                }
+                Map<String,Integer> counts = new HashMap<>();
+                for (var cell : geo.blocks.values()) counts.merge(cell.state(), 1, Integer::sum);
+                if (!counts.isEmpty()) {
+                    StringJoiner j = new StringJoiner(", ");
+                    counts.entrySet().stream().sorted(Map.Entry.<String,Integer>comparingByValue().reversed()).limit(8)
+                            .forEach(e -> j.add(e.getKey() + "=" + e.getValue()));
+                    out.println("most_used: " + j);
+                }
+                if (!geo.notes.guides.isEmpty() || !geo.notes.handles.isEmpty()) out.println("guides=" + geo.notes.guides.size() + ", handles=" + geo.notes.handles.size());
+                Diagnostic.lines(geo, graph).forEach(out::println);
+                if (sliceY != null) printSlice(geo, sliceY, out);
             }
-            Map<String,Integer> counts = new HashMap<>();
-            for (var cell : geo.blocks.values()) counts.merge(cell.state(), 1, Integer::sum);
-            if (!counts.isEmpty()) {
-                StringJoiner j = new StringJoiner(", ");
-                counts.entrySet().stream().sorted(Map.Entry.<String,Integer>comparingByValue().reversed()).limit(8)
-                        .forEach(e -> j.add(e.getKey() + "=" + e.getValue()));
-                out.println("most_used: " + j);
-            }
-            if (!geo.notes.guides.isEmpty() || !geo.notes.handles.isEmpty()) out.println("guides=" + geo.notes.guides.size() + ", handles=" + geo.notes.handles.size());
-            Diagnostic.lines(geo, graph).forEach(out::println);
-            if (sliceY != null) printSlice(geo, sliceY, out);
             if (manifestFile != null) {
                 String manifestName = manifestFile.getFileName().toString()
                         .replaceFirst("\\.manifest\\.json$", "")
@@ -265,7 +345,33 @@ public final class WorkbenchCli {
                 ManifestExport.writeManifest(manifestFile, geo, manifestName, graph);
                 out.println("Wrote " + manifestFile);
             }
-        } else if (value instanceof Curve curve) {
+            if (doStats && !"-".equals(reportArg)) {
+                evaluator.stats().forEach((id, st) -> {
+                    Node n = graph.nodes.stream().filter(x -> x.id.equals(id)).findFirst().orElse(null);
+                    if (n == null) return;
+                    out.println("  " + n.name + ": "
+                            + (st.geometry() ? st.blocks() + " blocks, " : st.points() >= 0 ? st.points() + " points, " : "")
+                            + (Math.round(st.nanos() / 1e3) / 1000.0) + " ms");
+                });
+            }
+            if (!"-".equals(reportArg)) {
+                for (Node n : graph.nodes) {
+                    if (n.op == Op.PYTHON && evaluator.stats().containsKey(n.id)) {
+                        String printed = PythonNode.printed(n.id);
+                        if (!printed.isEmpty()) {
+                            out.println("python_output (" + n.name + "):");
+                            out.print(printed.endsWith("\n") ? printed : printed + "\n");
+                        }
+                    }
+                }
+            }
+            if (strict && Diagnostic.blockReason(geo) != null) {
+                return 3;
+            }
+            return 0;
+        }
+        out.print("node=" + target.name + ", ms=" + ms);
+        if (value instanceof Curve curve) {
             if (manifestFile != null) throw new IllegalArgumentException("--manifest requires a geometry node");
             out.println(", curve=" + curve.points().size() + " points, length=" + Math.round(curve.length() * 1000) / 1000.0);
         } else {
@@ -280,15 +386,6 @@ public final class WorkbenchCli {
                         + (st.geometry() ? st.blocks() + " blocks, " : st.points() >= 0 ? st.points() + " points, " : "")
                         + (Math.round(st.nanos() / 1e3) / 1000.0) + " ms");
             });
-        }
-        for (Node n : graph.nodes) {
-            if (n.op == Op.PYTHON && evaluator.stats().containsKey(n.id)) {
-                String printed = PythonNode.printed(n.id);
-                if (!printed.isEmpty()) {
-                    out.println("python_output (" + n.name + "):");
-                    out.print(printed.endsWith("\n") ? printed : printed + "\n");
-                }
-            }
         }
         return 0;
     }

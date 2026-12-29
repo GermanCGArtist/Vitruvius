@@ -36,6 +36,8 @@ public final class AssetWorldCopy {
 
     /** Computes a dry-run diff comparing the assembly output against the current client world. */
     public static DiffSummary preview(EditorSession session, AssemblyNode assembly) {
+        String blocked = session.linkExportBlockReason(assembly);
+        if (blocked != null) return new DiffSummary(0, 0, 0, 0, 0, blocked);
         Minecraft client = Minecraft.getInstance();
         if (client == null || client.level == null) return new DiffSummary(0, 0, 0, 0, 0, "No world loaded");
         try {
@@ -73,6 +75,11 @@ public final class AssetWorldCopy {
     }
 
     public static void commit(EditorSession session, AssemblyNode assembly) {
+        String blocked = session.linkExportBlockReason(assembly);
+        if (blocked != null) {
+            session.toast(ToastQueue.Level.ERROR, "Cannot copy asset into the world: " + blocked);
+            return;
+        }
         Minecraft client = Minecraft.getInstance();
         var server = client.getSingleplayerServer();
         if (server == null || client.player == null || client.level == null) return;

@@ -93,6 +93,11 @@ public final class EditorExports {
 
     /** Assembly (.zip): the {@code .lasm} of its parts plus every file they use, nested {@code .lasm} files included. */
     public void exportAssembly(AssemblyNode a) {
+        String blocked = s.linkExportBlockReason(a);
+        if (blocked != null) {
+            s.toast(ToastQueue.Level.ERROR, "Cannot export \"" + a.name() + "\": " + blocked);
+            return;
+        }
         List<Node> parts;
         Path base = null;
         if (a.isLinked()) {
@@ -117,6 +122,13 @@ public final class EditorExports {
     /** Selection (.zip): a {@code .lasm} of the selected nodes plus their files. */
     public void exportSelection(List<Node> nodes) {
         List<Node> top = topMost(nodes);
+        for (Node n : top) {
+            String blocked = firstExportBlock(n);
+            if (blocked != null) {
+                s.toast(ToastQueue.Level.ERROR, "Cannot export selection: " + blocked);
+                return;
+            }
+        }
         if (top.isEmpty()) {
             s.toast(ToastQueue.Level.INFO, "Nothing selected to export");
             return;
@@ -173,6 +185,13 @@ public final class EditorExports {
     /** Bake to one .litematic: every placed copy of the nodes (array copies, linked parts) merged, one sub-region per part. */
     public void bake(List<Node> nodes, String name) {
         List<Node> top = topMost(nodes);
+        for (Node n : top) {
+            String blocked = firstExportBlock(n);
+            if (blocked != null) {
+                s.toast(ToastQueue.Level.ERROR, "Cannot bake: " + blocked);
+                return;
+            }
+        }
         AssemblyBounds.Env env = s.boundsEnv();
         List<BakeParts.Part> parts = new ArrayList<>();
         for (Node n : top) {
@@ -214,6 +233,16 @@ public final class EditorExports {
     private static String stripExt(String f) {
         int i = f.lastIndexOf('.');
         return i > 0 ? f.substring(0, i) : f;
+    }
+
+    private String firstExportBlock(Node root) {
+        for (Node n : root.subtree()) {
+            if (n instanceof AssemblyNode a && a.isLinked()) {
+                String why = s.linkExportBlockReason(a);
+                if (why != null) return a.name() + ": " + why;
+            }
+        }
+        return null;
     }
 
     private static List<Node> topMost(List<Node> nodes) {

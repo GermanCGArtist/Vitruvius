@@ -23,12 +23,52 @@ public final class SceneOutput {
 
     /** The assembly evaluates, but its own checks say it must not be placed. */
     public static final class Blocked extends IOException {
-        Blocked(String why) { super(why); }
+        private final List<Diagnostic> diagnostics;
+        private final List<String> affectedControls;
+
+        Blocked(String why) {
+            this(why, List.of(), List.of());
+        }
+
+        Blocked(String why, List<Diagnostic> diagnostics, List<String> affectedControls) {
+            super(why);
+            this.diagnostics = List.copyOf(diagnostics);
+            this.affectedControls = List.copyOf(affectedControls);
+        }
+
+        public List<Diagnostic> diagnostics() { return diagnostics; }
+        public List<String> affectedControls() { return affectedControls; }
     }
+
     /** Stops geometry with blocking validation problems on its way into the world or a file. */
     static void requirePlaceable(GraphEvaluator.Geometry geometry) throws Blocked {
+        requirePlaceable(geometry, null);
+    }
+
+    static void requirePlaceable(GraphEvaluator.Geometry geometry, AssemblyGraph graph) throws Blocked {
         String why = Diagnostic.blockReason(geometry);
-        if (why != null) throw new Blocked(why);
+        if (why != null) {
+            List<Diagnostic> dedup = EvaluationReport.deduplicate(geometry.notes.diagnostics);
+            LinkedHashSet<String> controls = new LinkedHashSet<>();
+            for (Diagnostic d : dedup) {
+                if (d.blocks()) controls.addAll(EvaluationReport.resolveAffectedControlIds(graph, d));
+            }
+            throw new Blocked(why, dedup, List.copyOf(controls));
+        }
+    }
+
+    /**
+     * Shared primary component-path assignment so {@link EvaluationReport} and {@link #splitBlocks}
+     * never diverge. Hierarchical paths take precedence over flat legacy groups.
+     */
+    public static Map<dev.vitruvius.editor.core.Vec3i, String> assignPrimaryGroups(GraphEvaluator.Geometry result) {
+        var primary = new HashMap<dev.vitruvius.editor.core.Vec3i, String>();
+        for (boolean hierarchical : new boolean[]{true, false}) {
+            result.groups.forEach((path, members) -> {
+                if (path.contains("/") == hierarchical) members.forEach(p -> primary.putIfAbsent(p, path));
+            });
+        }
+        return primary;
     }
 
     /**
@@ -45,7 +85,7 @@ public final class SceneOutput {
         };
         GraphEvaluator.Geometry result = new GraphEvaluator(assembly.graph, sources, paramOverrides)
                 .geometry(assembly.graph.output);
-        requirePlaceable(result);
+        requirePlaceable(result, assembly.graph);
         if (result.blocks.isEmpty()) return null;
         return WorkbenchFiles.toSchematic(result, assembly.name, "Vitruvius");
     }
@@ -103,7 +143,7 @@ public final class SceneOutput {
         var result = new GraphEvaluator(assembly.graph, sources, overrides,slice==null?GraphEvaluator.LIMIT:16_000_000).slice(slice)
                 .cancelWhen(Thread.currentThread()::isInterrupted).geometry(assembly.graph.output);
         long evalNanos = System.nanoTime() - start;
-        requirePlaceable(result);
+        requirePlaceable(result, assembly.graph);
         String scope=file.toAbsolutePath()+"#"+(slice==null?"full":slice.index());
         List<Node> parts = new ArrayList<>();
         var roles=new TreeMap<String,List<GraphEvaluator.Region>>();
@@ -187,12 +227,7 @@ public final class SceneOutput {
 
     private static List<ObjectNode> splitBlocks(GraphEvaluator.Geometry result,Path base,String name,String scope,
                                                  String slot,OutputFiles files) throws IOException {
-        var primary=new HashMap<dev.vitruvius.editor.core.Vec3i,String>();
-        // Prefer hierarchical component tags over legacy selection/weathering groups.
-        for(boolean hierarchical:new boolean[]{true,false})
-            result.groups.forEach((path,members)->{
-                if(path.contains("/")==hierarchical) members.forEach(p->primary.putIfAbsent(p,path));
-            });
+        var primary=assignPrimaryGroups(result);
         var groups=new TreeMap<String,GraphEvaluator.Geometry>();
         result.blocks.forEach((p,cell)->groups.computeIfAbsent(primary.getOrDefault(p,primary.isEmpty()?"":"Other"),
             k->new GraphEvaluator.Geometry()).blocks.put(p,cell));

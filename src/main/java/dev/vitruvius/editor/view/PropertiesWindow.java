@@ -521,8 +521,28 @@ public final class PropertiesWindow {
         Ui.section("Assembly");
         if (a.isLinked() && ImGui.button("Open procedural workbench")) s.workbench.openFile(s.linkTarget(a,null));
         var linkedParts = a.isLinked() ? s.linkedParts(a, null) : null;
-        ImGui.text("Parts: " + (a.isLinked() ? (linkedParts == null ? (s.linkProblem(a)==null ? "(loading)" : "(file unreadable)") : String.valueOf(linkedParts.parts().size())) : String.valueOf(a.children().size())));
-        if (a.isLinked() && linkedParts == null && s.linkProblem(a) != null) ImGui.textWrapped(s.linkProblem(a));
+        var problemInfo = a.isLinked() ? s.linkProblemInfo(a) : null;
+        String exportBlock = a.isLinked() ? s.linkExportBlockReason(a) : null;
+        String partsLabel;
+        if (!a.isLinked()) {
+            partsLabel = String.valueOf(a.children().size());
+        } else if (problemInfo != null && problemInfo.stalePreviewRetained() && linkedParts != null) {
+            partsLabel = linkedParts.parts().size() + " (STALE PREVIEW)";
+        } else if (linkedParts == null) {
+            if (problemInfo == null) partsLabel = "(loading)";
+            else partsLabel = switch (problemInfo.kind()) {
+                case VALIDATION_BLOCKED, EVAL_ERROR -> "(invalid parameters)";
+                case PARSE_ERROR -> "(parse error)";
+                case UNREADABLE -> "(file unreadable)";
+            };
+        } else {
+            partsLabel = String.valueOf(linkedParts.parts().size());
+        }
+        ImGui.text("Parts: " + partsLabel);
+        if (problemInfo != null && problemInfo.stalePreviewRetained()) {
+            ImGui.sameLine();
+            Ui.colored(0xFFB020, "[STALE]");
+        }
         if (a.isLinked()) {
             ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(Ui.LINK));
             ImGui.textWrapped(((AssemblyNode.Link) a.source()).path());
@@ -549,9 +569,14 @@ public final class PropertiesWindow {
             if (ImGui.button("Save as linked")) s.actions.run("asm.savelasm");
             Ui.tooltip("Write the parts to files/assemblies/ as a .lasm and link it");
         }
+        if (exportBlock != null) ImGui.beginDisabled();
         if (ImGui.button("Export .zip")) s.actions.run("export.zip");
         ImGui.sameLine();
         if (ImGui.button("Bake to .litematic")) s.actions.run("export.bake");
+        if (exportBlock != null) {
+            ImGui.endDisabled();
+            Ui.tooltip("Disabled: " + exportBlock);
+        }
         if (ImGui.button("Build job for Manhattan / LLM")) s.actions.run("export.manhattan");
         Ui.tooltip("Copies every placement here, array copies included, with position, size and blocks: paste it to an LLM to write the Manhattan build script");
         frontSection(s, a);
@@ -580,6 +605,7 @@ public final class PropertiesWindow {
     });
     private static final ImString HDA_PARAM_FILTER = new ImString(64);
     private static final ImString HDA_PRESET_NAME = new ImString("Preset", 64);
+    private static String focusedParamId;
     private static UUID copyPreviewFor;
     private static dev.vitruvius.editor.mc.AssetWorldCopy.DiffSummary copyPreview;
     private static final String[] DYE_NAMES = {
@@ -630,10 +656,16 @@ public final class PropertiesWindow {
             var next = dev.vitruvius.editor.workbench.ProceduralAssets.latest(s, version);
             if (next != null && ImGui.button("Update asset")) s.updateAsset(a, next);
             if (net.minecraft.client.Minecraft.getInstance().getSingleplayerServer() != null) {
+                String copyBlock = s.linkExportBlockReason(a);
+                if (copyBlock != null) ImGui.beginDisabled();
                 if (ImGui.button("Copy blocks into world")) {
                     copyPreviewFor = a.id();
                     copyPreview = dev.vitruvius.editor.mc.AssetWorldCopy.preview(s, a);
                     ImGui.openPopup("Copy asset blocks?");
+                }
+                if (copyBlock != null) {
+                    ImGui.endDisabled();
+                    Ui.tooltip("Disabled: " + copyBlock);
                 }
                 if (ImGui.beginPopupModal("Copy asset blocks?", imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
                     ImGui.text("This replaces world blocks occupied by the asset output.");
@@ -674,13 +706,15 @@ public final class PropertiesWindow {
 
         // Status strip: block count, eval time, handles toggle, and cached error actions
         var meta = s.linkedMetadata(a);
-        String problem = s.linkProblem(a);
+        var problemInfo = s.linkProblemInfo(a);
+        String exportBlock = s.linkExportBlockReason(a);
         if (meta != null) {
             double ms = meta.evalNanos() / 1_000_000.0;
-            String info = String.format(java.util.Locale.ROOT, "%,d blocks%s · %.1f ms",
+            String info = String.format(java.util.Locale.ROOT, "%,d blocks%s · %.1f ms%s",
                     meta.blockCount(),
                     meta.regionCount() > 0 ? " · " + meta.regionCount() + " regions" : "",
-                    ms);
+                    ms,
+                    (problemInfo != null && problemInfo.stalePreviewRetained()) ? " · STALE" : "");
             Ui.smallDim(info);
             ImGui.sameLine();
             if (ImGui.smallButton(s.handleEdit.enabled ? "Handles ✓" : "Handles")) {
@@ -688,9 +722,10 @@ public final class PropertiesWindow {
             }
             Ui.tooltip("Toggle in-world interactive handles and guides for this HDA.");
             if (meta.notes() != null && !meta.notes().diagnostics.isEmpty()) {
-                int errs = (int) meta.notes().diagnostics.stream()
+                var dedup = dev.vitruvius.editor.workbench.EvaluationReport.deduplicate(meta.notes().diagnostics);
+                int errs = (int) dedup.stream()
                         .filter(d -> d.severity() == dev.vitruvius.editor.workbench.Diagnostic.Severity.ERROR).count();
-                int warns = (int) meta.notes().diagnostics.stream()
+                int warns = (int) dedup.stream()
                         .filter(d -> d.severity() == dev.vitruvius.editor.workbench.Diagnostic.Severity.WARNING).count();
                 if (errs > 0 || warns > 0) {
                     ImGui.sameLine();
@@ -699,10 +734,39 @@ public final class PropertiesWindow {
                 }
             }
         }
-        if (problem != null) {
-            ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(MubTheme.ERR));
-            ImGui.textWrapped(problem);
-            ImGui.popStyleColor();
+        if (problemInfo != null) {
+            String badge = switch (problemInfo.kind()) {
+                case VALIDATION_BLOCKED -> problemInfo.stalePreviewRetained() ? "Invalid parameters · showing last valid preview (STALE)" : "Invalid parameters";
+                case EVAL_ERROR -> problemInfo.stalePreviewRetained() ? "Evaluation error · showing last valid preview (STALE)" : "Evaluation error";
+                case PARSE_ERROR -> "Parse error";
+                case UNREADABLE -> "File unreadable";
+            };
+            Ui.colored(MubTheme.ERR, badge);
+            var dedup = dev.vitruvius.editor.workbench.EvaluationReport.deduplicate(problemInfo.diagnostics());
+            if (!dedup.isEmpty()) {
+                for (var d : dedup) {
+                    ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(d.severity() == dev.vitruvius.editor.workbench.Diagnostic.Severity.ERROR ? MubTheme.ERR : 0xFFB020));
+                    ImGui.textWrapped(d.severity() + ": " + d.text());
+                    ImGui.popStyleColor();
+                }
+            } else {
+                ImGui.pushStyleColor(ImGuiCol.Text, Ui.c(MubTheme.ERR));
+                ImGui.textWrapped(problemInfo.summary());
+                ImGui.popStyleColor();
+            }
+            for (String ctrlId : problemInfo.affectedControls()) {
+                var cn = lasm.graph.find(ctrlId);
+                String ctrlLabel = cn != null && cn.name != null && !cn.name.isBlank() ? cn.name : ctrlId;
+                if (ImGui.smallButton("Focus " + ctrlLabel + "##foc_" + ctrlId)) {
+                    focusedParamId = ctrlId;
+                }
+                if (a.paramOverrides().containsKey(ctrlId)) {
+                    ImGui.sameLine();
+                    if (ImGui.smallButton("Reset " + ctrlLabel + "##rst_diag_" + ctrlId)) {
+                        s.setAssetControl(a, ctrlId, null);
+                    }
+                }
+            }
             if (!a.paramOverrides().isEmpty() && ImGui.smallButton("Reset all overrides")) {
                 s.actions.execute(new dev.vitruvius.editor.ops.EditAssemblyAsset(a, (AssemblyNode.Link) a.source(), java.util.Map.of()));
             }
@@ -711,6 +775,9 @@ public final class PropertiesWindow {
                 invalidateCachedLasm();
                 s.reloadLinks();
             }
+        }
+        if (exportBlock != null && net.minecraft.client.Minecraft.getInstance().getSingleplayerServer() != null) {
+            Ui.smallDim("World copy & export disabled until errors are resolved.");
         }
 
         // Presets + copy/paste params bar
@@ -993,6 +1060,10 @@ public final class PropertiesWindow {
         boolean enabled = ui == null || dev.vitruvius.editor.workbench.ParamUiSpec.evaluateCondition(ui.enabledWhen, effective);
         String widgetId = "hda_" + a.id() + "_" + key;
         ImGui.pushID(widgetId);
+        if (key.equals(focusedParamId)) {
+            ImGui.setScrollHereY(0.35f);
+            focusedParamId = null;
+        }
         int frame = ImGui.getFrameCount();
         var preview = drag.preview(widgetId,frame,ov);
         com.google.gson.JsonElement edit = null;

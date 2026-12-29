@@ -107,19 +107,54 @@ public final class LasmCache {
         return new Evaluation(SceneOutput.evaluate(key.file,base,assembly,overrides,null,"#"+key.instance,files),null);
     }
 
-    private record Entry(Path base, long mtime, long size, Map<String, JsonElement> overrides, List<Node> parts, Metadata meta) {}
-    private record FailedEntry(Path base, long mtime, long size, Map<String, JsonElement> overrides, String message) {}
+    public enum FailureKind { UNREADABLE, PARSE_ERROR, VALIDATION_BLOCKED, EVAL_ERROR }
+
+    /** Structured diagnostic and stale-preview state for a linked assembly evaluation failure. */
+    public record ProblemInfo(
+            FailureKind kind,
+            String summary,
+            List<Diagnostic> diagnostics,
+            List<String> affectedControls,
+            boolean stalePreviewRetained,
+            boolean draft
+    ) {}
+
+    private record Entry(Path base, long mtime, long size, Map<String, JsonElement> overrides, List<Node> parts, Metadata meta, boolean draft) {}
+    private record FailedEntry(Path base, long mtime, long size, Map<String, JsonElement> overrides, ProblemInfo info) {}
 
     private final Map<Key, Entry> cache = new HashMap<>();
     private final Map<Key, FailedEntry> failures = new HashMap<>();
     private final Set<Path> reported = new HashSet<>();
-    /** Why the last read of a file (or one instance of it) gave no parts. */
-    private final Map<Key, String> problems = new HashMap<>();
+    /** Why the last read of a file (or one instance of it) failed. */
+    private final Map<Key, ProblemInfo> problems = new HashMap<>();
 
-    /** Why {@link #parts} returned null for this file and instance, or null. */
+    /** Why {@link #parts} failed or kept a stale preview for this file and instance, or null. */
+    public synchronized ProblemInfo problemInfo(Path file, AssemblyNode instance) {
+        if (file == null) return null;
+        boolean hasOverrides = instance != null && !instance.paramOverrides().isEmpty();
+        Key key = new Key(file, hasOverrides ? instance.id() : null);
+        ProblemInfo info = problems.get(key);
+        if (info != null) return info;
+        return hasOverrides ? problems.get(new Key(file, null)) : null;
+    }
+
+    /** Why {@link #parts} returned null (or a stale preview) for this file and instance, or null. */
     public synchronized String problem(Path file, AssemblyNode instance) {
-        String own = instance == null ? null : problems.get(new Key(file, instance.id()));
-        return own != null ? own : problems.get(new Key(file, null));
+        ProblemInfo info = problemInfo(file, instance);
+        return info == null ? null : info.summary();
+    }
+
+    /** Non-null reason when exporting or copying this assembly into the world must be refused. */
+    public synchronized String exportBlockReason(Path file, AssemblyNode instance) {
+        if (file == null) return "Assembly link is missing";
+        ProblemInfo info = problemInfo(file, instance);
+        if (info != null) {
+            return (info.stalePreviewRetained() ? "Stale preview retained after error: " : "") + info.summary();
+        }
+        boolean hasOverrides = instance != null && !instance.paramOverrides().isEmpty();
+        Entry e = cache.get(new Key(file, hasOverrides ? instance.id() : null));
+        if (e != null && e.draft()) return "Draft preview output cannot be exported or copied into the world";
+        return null;
     }
 
     /** Already-cached evaluation metadata for this file and instance, or null (never triggers evaluation). */
@@ -145,6 +180,11 @@ public final class LasmCache {
 
     public synchronized List<Node> parts(Path file, Path base, AssemblyNode instance) {
         Map<String, JsonElement> overrides = instance == null ? Map.of() : Map.copyOf(instance.paramOverrides());
+        if (instance != null && overrides.isEmpty()) {
+            Key instKey = new Key(file, instance.id());
+            if (problems.remove(instKey) != null) revision++;
+            failures.remove(instKey);
+        }
         Key key = new Key(file, overrides.isEmpty() ? null : instance.id());
         long mtime, size;
         long now = System.nanoTime();
@@ -160,43 +200,68 @@ public final class LasmCache {
             } catch (IOException e) {
                 if (this == SHARED) statCache.remove(file);
                 cancel(key);
-                if(cache.remove(key)!=null) revision++;
+                if (cache.remove(key) != null) revision++;
                 failures.remove(key);
+                ProblemInfo info = new ProblemInfo(FailureKind.UNREADABLE, "file unreadable: " + e.getMessage(),
+                        List.of(), List.of(), false, false);
+                problems.put(key, info);
                 report(file, "cannot read " + file + ": " + e.getMessage());
                 return null;
             }
         }
-        Request request = new Request(base,mtime,size,overrides);
+        Request request = new Request(base, mtime, size, overrides);
         Job previous = pending.get(key);
         if (previous != null && !previous.request.equals(request)) cancel(key);
         Entry e = cache.get(key);
-        if (e != null && e.base.equals(base) && e.mtime == mtime && e.size == size && e.overrides.equals(overrides)) return e.parts;
+        if (e != null && e.base.equals(base) && e.mtime == mtime && e.size == size && e.overrides.equals(overrides)) {
+            failures.remove(key);
+            if (problems.remove(key) != null) revision++;
+            return e.parts;
+        }
         FailedEntry f = failures.get(key);
         if (f != null && f.base.equals(base) && f.mtime == mtime && f.size == size && f.overrides.equals(overrides)) {
-            return null;
+            return f.info().stalePreviewRetained() && e != null ? e.parts : null;
         }
         // The live editor polls on each reconcile. Standalone importers need a complete result.
-        if (this != SHARED) return load(key,request);
+        if (this != SHARED) return load(key, request);
         if (!pending.containsKey(key)) {
-            var task = WORKER.submit(() -> load(key,request));
-            pending.put(key,new Job(request,task));
+            var task = WORKER.submit(() -> load(key, request));
+            pending.put(key, new Job(request, task));
         }
         return e == null ? null : e.parts;
     }
 
-    private boolean current(Key key,Request request) {
-        if(this != SHARED) return true;
+    private boolean current(Key key, Request request) {
+        if (this != SHARED) return true;
         Job job = pending.get(key);
-        if(job == null || job.request != request) return false;
-        return true;
+        return job != null && job.request == request;
     }
 
-    private List<Node> load(Key key,Request request) {
-        Path file=key.file, base=request.base;
-        long mtime=request.mtime, size=request.size;
-        var overrides=request.overrides;
+    private List<Node> load(Key key, Request request) {
+        Path file = key.file, base = request.base;
+        long mtime = request.mtime, size = request.size;
+        var overrides = request.overrides;
+        AssemblyIo.Lasm assembly;
+        try {
+            assembly = AssemblyIo.read(file);
+        } catch (IOException | RuntimeException ex) {
+            synchronized (this) {
+                if (!current(key, request)) return null;
+                pending.remove(key);
+                revision++;
+                cache.remove(key);
+                boolean parseErr = ex instanceof dev.vitruvius.editor.io.FormatException
+                        || ex instanceof com.google.gson.JsonParseException;
+                FailureKind kind = parseErr ? FailureKind.PARSE_ERROR : FailureKind.UNREADABLE;
+                String message = (parseErr ? "parse error: " : "file unreadable: ") + ex.getMessage();
+                ProblemInfo info = new ProblemInfo(kind, message, List.of(), List.of(), false, false);
+                failures.put(key, new FailedEntry(base, mtime, size, overrides, info));
+                problems.put(key, info);
+                report(file, "cannot read " + file + ": " + ex.getMessage());
+                return null;
+            }
+        }
         try (var files = new SceneOutput.OutputFiles()) {
-            var assembly = AssemblyIo.read(file);
             RouteCache route = null;
             List<Node> parts;
             Metadata meta;
@@ -204,19 +269,19 @@ public final class LasmCache {
                 parts = List.copyOf(assembly.nodes);
                 meta = null;
             } else {
-                var evaluated = evaluate(files,key,base,mtime,size,assembly,overrides);
+                var evaluated = evaluate(files, key, base, mtime, size, assembly, overrides);
                 route = evaluated.route;
                 var eval = evaluated.result;
                 parts = eval.parts();
                 meta = new Metadata(eval.blockCount(), eval.regionCount(), eval.evalNanos(), eval.notes(), eval.bounds());
             }
             synchronized (this) {
-                if (!current(key,request)) return null;
+                if (!current(key, request)) return null;
                 files.publish();
                 pending.remove(key);
                 if (route == null) routes.remove(key);
-                else routes.put(key,route);
-                cache.put(key, new Entry(base, mtime, size, overrides, parts, meta));
+                else routes.put(key, route);
+                cache.put(key, new Entry(base, mtime, size, overrides, parts, meta, false));
                 failures.remove(key);
                 reported.remove(file);
                 problems.remove(key);
@@ -225,16 +290,29 @@ public final class LasmCache {
             }
         } catch (IOException | RuntimeException ex) {
             synchronized (this) {
-                if (!current(key,request)) return null;
+                if (!current(key, request)) return null;
                 pending.remove(key);
                 revision++;
-                cache.remove(key);
-                boolean blocked = ex instanceof dev.vitruvius.editor.workbench.SceneOutput.Blocked;
-                String message = blocked ? ex.getMessage() : "file unreadable: " + ex.getMessage();
-                failures.put(key, new FailedEntry(base, mtime, size, overrides, message));
-                problems.put(key, message);
-                report(file, (blocked ? "not placed, " : "cannot read ") + file + ": " + ex.getMessage());
-                return null;
+                boolean blocked = ex instanceof SceneOutput.Blocked;
+                FailureKind kind = blocked ? FailureKind.VALIDATION_BLOCKED : FailureKind.EVAL_ERROR;
+                List<Diagnostic> diags = blocked ? ((SceneOutput.Blocked) ex).diagnostics() : List.of();
+                List<String> affected = blocked ? ((SceneOutput.Blocked) ex).affectedControls() : List.of();
+                if (!blocked && ex instanceof GraphEvaluator.NodeError ne && ne.graph != null) {
+                    Origin orig = new Origin(List.of(), ne.nodeId);
+                    Diagnostic d = new Diagnostic("node_error", Diagnostic.Severity.ERROR,
+                            "Evaluation error", ne.reason, orig, null, List.of(), List.of(), List.of(),
+                            List.of(), List.of(), "Inspect or reset affected parameters.", List.of(), true, Placement.IDENTITY);
+                    diags = List.of(d);
+                    affected = EvaluationReport.resolveAffectedControlIds(assembly.graph, d);
+                }
+                Entry prevValid = cache.get(key);
+                boolean retained = prevValid != null && !prevValid.parts.isEmpty();
+                String message = blocked ? ex.getMessage() : "invalid parameters: " + ex.getMessage();
+                ProblemInfo info = new ProblemInfo(kind, message, diags, affected, retained, false);
+                failures.put(key, new FailedEntry(base, mtime, size, overrides, info));
+                problems.put(key, info);
+                report(file, (blocked ? "not placed, " : "evaluation failed, ") + file + ": " + ex.getMessage());
+                return retained ? prevValid.parts : null;
             }
         }
     }
