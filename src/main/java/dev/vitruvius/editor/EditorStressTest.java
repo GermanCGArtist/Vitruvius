@@ -196,6 +196,7 @@ public final class EditorStressTest {
         out("VITSTRESS %s: %d frames, p50 %.1f ms, p95 %.1f ms, p99 %.1f ms, max %.1f ms, %d over 50 ms, %d over 100 ms",
                 what, f.size(), f.get(f.size() / 2) / ms, f.get((int) (f.size() * 0.95)) / ms, f.get(Math.min(f.size() - 1, (int) (f.size() * 0.99))) / ms,
                 f.get(f.size() - 1) / ms, over50, over100);
+        out("VITSTRESS PERF %s", dev.vitruvius.perf.PerfMonitor.get().summaryLine());
         synchronized (inclusive) {
             out("VITSTRESS %s: %d samples of the render thread", what, samples);
             print(what, "inclusive (Vitruvius)", inclusive, k -> k.startsWith("dev.vitruvius"), 25);

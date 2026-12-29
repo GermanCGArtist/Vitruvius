@@ -60,12 +60,15 @@ public final class EditorInputLayer implements UiLayer {
             EditorChrome.draw(null);
             return;
         }
+        long tUi = dev.vitruvius.perf.PerfMonitor.begin();
         try {
             drawUi(s);
         } catch (RuntimeException | LinkageError e) {
             uiFailed = true;
             LOG.warn("[vitruvius] editor UI failed", e);
             throw e;
+        } finally {
+            dev.vitruvius.perf.PerfMonitor.get().end(dev.vitruvius.perf.PerfSlot.UI_EDITOR, tUi);
         }
     }
 

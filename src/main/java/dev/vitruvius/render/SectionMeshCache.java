@@ -69,16 +69,27 @@ public final class SectionMeshCache {
     public static final class GpuLayer implements AutoCloseable {
         public final GpuBuffer vbo;
         public final int indexCount;
+        public final int byteLength;
+        private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
 
-        GpuLayer(GpuBuffer vbo, int indexCount) {
+        GpuLayer(GpuBuffer vbo, int indexCount, int byteLength) {
             this.vbo = vbo;
             this.indexCount = indexCount;
+            this.byteLength = byteLength;
+            if (byteLength > 0) {
+                dev.vitruvius.perf.PerfMonitor.get().addCounter(dev.vitruvius.perf.PerfCounter.VRAM_BYTES, byteLength);
+            }
         }
 
         @Override
         public void close() {
-            if (vbo != null && !vbo.isClosed()) {
-                vbo.close();
+            if (closed.compareAndSet(false, true)) {
+                if (byteLength > 0) {
+                    dev.vitruvius.perf.PerfMonitor.get().addCounter(dev.vitruvius.perf.PerfCounter.VRAM_BYTES, -byteLength);
+                }
+                if (vbo != null && !vbo.isClosed()) {
+                    vbo.close();
+                }
             }
         }
     }
@@ -297,7 +308,10 @@ public final class SectionMeshCache {
             dirtyDiffs.addAll(sections.keySet());
         }
 
+        var perf = dev.vitruvius.perf.PerfMonitor.get();
         if (layersChanged || sceneChanged) {
+            if (layersChanged) perf.incCounter(dev.vitruvius.perf.PerfCounter.INVALIDATE_LAYER);
+            else perf.incCounter(dev.vitruvius.perf.PerfCounter.INVALIDATE_SCENE);
             Set<Long> populated = scene.populatedSections();
 
             // Prune & close GPU buffers for sections no longer in LiveScene
@@ -360,6 +374,7 @@ public final class SectionMeshCache {
                 dirtyWorldSections.remove(key);
                 if (scheduleRebuild(key, level)) {
                     meshBatchTotal++;
+                    perf.incCounter(dev.vitruvius.perf.PerfCounter.INVALIDATE_WORLD);
                 }
             }
         }
@@ -442,6 +457,12 @@ public final class SectionMeshCache {
             diffBatchTotal = 0;
             diffBatchDone = 0;
         }
+        perf.setCounter(dev.vitruvius.perf.PerfCounter.MESH_QUEUE_INFLIGHT, inFlight.size());
+        perf.setCounter(dev.vitruvius.perf.PerfCounter.MESH_QUEUE_UPLOAD, pendingUploads.size());
+        perf.setCounter(dev.vitruvius.perf.PerfCounter.MESH_QUEUE_DIRTY_WORLD, dirtyWorldSections.size());
+        perf.setCounter(dev.vitruvius.perf.PerfCounter.DIFF_QUEUE_INFLIGHT, inFlightDiffs.size());
+        perf.setCounter(dev.vitruvius.perf.PerfCounter.DIFF_QUEUE_DIRTY, dirtyDiffs.size());
+        perf.setCounter(dev.vitruvius.perf.PerfCounter.DIFF_QUEUE_UPLOAD, pendingDiffUploads.size());
     }
 
     private static void sortNearest(List<Long> keys, double camX, double camY, double camZ) {
@@ -471,6 +492,7 @@ public final class SectionMeshCache {
         int sz = SectionPos.z(key);
         BlockState[] worldSnap = snapshotWorldSection(level, sx, sy, sz);
         executor.execute(() -> {
+            long tStart = System.nanoTime();
             try {
                 LiveScene scene = LiveScene.shared();
                 LayerView layers = VitruviusLayerState.shared().read();
@@ -489,6 +511,13 @@ public final class SectionMeshCache {
                         packQuads(sx,sy,sz,part.cutout(),blockFormat),packQuads(sx,sy,sz,part.translucent(),blockFormat)));
                 }
                 pendingUploads.add(new PendingBlockUpload(key,sx,sy,sz,solid,cutout,translucent,owners,signs,groups));
+                long durNs = System.nanoTime() - tStart;
+                var perf = dev.vitruvius.perf.PerfMonitor.get();
+                perf.incCounter(dev.vitruvius.perf.PerfCounter.SECTIONS_MESHED_TOTAL);
+                if (durNs >= 500_000L || perf.isTracing()) {
+                    int quads = built.solid().size() + built.cutout().size() + built.translucent().size();
+                    perf.recordEvent("mesh", "section " + sx + "," + sy + "," + sz, tStart, durNs, quads);
+                }
             } catch (Throwable t) {
                 System.out.println("[Vitruvius] section VBO build failed: " + t);
             } finally {
@@ -509,6 +538,7 @@ public final class SectionMeshCache {
             return false;
         }
         executor.execute(() -> {
+            long tStart = System.nanoTime();
             try {
                 LiveScene scene = LiveScene.shared();
                 LayerView layers = VitruviusLayerState.shared().read();
@@ -516,6 +546,12 @@ public final class SectionMeshCache {
                         SectionMeshBuilder.buildDiffsFromSnapshot(sx, sy, sz, scene, layers, paddedWorld);
                 CpuLayer diffCpu = packDiffs(sx, sy, sz, diffs);
                 pendingDiffUploads.add(new PendingDiffUpload(key, sx, sy, sz, diffCpu));
+                long durNs = System.nanoTime() - tStart;
+                var perf = dev.vitruvius.perf.PerfMonitor.get();
+                perf.incCounter(dev.vitruvius.perf.PerfCounter.DIFFS_BUILT_TOTAL);
+                if (durNs >= 500_000L || perf.isTracing()) {
+                    perf.recordEvent("diff", "diff " + sx + "," + sy + "," + sz, tStart, durNs, diffs.size());
+                }
             } catch (Throwable t) {
                 System.out.println("[Vitruvius] section diff build failed: " + t);
             } finally {
@@ -724,7 +760,7 @@ public final class SectionMeshCache {
                     GpuBuffer.USAGE_VERTEX,
                     direct
             );
-            return new GpuLayer(vbo, cpu.indexCount());
+            return new GpuLayer(vbo, cpu.indexCount(), cpu.bytes().length);
         } finally {
             MemoryUtil.memFree(direct);
         }

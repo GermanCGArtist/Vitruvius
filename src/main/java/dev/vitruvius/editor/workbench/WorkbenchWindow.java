@@ -1524,17 +1524,41 @@ public final class WorkbenchWindow {
     /** Like evaluate, but keeps what each node of the innermost scope made, also when the evaluation fails. */
     private static Evaluation evaluateWithStats(AssemblyGraph graph,List<String> scope,Path dir,String id,
                                                 java.util.function.BooleanSupplier cancelled,EvaluationCache cache) {
+        long tStart=System.nanoTime();
+        String graphLabel=scope.isEmpty()?(dir!=null?dir.getFileName().toString():"Workbench"):String.join("/",scope);
         GraphEvaluator evaluator=new GraphEvaluator(graph,new WorkbenchFiles(dir)).cached(cache).withFieldImages();
         evaluator.cancelWhen(cancelled);
         for (String group:scope) { Node n=graph.find(group); evaluator=evaluator.child(n); graph=n.assembly; }
         try {
             var shown=previewGeometry(evaluator.evaluate(id),graph,id);
-            return new Evaluation(shown,Map.copyOf(evaluator.stats()),Map.copyOf(evaluator.fieldImages()),scope,null,null,templates(evaluator,graph,id),null,collectReadouts(evaluator,graph));
+            var stats=Map.copyOf(evaluator.stats());
+            recordWorkbenchPerf(graph,graphLabel,tStart,stats);
+            return new Evaluation(shown,stats,Map.copyOf(evaluator.fieldImages()),scope,null,null,templates(evaluator,graph,id),null,collectReadouts(evaluator,graph));
         }
         catch (RuntimeException e) {
             // a node failure in the shown graph gets a badge; one in an enclosing graph has no node on screen to badge
             var nodeError=e instanceof GraphEvaluator.NodeError ne && ne.graph==graph?ne:null;
-            return new Evaluation(null,Map.copyOf(evaluator.stats()),Map.copyOf(evaluator.fieldImages()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError,null,trace(e),Map.of());
+            var stats=Map.copyOf(evaluator.stats());
+            recordWorkbenchPerf(graph,graphLabel,tStart,stats);
+            return new Evaluation(null,stats,Map.copyOf(evaluator.fieldImages()),scope,Objects.toString(e.getMessage(),e.getClass().getSimpleName()),nodeError,null,trace(e),Map.of());
+        }
+    }
+    private static void recordWorkbenchPerf(AssemblyGraph graph,String label,long tStart,Map<String,GraphEvaluator.NodeStats> stats) {
+        long durNs=System.nanoTime()-tStart;
+        var samples=new ArrayList<dev.vitruvius.perf.PerfMonitor.WorkbenchNodeSample>(stats.size());
+        int totalBlocks=0;
+        for (var e:stats.entrySet()) {
+            Node n=graph.find(e.getKey());
+            var st=e.getValue();
+            if (st.blocks()>0) totalBlocks+=st.blocks();
+            samples.add(new dev.vitruvius.perf.PerfMonitor.WorkbenchNodeSample(
+                    e.getKey(),n!=null&&n.name!=null?n.name:e.getKey(),n!=null&&n.op!=null?n.op.name():"?",
+                    st.blocks(),st.cuts(),st.regions(),st.nanos()));
+        }
+        var perf=dev.vitruvius.perf.PerfMonitor.get();
+        perf.recordWorkbenchEval(label,durNs,samples);
+        if (durNs>=2_000_000L || perf.isTracing()) {
+            perf.recordEvent("workbench","eval "+label,tStart,durNs,totalBlocks);
         }
     }
     private static Map<String,Map<String,Object>> collectReadouts(GraphEvaluator evaluator,AssemblyGraph graph) {

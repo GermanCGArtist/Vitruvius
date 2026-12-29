@@ -175,16 +175,32 @@ public final class Reconciler {
         }
         pm.setDimension(dim);
         try {
-            LiveScene.shared().batchUpdates(() -> {
-                core.reconcile(pm.scene(), world, dim, tick);
+            long tStart = System.nanoTime();
+            var perf = dev.vitruvius.perf.PerfMonitor.get();
+            LiveScene live = LiveScene.shared();
+            final ReconcileCore.Result[] resultHolder = new ReconcileCore.Result[1];
+            live.batchUpdates(() -> {
+                resultHolder[0] = core.reconcile(pm.scene(), world, dim, tick);
                 syncLiveSceneRules();
             });
-            LiveScene.shared().drainEmphasis();
+            live.drainEmphasis();
             ManagedPlacements.publish(core.managedIds());
             dev.vitruvius.editor.sync.LiskovShare.get().tick(pm.scene());
             pm.tick();
             publishOwners();
             saveRuntime(false);
+            long durNs = System.nanoTime() - tStart;
+            ReconcileCore.Result res = resultHolder[0];
+            boolean dirty = res != null && (res.created() > 0 || res.updated() > 0 || res.removed() > 0 || res.adopted() > 0);
+            perf.incCounter(dev.vitruvius.perf.PerfCounter.RECONCILE_PASSES);
+            if (dirty) perf.incCounter(dev.vitruvius.perf.PerfCounter.RECONCILE_DIRTY_PASSES);
+            perf.setCounter(dev.vitruvius.perf.PerfCounter.SCENE_NODES, pm.scene().allNodes().size());
+            perf.setCounter(dev.vitruvius.perf.PerfCounter.LIVE_PLACEMENTS, live.placements().size());
+            perf.setCounter(dev.vitruvius.perf.PerfCounter.LIVE_SECTIONS, live.populatedSections().size());
+            if (durNs >= 2_000_000L || perf.isTracing()) {
+                int units = res == null ? 0 : res.created() + res.updated() + res.removed();
+                perf.recordEvent("reconcile", dirty ? "reconcile (dirty)" : "reconcile (clean)", tStart, durNs, units);
+            }
         } catch (Throwable t) {
             fail("reconcile", t);
         }

@@ -55,6 +55,9 @@ public final class LiskovIntegration {
         MubWidgets.CommandPalette.register(new MubWidgets.CommandPalette.Entry(
                 "vitruvius.projects_folder", "Vitruvius: Show Projects Folder", "Vp", SemanticColor.FOCUS,
                 () -> VitruviusPaths.fs().openInExplorer(ProjectLayout.projectsRoot(VitruviusPaths.schematicsDir()))));
+        MubWidgets.CommandPalette.register(new MubWidgets.CommandPalette.Entry(
+                "vitruvius.perf_monitor", "Vitruvius: Performance Monitor", "Pf", SemanticColor.FOCUS,
+                () -> Minecraft.getInstance().execute(dev.vitruvius.perf.PerfMonitorWindow::toggle)));
     }
 
     private static boolean reported;

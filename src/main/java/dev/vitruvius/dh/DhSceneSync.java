@@ -111,6 +111,20 @@ final class DhSceneSync {
     }
 
     private static void sync(Minecraft mc) {
+        long t0 = dev.vitruvius.perf.PerfMonitor.begin();
+        try {
+            syncInner(mc);
+        } finally {
+            long durNs = System.nanoTime() - t0;
+            var perf = dev.vitruvius.perf.PerfMonitor.get();
+            perf.record(dev.vitruvius.perf.PerfSlot.TICK_DH_SYNC, durNs, t0);
+            if (durNs >= 2_000_000L || perf.isTracing()) {
+                perf.recordEvent("dh", "DH sync", t0, durNs, SCHEMATIC_GROUPS.size());
+            }
+        }
+    }
+
+    private static void syncInner(Minecraft mc) {
         IDhApiCustomRenderRegister register = activeRenderRegister(mc);
         if (register != currentRegister) {
             clearAllGroups();

@@ -249,6 +249,7 @@ public final class VitruviusWorldRenderer {
     private static void onBeforeRenderPass(LevelTerrainRenderContext ctx) {
         pendingFrame = null;
         drewThisFrame = false;
+        dev.vitruvius.perf.PerfMonitor.get().beginFrame();
         pendingFrame = prepareFrame(ctx.levelState().cameraRenderState);
     }
 
@@ -262,9 +263,11 @@ public final class VitruviusWorldRenderer {
         if (frame == null || pass == null) return;
         drewThisFrame = true;
 
+        var perf = dev.vitruvius.perf.PerfMonitor.get();
         long tDraw0 = System.nanoTime();
         executePrepared(pass, frame);
         long tDraw1 = System.nanoTime();
+        perf.record(dev.vitruvius.perf.PerfSlot.RENDER_DRAW, tDraw1 - tDraw0, tDraw0);
         long total = frame.syncNs() + frame.prepNs() + (tDraw1 - tDraw0);
         if (total > 8_000_000L && tDraw1 - lastPerfLogNs > 3_000_000_000L) {
             lastPerfLogNs = tDraw1;
@@ -275,9 +278,11 @@ public final class VitruviusWorldRenderer {
     }
 
     private static void onEndMain(LevelRenderContext ctx) {
+        var perf = dev.vitruvius.perf.PerfMonitor.get();
         if (drewThisFrame) {
             pendingFrame = null;
             drewThisFrame = false;
+            perf.endFrame();
             return;
         }
         PreparedFrame frame = pendingFrame;
@@ -285,13 +290,22 @@ public final class VitruviusWorldRenderer {
         if (frame == null) {
             frame = prepareFrame(ctx.levelState().cameraRenderState);
         }
-        if (frame == null) return;
+        if (frame == null) {
+            perf.endFrame();
+            return;
+        }
 
         Minecraft mc = Minecraft.getInstance();
         GpuDevice device = RenderSystem.tryGetDevice();
-        if (device == null) return;
+        if (device == null) {
+            perf.endFrame();
+            return;
+        }
         RenderTarget target = mc.gameRenderer.mainRenderTarget();
-        if (target == null || target.getColorTextureView() == null) return;
+        if (target == null || target.getColorTextureView() == null) {
+            perf.endFrame();
+            return;
+        }
 
         long tDraw0 = System.nanoTime();
         CommandEncoder encoder = device.createCommandEncoder();
@@ -304,6 +318,9 @@ public final class VitruviusWorldRenderer {
             executePrepared(pass, frame);
         }
         long tDraw1 = System.nanoTime();
+        perf.record(dev.vitruvius.perf.PerfSlot.RENDER_DRAW, tDraw1 - tDraw0, tDraw0);
+        perf.incCounter(dev.vitruvius.perf.PerfCounter.FALLBACK_DRAWS);
+        perf.endFrame();
         long total = frame.syncNs() + frame.prepNs() + (tDraw1 - tDraw0);
         if (total > 8_000_000L && tDraw1 - lastPerfLogNs > 3_000_000_000L) {
             lastPerfLogNs = tDraw1;
@@ -332,11 +349,16 @@ public final class VitruviusWorldRenderer {
         boolean copyPreview = gizmoPreview != null && gizmoPreview.copy();
         Set<UUID> movingOwners = activeGhost != null ? activeGhost.ownerIds() : Set.of();
 
+        var perf = dev.vitruvius.perf.PerfMonitor.get();
         long t0 = System.nanoTime();
         if (renderScene) {
             CACHE.sync(scene, VitruviusLayerState.shared(), mc.level, showDiffOverlays, camPos.x, camPos.y, camPos.z);
         }
         long t1 = System.nanoTime();
+        perf.record(dev.vitruvius.perf.PerfSlot.RENDER_SYNC, t1 - t0, t0);
+        int cachedSections = CACHE.sections().size();
+        int drawnSections = 0;
+        int culledSections = 0;
 
         float alpha = ghostAlpha;
         boolean ghosted = usesGhostTint(alpha);
@@ -372,13 +394,17 @@ public final class VitruviusWorldRenderer {
 
                 boolean isMoving = !movingOwners.isEmpty() && !Collections.disjoint(sec.ownerIds, movingOwners);
                 // Don't frustum-cull moving sections by their static bounds since their preview can swing into view
-                if (!isMoving && frustum != null && !isInFrustum(frustum, sec)) continue;
+                if (!isMoving && frustum != null && !isInFrustum(frustum, sec)) {
+                    culledSections++;
+                    continue;
+                }
 
                 float ox = (float) ((sec.sx << 4) - camPos.x);
                 float oy = (float) ((sec.sy << 4) - camPos.y);
                 float oz = (float) ((sec.sz << 4) - camPos.z);
                 visible.add(new VisibleSection(sec, distSq, ox, oy, oz));
             }
+            drawnSections = visible.size();
 
             visible.sort((a, b) -> Double.compare(b.distSq(), a.distSq()));
 
@@ -502,7 +528,17 @@ public final class VitruviusWorldRenderer {
             }
         }
 
-        if (maxNormalIndices <= 0 && maxMirroredIndices <= 0 && signDraws.isEmpty()) return null;
+        perf.setCounter(dev.vitruvius.perf.PerfCounter.SECTIONS_CACHED, cachedSections);
+        perf.setCounter(dev.vitruvius.perf.PerfCounter.SECTIONS_DRAWN, drawnSections);
+        perf.setCounter(dev.vitruvius.perf.PerfCounter.SECTIONS_CULLED, culledSections);
+        perf.setCounter(dev.vitruvius.perf.PerfCounter.SIGN_LABELS_DRAWN, signDraws.size());
+
+        if (maxNormalIndices <= 0 && maxMirroredIndices <= 0 && signDraws.isEmpty()) {
+            perf.record(dev.vitruvius.perf.PerfSlot.RENDER_PREP, System.nanoTime() - t1, t1);
+            perf.setCounter(dev.vitruvius.perf.PerfCounter.DRAW_CALLS, 0);
+            perf.setCounter(dev.vitruvius.perf.PerfCounter.PIPELINE_SWITCHES, 0);
+            return null;
+        }
 
         Vector4f blockColor = ghosted ? new Vector4f(0.90f, 0.96f, 1.0f, alpha) : WHITE;
         Vector4f previewColor = new Vector4f(0.90f, 0.96f, 1.0f, Math.min(0.85f, alpha));
@@ -520,12 +556,20 @@ public final class VitruviusWorldRenderer {
         }
 
         int maxIdxAll = Math.max(maxNormalIndices, maxMirroredIndices);
+        long tSign0 = System.nanoTime();
         List<SignBatch> signBatches = signDraws.isEmpty() ? List.of() : buildSignBatches(mc, signDraws, camPos);
+        long signNs = System.nanoTime() - tSign0;
+        if (!signDraws.isEmpty()) {
+            perf.record(dev.vitruvius.perf.PerfSlot.RENDER_SIGNS, signNs, tSign0);
+        }
         for (SignBatch sb : signBatches) {
             maxIdxAll = Math.max(maxIdxAll, sb.indexCount());
         }
 
-        if (maxIdxAll <= 0) return null;
+        if (maxIdxAll <= 0) {
+            perf.record(dev.vitruvius.perf.PerfSlot.RENDER_PREP, Math.max(0L, (System.nanoTime() - t1) - signNs), t1);
+            return null;
+        }
 
         int drawCount = solids.size() + cutouts.size() + translucents.size() + ghostBlocks.size()
                 + ghostBlocksMirrored.size() + diffs.size() + signBatches.size()
@@ -541,6 +585,7 @@ public final class VitruviusWorldRenderer {
                 ghostBlocks.isEmpty() ? null : new Batch(RenderTypes.translucentMovingBlock(), previewColor, ghostBlocks, false),
                 ghostBlocksMirrored.isEmpty() ? null : new Batch(RenderTypes.translucentMovingBlock(), previewColor, ghostBlocksMirrored, true),
                 diffs.isEmpty() ? null : new Batch(RenderTypes.debugQuads(), WHITE, diffs, false));
+        perf.record(dev.vitruvius.perf.PerfSlot.RENDER_PREP, Math.max(0L, (System.nanoTime() - t1) - signNs), t1);
         return frame;
     }
 
@@ -815,6 +860,8 @@ public final class VitruviusWorldRenderer {
             boundReversed = true;
         }
 
+        int actualDraws = 0;
+        int pipelineSwitches = 0;
         for (int bIdx = 0; bIdx < preparedList.size(); bIdx++) {
             boolean wantReversed = reversedList.get(bIdx);
             if (wantReversed && !boundReversed && revIndexBuffer != null) {
@@ -830,6 +877,7 @@ public final class VitruviusWorldRenderer {
             List<DrawItem> items = itemsList.get(bIdx);
 
             pass.setPipeline(RenderSystem.getCompiledPipeline(prepared.pipeline()));
+            pipelineSwitches++;
             RenderSystem.bindDefaultUniforms(pass);
             for (PreparedRenderType.Texture tex : prepared.textures()) {
                 pass.setUniform(tex.name(), tex.textureView(), tex.sampler());
@@ -841,6 +889,7 @@ public final class VitruviusWorldRenderer {
                 pass.setUniform("DynamicTransforms", slices[i]);
                 pass.setVertexBuffer(0, item.layer().vbo.slice());
                 pass.drawIndexed(item.layer().indexCount, 1, 0, 0, 0);
+                actualDraws++;
             }
         }
 
@@ -854,6 +903,7 @@ public final class VitruviusWorldRenderer {
                 if (sb.vbo().isClosed()) continue;
                 PreparedRenderType prepared = signPrepared.get(i);
                 pass.setPipeline(RenderSystem.getCompiledPipeline(prepared.pipeline()));
+                pipelineSwitches++;
                 RenderSystem.bindDefaultUniforms(pass);
                 for (PreparedRenderType.Texture tex : prepared.textures()) {
                     pass.setUniform(tex.name(), tex.textureView(), tex.sampler());
@@ -861,8 +911,12 @@ public final class VitruviusWorldRenderer {
                 pass.setUniform("DynamicTransforms", identitySlice);
                 pass.setVertexBuffer(0, sb.vbo().slice());
                 pass.drawIndexed(sb.indexCount(), 1, 0, 0, 0);
+                actualDraws++;
             }
         }
+        var perf = dev.vitruvius.perf.PerfMonitor.get();
+        perf.setCounter(dev.vitruvius.perf.PerfCounter.DRAW_CALLS, actualDraws);
+        perf.setCounter(dev.vitruvius.perf.PerfCounter.PIPELINE_SWITCHES, pipelineSwitches);
     }
 
     private static boolean isInFrustum(net.minecraft.client.renderer.culling.Frustum frustum, SectionMeshCache.GpuSection sec) {
@@ -891,6 +945,9 @@ public final class VitruviusWorldRenderer {
         double maxWireframeDist = Math.max(160.0, (mc.options.renderDistance().get() + 1) * 16.0);
         double maxWireframeDistSq = maxWireframeDist * maxWireframeDist;
 
+        var perf = dev.vitruvius.perf.PerfMonitor.get();
+        long tGiz0 = System.nanoTime();
+        long heavyNs = 0L;
         try (var ignored = mc.levelRenderer.collectPerFrameRenderThreadGizmos()) {
             if (hasPlaceholders && camPos != null) {
                 double maxDistSq = 64.0 * 64.0;
@@ -924,11 +981,15 @@ public final class VitruviusWorldRenderer {
                 }
             }
             if (hasHeavymatics) {
+                long tH0 = System.nanoTime();
                 HeavymaticRender.renderGizmos(camPos, frustum, maxWireframeDistSq);
+                heavyNs = System.nanoTime() - tH0;
+                perf.record(dev.vitruvius.perf.PerfSlot.RENDER_HEAVYMATICA, heavyNs, tH0);
             }
             if (hasEditor) {
                 WorldOverlay.renderOutlinesIntoGizmos(mc);
             }
         }
+        perf.record(dev.vitruvius.perf.PerfSlot.RENDER_GIZMOS, Math.max(0L, (System.nanoTime() - tGiz0) - heavyNs), tGiz0);
     }
 }

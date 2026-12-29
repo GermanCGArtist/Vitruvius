@@ -424,6 +424,9 @@ public final class EditorChrome {
         if (ImGui.menuItem("Heavymatic outlines", "", dev.vitruvius.heavymatica.render.HeavymaticRender.showOutlines())) {
             dev.vitruvius.heavymatica.render.HeavymaticRender.toggleOutlines();
         }
+        if (ImGui.menuItem("Performance monitor", "", dev.vitruvius.perf.PerfMonitorWindow.isOpen())) {
+            dev.vitruvius.perf.PerfMonitorWindow.toggle();
+        }
         boolean solid = s.solidPreview();
         if (ImGui.menuItem("Solid project rendering", "", solid)) s.setSolidPreview(!solid);
         Ui.tooltip("On: projects render solid, like real blocks.\nOff: see-through with a blue tint, so you can see the world behind them.");

@@ -58,6 +58,7 @@ public final class McpBridge {
                 .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("dev");
         McpServer s = new McpServer("vitruvius", version, WorkbenchTools.INSTRUCTIONS);
         new WorkbenchTools(McpBridge::host).register(s);
+        new dev.vitruvius.perf.PerfTools(VitruviusPaths.configDir().resolve("perf-traces")).register(s);
         try {
             int bound = s.start(port);
             server = s;

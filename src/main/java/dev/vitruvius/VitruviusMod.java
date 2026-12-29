@@ -33,19 +33,29 @@ public final class VitruviusMod implements ClientModInitializer {
 
         dev.vitruvius.api.VitruviusApi.registerObjectType(new dev.vitruvius.editor.capture.CaptureType());   // Add > Capture area
         Heavymatica.init();
+        dev.vitruvius.perf.PerfMonitorWindow.init();
         dev.vitruvius.mcp.McpBridge.init();   // MCP server for AI clients, loopback only
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             Reconciler.onDisconnect();   // saves the open projects
         });
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            var perf = dev.vitruvius.perf.PerfMonitor.get();
             try {
+                long tRec = dev.vitruvius.perf.PerfMonitor.begin();
                 Reconciler.tick(mc);
+                perf.end(dev.vitruvius.perf.PerfSlot.TICK_RECONCILE, tRec);
+
+                long tSes = dev.vitruvius.perf.PerfMonitor.begin();
                 dev.vitruvius.editor.EditorSession.tick(mc);   // undo stack, drift, autosave
+                perf.end(dev.vitruvius.perf.PerfSlot.TICK_SESSION, tSes);
+
                 dev.vitruvius.editor.EditorSelfTest.tick(mc);   // -Dvitruvius.editortest=1 only
                 dev.vitruvius.editor.EditorUiTest.tick(mc);     // -Dvitruvius.uitest only
                 dev.vitruvius.editor.EditorStressTest.tick(mc);   // -Dvitruvius.stresstest=PxO only
             } catch (Throwable t) {
                 System.out.println("[Vitruvius] editor failed: " + t);
+            } finally {
+                perf.endTick();
             }
             try {
                 LiskovIntegration.tick(mc);
