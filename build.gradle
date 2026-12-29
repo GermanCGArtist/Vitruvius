@@ -65,3 +65,24 @@ tasks.register('workbenchCli', JavaExec) {
     mainClass = 'dev.vitruvius.editor.workbench.WorkbenchCli'
     standardInput = System.in
 }
+
+tasks.register('previewBenchmark', JavaExec) {
+    group = 'verification'
+    description = 'Run repeatable headless procedural preview benchmark (pass -PpreviewBenchOut=<dir> -PpreviewBenchLabel=<name> -PpreviewBenchWarmup=<n> -PpreviewBenchSamples=<n>)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.vitruvius.editor.workbench.PreviewBenchmark'
+    def outDir = providers.gradleProperty('previewBenchOut').getOrElse('tmp/preview-bench/baseline')
+    def label = providers.gradleProperty('previewBenchLabel').getOrElse('baseline')
+    def warmup = providers.gradleProperty('previewBenchWarmup').getOrElse('2')
+    def samples = providers.gradleProperty('previewBenchSamples').getOrElse('5')
+    args = [
+        '--out', file(outDir).absolutePath,
+        '--label', label,
+        '--warmup', warmup,
+        '--samples', samples
+    ]
+    if (providers.gradleProperty('previewBenchSkipDrag').orNull == 'true') {
+        args += ['--skip-drag']
+    }
+    jvmArgs '-Xmx4g'
+}
