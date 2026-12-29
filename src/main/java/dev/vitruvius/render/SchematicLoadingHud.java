@@ -9,16 +9,18 @@ import net.minecraft.resources.Identifier;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Compact bottom-center HUD progress bar while a large schematic is loading, meshing, or building diff overlays. */
+/** Compact bottom-right corner HUD progress bar while a large schematic is loading, meshing, or building diff overlays. */
 public final class SchematicLoadingHud {
-    private static final int WIDTH = 240;
-    private static final int HEIGHT = 26;
-    private static final int PAD = 6;
-    private static final int BAR_H = 5;
+    private static final int WIDTH = 190;
+    private static final int HEIGHT = 22;
+    private static final int PAD = 5;
+    private static final int BAR_H = 4;
+    private static final long MESH_SHOW_DELAY_MS = 400L;
 
     private static final AtomicInteger ACTIVE_LOADS = new AtomicInteger(0);
     private static volatile String activeLoadLabel;
     private static volatile boolean initialized;
+    private static long meshBusySinceMs;
 
     private SchematicLoadingHud() {}
 
@@ -55,6 +57,7 @@ public final class SchematicLoadingHud {
         boolean indeterminate = false;
 
         if (activeLoads > 0) {
+            meshBusySinceMs = 0L;
             String name = activeLoadLabel != null ? activeLoadLabel : "schematic";
             String suffix = activeLoads > 1 ? " (+" + (activeLoads - 1) + ")" : "";
             title = "Loading " + trim(mc.font, name, WIDTH - PAD * 2 - mc.font.width("Loading ") - mc.font.width(suffix)) + suffix;
@@ -62,15 +65,24 @@ public final class SchematicLoadingHud {
             indeterminate = true;
         } else {
             SectionMeshCache.Progress p = VitruviusWorldRenderer.meshProgress();
-            if (p == null) return;
+            if (p == null) {
+                meshBusySinceMs = 0L;
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (meshBusySinceMs == 0L) {
+                meshBusySinceMs = now;
+                return;
+            }
+            if (now - meshBusySinceMs < MESH_SHOW_DELAY_MS) return;
             int pct = Math.max(0, Math.min(100, Math.round(p.fraction() * 100f)));
             title = p.label() + " (" + p.done() + "/" + p.total() + " · " + pct + "%)";
             fraction = p.fraction();
         }
 
         Font font = mc.font;
-        int x0 = (g.guiWidth() - WIDTH) / 2;
-        int y0 = g.guiHeight() - 92; // sit cleanly above ExportProgressHud (y = height - 62)
+        int x0 = g.guiWidth() - WIDTH - 8;
+        int y0 = g.guiHeight() - HEIGHT - 28; // bottom-right, cleanly above status bar / spectating pill
         int x1 = x0 + WIDTH;
         int y1 = y0 + HEIGHT;
 
@@ -78,7 +90,7 @@ public final class SchematicLoadingHud {
         g.fill(x0 - 1, y0 - 1, x1 + 1, y1 + 1, 0xFF3A4A5E);
         g.fill(x0, y0, x1, y1, 0xCC11151C);
 
-        g.text(font, title, x0 + PAD, y0 + 4, 0xFFE6EDF3, true);
+        g.text(font, trim(font, title, WIDTH - PAD * 2), x0 + PAD, y0 + 4, 0xFFE6EDF3, true);
 
         int bx0 = x0 + PAD;
         int bx1 = x1 - PAD;
