@@ -132,12 +132,17 @@ public record SplineData(List<Vec3d> points, List<Integer> ids, Map<Integer,Tang
 
     /** The finished curve, carrying these control points. */
     public Curve curve(SplineOptions.SplineType type, Origin source) {
+        return curve(type, source, Curve.SMOOTH_STEPS);
+    }
+
+    Curve curve(SplineOptions.SplineType type, Origin source, int smoothSteps) {
+        int steps = Math.max(1, smoothSteps);
         return switch (type) {
-            case CATMULL_ROM -> Curve.smooth(points, closed).controlled(points, ids, points.size() < 3 ? 1 : Curve.SMOOTH_STEPS, source);
+            case CATMULL_ROM -> Curve.smooth(points, closed, steps).controlled(points, ids, points.size() < 3 ? 1 : steps, source);
             case BEZIER -> {
                 List<Vec3d> in = new ArrayList<>(), out = new ArrayList<>();
                 for (int i = 0; i < points.size(); i++) { Tangent t = tangent(i); in.add(t.in); out.add(t.out); }
-                yield Curve.bezier(points, in, out, closed).controlled(points, ids, points.size() < 2 ? 1 : Curve.SMOOTH_STEPS, source);
+                yield Curve.bezier(points, in, out, closed, steps).controlled(points, ids, points.size() < 2 ? 1 : steps, source);
             }
             default -> new Curve(points, closed).controlled(points, ids, 1, source);
         };
