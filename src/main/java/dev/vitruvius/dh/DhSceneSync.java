@@ -54,6 +54,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * translucent volumes with Distant Horizons' {@link IDhApiCustomRenderRegister}.
  */
 final class DhSceneSync {
+    private static final int REGION_SHIFT = 3; // 8x8 chunks (128x128 blocks) per DH render group
+    private static final int REGION_BLOCKS = 1 << (REGION_SHIFT + 4);
     private record BuiltDhColumn(long key, List<DhApiRenderableBox> boxes, long generation) {}
 
     private static final Map<Long, IDhApiRenderableBoxGroup> SCHEMATIC_GROUPS = new ConcurrentHashMap<>();
@@ -72,6 +74,13 @@ final class DhSceneSync {
     private static IDhApiCustomRenderRegister currentRegister;
     private static volatile boolean heavymaticsDirty = true;
     private static volatile int tickCounter;
+
+    // Throttle updateVanillaDistanceHandoff so it doesn't churn every frame while stationary
+    private static double lastHandoffCamX = Double.NaN;
+    private static double lastHandoffCamZ = Double.NaN;
+    private static double lastHandoffRadius = -1.0;
+    private static boolean lastHandoffRendering;
+    private static int lastHandoffGroupCount = -1;
 
     private DhSceneSync() {}
 
@@ -160,27 +169,31 @@ final class DhSceneSync {
             float opacity
     ) {
         Set<Long> populated = Set.copyOf(scene.populatedSections());
-        Map<Long, List<Long>> byColumn = new HashMap<>();
+        Map<Long, List<Long>> byRegion = new HashMap<>();
         for (long key : populated) {
-            long column = LiveScene.sectionKey(SectionPos.x(key), 0, SectionPos.z(key));
-            byColumn.computeIfAbsent(column, unused -> new ArrayList<>()).add(key);
+            long region = LiveScene.sectionKey(SectionPos.x(key) >> REGION_SHIFT, 0, SectionPos.z(key) >> REGION_SHIFT);
+            byRegion.computeIfAbsent(region, unused -> new ArrayList<>()).add(key);
         }
         SCHEMATIC_GROUPS.entrySet().removeIf(e -> {
-            if (!byColumn.containsKey(e.getKey())) {
+            if (!byRegion.containsKey(e.getKey())) {
                 register.remove(e.getValue().getId());
                 return true;
             }
             return false;
         });
+        invalidateHandoffCache();
 
         long gen = BUILD_GEN.incrementAndGet();
         READY_COLUMNS.clear();
         DH_EXECUTOR.execute(() -> {
-            // A whole vertical column shares one draw group and changes detail together.
+            // Batch an 8x8 chunk region (128x128 blocks) into a single DH draw group to avoid Vulkan per-group overhead.
             Map<String, Integer> colorCache = new HashMap<>();
-            for (Map.Entry<Long, List<Long>> entry : byColumn.entrySet()) {
+            for (Map.Entry<Long, List<Long>> entry : byRegion.entrySet()) {
                 if (BUILD_GEN.get() != gen) return;
-                List<DhApiRenderableBox> columnBoxes = new ArrayList<>();
+                long regionKey = entry.getKey();
+                int rxBase = SectionPos.x(regionKey) << REGION_SHIFT;
+                int rzBase = SectionPos.z(regionKey) << REGION_SHIFT;
+                List<DhApiRenderableBox> regionBoxes = new ArrayList<>();
                 for (long key : entry.getValue()) {
                     if (BUILD_GEN.get() != gen) return;
                     int sx = SectionPos.x(key);
@@ -189,6 +202,8 @@ final class DhSceneSync {
                     int baseX = sx << 4;
                     int baseY = sy << 4;
                     int baseZ = sz << 4;
+                    int localOffX = (sx - rxBase) << 4;
+                    int localOffZ = (sz - rzBase) << 4;
 
                     // 2x2x2 downsampled 8x8x8 grid per 16x16x16 section (DH only draws far away)
                     int[] coarse = new int[DhGreedyMesher.SECTION_VOLUME];
@@ -214,14 +229,14 @@ final class DhSceneSync {
                         Color col = new Color(b.argb(), true);
                         // Inset slightly (0.06 blocks) so already-built DH terrain LODs sit cleanly in front without z-fighting
                         double eps = 0.06;
-                        double minX = b.minX() * 2.0 + eps;
+                        double minX = localOffX + b.minX() * 2.0 + eps;
                         double minY = baseY + b.minY() * 2.0 + eps;
-                        double minZ = b.minZ() * 2.0 + eps;
-                        double maxX = b.maxX() * 2.0 - eps;
+                        double minZ = localOffZ + b.minZ() * 2.0 + eps;
+                        double maxX = localOffX + b.maxX() * 2.0 - eps;
                         double maxY = baseY + b.maxY() * 2.0 - eps;
-                        double maxZ = b.maxZ() * 2.0 - eps;
+                        double maxZ = localOffZ + b.maxZ() * 2.0 - eps;
                         EDhApiBlockMaterial mat = col.getAlpha() < 255 ? EDhApiBlockMaterial.WATER : EDhApiBlockMaterial.STONE;
-                        columnBoxes.add(new DhApiRenderableBox(
+                        regionBoxes.add(new DhApiRenderableBox(
                                 new DhApiVec3d(minX, minY, minZ),
                                 new DhApiVec3d(maxX, maxY, maxZ),
                                 col,
@@ -229,7 +244,7 @@ final class DhSceneSync {
                         ));
                     }
                 }
-                READY_COLUMNS.add(new BuiltDhColumn(entry.getKey(), columnBoxes, gen));
+                READY_COLUMNS.add(new BuiltDhColumn(regionKey, regionBoxes, gen));
             }
         });
     }
@@ -239,24 +254,28 @@ final class DhSceneSync {
         if (factory == null) return;
         long gen = BUILD_GEN.get();
         int budget = 32;
+        boolean changed = false;
         BuiltDhColumn built;
         while (budget-- > 0 && (built = READY_COLUMNS.poll()) != null) {
             if (built.generation() != gen) continue;
             IDhApiRenderableBoxGroup old = SCHEMATIC_GROUPS.remove(built.key());
             if (old != null) {
                 register.remove(old.getId());
+                changed = true;
             }
             if (built.boxes().isEmpty()) continue;
             IDhApiRenderableBoxGroup group = factory.createRelativePositionedGroup(
-                    "vitruvius:schematic_section",
-                    new DhApiVec3d(SectionPos.x(built.key()) << 4, 0, SectionPos.z(built.key()) << 4),
+                    "vitruvius:schematic_region",
+                    new DhApiVec3d(SectionPos.x(built.key()) << (REGION_SHIFT + 4), 0, SectionPos.z(built.key()) << (REGION_SHIFT + 4)),
                     built.boxes()
             );
             group.setSkyLight(15);
             group.setBlockLight(0);
             register.add(group);
             SCHEMATIC_GROUPS.put(built.key(), group);
+            changed = true;
         }
+        if (changed) invalidateHandoffCache();
     }
 
     private static void rebuildHeavymaticGroups(IDhApiCustomRenderRegister register) {
@@ -264,11 +283,13 @@ final class DhSceneSync {
             register.remove(g.getId());
         }
         HEAVYMATIC_GROUPS.clear();
+        invalidateHandoffCache();
 
         IDhApiCustomRenderObjectFactory factory = DhApi.Delayed.customRenderObjectFactory;
         if (factory == null || !HeavymaticRender.showOutlines()) return;
 
-        int idx = 0;
+        Map<Long, List<DhApiRenderableBox>> byRegion = new HashMap<>();
+
         // 1. All enabled Heavymatic placements (base placements) with their exact region colors
         for (HeavymaticPlacement p : PlacementStore.renderables()) {
             if (!p.enabled() || !p.cutaway().showsWireframe()) continue;
@@ -278,16 +299,9 @@ final class DhSceneSync {
                 if (worldBoxes.isEmpty()) continue;
                 int rgb = r.color() != 0 ? r.color() : r.role().defaultColor();
                 Color col = new Color((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 110);
-                List<DhApiRenderableBox> boxes = new ArrayList<>(worldBoxes.size());
                 for (Box3i b : worldBoxes) {
-                    boxes.add(new DhApiRenderableBox(
-                            new DhApiVec3d(b.minX(), b.minY(), b.minZ()),
-                            new DhApiVec3d(b.maxX() + 1.0, b.maxY() + 1.0, b.maxZ() + 1.0),
-                            col,
-                            EDhApiBlockMaterial.WATER
-                    ));
+                    bucketHeavymaticBox(byRegion, b.minX(), b.minY(), b.minZ(), b.maxX() + 1.0, b.maxY() + 1.0, b.maxZ() + 1.0, col);
                 }
-                addHeavymaticGroup(register, factory, p.id() + ":" + r.name() + ":" + (idx++), boxes);
             }
         }
 
@@ -296,48 +310,65 @@ final class DhSceneSync {
             if (copy.boxes().isEmpty()) continue;
             int rgb = copy.rgb();
             Color col = new Color((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 110);
-            List<DhApiRenderableBox> boxes = new ArrayList<>(copy.boxes().size());
             for (Box3i b : copy.boxes()) {
-                boxes.add(new DhApiRenderableBox(
-                        new DhApiVec3d(b.minX(), b.minY(), b.minZ()),
-                        new DhApiVec3d(b.maxX() + 1.0, b.maxY() + 1.0, b.maxZ() + 1.0),
-                        col,
-                        EDhApiBlockMaterial.WATER
-                ));
+                bucketHeavymaticBox(byRegion, b.minX(), b.minY(), b.minZ(), b.maxX() + 1.0, b.maxY() + 1.0, b.maxZ() + 1.0, col);
             }
-            addHeavymaticGroup(register, factory, "copy:" + copy.key() + ":" + (idx++), boxes);
         }
 
         // 3. Embedded-spec workbench heavymatics (not backed by PlacementStore)
         EditorSession session = EditorSession.get();
-        if (session == null) return;
-        Scene scene = session.scene();
-        if (scene == null) return;
-
-        List<UUID> roots = new ArrayList<>();
-        for (Node n : scene.roots()) roots.add(n.id());
-        if (roots.isEmpty()) return;
-
-        SceneGraphApi.ResolvedBundle bundle = SceneGraphApi.resolve(scene, session.boundsEnv(), null, null, roots);
-        for (SceneGraphApi.ResolvedHeavymatic hm : bundle.heavymatics()) {
-            if (hm.hidden() || hm.worldBoxes().isEmpty()) continue;
-            Node node = scene.byId(hm.sourceNodeId());
-            if (node instanceof dev.vitruvius.editor.core.ExternalNode ext && ext.data().has("placementId")
-                    && !ext.data().get("placementId").getAsString().isBlank()) {
-                continue; // already covered by PlacementStore + ProxySync.arrayCopyBoxes() above
+        if (session != null) {
+            Scene scene = session.scene();
+            if (scene != null) {
+                List<UUID> roots = new ArrayList<>();
+                for (Node n : scene.roots()) roots.add(n.id());
+                if (!roots.isEmpty()) {
+                    SceneGraphApi.ResolvedBundle bundle = SceneGraphApi.resolve(scene, session.boundsEnv(), null, null, roots);
+                    for (SceneGraphApi.ResolvedHeavymatic hm : bundle.heavymatics()) {
+                        if (hm.hidden() || hm.worldBoxes().isEmpty()) continue;
+                        Node node = scene.byId(hm.sourceNodeId());
+                        if (node instanceof dev.vitruvius.editor.core.ExternalNode ext && ext.data().has("placementId")
+                                && !ext.data().get("placementId").getAsString().isBlank()) {
+                            continue; // already covered by PlacementStore + ProxySync.arrayCopyBoxes() above
+                        }
+                        Color roleColor = heavymaticColor(hm.role());
+                        for (int[] b : hm.worldBoxes()) {
+                            bucketHeavymaticBox(byRegion, b[0], b[1], b[2], b[3] + 1.0, b[4] + 1.0, b[5] + 1.0, roleColor);
+                        }
+                    }
+                }
             }
-            Color roleColor = heavymaticColor(hm.role());
-            List<DhApiRenderableBox> boxes = new ArrayList<>(hm.worldBoxes().size());
-            for (int[] b : hm.worldBoxes()) {
-                boxes.add(new DhApiRenderableBox(
-                        new DhApiVec3d(b[0], b[1], b[2]),
-                        new DhApiVec3d(b[3] + 1.0, b[4] + 1.0, b[5] + 1.0),
-                        roleColor,
-                        EDhApiBlockMaterial.WATER
-                ));
-            }
-            addHeavymaticGroup(register, factory, hm.sourceNodeId() + ":" + hm.regionName() + ":" + (idx++), boxes);
         }
+
+        for (var entry : byRegion.entrySet()) {
+            long regionKey = entry.getKey();
+            String key = "r:" + SectionPos.x(regionKey) + "," + SectionPos.z(regionKey);
+            addHeavymaticGroup(register, factory, key, entry.getValue());
+        }
+        invalidateHandoffCache();
+    }
+
+    private static void bucketHeavymaticBox(
+            Map<Long, List<DhApiRenderableBox>> byRegion,
+            double minX, double minY, double minZ,
+            double maxX, double maxY, double maxZ,
+            Color col
+    ) {
+        int cx = (int) Math.floor((minX + maxX) * 0.5);
+        int cz = (int) Math.floor((minZ + maxZ) * 0.5);
+        long regionKey = LiveScene.sectionKey(cx >> (REGION_SHIFT + 4), 0, cz >> (REGION_SHIFT + 4));
+        byRegion.computeIfAbsent(regionKey, unused -> new ArrayList<>()).add(new DhApiRenderableBox(
+                new DhApiVec3d(minX, minY, minZ),
+                new DhApiVec3d(maxX, maxY, maxZ),
+                col,
+                EDhApiBlockMaterial.WATER
+        ));
+    }
+
+    private static void invalidateHandoffCache() {
+        lastHandoffCamX = Double.NaN;
+        lastHandoffCamZ = Double.NaN;
+        lastHandoffGroupCount = -1;
     }
 
     private static void addHeavymaticGroup(
@@ -357,10 +388,30 @@ final class DhSceneSync {
         Vec3 camera = mc.gameRenderer.mainCamera().position();
         ChunkHandoff handoff = VitruviusWorldRenderer.chunkHandoff(mc, camera);
         boolean rendering = LiveScene.shared().isRenderingEnabled();
+        int groupCount = SCHEMATIC_GROUPS.size() + HEAVYMATIC_GROUPS.size();
+        if (rendering == lastHandoffRendering
+                && handoff.radius() == lastHandoffRadius
+                && groupCount == lastHandoffGroupCount
+                && !Double.isNaN(lastHandoffCamX)) {
+            double dx = camera.x - lastHandoffCamX;
+            double dz = camera.z - lastHandoffCamZ;
+            if (dx * dx + dz * dz < 16.0) return; // < 4 blocks moved
+        }
+        lastHandoffCamX = camera.x;
+        lastHandoffCamZ = camera.z;
+        lastHandoffRadius = handoff.radius();
+        lastHandoffRendering = rendering;
+        lastHandoffGroupCount = groupCount;
 
+        double handoffThreshold = Math.max(0.0, handoff.radius() - 32.0);
+        double handoffThresholdSq = handoffThreshold * handoffThreshold;
         for (Map.Entry<Long, IDhApiRenderableBoxGroup> entry : SCHEMATIC_GROUPS.entrySet()) {
-            long column = entry.getKey();
-            boolean active = rendering && !handoff.drawsDetail(SectionPos.x(column), SectionPos.z(column));
+            long regionKey = entry.getKey();
+            double cx = SectionPos.x(regionKey) * (double) REGION_BLOCKS + (REGION_BLOCKS * 0.5);
+            double cz = SectionPos.z(regionKey) * (double) REGION_BLOCKS + (REGION_BLOCKS * 0.5);
+            double dx = cx - camera.x;
+            double dz = cz - camera.z;
+            boolean active = rendering && (dx * dx + dz * dz) >= handoffThresholdSq;
             if (entry.getValue().isActive() != active) {
                 entry.getValue().setActive(active);
             }
@@ -392,6 +443,7 @@ final class DhSceneSync {
         HEAVYMATIC_GROUPS.clear();
         lastSceneVersion = -1L;
         heavymaticsDirty = true;
+        invalidateHandoffCache();
     }
 
     private static IDhApiCustomRenderRegister activeRenderRegister(Minecraft mc) {

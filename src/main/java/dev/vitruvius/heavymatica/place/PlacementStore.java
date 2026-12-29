@@ -13,7 +13,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,6 +24,8 @@ public final class PlacementStore {
     private static final int SAVE_DELAY_TICKS = 20;
 
     private static final List<HeavymaticPlacement> PLACEMENTS = new ArrayList<>();
+    private static final Map<UUID, HeavymaticPlacement> BY_ID = new HashMap<>();
+    private static final Map<String, HeavymaticPlacement> BY_ENTRY_ID = new HashMap<>();
     private static final List<Runnable> LISTENERS = new ArrayList<>();
     private static String worldKey;
     private static boolean dirty;
@@ -84,22 +88,35 @@ public final class PlacementStore {
     }
 
     public static Optional<HeavymaticPlacement> byId(UUID id) {
-        for (HeavymaticPlacement p : PLACEMENTS) if (p.id().equals(id)) return Optional.of(p);
-        return Optional.empty();
+        return Optional.ofNullable(id == null ? null : BY_ID.get(id));
     }
 
     public static Optional<HeavymaticPlacement> byEntryId(String entryId) {
-        for (HeavymaticPlacement p : PLACEMENTS) if (p.entryId().equals(entryId)) return Optional.of(p);
-        return Optional.empty();
+        return Optional.ofNullable(entryId == null ? null : BY_ENTRY_ID.get(entryId));
     }
 
     public static void add(HeavymaticPlacement p) {
         PLACEMENTS.add(p);
+        BY_ID.put(p.id(), p);
+        BY_ENTRY_ID.put(p.entryId(), p);
         changed();
     }
 
     public static void remove(HeavymaticPlacement p) {
-        if (PLACEMENTS.remove(p)) changed();
+        if (PLACEMENTS.remove(p)) {
+            BY_ID.remove(p.id());
+            BY_ENTRY_ID.remove(p.entryId());
+            changed();
+        }
+    }
+
+    private static void rebuildIndex() {
+        BY_ID.clear();
+        BY_ENTRY_ID.clear();
+        for (HeavymaticPlacement p : PLACEMENTS) {
+            BY_ID.put(p.id(), p);
+            BY_ENTRY_ID.put(p.entryId(), p);
+        }
     }
 
     public static void addListener(Runnable r) {
@@ -160,6 +177,8 @@ public final class PlacementStore {
         if (worldKey != null) onLeave();
         String key = WorldKey.current();
         PLACEMENTS.clear();
+        BY_ID.clear();
+        BY_ENTRY_ID.clear();
         legacy = null;
         dirty = false;
         worldKey = key;
@@ -168,9 +187,12 @@ public final class PlacementStore {
             if (Files.isRegularFile(f)) {
                 try {
                     PLACEMENTS.addAll(PlacementJson.read(Files.readString(f, StandardCharsets.UTF_8)));
+                    rebuildIndex();
                 } catch (Exception e) {
                     Heavymatica.LOGGER.error("Unreadable placements file {}, starting empty", f, e);
                     PLACEMENTS.clear();
+                    BY_ID.clear();
+                    BY_ENTRY_ID.clear();
                     try {
                         Files.move(f, f.resolveSibling(f.getFileName() + ".broken-" + System.currentTimeMillis()),
                                 StandardCopyOption.REPLACE_EXISTING);
@@ -186,6 +208,8 @@ public final class PlacementStore {
     private static void onLeave() {
         if (dirty) saveNow();
         PLACEMENTS.clear();
+        BY_ID.clear();
+        BY_ENTRY_ID.clear();
         linked = List.of();
         preview = null;
         legacy = null;

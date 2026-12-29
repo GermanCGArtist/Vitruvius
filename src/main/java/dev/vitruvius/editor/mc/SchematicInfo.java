@@ -47,7 +47,7 @@ public final class SchematicInfo implements SizeSource {
 
     private record Entry(long mtime, Info info, long checkedAtMillis) {}
 
-    private static final long RECHECK_MILLIS = 1000;
+    private static final long RECHECK_MILLIS = 3000;
     private static final SchematicInfo SHARED = new SchematicInfo();
 
     public static SchematicInfo shared() {
@@ -57,6 +57,8 @@ public final class SchematicInfo implements SizeSource {
     private final Map<Path, Entry> cache = new java.util.concurrent.ConcurrentHashMap<>();
 
     public void invalidate(Path file) {
+        if (file == null) return;
+        cache.remove(file);
         cache.remove(file.toAbsolutePath().normalize());
     }
 
@@ -70,33 +72,43 @@ public final class SchematicInfo implements SizeSource {
 
         Path f = file.toAbsolutePath().normalize();
         Entry e = cache.get(f);
-        if (e != null && now - e.checkedAtMillis < RECHECK_MILLIS) return e.info;
+        if (e != null && now - e.checkedAtMillis < RECHECK_MILLIS) {
+            if (!file.equals(f)) cache.put(file, e);
+            return e.info;
+        }
 
         long mtime;
         try {
             if (!Files.isRegularFile(f)) {
                 cache.remove(f);
+                cache.remove(file);
                 return null;
             }
             mtime = Files.getLastModifiedTime(f).toMillis();
         } catch (IOException ex) {
             cache.remove(f);
+            cache.remove(file);
             return null;
         }
 
         if (e != null && e.mtime == mtime) {
-            cache.put(f, new Entry(e.mtime, e.info, now));
+            Entry refreshed = new Entry(e.mtime, e.info, now);
+            cache.put(f, refreshed);
+            if (!file.equals(f)) cache.put(file, refreshed);
             return e.info;
         }
 
         Schematic s = SchematicCache.shared().getOrNull(f);
         if (s == null) {
             cache.remove(f);
+            cache.remove(file);
             return null;
         }
         Info info = new Info(new Vec3i(s.sizeX(), s.sizeY(), s.sizeZ()), regionsOf(s), s.totalBlocks());
         if (cache.size() > 4096) cache.clear();
-        cache.put(f, new Entry(mtime, info, now));
+        Entry added = new Entry(mtime, info, now);
+        cache.put(f, added);
+        if (!file.equals(f)) cache.put(file, added);
         return info;
     }
 
