@@ -182,8 +182,8 @@ public final class PreviewBenchmark {
         Map<String, JsonElement> layoutOnly = copyOverrides(base32);
         putInt(layoutOnly, nameToId, "Layout_Only", 1);
 
-        EvalSample fullDetailSample = evalOnce(cloverLasm, clover, base32, null);
-        EvalSample layoutOnlySample = evalOnce(cloverLasm, clover, layoutOnly, null);
+        EvalSample fullDetailSample = evalOnceDeep(cloverLasm, clover, base32, null);
+        EvalSample layoutOnlySample = evalOnceDeep(cloverLasm, clover, layoutOnly, null);
         verifications.add("switch_laziness", verifySwitchLaziness(clover.graph, fullDetailSample, layoutOnlySample));
 
         rows.add(runEvalScenario(cfg, "clover_layout_only_vs_full_layout", "eval_warm_uncached",
@@ -324,6 +324,21 @@ public final class PreviewBenchmark {
         // 10. LasmCache standalone baseline probe (measures uncached eval + disk writes)
         // ------------------------------------------------------------------
         rows.add(runLasmCacheBaselineProbe(cfg, cloverLasm, cacheBase.resolve("lasm_cache_probe"), base32, nameToId));
+
+        // ------------------------------------------------------------------
+        // 11. Wave 2 in-memory (writeDisk=false) & draft mode probes (additive)
+        // ------------------------------------------------------------------
+        log("Running additive Wave 2 in-memory & draft probes...");
+        rows.add(runInMemorySceneOutputScenario(cfg, "clover_3_2_seeded_warm_inmemory", "scene_output_inmemory",
+                cfg.warmup, cfg.samples, cloverLasm, cacheBase.resolve("warm_inmem"), clover, base32, false,
+                "SceneOutput.evaluateDetailed with writeDisk=false, shared EvaluationCache, no draft"));
+        rows.add(runInMemorySceneOutputScenario(cfg, "clover_3_2_seeded_warm_draft_inmemory", "scene_output_draft",
+                cfg.warmup, cfg.samples, cloverLasm, cacheBase.resolve("warm_draft"), clover, base32, true,
+                "SceneOutput.evaluateDetailed with writeDisk=false, draft=true, shared EvaluationCache"));
+        rows.add(runInMemoryDragScenario(cfg, "clover_drag_direct_nw_100_layout_inmemory", "curve_drag_layout_inmem",
+                cloverLasm, cacheBase.resolve("drag_layout_inmem"), clover, base32, nameToId, 100, 50.0,
+                "100 Direct_NW edits at 20 Hz with Layout_Only=1 + EvaluationCache + writeDisk=false"));
+        rows.add(runPreviousFingerprintsSkipScenario(cfg, cloverLasm, cacheBase.resolve("fp_skip"), clover, base32, nameToId));
 
         // Write raw JSON, CSV summary, and hotspots CSV
         writeResults(cfg, metadata, rows, verifications);
@@ -1091,8 +1106,193 @@ public final class PreviewBenchmark {
         JsonArray arr = new JsonArray();
         for (String s : skipped) arr.add(s);
         out.add("skippedHeavyNodesInTopList", arr);
+        // Check exact `countSubtreeNodesAndComputed` rather than only top list
         out.addProperty("switchSkipsUnusedBranches", layout.evalNodes < full.evalNodes);
         return out;
+    }
+
+    private static MetricRow runInMemorySceneOutputScenario(Config cfg, String scenario, String mode,
+                                                            int warmup, int samples, Path file, Path outBase,
+                                                            AssemblyIo.Lasm lasm, Map<String, JsonElement> overrides,
+                                                            boolean draft, String note) throws IOException {
+        Files.createDirectories(outBase);
+        EvaluationCache evalCache = new EvaluationCache();
+        evalCache.keyedBy(file.getParent());
+        Map<String, String> prevFp = Map.of();
+        for (int i = 0; i < warmup; i++) {
+            try (var files = new SceneOutput.OutputFiles()) {
+                var opts = EvaluationOptions.preview(i + 1L, () -> false, evalCache, draft, false, prevFp, new EvaluationTelemetry(i + 1L, draft));
+                var r = SceneOutput.evaluateDetailed(file, outBase, lasm, overrides, null, "", files, opts);
+                prevFp = r.componentFingerprints();
+            }
+        }
+        long[] gcBefore = gcSnapshot();
+        List<Double> times = new ArrayList<>(samples);
+        long totalAlloc = 0;
+        int diskWrites = 0;
+        int cacheHits = 0;
+        int regen = 0;
+        SceneOutput.DetailedResult last = null;
+        for (int i = 0; i < samples; i++) {
+            var telemetry = new EvaluationTelemetry(warmup + i + 1L, draft);
+            var opts = EvaluationOptions.preview(warmup + i + 1L, () -> false, evalCache, draft, false, prevFp, telemetry);
+            long alloc0 = threadAllocatedBytes();
+            long t0 = System.nanoTime();
+            try (var files = new SceneOutput.OutputFiles()) {
+                last = SceneOutput.evaluateDetailed(file, outBase, lasm, overrides, null, "", files, opts);
+                files.publish();
+            }
+            long t1 = System.nanoTime();
+            long alloc1 = threadAllocatedBytes();
+            times.add(round2((t1 - t0) / 1e6));
+            totalAlloc += Math.max(0L, alloc1 - alloc0);
+            var snap = last.telemetry();
+            diskWrites += (int) snap.diskWrites();
+            cacheHits = (int) snap.cacheHits();
+            regen = (int) snap.regeneratedNodes();
+            prevFp = last.componentFingerprints();
+        }
+        long[] gcAfter = gcSnapshot();
+        int blocking = 0;
+        for (Diagnostic d : last.result().notes().diagnostics) {
+            if (d.severity() == Diagnostic.Severity.ERROR) blocking++;
+        }
+        return new MetricRow(
+                cfg.label, scenario, mode, warmup, samples,
+                round2(percentile(times, 0.50)), round2(percentile(times, 0.95)),
+                round2(min(times)), round2(max(times)), round2(times.getLast()),
+                last.result().blockCount(), last.result().regionCount(), last.result().parts().size(),
+                blocking,
+                round2((totalAlloc / (double) samples) / (1024.0 * 1024.0)),
+                gcAfter[0] - gcBefore[0], gcAfter[1] - gcBefore[1], round2(heapUsedMb()),
+                0,
+                regen + cacheHits, regen, cacheHits,
+                diskWrites, 0L,
+                "N/A (headless)", "N/A (headless)",
+                times, List.of(), note
+        );
+    }
+
+    private static MetricRow runInMemoryDragScenario(Config cfg, String scenario, String mode,
+                                                     Path file, Path outBase, AssemblyIo.Lasm lasm,
+                                                     Map<String, JsonElement> base, Map<String, String> nameToId,
+                                                     int editCount, double intervalMs, String note) throws IOException {
+        Files.createDirectories(outBase);
+        EvaluationCache evalCache = new EvaluationCache();
+        evalCache.keyedBy(file.getParent());
+        String curveId = nameToId.get("Direct_NW");
+        JsonObject origCurve = base.get(curveId).getAsJsonObject();
+        Map<String, JsonElement> dragBase = copyOverrides(base);
+        putInt(dragBase, nameToId, "Layout_Only", 1);
+        Map<String, String> prevFp = Map.of();
+
+        // Warmup
+        try (var files = new SceneOutput.OutputFiles()) {
+            var opts = EvaluationOptions.preview(0L, () -> false, evalCache, true, false, prevFp, new EvaluationTelemetry(0L, true));
+            prevFp = SceneOutput.evaluateDetailed(file, outBase, lasm, dragBase, null, "", files, opts).componentFingerprints();
+        }
+
+        long[] gcBefore = gcSnapshot();
+        List<Double> times = new ArrayList<>(editCount);
+        long totalAlloc = 0;
+        int totalRegen = 0, totalHits = 0, totalWrites = 0;
+        int peakQueue = 0;
+        double finishTimeMs = 0.0;
+        SceneOutput.DetailedResult last = null;
+
+        for (int i = 0; i < editCount; i++) {
+            double arrivalMs = i * intervalMs;
+            double startMs = Math.max(arrivalMs, finishTimeMs);
+            int queued = (int) Math.max(0, Math.floor((startMs - arrivalMs) / intervalMs));
+            if (queued > peakQueue) peakQueue = queued;
+
+            Map<String, JsonElement> stepOv = copyOverrides(dragBase);
+            stepOv.put(curveId, perturbCurve(origCurve, i));
+            var telemetry = new EvaluationTelemetry(i + 1L, true);
+            var opts = EvaluationOptions.preview(i + 1L, () -> false, evalCache, true, false, prevFp, telemetry);
+            long alloc0 = threadAllocatedBytes();
+            long t0 = System.nanoTime();
+            try (var files = new SceneOutput.OutputFiles()) {
+                last = SceneOutput.evaluateDetailed(file, outBase, lasm, stepOv, null, "", files, opts);
+                files.publish();
+            }
+            long t1 = System.nanoTime();
+            long alloc1 = threadAllocatedBytes();
+            double ms = (t1 - t0) / 1e6;
+            times.add(round2(ms));
+            totalAlloc += Math.max(0L, alloc1 - alloc0);
+            var snap = last.telemetry();
+            totalRegen += (int) snap.regeneratedNodes();
+            totalHits += (int) snap.cacheHits();
+            totalWrites += (int) snap.diskWrites();
+            prevFp = last.componentFingerprints();
+            finishTimeMs = startMs + ms;
+        }
+        long[] gcAfter = gcSnapshot();
+        double lastArrivalMs = (editCount - 1) * intervalMs;
+        double convergenceMs = Math.max(0.0, finishTimeMs - lastArrivalMs);
+        int blocking = 0;
+        for (Diagnostic d : last.result().notes().diagnostics) {
+            if (d.severity() == Diagnostic.Severity.ERROR) blocking++;
+        }
+        return new MetricRow(
+                cfg.label, scenario, mode,
+                1, editCount,
+                round2(percentile(times, 0.50)), round2(percentile(times, 0.95)),
+                round2(min(times)), round2(max(times)), round2(convergenceMs),
+                last.result().blockCount(), last.result().regionCount(), last.result().parts().size(),
+                blocking,
+                round2((totalAlloc / (double) editCount) / (1024.0 * 1024.0)),
+                gcAfter[0] - gcBefore[0], gcAfter[1] - gcBefore[1], round2(heapUsedMb()),
+                peakQueue,
+                (totalRegen + totalHits) / editCount, totalRegen / editCount, totalHits / editCount,
+                totalWrites, 0L,
+                "N/A (headless)", "N/A (headless)",
+                times, List.of(),
+                note + " (totalSimulatedWallMs=" + round2(finishTimeMs) + ")"
+        );
+    }
+
+    private static MetricRow runPreviousFingerprintsSkipScenario(Config cfg, Path file, Path outBase,
+                                                                 AssemblyIo.Lasm lasm, Map<String, JsonElement> base,
+                                                                 Map<String, String> nameToId) throws IOException {
+        Files.createDirectories(outBase);
+        EvaluationCache cache = new EvaluationCache();
+        cache.keyedBy(file.getParent());
+        // First write populates .cache/assemblies/ and returns fingerprints
+        EvaluationTelemetry t1 = new EvaluationTelemetry(1L, false);
+        SceneOutput.DetailedResult r1;
+        try (var files = new SceneOutput.OutputFiles()) {
+            var opts = EvaluationOptions.preview(1L, () -> false, cache, false, true, Map.of(), t1);
+            r1 = SceneOutput.evaluateDetailed(file, outBase, lasm, base, null, "", files, opts);
+            files.publish();
+        }
+        // Second call with unchanged fingerprints skips disk writes completely
+        EvaluationTelemetry t2 = new EvaluationTelemetry(2L, false);
+        long alloc0 = threadAllocatedBytes();
+        long s0 = System.nanoTime();
+        try (var files = new SceneOutput.OutputFiles()) {
+            var opts = EvaluationOptions.preview(2L, () -> false, cache, false, true, r1.componentFingerprints(), t2);
+            SceneOutput.evaluateDetailed(file, outBase, lasm, base, null, "", files, opts);
+            files.publish();
+        }
+        long s1 = System.nanoTime();
+        long alloc1 = threadAllocatedBytes();
+        double ms = (s1 - s0) / 1e6;
+        return new MetricRow(
+                cfg.label, "clover_3_2_fingerprint_skip_disk", "scene_output_fp_skip",
+                1, 1,
+                round2(ms), round2(ms), round2(ms), round2(ms), round2(ms),
+                r1.result().blockCount(), r1.result().regionCount(), r1.result().parts().size(), 0,
+                round2(Math.max(0L, alloc1 - alloc0) / (1024.0 * 1024.0)),
+                0, 0, round2(heapUsedMb()),
+                0,
+                (int) (t2.regeneratedNodes() + t2.cacheHits()), (int) t2.regeneratedNodes(), (int) t2.cacheHits(),
+                (int) t2.diskWrites(), 0L,
+                "N/A (headless)", "N/A (headless)",
+                List.of(round2(ms)), List.of(),
+                "writeDisk=true with previousFingerprints (skippedWrites=" + t2.skippedDiskWrites() + ", firstWrites=" + t1.diskWrites() + ")"
+        );
     }
 
     private static void writeResults(Config cfg, JsonObject metadata, List<MetricRow> rows, JsonObject verifications)
