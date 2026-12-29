@@ -462,18 +462,22 @@ public final class PythonNode {
         Geometry out = new Geometry();
         if (source == null) return out;
         out.blocks.putAll(source.blocks);
-        out.cuts.addAll(source.cuts);
-        out.winners.putAll(source.winners);
-        out.regions.addAll(source.regions);
-        out.curves.addAll(source.curves);
+        if (!source.cuts.isEmpty()) out.cuts.addAll(source.cuts);
+        if (!source.winners.isEmpty()) out.winners.putAll(source.winners);
+        if (!source.regions.isEmpty()) out.regions.addAll(source.regions);
+        if (!source.curves.isEmpty()) out.curves.addAll(source.curves);
         out.overlaps = source.overlaps;
-        if (source.collisions != null && out.collisions != null) {
+        if (source.collisions != null && out.collisions != null && !source.collisions.isEmpty()) {
             out.collisions.putAll(source.collisions);
             out.sourcesAtCollision.putAll(source.sourcesAtCollision);
         }
-        for (Vec3i p : source.overlapPositions) out.copyOverlap(p, source.overlapNodes.get(p));
-        source.groups.forEach((k, v) -> out.groups.put(k, new LinkedHashSet<>(v)));
-        out.notes.addAll(source.notes, Placement.IDENTITY);
+        if (!source.overlapPositions.isEmpty()) {
+            for (Vec3i p : source.overlapPositions) out.copyOverlap(p, source.overlapNodes.get(p));
+        }
+        if (!source.groups.isEmpty()) {
+            source.groups.forEach((k, v) -> out.groups.put(k, new LinkedHashSet<>(v)));
+        }
+        if (!source.notes.isEmpty()) out.notes.addAll(source.notes, Placement.IDENTITY);
         return out;
     }
 
@@ -628,22 +632,28 @@ public final class PythonNode {
                 case "blocks", "__iter__" -> (Builtin) (a, k) -> {
                     if (g.blocks.size() > 4_000_000) throw new IllegalArgumentException("too many blocks to list");
                     List<Object> out = new ArrayList<>(g.blocks.size());
+                    int visited = 0;
                     for (var e : g.blocks.entrySet()) {
+                        if ((visited++ & 4095) == 0) py.checkCancellation();
                         Vec3i p = e.getKey();
-                        out.add(new Tuple(List.of((long) p.x(), (long) p.y(), (long) p.z(), e.getValue().state())));
+                        out.add(Tuple.of((long) p.x(), (long) p.y(), (long) p.z(), e.getValue().state()));
                     }
                     return out;
                 };
                 case "positions" -> (Builtin) (a, k) -> {
                     List<Object> out = new ArrayList<>(g.blocks.size());
-                    for (Vec3i p : g.blocks.keySet()) out.add(new Tuple(List.of((long) p.x(), (long) p.y(), (long) p.z())));
+                    int visited = 0;
+                    for (Vec3i p : g.blocks.keySet()) {
+                        if ((visited++ & 4095) == 0) py.checkCancellation();
+                        out.add(Tuple.of((long) p.x(), (long) p.y(), (long) p.z()));
+                    }
                     return out;
                 };
                 case "bounds" -> (Builtin) (a, k) -> {
                     if (g.blocks.isEmpty() && g.regions.isEmpty()) return null;
                     Box b = g.bounds();
-                    return new Tuple(List.of((long) b.min().x(), (long) b.min().y(), (long) b.min().z(),
-                            (long) b.maxExclusive().x() - 1, (long) b.maxExclusive().y() - 1, (long) b.maxExclusive().z() - 1));
+                    return Tuple.ofTrusted(new Object[]{(long) b.min().x(), (long) b.min().y(), (long) b.min().z(),
+                            (long) b.maxExclusive().x() - 1, (long) b.maxExclusive().y() - 1, (long) b.maxExclusive().z() - 1});
                 };
                 case "copy" -> (Builtin) (a, k) -> new GeoObject(copy(g), false, py,limit);
                 case "merge" -> (Builtin) (a, k) -> {
@@ -658,7 +668,9 @@ public final class PythonNode {
                         var r = other.g.regions.get(i);
                         g.regions.add(new Region(r.metadata(),new Box(r.box().min().add(delta),r.box().maxExclusive().add(delta))));
                     }
+                    int visited = 0;
                     for (var e : other.g.blocks.entrySet()) {
+                        if ((visited++ & 4095) == 0) py.checkCancellation();
                         Vec3i p = e.getKey();
                         put(new Vec3i(p.x() + dx, p.y() + dy, p.z() + dz), e.getValue().state(), false);
                     }
@@ -667,8 +679,8 @@ public final class PythonNode {
                 };
                 case "group" -> (Builtin) (a, k) -> {
                     Set<Vec3i> grp = g.groups.getOrDefault(PyScript.str(a.isEmpty() ? "" : a.getFirst()), Set.of());
-                    List<Object> out = new ArrayList<>();
-                    for (Vec3i p : grp) if (g.blocks.containsKey(p)) out.add(new Tuple(List.of((long) p.x(), (long) p.y(), (long) p.z())));
+                    List<Object> out = new ArrayList<>(grp.size());
+                    for (Vec3i p : grp) if (g.blocks.containsKey(p)) out.add(Tuple.of((long) p.x(), (long) p.y(), (long) p.z()));
                     return out;
                 };
                 case "groups" -> (Builtin) (a, k) -> new ArrayList<Object>(g.groups.keySet());
