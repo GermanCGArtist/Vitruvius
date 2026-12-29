@@ -32,6 +32,8 @@ public final class LivePlacement {
     private final UUID ownerId;
     private final List<BooleanRule> booleans;
     private final Set<String> disabledRegions;
+    private final boolean draft;
+    private final String contentFingerprint;
 
     public LivePlacement(
             String id,
@@ -45,6 +47,23 @@ public final class LivePlacement {
             UUID ownerId,
             List<BooleanRule> booleans,
             Set<String> disabledRegions) {
+        this(id, name, sourceFile, schematic, transform, enabled, render, frontOrder, ownerId, booleans, disabledRegions, false, null);
+    }
+
+    public LivePlacement(
+            String id,
+            String name,
+            Path sourceFile,
+            Schematic schematic,
+            Transform transform,
+            boolean enabled,
+            boolean render,
+            int frontOrder,
+            UUID ownerId,
+            List<BooleanRule> booleans,
+            Set<String> disabledRegions,
+            boolean draft,
+            String contentFingerprint) {
         this.id = Objects.requireNonNull(id, "id");
         this.name = name == null ? id : name;
         this.sourceFile = sourceFile;
@@ -57,6 +76,8 @@ public final class LivePlacement {
         this.ownerId = ownerId != null ? ownerId : deterministicUuid(this.id);
         this.booleans = booleans == null ? List.of() : List.copyOf(booleans);
         this.disabledRegions = disabledRegions == null ? Set.of() : Set.copyOf(disabledRegions);
+        this.draft = draft;
+        this.contentFingerprint = contentFingerprint;
 
         if (schematic.sizeX() > 0 && schematic.sizeY() > 0 && schematic.sizeZ() > 0) {
             this.worldBox = Box.ofSize(new Vec3i(schematic.sizeX(), schematic.sizeY(), schematic.sizeZ()))
@@ -79,20 +100,27 @@ public final class LivePlacement {
     public UUID ownerId() { return ownerId; }
     public List<BooleanRule> booleans() { return booleans; }
     public Set<String> disabledRegions() { return disabledRegions; }
+    public boolean isDraft() { return draft; }
+    public String contentFingerprint() { return contentFingerprint; }
 
     public LivePlacement withTransform(Transform newTransform, boolean newEnabled, boolean newRender) {
         return new LivePlacement(id, name, sourceFile, schematic, newTransform, newEnabled, newRender,
-                frontOrder, ownerId, booleans, disabledRegions);
+                frontOrder, ownerId, booleans, disabledRegions, draft, contentFingerprint);
     }
 
     public LivePlacement withDisabledRegions(Set<String> newDisabledRegions) {
         return new LivePlacement(id, name, sourceFile, schematic, transform, enabled, render,
-                frontOrder, ownerId, booleans, newDisabledRegions);
+                frontOrder, ownerId, booleans, newDisabledRegions, draft, contentFingerprint);
     }
 
     public LivePlacement withRules(int newFrontOrder, UUID newOwnerId, List<BooleanRule> newBooleans) {
         return new LivePlacement(id, name, sourceFile, schematic, transform, enabled, render,
-                newFrontOrder, newOwnerId, newBooleans, disabledRegions);
+                newFrontOrder, newOwnerId, newBooleans, disabledRegions, draft, contentFingerprint);
+    }
+
+    public LivePlacement withPreviewMeta(boolean newDraft, String newContentFingerprint) {
+        return new LivePlacement(id, name, sourceFile, schematic, transform, enabled, render,
+                frontOrder, ownerId, booleans, disabledRegions, newDraft, newContentFingerprint);
     }
 
     /**

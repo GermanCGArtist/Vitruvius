@@ -57,6 +57,7 @@ public final class BuildFiles {
 
     /** The file and origin for one placement of the scene; writes a file into {@code cacheDir} when the source will not do. */
     public static Ref fileFor(LiveScene scene, LivePlacement p, Path cacheDir) throws IOException {
+        ExportScene.requireNotDraft(p);
         if (!p.isActive() || !mayDiffer(p, scene.placements())) return plain(p.sourceFile(), p.schematic(), p.transform(), p.name(), cacheDir);
         Schematic s = p.schematic();
         BlockPaletteGrid.Builder grid = BlockPaletteGrid.builder(s.sizeX(), s.sizeY(), s.sizeZ());
