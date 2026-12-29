@@ -25,6 +25,24 @@ public interface PlacementPort {
         return create(file, origin, rot, mirror, name, enabled, render, null);
     }
 
+    /**
+     * Optional zero-disk-write path for in-memory procedural preview schematics.
+     * Returns the placement ID when supported, or {@code null} to fall back to {@link #create}.
+     */
+    default String putInMemory(
+            String preferredId,
+            dev.vitruvius.schematic.Schematic schematic,
+            Vec3i origin,
+            Rot rot,
+            Mirror mirror,
+            String name,
+            boolean enabled,
+            boolean render,
+            boolean draft,
+            String fingerprint) {
+        return null;
+    }
+
     void update(String hashId, Vec3i origin, Rot rot, Mirror mirror, boolean enabled, boolean render);
 
     void remove(String hashId);

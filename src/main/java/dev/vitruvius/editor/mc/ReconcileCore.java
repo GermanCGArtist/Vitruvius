@@ -100,6 +100,9 @@ public final class ReconcileCore {
     private final Map<String, Transform> lastSeen = new HashMap<>();
     private Set<String> prevModelIds = new HashSet<>();
     private final Map<String,ObjectNode> generated = new HashMap<>();
+    private final Map<String, String> generatedFingerprints = new HashMap<>();
+    private final Map<String, Boolean> generatedDraft = new HashMap<>();
+    private record LinkedSource(Path lasmFile, AssemblyNode instance) {}
     private final Map<UUID, Map<String, String>> linkedIds = new HashMap<>();
     private final Set<String> batch = new HashSet<>();
     private int batchAt;
@@ -220,6 +223,8 @@ public final class ReconcileCore {
         lastSeen.clear();
         prevModelIds = new HashSet<>();
         generated.clear();
+        generatedFingerprints.clear();
+        generatedDraft.clear();
         linkedIds.clear();
         restored = new HashSet<>();
         wireHidden.clear();
@@ -240,6 +245,10 @@ public final class ReconcileCore {
     /** Removes the placements of a project that is being closed (the ids of its linked parts go on the next call). */
     public void release(ProjectNode p) {
         for (Node n : p.subtree()) {
+            if (n instanceof AssemblyNode a && a.isLinked()) {
+                lasms.cancelInstance(a.id());
+                continue;
+            }
             if (!(n instanceof ObjectNode o)) continue;
             for (String id : o.placementIds().values()) {
                 port.remove(id);
@@ -288,6 +297,8 @@ public final class ReconcileCore {
             PlacementStore.setLinked(earthworks.values().stream().map(Earthwork::placement).toList());
 
         generated.keySet().retainAll(r.modelIds);
+        generatedFingerprints.keySet().retainAll(r.modelIds);
+        generatedDraft.keySet().retainAll(r.modelIds);
         // placements of nodes that left the model (deleted, project closed)
         for (String id : prevModelIds) {
             if (!r.modelIds.contains(id) && r.existing.remove(id)) {
@@ -347,7 +358,7 @@ public final class ReconcileCore {
             } else {
                 object(new Slot(ob.placementIds(),ob.id()),ob,true,r.scene.worldTransform(ob),proj,r,false,null,null);
                 var env=new CoreEnv(r.scene);
-                for(var part:components) visitRuntime(part,o,r.scene.worldTransform(ob),ob.id(),"",source.getParent(),proj,r,0,env,ob);
+                for(var part:components) visitRuntime(part,o,r.scene.worldTransform(ob),ob.id(),"",source.getParent(),proj,r,0,env,ob,null);
             }
         } else if (n instanceof AssemblyNode a) {
             assembly(a, o, proj, r);
@@ -370,7 +381,7 @@ public final class ReconcileCore {
         AssemblyBounds.Env env = new CoreEnv(r.scene);
         for (Node c : f.children()) {
             if (c instanceof dev.vitruvius.editor.core.InstanceNode) continue;
-            visitRuntime(c, off || f.hidden(), iw, in.id(), "", base, proj, r, 1, env, in);
+            visitRuntime(c, off || f.hidden(), iw, in.id(), "", base, proj, r, 1, env, in, null);
         }
     }
 
@@ -388,14 +399,25 @@ public final class ReconcileCore {
         Map<String, Vec3i> cells = Map.of();
         if (!off && parts != null && AssemblyBounds.hasEnabledArray(a)) cells = AssemblyBounds.frame(a, base, env).cells();
         if (a.isLinked()) {
-            if (parts != null) for (Node p : parts.parts()) visitRuntime(p, off, aw, a.id(), "", parts.base(), proj, r, 0, env, top);
+            LinkedSource ls = null;
+            Path from = base;
+            if (from != null) {
+                Path target = LinkPaths.target(from, ((AssemblyNode.Link) a.source()).path());
+                ls = new LinkedSource(target, a);
+            }
+            if (parts != null) for (Node p : parts.parts()) visitRuntime(p, off, aw, a.id(), "", parts.base(), proj, r, 0, env, top, ls);
         } else {
             for (Node c : new ArrayList<>(a.children())) visit(c, off, proj, r);
         }
         if (parts == null) return;
+        LinkedSource arraySource = null;
+        if (a.isLinked() && base != null) {
+            Path target = LinkPaths.target(base, ((AssemblyNode.Link) a.source()).path());
+            arraySource = new LinkedSource(target, a);
+        }
         for (var cell : cells.entrySet()) {
             Transform cw = new Transform(aw.apply(cell.getValue()), aw.rot(), aw.mirror());
-            for (Node p : new ArrayList<>(parts.parts())) visitRuntime(p, off, cw, a.id(), cell.getKey(), parts.base(), proj, r, 0, env, top);
+            for (Node p : new ArrayList<>(parts.parts())) visitRuntime(p, off, cw, a.id(), cell.getKey(), parts.base(), proj, r, 0, env, top, arraySource);
         }
     }
 
@@ -405,7 +427,7 @@ public final class ReconcileCore {
      * (without the cell part for the base cell, as before).
      */
     private void visitRuntime(Node node, boolean off, Transform parentWorld, UUID instanceId, String cell, Path base, ProjectNode proj, Run r,
-                              int depth, AssemblyBounds.Env env, Node top) {
+                              int depth, AssemblyBounds.Env env, Node top, LinkedSource linkedSource) {
         boolean o = off || node.hidden();
         Transform w = parentWorld.then(node.localTransform());
         UUID key = Ids.derived(cell.isEmpty() ? instanceId + ":" + node.id() : instanceId + ":" + cell + ":" + node.id());
@@ -417,19 +439,22 @@ public final class ReconcileCore {
                     new Earthwork(e,w,dev.vitruvius.editor.workbench.SceneOutput.earthworks(e,w)));
         } else if (node instanceof ObjectNode ob) {
             Slot s = new Slot(linkedIds.computeIfAbsent(key, k -> new LinkedHashMap<>()), key);
-            object(s, ob, o, w, proj, r, true, base, top);
+            object(s, ob, o, w, proj, r, true, base, top, linkedSource);
         } else if (node instanceof AssemblyNode a) {
             if (depth >= AssemblyBounds.MAX_DEPTH) return;
             AssemblyBounds.Linked parts = AssemblyBounds.partsOf(a, base, env);
             if (parts == null) return;
+            LinkedSource nestedSource = a.isLinked() && base != null
+                    ? new LinkedSource(LinkPaths.target(base, ((AssemblyNode.Link) a.source()).path()), a)
+                    : null;
             Map<String, Vec3i> cells = o || !AssemblyBounds.hasEnabledArray(a) ? Map.of() : AssemblyBounds.frame(a, base, env).cells();
-            for (Node p : parts.parts()) visitRuntime(p, o, w, key, "", parts.base(), proj, r, depth + 1, env, top);
+            for (Node p : parts.parts()) visitRuntime(p, o, w, key, "", parts.base(), proj, r, depth + 1, env, top, nestedSource);
             for (var c : cells.entrySet()) {
                 Transform cw = new Transform(w.apply(c.getValue()), w.rot(), w.mirror());
-                for (Node p : parts.parts()) visitRuntime(p, o, cw, key, c.getKey(), parts.base(), proj, r, depth + 1, env, top);
+                for (Node p : parts.parts()) visitRuntime(p, o, cw, key, c.getKey(), parts.base(), proj, r, depth + 1, env, top, nestedSource);
             }
         } else {
-            for (Node c : node.children()) visitRuntime(c, o, w, instanceId, cell, base, proj, r, depth, env, top);
+            for (Node c : node.children()) visitRuntime(c, o, w, instanceId, cell, base, proj, r, depth, env, top, linkedSource);
         }
     }
 
@@ -475,6 +500,10 @@ public final class ReconcileCore {
     // ------------------------------------------------------------------------------------------ one object
 
     private void object(Slot s, ObjectNode ob, boolean off, Transform world, ProjectNode proj, Run r, boolean linked, Path base, Node top) {
+        object(s, ob, off, world, proj, r, linked, base, top, null);
+    }
+
+    private void object(Slot s, ObjectNode ob, boolean off, Transform world, ProjectNode proj, Run r, boolean linked, Path base, Node top, LinkedSource linkedSource) {
         Map<String, String> ids = s.ids;
         r.modelIds.addAll(ids.values());
         if (off) {
@@ -487,8 +516,19 @@ public final class ReconcileCore {
             }
             return;
         }
+        boolean inMemoryPart = linked && ob.extra().has("inMemory") && ob.extra().get("inMemory").getAsBoolean() && linkedSource != null;
+        dev.vitruvius.schematic.Schematic memSchematic = inMemoryPart
+                ? lasms.schematic(linkedSource.lasmFile(), linkedSource.instance(), ob.componentPath())
+                : null;
+        String memFingerprint = inMemoryPart
+                ? lasms.fingerprint(linkedSource.lasmFile(), linkedSource.instance(), ob.componentPath())
+                : (ob.extra().has("fingerprint") ? ob.extra().get("fingerprint").getAsString() : null);
+        boolean memDraft = inMemoryPart && (lasms.isDraft(linkedSource.lasmFile(), linkedSource.instance())
+                || (ob.extra().has("draft") && ob.extra().get("draft").getAsBoolean()));
         Path file = base != null ? inside(base, ob.file()) : resolve(proj, ob.file());
-        Vec3i size = file == null ? null : sizes.size(file);
+        Vec3i size = memSchematic != null
+                ? new Vec3i(memSchematic.sizeX(), memSchematic.sizeY(), memSchematic.sizeZ())
+                : (file == null ? null : sizes.size(file));
         if (size == null) return;   // unreadable: leave its placements as they are
 
         String baseId = ids.get(ObjectNode.BASE_CELL);
@@ -550,8 +590,48 @@ public final class ReconcileCore {
             if(visible) (ob.wire() ? r.wires : r.cells).add(new CellRef(slotOf(s.base(), key), ob, base, key, t, owner, proj, ids));
             Path cellFile = ob.wire() ? file : derivedOr(slotOf(s.base(), key), file);
             boolean cachedPart = linked && ob.file().startsWith(".cache/assemblies/");
+            boolean sameFingerprint = memFingerprint != null && id != null
+                    && memFingerprint.equals(generatedFingerprints.get(id))
+                    && memDraft == generatedDraft.getOrDefault(id, false);
+            if (memSchematic != null) {
+                boolean needCreateOrReplace = st == null || !sameFingerprint;
+                if (needCreateOrReplace) {
+                    if (r.created >= budget) {
+                        r.deferred++;
+                        continue;
+                    }
+                    String nid = port.putInMemory(
+                            id, memSchematic, t.pos(), t.rot(), t.mirror(),
+                            isBase ? ob.name() : ob.name() + " #" + key,
+                            enabled, render, memDraft, memFingerprint);
+                    if (nid != null) {
+                        if (cachedPart) {
+                            generated.put(nid, ob);
+                            generatedFingerprints.put(nid, memFingerprint);
+                            generatedDraft.put(nid, memDraft);
+                        }
+                        if (grouped) port.component(nid, visible);
+                        ids.put(key, nid);
+                        r.claimed.add(nid);
+                        r.existing.add(nid);
+                        r.modelIds.add(nid);
+                        r.created++;
+                        if (isBase) lastSeen.put(nid, t);
+                        continue;
+                    }
+                } else {
+                    if (grouped) port.component(id, visible);
+                    boolean tdiff = !st.transform().equals(t);
+                    boolean sdiff = (!isBase || grouped) && (st.enabled() != enabled || st.render() != render);
+                    if (tdiff || sdiff) {
+                        port.update(id, t.pos(), t.rot(), t.mirror(), isBase && !grouped ? st.enabled() : enabled, isBase && !grouped ? st.render() : render);
+                        r.updated++;
+                    }
+                    continue;
+                }
+            }
             boolean wrongFile = st != null && (!samePath(st.file(), cellFile)
-                    || cachedPart && generated.get(id) != ob);
+                    || (cachedPart && generated.get(id) != ob && !sameFingerprint));
             if (st == null || wrongFile) {
                 if (r.created >= budget) {
                     r.deferred++;
@@ -564,7 +644,11 @@ public final class ReconcileCore {
                 }
                 String nid = port.create(cellFile, t.pos(), t.rot(), t.mirror(), isBase ? ob.name() : ob.name() + " #" + key, enabled, render, id);
                 if (nid == null) continue;
-                if(cachedPart) generated.put(nid, ob);
+                if (cachedPart) {
+                    generated.put(nid, ob);
+                    if (memFingerprint != null) generatedFingerprints.put(nid, memFingerprint);
+                    generatedDraft.put(nid, memDraft);
+                }
                 if(grouped) port.component(nid,visible);
                 ids.put(key, nid);
                 r.claimed.add(nid);
