@@ -70,4 +70,34 @@ class PerfToolsTest {
         assertTrue(reset.get("ok").getAsBoolean());
         assertEquals(0, pm.frameSampleCount());
     }
+
+    @Test
+    void sampleAndToggleToolsWork(@TempDir Path dir) {
+        PerfMonitor pm = new PerfMonitor();
+        pm.setRenderThread(Thread.currentThread());
+        final boolean[] rendering = {true};
+        McpServer server = new McpServer("vitruvius-test", "1.0", "test");
+        new PerfTools(pm, dir, args -> {
+            if (args.has("rendering")) rendering[0] = args.get("rendering").getAsBoolean();
+            JsonObject s = new JsonObject();
+            s.addProperty("rendering", rendering[0]);
+            return s;
+        }).register(server);
+
+        JsonObject sampleArgs = new JsonObject();
+        sampleArgs.addProperty("duration_ms", 200);
+        sampleArgs.addProperty("interval_ms", 2);
+        sampleArgs.addProperty("top_n", 10);
+        JsonObject sample = call(server, "perf_sample", sampleArgs);
+        assertTrue(sample.get("samples").getAsInt() > 0);
+        assertTrue(sample.getAsJsonArray("byMod").size() > 0);
+        assertTrue(sample.getAsJsonArray("topSelf").size() > 0);
+
+        JsonObject toggleArgs = new JsonObject();
+        toggleArgs.addProperty("rendering", false);
+        JsonObject toggled = call(server, "perf_toggle", toggleArgs);
+        assertFalse(toggled.get("rendering").getAsBoolean());
+        assertFalse(rendering[0]);
+        assertTrue(toggled.has("summary"));
+    }
 }

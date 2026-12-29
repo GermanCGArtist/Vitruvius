@@ -201,6 +201,7 @@ public final class PerfMonitor {
     private int spikeSize;
 
     private volatile boolean paused;
+    private volatile Thread renderThread;
     private volatile long frameSpikeThresholdNs = 16_000_000L;
     private volatile long tickSpikeThresholdNs = 25_000_000L;
 
@@ -257,6 +258,7 @@ public final class PerfMonitor {
     }
 
     public void beginFrame() {
+        renderThread = Thread.currentThread();
         long now = System.nanoTime();
         if (frameOpen) {
             endFrame();
@@ -924,6 +926,117 @@ public final class PerfMonitor {
             arr.add(o);
         }
         return arr;
+    }
+
+    void setRenderThread(Thread thread) {
+        this.renderThread = thread;
+    }
+
+    /**
+     * Samples the render thread's stack trace over {@code durationMs} to reveal where non-Vitruvius
+     * (Minecraft / other mods / GPU wait) frame time is spent.
+     */
+    public JsonObject sampleRenderThread(int durationMs, int intervalMs, int topN) {
+        Thread rt = this.renderThread;
+        if (rt == null || !rt.isAlive()) {
+            JsonObject err = new JsonObject();
+            err.addProperty("error", "Render thread not captured yet (join a world first).");
+            return err;
+        }
+        int dur = Math.max(200, Math.min(15_000, durationMs));
+        int interval = Math.max(1, Math.min(20, intervalMs));
+        int limit = Math.max(5, Math.min(60, topN));
+
+        Map<String, Integer> selfCounts = new LinkedHashMap<>();
+        Map<String, Integer> inclusiveCounts = new LinkedHashMap<>();
+        Map<String, Integer> modCounts = new LinkedHashMap<>();
+        Map<String, Integer> stateCounts = new LinkedHashMap<>();
+        int totalSamples = 0;
+
+        long endNs = System.nanoTime() + dur * 1_000_000L;
+        java.util.HashSet<String> seenMethods = new java.util.HashSet<>();
+        java.util.HashSet<String> seenMods = new java.util.HashSet<>();
+
+        while (System.nanoTime() < endNs && rt.isAlive()) {
+            Thread.State state = rt.getState();
+            StackTraceElement[] st = rt.getStackTrace();
+            totalSamples++;
+            stateCounts.merge(state.name(), 1, Integer::sum);
+            if (st.length > 0) {
+                String top = st[0].getClassName() + "." + st[0].getMethodName();
+                selfCounts.merge(top, 1, Integer::sum);
+                seenMethods.clear();
+                seenMods.clear();
+                for (StackTraceElement el : st) {
+                    String cls = el.getClassName();
+                    String key = cls + "." + el.getMethodName();
+                    if (seenMethods.add(key)) {
+                        inclusiveCounts.merge(key, 1, Integer::sum);
+                    }
+                    String mod = classifyMod(cls);
+                    if (seenMods.add(mod)) {
+                        modCounts.merge(mod, 1, Integer::sum);
+                    }
+                }
+            }
+            try {
+                Thread.sleep(interval);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+
+        JsonObject out = new JsonObject();
+        out.addProperty("threadName", rt.getName());
+        out.addProperty("durationMs", dur);
+        out.addProperty("intervalMs", interval);
+        out.addProperty("samples", totalSamples);
+
+        JsonObject statesObj = new JsonObject();
+        for (var e : stateCounts.entrySet()) {
+            statesObj.addProperty(e.getKey(), e.getValue());
+        }
+        out.add("threadStates", statesObj);
+        out.add("byMod", rankCounts(modCounts, totalSamples, 30, "mod"));
+        out.add("topSelf", rankCounts(selfCounts, totalSamples, limit, "method"));
+        out.add("topInclusive", rankCounts(inclusiveCounts, totalSamples, limit, "method"));
+        out.add("summary", snapshotJson(false, false).getAsJsonObject("summary"));
+        return out;
+    }
+
+    private static JsonArray rankCounts(Map<String, Integer> counts, int total, int limit, String keyName) {
+        List<Map.Entry<String, Integer>> list = new ArrayList<>(counts.entrySet());
+        list.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
+        JsonArray arr = new JsonArray();
+        int n = Math.min(limit, list.size());
+        for (int i = 0; i < n; i++) {
+            var e = list.get(i);
+            JsonObject o = new JsonObject();
+            o.addProperty(keyName, e.getKey());
+            o.addProperty("samples", e.getValue());
+            o.addProperty("pct", total > 0 ? round2((e.getValue() * 100.0) / total) : 0.0);
+            arr.add(o);
+        }
+        return arr;
+    }
+
+    private static String classifyMod(String className) {
+        if (className.startsWith("dev.vitruvius.")) return "vitruvius";
+        if (className.startsWith("dev.liskov.")) return "liskov";
+        if (className.startsWith("dev.neurath.")) return "neurath";
+        if (className.startsWith("com.seibel.distanthorizons.")) return "distant_horizons";
+        if (className.startsWith("net.caffeinemc.mods.sodium.")) return "sodium";
+        if (className.startsWith("fi.dy.masa.")) return "litematica_malilib";
+        if (className.startsWith("org.lwjgl.")) return "lwjgl_gpu";
+        if (className.startsWith("com.mojang.blaze3d.") || className.startsWith("com.mojang.renderpearl.")) return "blaze3d_renderpearl";
+        if (className.startsWith("net.minecraft.")) return "minecraft";
+        if (className.startsWith("imgui.")) return "imgui";
+        if (className.startsWith("java.") || className.startsWith("jdk.") || className.startsWith("sun.")) return "jvm";
+        int dot1 = className.indexOf('.');
+        if (dot1 < 0) return className;
+        int dot2 = className.indexOf('.', dot1 + 1);
+        return dot2 < 0 ? className.substring(0, dot1) : className.substring(0, dot2);
     }
 
     private static double round2(double v) {

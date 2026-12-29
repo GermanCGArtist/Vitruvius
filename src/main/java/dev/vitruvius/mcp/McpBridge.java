@@ -58,7 +58,11 @@ public final class McpBridge {
                 .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("dev");
         McpServer s = new McpServer("vitruvius", version, WorkbenchTools.INSTRUCTIONS);
         new WorkbenchTools(McpBridge::host).register(s);
-        new dev.vitruvius.perf.PerfTools(VitruviusPaths.configDir().resolve("perf-traces")).register(s);
+        new dev.vitruvius.perf.PerfTools(
+                dev.vitruvius.perf.PerfMonitor.get(),
+                VitruviusPaths.configDir().resolve("perf-traces"),
+                McpBridge::applyPerfToggles
+        ).register(s);
         try {
             int bound = s.start(port);
             server = s;
@@ -95,6 +99,55 @@ public final class McpBridge {
         if (Minecraft.getInstance().level == null) return null;
         EditorSession s = EditorSession.get();
         return s == null ? null : s.workbench.mcpHost();
+    }
+
+    private static com.google.gson.JsonObject applyPerfToggles(com.google.gson.JsonObject args) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.isSameThread()) return applyPerfTogglesOnClient(args);
+        CompletableFuture<com.google.gson.JsonObject> f = new CompletableFuture<>();
+        mc.execute(() -> {
+            try { f.complete(applyPerfTogglesOnClient(args)); }
+            catch (Throwable t) { f.completeExceptionally(t); }
+        });
+        try {
+            return f.get(10, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("The game did not answer: " + e.getMessage());
+        }
+    }
+
+    private static com.google.gson.JsonObject applyPerfTogglesOnClient(com.google.gson.JsonObject args) {
+        var live = dev.vitruvius.scene.LiveScene.shared();
+        if (args.has("rendering") && args.get("rendering").isJsonPrimitive()) {
+            live.setRenderingEnabled(args.get("rendering").getAsBoolean());
+        }
+        if (args.has("diffs") && args.get("diffs").isJsonPrimitive()) {
+            dev.vitruvius.render.VitruviusWorldRenderer.setShowDiffOverlays(args.get("diffs").getAsBoolean());
+        }
+        if (args.has("solid") && args.get("solid").isJsonPrimitive()) {
+            dev.vitruvius.render.VitruviusWorldRenderer.setGhostAlpha(args.get("solid").getAsBoolean() ? 1.0f : 0.70f);
+        }
+        if (args.has("heavymatica_outlines") && args.get("heavymatica_outlines").isJsonPrimitive()) {
+            dev.vitruvius.heavymatica.render.HeavymaticRender.setShowOutlines(args.get("heavymatica_outlines").getAsBoolean());
+        }
+        var out = new com.google.gson.JsonObject();
+        out.addProperty("rendering", live.isRenderingEnabled());
+        out.addProperty("diffs", dev.vitruvius.render.VitruviusWorldRenderer.showDiffOverlays());
+        out.addProperty("solid", dev.vitruvius.render.VitruviusWorldRenderer.ghostAlpha() >= 0.99f);
+        out.addProperty("ghostAlpha", dev.vitruvius.render.VitruviusWorldRenderer.ghostAlpha());
+        out.addProperty("heavymatica_outlines", dev.vitruvius.heavymatica.render.HeavymaticRender.showOutlines());
+        out.addProperty("editorMode", dev.vitruvius.editor.EditorMode.isActive());
+
+        var loader = FabricLoader.getInstance();
+        var mods = new com.google.gson.JsonObject();
+        mods.addProperty("total", loader.getAllMods().size());
+        var keyMods = new com.google.gson.JsonArray();
+        for (String id : new String[]{"distanthorizons", "sodium", "iris", "neurath", "liskov", "litematica", "malilib", "manhattan"}) {
+            if (loader.isModLoaded(id)) keyMods.add(id);
+        }
+        mods.add("key", keyMods);
+        out.add("loadedMods", mods);
+        return out;
     }
 
     private static Path file() { return VitruviusPaths.configDir().resolve("mcp.properties"); }
