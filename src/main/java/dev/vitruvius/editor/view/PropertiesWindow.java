@@ -573,6 +573,9 @@ public final class PropertiesWindow {
     private static java.util.Map<String, com.google.gson.JsonElement> cachedReadoutOverrides;
     private static volatile java.util.Map<String, Object> cachedReadouts = java.util.Map.of();
     private static volatile java.util.concurrent.CompletableFuture<Void> readoutTask;
+    private static volatile java.util.concurrent.atomic.AtomicBoolean readoutCancel = new java.util.concurrent.atomic.AtomicBoolean();
+    private static volatile long readoutGeneration;
+    private static final dev.vitruvius.editor.workbench.EvaluationCache READOUT_CACHE = new dev.vitruvius.editor.workbench.EvaluationCache();
     private static final java.util.concurrent.ExecutorService READOUT_WORKER = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "vitruvius-hda-readout");
         t.setDaemon(true);
@@ -619,6 +622,10 @@ public final class PropertiesWindow {
         cachedLasmCheckedNs = 0L;
         cachedLasm = null;
         cachedReadoutNode = null;
+        readoutCancel.set(true);
+        var task = readoutTask;
+        if (task != null && !task.isDone()) task.cancel(true);
+        READOUT_CACHE.clear();
     }
 
     private static void assemblyParametersSection(EditorSession s, AssemblyNode a) {
@@ -871,36 +878,47 @@ public final class PropertiesWindow {
             return cachedReadouts;
         }
         // Snapshot immutable inputs and evaluate off the render thread so UI never stutters.
-        var task = readoutTask;
-        if (task == null || task.isDone()) {
-            var graphCopy = lasm.graph.copy();
-            var ovCopy = new java.util.LinkedHashMap<>(overrides);
-            var roIds = new java.util.ArrayList<String>();
-            for (var gn : inputs) if (gn.paramUi != null && gn.paramUi.readOnly) roIds.add(gn.id);
-            UUID nodeId = a.id();
-            long mtime = cachedLasmMtime;
-            readoutTask = java.util.concurrent.CompletableFuture.runAsync(() -> {
-                java.util.Map<String, Object> out = new java.util.HashMap<>();
-                long deadline = System.nanoTime() + 1_500_000_000L;
-                try {
-                    var dir = file != null ? file.getParent() : null;
-                    dev.vitruvius.editor.workbench.GraphEvaluator.Sources src = dir != null
-                            ? new dev.vitruvius.editor.workbench.WorkbenchFiles(dir)
-                            : path -> new dev.vitruvius.editor.workbench.GraphEvaluator.Geometry();
-                    var eval = new dev.vitruvius.editor.workbench.GraphEvaluator(graphCopy, src, ovCopy)
-                            .cancelWhen(() -> System.nanoTime() > deadline);
-                    for (String roId : roIds) {
-                        try { out.put(roId, eval.evaluate(roId)); }
-                        catch (RuntimeException ignored) { }
-                    }
-                } catch (RuntimeException ignored) { }
-                cachedReadoutNode = nodeId;
-                cachedReadoutPath = file;
-                cachedReadoutMtime = mtime;
-                cachedReadoutOverrides = ovCopy;
-                cachedReadouts = java.util.Map.copyOf(out);
-            }, READOUT_WORKER);
+        var graphCopy = lasm.graph.copy();
+        var ovCopy = new java.util.LinkedHashMap<>(overrides);
+        var roIds = new java.util.ArrayList<String>();
+        for (var gn : inputs) if (gn.paramUi != null && gn.paramUi.readOnly) roIds.add(gn.id);
+        UUID nodeId = a.id();
+        long mtime = cachedLasmMtime;
+        var prevTask = readoutTask;
+        if (prevTask != null && !prevTask.isDone()) {
+            readoutCancel.set(true);
+            prevTask.cancel(true);
         }
+        var cancel = new java.util.concurrent.atomic.AtomicBoolean();
+        readoutCancel = cancel;
+        long gen = ++readoutGeneration;
+        readoutTask = java.util.concurrent.CompletableFuture.runAsync(() -> {
+            java.util.Map<String, Object> out = new java.util.HashMap<>();
+            long deadline = System.nanoTime() + 1_500_000_000L;
+            try {
+                var dir = file != null ? file.getParent() : null;
+                READOUT_CACHE.keyedBy(dir);
+                dev.vitruvius.editor.workbench.GraphEvaluator.Sources src = dir != null
+                        ? new dev.vitruvius.editor.workbench.WorkbenchFiles(dir)
+                        : path -> new dev.vitruvius.editor.workbench.GraphEvaluator.Geometry();
+                var eval = new dev.vitruvius.editor.workbench.GraphEvaluator(graphCopy, src, ovCopy)
+                        .cached(READOUT_CACHE)
+                        .generation(gen)
+                        .cancelWhen(() -> cancel.get() || Thread.currentThread().isInterrupted() || System.nanoTime() > deadline);
+                for (String roId : roIds) {
+                    if (cancel.get() || gen != readoutGeneration) return;
+                    try { out.put(roId, eval.evaluate(roId)); }
+                    catch (java.util.concurrent.CancellationException e) { return; }
+                    catch (RuntimeException ignored) { }
+                }
+            } catch (RuntimeException ignored) { }
+            if (cancel.get() || gen != readoutGeneration) return;
+            cachedReadoutNode = nodeId;
+            cachedReadoutPath = file;
+            cachedReadoutMtime = mtime;
+            cachedReadoutOverrides = ovCopy;
+            cachedReadouts = java.util.Map.copyOf(out);
+        }, READOUT_WORKER);
         return a.id().equals(cachedReadoutNode) ? cachedReadouts : java.util.Map.of();
     }
 

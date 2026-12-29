@@ -273,12 +273,14 @@ public final class WorldCurveEditor {
             points.addAll(originalPoints);
             closed = originalClosed;
             smooth = originalSmooth;
+            dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(ownerId);
             commit(s, true);
         }
         exit();
     }
 
     public void exit() {
+        if (ownerId != null) dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(ownerId);
         mode = Mode.OFF;
         ownerId = null;
         controlKey = null;
@@ -453,7 +455,10 @@ public final class WorldCurveEditor {
             pendingDragIdx = -1;
             gizmoDragAxis = -1;
             dragStartHoverWorld = null;
-            if (hadDrag) s.undoStack().breakMerge();
+            if (hadDrag) {
+                if (ownerId != null) dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(ownerId);
+                s.undoStack().breakMerge();
+            }
             return true;
         }
         if (action != GLFW.GLFW_PRESS) return false;
@@ -483,6 +488,7 @@ public final class WorldCurveEditor {
             dragAnchorWorld = worldPt(world, points.get(selectedIdx));
             dragStartHoverWorld = hoverWorldPos;
             planeY = dragAnchorWorld.y();
+            if (ownerId != null && mode != Mode.CREATE_ASSET) dev.vitruvius.editor.mc.LasmCache.shared().beginInteractive(ownerId);
             return true;
         }
         if (mode == Mode.DRAW || mode == Mode.CREATE_ASSET) {
@@ -702,6 +708,7 @@ public final class WorldCurveEditor {
         axisLock = -1;
         modalPlaneLock = false;
         typed.setLength(0);
+        if (ownerId != null && mode != Mode.CREATE_ASSET) dev.vitruvius.editor.mc.LasmCache.shared().beginInteractive(ownerId);
     }
 
     private void startMove(EditorSession s) {
@@ -717,6 +724,7 @@ public final class WorldCurveEditor {
         axisLock = -1;
         modalPlaneLock = false;
         typed.setLength(0);
+        if (ownerId != null && mode != Mode.CREATE_ASSET) dev.vitruvius.editor.mc.LasmCache.shared().beginInteractive(ownerId);
     }
 
     private void insertAfterSelected(EditorSession s) {
@@ -763,10 +771,12 @@ public final class WorldCurveEditor {
         axisLock = -1;
         modalPlaneLock = false;
         typed.setLength(0);
+        if (ownerId != null) dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(ownerId);
         if (mode != Mode.CREATE_ASSET) { commit(s, false); s.undoStack().breakMerge(); }
     }
 
     private void cancelModal(EditorSession s) {
+        if (ownerId != null) dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(ownerId);
         if (modal == Modal.EXTRUDE) {
             if (modalIdx >= 0 && modalIdx < points.size()) points.remove(modalIdx);
             selectedIdx = points.isEmpty() ? -1 : Math.clamp(modalOriginalSelected, 0, points.size() - 1);
@@ -862,6 +872,7 @@ public final class WorldCurveEditor {
                     dragging = true;
                     selectedIdx = pendingDragIdx;
                     pendingDragIdx = -1;
+                    if (ownerId != null) dev.vitruvius.editor.mc.LasmCache.shared().beginInteractive(ownerId);
                 }
             }
             if (dragging && mode == Mode.EDIT && selectedIdx >= 0 && selectedIdx < points.size()) {

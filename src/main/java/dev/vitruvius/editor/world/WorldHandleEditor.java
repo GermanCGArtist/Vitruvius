@@ -54,6 +54,10 @@ public final class WorldHandleEditor {
 
     public void renderGizmos(EditorSession s, Minecraft mc) {
         if (!enabled || s.curveEdit.active() || s.boxEdit.active() || s.gizmo.owningMouse()) {
+            if (dragIndex >= 0 && visibleFor != null) {
+                dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(visibleFor);
+                dragIndex = -1;
+            }
             visible = List.of();
             visibleFor = null;
             return;
@@ -180,6 +184,7 @@ public final class WorldHandleEditor {
     public boolean onMouseButton(EditorSession s, Minecraft mc, int button, int action) {
         if (!enabled || visible.isEmpty() || visibleFor == null) return false;
         if (action == GLFW.GLFW_RELEASE && button == GLFW.GLFW_MOUSE_BUTTON_LEFT && dragIndex >= 0) {
+            if (visibleFor != null) dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(visibleFor);
             dragIndex = -1;
             dragText = "";
             s.undoStack().breakMerge();
@@ -200,6 +205,7 @@ public final class WorldHandleEditor {
         dragIndex = hoverIndex;
         dragAnchorWorld = ah.worldPos();
         dragAxisWorld = ah.worldAxis();
+        dev.vitruvius.editor.mc.LasmCache.shared().beginInteractive(a.id());
         var cur = a.paramOverrides().get(ah.controlId());
         if (ah.isVector()) {
             dragStartWorld = ah.worldPos();
