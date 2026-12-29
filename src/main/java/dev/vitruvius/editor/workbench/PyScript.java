@@ -24,8 +24,53 @@ public final class PyScript {
     /** An object with attributes (modules, geometry): attributes are values or bound built-ins. */
     public interface PyObject { Object attribute(String name); String typeName(); }
 
-    public record Tuple(List<Object> items) {
-        public Tuple { items = Collections.unmodifiableList(new ArrayList<>(items)); }
+    public static final class Tuple {
+        final Object[] data;
+        private int hash;
+        private boolean hashed;
+        private List<Object> view;
+
+        public Tuple(List<Object> items) {
+            this.data = items.toArray();
+        }
+
+        private Tuple(Object[] owned, boolean ignored) {
+            this.data = owned;
+        }
+
+        public static Tuple ofOwned(Object... owned) {
+            return new Tuple(owned, true);
+        }
+
+        public List<Object> items() {
+            List<Object> v = view;
+            if (v == null) view = v = Collections.unmodifiableList(Arrays.asList(data));
+            return v;
+        }
+
+        public Object get(int i) { return data[i]; }
+        public int size() { return data.length; }
+
+        @Override
+        public int hashCode() {
+            if (!hashed) {
+                hash = Arrays.hashCode(data);
+                hashed = true;
+            }
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof Tuple t)) return false;
+            return Arrays.equals(data, t.data);
+        }
+
+        @Override
+        public String toString() {
+            return Arrays.toString(data);
+        }
     }
 
     public static final class Module implements PyObject {
@@ -753,7 +798,19 @@ public final class PyScript {
             }
             case For(Expr target, Expr iter, List<Stmt> b, int ln) -> {
                 line = ln;
-                for (Object item : iterate(eval(iter, scope))) {
+                Object iterVal = eval(iter, scope);
+                if (iterVal instanceof Range r && target instanceof Name(String varName, int vl)) {
+                    long step = r.step(), stop = r.stop();
+                    for (long v = r.start(); step > 0 ? v < stop : v > stop; v += step) {
+                        tick();
+                        store(varName, v, scope, globalNames);
+                        try { exec(b, scope, globalNames); }
+                        catch (BreakSignal x) { break; }
+                        catch (ContinueSignal x) { /* next */ }
+                    }
+                    break;
+                }
+                for (Object item : iterate(iterVal)) {
                     tick();
                     assign(target, item, scope, globalNames);
                     try { exec(b, scope, globalNames); }
@@ -826,6 +883,13 @@ public final class PyScript {
     }
 
     private void unpack(List<Expr> targets, Object value, Map<String,Object> scope, Set<String> globalNames) {
+        if (value instanceof Tuple t) {
+            Object[] items = t.data;
+            if (items.length != targets.size())
+                throw new IllegalArgumentException("cannot unpack " + items.length + " values into " + targets.size() + " names");
+            for (int i = 0; i < items.length; i++) assign(targets.get(i), items[i], scope, globalNames);
+            return;
+        }
         // iterate already snapshots mutable lists and maps before assignment.
         Iterable<Object> sequence = iterate(value);
         List<?> items;
@@ -866,9 +930,9 @@ public final class PyScript {
                 return out;
             }
             case TupleExpr(List<Expr> items) -> {
-                List<Object> out = new ArrayList<>(items.size());
-                for (int i = 0; i < items.size(); i++) out.add(eval(items.get(i), scope));
-                return new Tuple(out);
+                Object[] out = new Object[items.size()];
+                for (int i = 0; i < out.length; i++) out[i] = eval(items.get(i), scope);
+                return Tuple.ofOwned(out);
             }
             case DictExpr(List<Expr> keys, List<Expr> values) -> {
                 Map<Object,Object> out = new LinkedHashMap<>();
@@ -908,6 +972,83 @@ public final class PyScript {
             }
             case Slice s -> throw new IllegalArgumentException("slice outside []");
             case Call(Expr fn, List<Expr> args, Map<String,Expr> kwargs, int ln) -> {
+                if (kwargs.isEmpty() && fn instanceof Attr(Expr objExpr, String attrName, int aln)) {
+                    Object target = eval(objExpr, scope);
+                    if (target instanceof PythonNode.GeoObject geo) {
+                        int n = args.size();
+                        if (n == 4 && "set".equals(attrName)) {
+                            Object x = eval(args.get(0), scope), y = eval(args.get(1), scope), z = eval(args.get(2), scope), b = eval(args.get(3), scope);
+                            int saved = line; tick(); Object res = geo.fastSet(x, y, z, b); line = saved; return res;
+                        }
+                        if (n == 3 && "get".equals(attrName)) {
+                            Object x = eval(args.get(0), scope), y = eval(args.get(1), scope), z = eval(args.get(2), scope);
+                            int saved = line; tick(); Object res = geo.fastGet(x, y, z); line = saved; return res;
+                        }
+                        if (n == 3 && "has".equals(attrName)) {
+                            Object x = eval(args.get(0), scope), y = eval(args.get(1), scope), z = eval(args.get(2), scope);
+                            int saved = line; tick(); Object res = geo.fastHas(x, y, z); line = saved; return res;
+                        }
+                        if (n == 4 && "add_to_group".equals(attrName)) {
+                            Object g = eval(args.get(0), scope), x = eval(args.get(1), scope), y = eval(args.get(2), scope), z = eval(args.get(3), scope);
+                            int saved = line; tick(); Object res = geo.fastAddToGroup(g, x, y, z); line = saved; return res;
+                        }
+                    }
+                    if (target instanceof List<?> || target instanceof Map<?,?> || target instanceof String || target instanceof Tuple) {
+                        List<Object> values = new ArrayList<>(args.size());
+                        for (int i = 0; i < args.size(); i++) values.add(eval(args.get(i), scope));
+                        int saved = line;
+                        tick();
+                        Object result = method(target, attrName, values, Map.of());
+                        line = saved;
+                        return result;
+                    }
+                    Object f = attribute(target, attrName);
+                    List<Object> values = new ArrayList<>(args.size());
+                    for (int i = 0; i < args.size(); i++) values.add(eval(args.get(i), scope));
+                    int saved = line;
+                    Object result = call(f, values, Map.of());
+                    line = saved;
+                    return result;
+                }
+                if (kwargs.isEmpty() && fn instanceof Name(String fname, int fnl)) {
+                    int n = args.size();
+                    if (n == 1 && "abs".equals(fname) && lookup(fname, scope) == builtins.get("abs")) {
+                        Object v = eval(args.get(0), scope);
+                        tick();
+                        return v instanceof Long l ? (Object) Math.abs(l) : (Object) Math.abs(num(v));
+                    }
+                    if (n == 2 && ("min".equals(fname) || "max".equals(fname)) && lookup(fname, scope) == builtins.get(fname)) {
+                        Object a = eval(args.get(0), scope), b = eval(args.get(1), scope);
+                        tick();
+                        boolean pickMax = "max".equals(fname);
+                        if (a instanceof Long la && b instanceof Long lb) return pickMax ? (la >= lb ? a : b) : (la <= lb ? a : b);
+                        int c = cmp(a, b);
+                        return pickMax ? (c >= 0 ? a : b) : (c <= 0 ? a : b);
+                    }
+                }
+                if (fn instanceof Attr(Expr objExpr, String attrName, int aln)) {
+                    Object target = eval(objExpr, scope);
+                    if (target instanceof List<?> || target instanceof Map<?,?> || target instanceof String || target instanceof Tuple) {
+                        List<Object> values = new ArrayList<>(args.size());
+                        for (int i = 0; i < args.size(); i++) values.add(eval(args.get(i), scope));
+                        Map<String,Object> kw = kwargs.isEmpty() ? Map.of() : new LinkedHashMap<>();
+                        if (!kwargs.isEmpty()) for (var k : kwargs.entrySet()) kw.put(k.getKey(), eval(k.getValue(), scope));
+                        int saved = line;
+                        tick();
+                        Object result = method(target, attrName, values, kw);
+                        line = saved;
+                        return result;
+                    }
+                    Object f = attribute(target, attrName);
+                    List<Object> values = new ArrayList<>(args.size());
+                    for (int i = 0; i < args.size(); i++) values.add(eval(args.get(i), scope));
+                    Map<String,Object> kw = kwargs.isEmpty() ? Map.of() : new LinkedHashMap<>();
+                    if (!kwargs.isEmpty()) for (var k : kwargs.entrySet()) kw.put(k.getKey(), eval(k.getValue(), scope));
+                    int saved = line;
+                    Object result = call(f, values, kw);
+                    line = saved;
+                    return result;
+                }
                 Object f = eval(fn, scope);
                 // Bind ordinary positional calls directly, still evaluating all arguments in
                 // the caller before ticking the call or entering the callee.
@@ -1061,7 +1202,11 @@ public final class PyScript {
         if (self instanceof Map<?,?> raw) {
             Map<Object,Object> m = (Map<Object,Object>) raw;
             return switch (name) {
-                case "get" -> m.containsKey(key(arg(a, 0, name))) ? m.get(key(a.get(0))) : a.size() > 1 ? a.get(1) : null;
+                case "get" -> {
+                    Object k = key(arg(a, 0, name));
+                    Object v = m.getOrDefault(k, MISSING);
+                    yield v != MISSING ? v : a.size() > 1 ? a.get(1) : null;
+                }
                 case "keys" -> new ArrayList<>(m.keySet());
                 case "values" -> new ArrayList<>(m.values());
                 case "items" -> { List<Object> out = new ArrayList<>(); m.forEach((k, v) -> out.add(new Tuple(Arrays.asList(k, v)))); yield out; }
@@ -1191,6 +1336,17 @@ public final class PyScript {
     }
 
     private Object binary(String op, Object a, Object b) {
+        if (a instanceof Long la && b instanceof Long lb) {
+            long x = la, y = lb;
+            switch (op) {
+                case "+": return Math.addExact(x, y);
+                case "-": return Math.subtractExact(x, y);
+                case "*": return Math.multiplyExact(x, y);
+                case "//": if (y == 0) throw new IllegalArgumentException("integer division by zero"); return Math.floorDiv(x, y);
+                case "%": if (y == 0) throw new IllegalArgumentException("integer modulo by zero"); return Math.floorMod(x, y);
+                default: break;
+            }
+        }
         if (op.equals("+")) {
             if (a instanceof String s && b instanceof String t) { limit(s.length() + t.length()); return s + t; }
             if (a instanceof Tuple x && b instanceof Tuple y) { List<Object> out = new ArrayList<>(x.items()); out.addAll(y.items()); return new Tuple(out); }
@@ -1273,6 +1429,24 @@ public final class PyScript {
     }
 
     private boolean compare(String op, Object a, Object b) {
+        if (a instanceof Long la && b instanceof Long lb) {
+            long x = la, y = lb;
+            return switch (op) {
+                case "==" -> x == y;
+                case "!=" -> x != y;
+                case "<" -> x < y;
+                case "<=" -> x <= y;
+                case ">" -> x > y;
+                case ">=" -> x >= y;
+                case "is" -> x == y;
+                case "is not" -> x != y;
+                default -> switch (op) {
+                    case "in" -> contains(b, a);
+                    case "not in" -> !contains(b, a);
+                    default -> throw new IllegalArgumentException("bad comparison " + op);
+                };
+            };
+        }
         return switch (op) {
             case "==" -> equal(a, b);
             case "!=" -> !equal(a, b);
@@ -1301,7 +1475,11 @@ public final class PyScript {
         if (a == null || b == null) return a == b;
         if ((a instanceof Long || a instanceof Double || a instanceof Boolean) && (b instanceof Long || b instanceof Double || b instanceof Boolean))
             return num(a) == num(b);
-        if (a instanceof Tuple x && b instanceof Tuple y) return seqEqual(x.items(), y.items());
+        if (a instanceof Tuple x && b instanceof Tuple y) {
+            if (x.data.length != y.data.length) return false;
+            for (int i = 0; i < x.data.length; i++) if (!equal(x.data[i], y.data[i])) return false;
+            return true;
+        }
         if (a instanceof List<?> x && b instanceof List<?> y && !(a instanceof Tuple) && !(b instanceof Tuple)) return seqEqual(x, y);
         return a.equals(b);
     }
@@ -1360,10 +1538,17 @@ public final class PyScript {
     private Object item(Object o, Object i) {
         if (o instanceof Map<?,?> m) {
             Object k = key(i);
-            if (!m.containsKey(k)) throw new IllegalArgumentException("key " + repr(i) + " not found");
-            return m.get(k);
+            @SuppressWarnings("unchecked")
+            Object v = ((Map<Object,Object>) m).getOrDefault(k, MISSING);
+            if (v == MISSING) throw new IllegalArgumentException("key " + repr(i) + " not found");
+            return v;
         }
-        if (o instanceof Tuple t) return t.items().get(listIndex(t.items(), i));
+        if (o instanceof Tuple t) {
+            long k = asLong(i);
+            if (k < 0) k += t.data.length;
+            if (k < 0 || k >= t.data.length) throw new IllegalArgumentException("index " + i + " out of range (size " + t.data.length + ")");
+            return t.data[(int) k];
+        }
         if (o instanceof List<?> l) return l.get(listIndex(l, i));
         if (o instanceof String s) { int k = (int) asLong(i); if (k < 0) k += s.length(); if (k < 0 || k >= s.length()) throw new IllegalArgumentException("string index out of range"); return String.valueOf(s.charAt(k)); }
         if (o instanceof Range r) { long k = asLong(i); if (k < 0) k += r.size(); if (k < 0 || k >= r.size()) throw new IllegalArgumentException("range index out of range"); return r.start() + k * r.step(); }

@@ -392,7 +392,7 @@ public final class PythonNode {
         Curve curve = context.curve().points().isEmpty() ? null : context.curve();
         py.set("terrain",new PythonTerrain(context.route()==null?null:context.route().terrain()));
         py.set("alignment",new PythonTerrain.Route(context));
-        py.set("curve1", curve == null ? null : new PythonAnnotations.CurveObject(curve, py));
+        py.set("curve1", curve == null ? null : new PythonAnnotations.CurveObject(curve, py, out.notes, context.origin()));
         // a control named like one of these wins, as in scripts written before they existed
         py.set("guides", new PythonAnnotations.Guides(out.notes, context.origin(), py, new int[1]));
         py.set("handles", new PythonAnnotations.Handles(out.notes, context.origin(), py, curve));
@@ -484,12 +484,64 @@ public final class PythonNode {
         private final PyScript py;
 
         private final int limit;
+        private final Builtin fnSet, fnGet, fnHas, fnRemove, fnFill, fnBlocks, fnPositions, fnCount, fnAddToGroup;
         GeoObject(Geometry g,boolean readOnly,PyScript py){this(g,readOnly,py,GraphEvaluator.LIMIT);}
         GeoObject(Geometry g, boolean readOnly, PyScript py,int limit) {
             this.limit=limit;
             this.g = g == null ? new Geometry() : g;
             this.readOnly = readOnly;
             this.py = py;
+            this.fnSet = (a, k) -> {
+                writable("set");
+                if (a.size() < 4) throw new IllegalArgumentException("set(x, y, z, block)");
+                put(pos(a, 0, "set"), block(a.get(3)), true);
+                return null;
+            };
+            this.fnGet = (a, k) -> { Cell c = this.g.blocks.get(pos(a, 0, "get")); return c == null ? null : c.state(); };
+            this.fnHas = (a, k) -> this.g.blocks.containsKey(pos(a, 0, "has"));
+            this.fnRemove = (a, k) -> {
+                writable("remove");
+                delete(pos(a, 0, "remove"));
+                return null;
+            };
+            this.fnFill = (a, k) -> {
+                writable("fill");
+                if (a.size() < 7) throw new IllegalArgumentException("fill(x1, y1, z1, x2, y2, z2, block)");
+                Vec3i p = pos(a, 0, "fill"), q = pos(a, 3, "fill");
+                String state = a.get(6) == null ? null : block(a.get(6));
+                long cells = (long) (Math.abs(q.x() - p.x()) + 1) * (Math.abs(q.y() - p.y()) + 1) * (Math.abs(q.z() - p.z()) + 1);
+                if (cells > this.limit) throw new IllegalArgumentException("fill() covers more than " + this.limit + " blocks");
+                int visited = 0;
+                for (int x = Math.min(p.x(), q.x()); x <= Math.max(p.x(), q.x()); x++)
+                    for (int y = Math.min(p.y(), q.y()); y <= Math.max(p.y(), q.y()); y++)
+                        for (int z = Math.min(p.z(), q.z()); z <= Math.max(p.z(), q.z()); z++) {
+                            if ((visited++ & 4095) == 0) py.checkCancellation();
+                            Vec3i at = new Vec3i(x, y, z);
+                            if (state == null) delete(at); else put(at, state, true);
+                        }
+                return null;
+            };
+            this.fnBlocks = (a, k) -> {
+                if (this.g.blocks.size() > 4_000_000) throw new IllegalArgumentException("too many blocks to list");
+                List<Object> out = new ArrayList<>(this.g.blocks.size());
+                for (var e : this.g.blocks.entrySet()) {
+                    Vec3i p = e.getKey();
+                    out.add(Tuple.ofOwned((long) p.x(), (long) p.y(), (long) p.z(), e.getValue().state()));
+                }
+                return out;
+            };
+            this.fnPositions = (a, k) -> {
+                List<Object> out = new ArrayList<>(this.g.blocks.size());
+                for (Vec3i p : this.g.blocks.keySet()) out.add(Tuple.ofOwned((long) p.x(), (long) p.y(), (long) p.z()));
+                return out;
+            };
+            this.fnCount = (a, k) -> (long) this.g.blocks.size();
+            this.fnAddToGroup = (a, k) -> {
+                writable("add_to_group");
+                if (a.size() < 4) throw new IllegalArgumentException("add_to_group(name, x, y, z)");
+                this.g.groups.computeIfAbsent(PyScript.str(a.getFirst()), n -> new LinkedHashSet<>()).add(pos(a, 1, "add_to_group"));
+                return null;
+            };
         }
 
         @Override public String typeName() { return "Geometry"; }
@@ -536,8 +588,8 @@ public final class PythonNode {
                 throw new IllegalArgumentException("more than " + limit + " blocks");
             if (lastCell == null || !state.equals(lastCell.state())) lastCell = new Cell(state, null);
             if (!keepGroups) { g.put(p, lastCell); return; }
-            g.cuts.remove(p);
-            g.winners.remove(p);
+            if (!g.cuts.isEmpty()) g.cuts.remove(p);
+            if (!g.winners.isEmpty()) g.winners.remove(p);
             g.blocks.put(p, lastCell);
         }
 
@@ -556,21 +608,33 @@ public final class PythonNode {
             return normalizedBlock;
         }
 
+        Object fastSet(Object x, Object y, Object z, Object blk) {
+            writable("set");
+            put(new Vec3i(coord(x), coord(y), coord(z)), block(blk), true);
+            return null;
+        }
+
+        Object fastGet(Object x, Object y, Object z) {
+            Cell c = g.blocks.get(new Vec3i(coord(x), coord(y), coord(z)));
+            return c == null ? null : c.state();
+        }
+
+        Object fastHas(Object x, Object y, Object z) {
+            return g.blocks.containsKey(new Vec3i(coord(x), coord(y), coord(z)));
+        }
+
+        Object fastAddToGroup(Object grp, Object x, Object y, Object z) {
+            writable("add_to_group");
+            g.groups.computeIfAbsent(PyScript.str(grp), n -> new LinkedHashSet<>()).add(new Vec3i(coord(x), coord(y), coord(z)));
+            return null;
+        }
+
         @Override public Object attribute(String name) {
             return switch (name) {
-                case "set" -> (Builtin) (a, k) -> {
-                    writable("set");
-                    if (a.size() < 4) throw new IllegalArgumentException("set(x, y, z, block)");
-                    put(pos(a, 0, "set"), block(a.get(3)), true);
-                    return null;
-                };
-                case "get" -> (Builtin) (a, k) -> { Cell c = g.blocks.get(pos(a, 0, "get")); return c == null ? null : c.state(); };
-                case "has" -> (Builtin) (a, k) -> g.blocks.containsKey(pos(a, 0, "has"));
-                case "remove" -> (Builtin) (a, k) -> {
-                    writable("remove");
-                    delete(pos(a, 0, "remove"));
-                    return null;
-                };
+                case "set" -> fnSet;
+                case "get" -> fnGet;
+                case "has" -> fnHas;
+                case "remove" -> fnRemove;
                 case "compact_roles" -> (Builtin)(a,k)->{
                     writable("compact_roles");
                     var merged=GraphEvaluator.compactRegions(g.regions);
@@ -606,44 +670,16 @@ public final class PythonNode {
                     g.regions.clear();
                     return null;
                 };
-                case "fill" -> (Builtin) (a, k) -> {
-                    writable("fill");
-                    if (a.size() < 7) throw new IllegalArgumentException("fill(x1, y1, z1, x2, y2, z2, block)");
-                    Vec3i p = pos(a, 0, "fill"), q = pos(a, 3, "fill");
-                    String state = a.get(6) == null ? null : block(a.get(6));
-                    long cells = (long) (Math.abs(q.x() - p.x()) + 1) * (Math.abs(q.y() - p.y()) + 1) * (Math.abs(q.z() - p.z()) + 1);
-                    if (cells > limit) throw new IllegalArgumentException("fill() covers more than " + limit + " blocks");
-                    int visited = 0;
-                    for (int x = Math.min(p.x(), q.x()); x <= Math.max(p.x(), q.x()); x++)
-                        for (int y = Math.min(p.y(), q.y()); y <= Math.max(p.y(), q.y()); y++)
-                            for (int z = Math.min(p.z(), q.z()); z <= Math.max(p.z(), q.z()); z++) {
-                                if ((visited++ & 4095) == 0) py.checkCancellation();
-                                Vec3i at = new Vec3i(x, y, z);
-                                if (state == null) delete(at); else put(at, state, true);
-                            }
-                    return null;
-                };
+                case "fill" -> fnFill;
                 case "clear" -> (Builtin) (a, k) -> { writable("clear"); g.blocks.clear(); g.groups.clear(); g.winners.clear(); return null; };
-                case "count", "__len__" -> (Builtin) (a, k) -> (long) g.blocks.size();
-                case "blocks", "__iter__" -> (Builtin) (a, k) -> {
-                    if (g.blocks.size() > 4_000_000) throw new IllegalArgumentException("too many blocks to list");
-                    List<Object> out = new ArrayList<>(g.blocks.size());
-                    for (var e : g.blocks.entrySet()) {
-                        Vec3i p = e.getKey();
-                        out.add(new Tuple(List.of((long) p.x(), (long) p.y(), (long) p.z(), e.getValue().state())));
-                    }
-                    return out;
-                };
-                case "positions" -> (Builtin) (a, k) -> {
-                    List<Object> out = new ArrayList<>(g.blocks.size());
-                    for (Vec3i p : g.blocks.keySet()) out.add(new Tuple(List.of((long) p.x(), (long) p.y(), (long) p.z())));
-                    return out;
-                };
+                case "count", "__len__" -> fnCount;
+                case "blocks", "__iter__" -> fnBlocks;
+                case "positions" -> fnPositions;
                 case "bounds" -> (Builtin) (a, k) -> {
                     if (g.blocks.isEmpty() && g.regions.isEmpty()) return null;
                     Box b = g.bounds();
-                    return new Tuple(List.of((long) b.min().x(), (long) b.min().y(), (long) b.min().z(),
-                            (long) b.maxExclusive().x() - 1, (long) b.maxExclusive().y() - 1, (long) b.maxExclusive().z() - 1));
+                    return Tuple.ofOwned((long) b.min().x(), (long) b.min().y(), (long) b.min().z(),
+                            (long) b.maxExclusive().x() - 1, (long) b.maxExclusive().y() - 1, (long) b.maxExclusive().z() - 1);
                 };
                 case "copy" -> (Builtin) (a, k) -> new GeoObject(copy(g), false, py,limit);
                 case "merge" -> (Builtin) (a, k) -> {
@@ -668,16 +704,11 @@ public final class PythonNode {
                 case "group" -> (Builtin) (a, k) -> {
                     Set<Vec3i> grp = g.groups.getOrDefault(PyScript.str(a.isEmpty() ? "" : a.getFirst()), Set.of());
                     List<Object> out = new ArrayList<>();
-                    for (Vec3i p : grp) if (g.blocks.containsKey(p)) out.add(new Tuple(List.of((long) p.x(), (long) p.y(), (long) p.z())));
+                    for (Vec3i p : grp) if (g.blocks.containsKey(p)) out.add(Tuple.ofOwned((long) p.x(), (long) p.y(), (long) p.z()));
                     return out;
                 };
                 case "groups" -> (Builtin) (a, k) -> new ArrayList<Object>(g.groups.keySet());
-                case "add_to_group" -> (Builtin) (a, k) -> {
-                    writable("add_to_group");
-                    if (a.size() < 4) throw new IllegalArgumentException("add_to_group(name, x, y, z)");
-                    g.groups.computeIfAbsent(PyScript.str(a.getFirst()), n -> new LinkedHashSet<>()).add(pos(a, 1, "add_to_group"));
-                    return null;
-                };
+                case "add_to_group" -> fnAddToGroup;
                 case "__contains__" -> (Builtin) (a, k) -> {
                     List<Object> xyz = new ArrayList<>();
                     for (Object o : py.iterate(a.getFirst())) xyz.add(o);

@@ -10,6 +10,7 @@ import static dev.vitruvius.editor.core.ComponentGroups.*;
 
 final class ComponentPanel {
     private static final ImString path=new ImString("Roadway/Surface",128), pattern=new ImString("*basalt*",128);
+    private static final ImString compFilter = new ImString(64);
     private static final int[] lo={0,0,0}, hi={1,1,1};
     private static int kind;
 
@@ -73,14 +74,34 @@ final class ComponentPanel {
     }
 
     static void draw(EditorSession s,Node scope,String filter){
+        if (scope instanceof AssemblyNode asm && asm.isLinked()) {
+            GroupingMode curMode = asm.groupingMode();
+            ImGui.setNextItemWidth(140 * Ui.s());
+            if (ImGui.beginCombo("Grouping##gmode", curMode.label)) {
+                for (GroupingMode m : GroupingMode.values()) {
+                    if (ImGui.selectable(m.label, m == curMode)) {
+                        asm.setGroupingMode(m);
+                        s.reloadLinks();
+                    }
+                }
+                ImGui.endCombo();
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton("Restore All##cmp")) {
+                s.actions.execute(new EditComponents(scope, n -> n.setComponentVisibility(ComponentVisibility.EMPTY)));
+            }
+            ImGui.setNextItemWidth(-1);
+            ImGui.inputTextWithHint("##cmp_search", "Search components…", compFilter);
+        }
+        String effFilter = !filter.isBlank() ? filter : compFilter.get().strip();
         if(scope instanceof ObjectNode o) rules(s,o);
         var counts=counts(s,scope);
         var collapsed=new HashSet<String>();
         var visibility=scope.componentVisibility();
         for(var e:counts.entrySet()){
             String key=e.getKey();
-            if(!key.toLowerCase(Locale.ROOT).contains(filter.toLowerCase(Locale.ROOT))) continue;
-            if (filter.isBlank() && collapsed.contains(parent(key))) {
+            if(!key.toLowerCase(Locale.ROOT).contains(effFilter.toLowerCase(Locale.ROOT))) continue;
+            if (effFilter.isBlank() && collapsed.contains(parent(key))) {
                 collapsed.add(key+"/");
                 continue;
             }
@@ -108,7 +129,7 @@ final class ComponentPanel {
                 if(!excluded.remove(key)) excluded.add(key);
             }
             ImGui.sameLine();
-            String label=(filter.isBlank()?key.substring(parent(key).length()):key)+"  "+e.getValue()[0]+" parts  "+e.getValue()[1]+(key.startsWith("Earthworks")?" boxes":" blocks");
+            String label=(effFilter.isBlank()?key.substring(parent(key).length()):key)+"  "+e.getValue()[0]+" parts  "+e.getValue()[1]+(key.startsWith("Earthworks")?" boxes":" blocks");
             if(visible) ImGui.textUnformatted(label); else ImGui.textDisabled(label);
             if(ImGui.beginPopupContextItem("layer")){
                 solo=ImGui.menuItem("Solo");
@@ -133,6 +154,17 @@ final class ComponentPanel {
             ImGui.popID();
         }
         if(counts.isEmpty()) ImGui.textDisabled("No component groups");
+        else if (ImGui.treeNode("Material Totals##cmp_mat")) {
+            int totalBlocks = 0;
+            for (var e : counts.entrySet()) {
+                if (!e.getKey().contains("/")) continue;
+                ImGui.textUnformatted(e.getKey() + ": " + e.getValue()[1]);
+                totalBlocks += e.getValue()[1];
+            }
+            ImGui.separator();
+            ImGui.textUnformatted("Total grouped: " + totalBlocks);
+            ImGui.treePop();
+        }
     }
     private static String parent(String p){return p.substring(0,p.lastIndexOf('/')+1);}
 

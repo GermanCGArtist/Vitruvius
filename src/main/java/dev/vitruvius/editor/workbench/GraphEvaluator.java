@@ -602,6 +602,10 @@ public final class GraphEvaluator {
             Object held = n.frozen && cache != null ? cache.frozen.get(id) : null;
             JsonElement signature = cache == null || held != null ? null : signature(n);
             Object value = held != null ? held : signature == null ? null : reuse(n, cache.entries.get(id), signature);
+            if (cache != null) {
+                if (value != null) cache.recordHit();
+                else cache.recordMiss();
+            }
             if (n.frozen && cache != null && held == null && value != null) cache.frozen.put(id, value);
             if (value == null) {
                 frame.deps.clear();
@@ -609,9 +613,9 @@ public final class GraphEvaluator {
                 computed.add(id);
                 if (n.frozen && cache != null) cache.frozen.put(id, value);
                 if (signature != null && !frame.opaque)
-                    cache.entries.put(id, new EvaluationCache.Entry(signature, value, List.copyOf(frame.deps),
+                    cache.putEntry(id, new EvaluationCache.Entry(signature, value, List.copyOf(frame.deps),
                             work[0] - before - frame.inputWork));
-                else if (cache != null) cache.entries.remove(id);
+                else if (cache != null) cache.removeEntry(id);
             }
             memo.put(id,value);
             stats.put(id, describe(value, ownTime(start, inputs)));
@@ -619,16 +623,16 @@ public final class GraphEvaluator {
                 images.put(id, Field.Image.sample(field, n.previewX, n.previewY, n.previewZ, n.previewSize));
             return value;
         } catch (NodeError e) {
-            if (cache != null) cache.entries.remove(id);
+            if (cache != null) cache.removeEntry(id);
             if (e.graph == graph || ownedByAncestor(e)) throw e;          // an upstream node already owns it
             throw new NodeError(graph, n, null, e.getMessage(), e);        // failed inside this nested assembly
         } catch (SocketError e) {
-            if (cache != null) cache.entries.remove(id);
+            if (cache != null) cache.removeEntry(id);
             throw new NodeError(graph, n, e.socket, e.getMessage(), e);
         } catch (CancellationException e) {
             throw e;                                                       // superseded preview, not a node failure
         } catch (RuntimeException e) {
-            if (cache != null) cache.entries.remove(id);
+            if (cache != null) cache.removeEntry(id);
             throw new NodeError(graph, n, null, Objects.toString(e.getMessage(), e.getClass().getSimpleName()), e);
         } finally {
             frames.pop();
@@ -670,13 +674,30 @@ public final class GraphEvaluator {
      * Everything compute() reads from the node itself, or null when the node must not be cached. Canvas layout
      * is left out, so moving or collapsing nodes reuses their results.
      */
+    private static final Map<String, JsonObject> BASE_SIG_CACHE = Collections.synchronizedMap(
+            new LinkedHashMap<>(64, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<String, JsonObject> eldest) {
+                    return size() > 512;
+                }
+            });
+
     private JsonElement signature(Node n) {
         if (n.parameter() && parameter != null) return null;  // its value comes from outside this graph
-        JsonObject json = AssemblyGraph.JSON.toJsonTree(n).getAsJsonObject();
-        stripLayout(json);
-        if(routeKey!=null) json.add("#route",routeKey);
-        if(slice!=null) json.add("#chunk",AssemblyGraph.JSON.toJsonTree(slice));
-        json.addProperty("#budget",limit);
+        String baseKey = n.id + "|" + n.op.name() + "|" + (n.code == null ? 0 : n.code.hashCode())
+                + "|" + Objects.hashCode(n.name) + "|" + Objects.hashCode(n.path)
+                + "|" + Objects.hashCode(n.block) + "|" + n.value + "|" + n.seed + "|" + n.bypassed;
+        JsonObject cached = n.op == Op.PYTHON && n.inputs.size() <= 8 ? BASE_SIG_CACHE.get(baseKey) : null;
+        JsonObject json;
+        if (cached != null) {
+            json = cached.deepCopy();
+        } else {
+            json = AssemblyGraph.JSON.toJsonTree(n).getAsJsonObject();
+            stripLayout(json);
+            if (n.op == Op.PYTHON && n.inputs.size() <= 8) BASE_SIG_CACHE.put(baseKey, json.deepCopy());
+        }
+        if (routeKey != null) json.add("#route", routeKey);
+        if (slice != null) json.add("#chunk", AssemblyGraph.JSON.toJsonTree(slice));
+        json.addProperty("#budget", limit);
         JsonObject upstream = new JsonObject();                // merge winners use the upstream node's name
         for (var input : n.inputs.entrySet()) {
             Node from = graph.find(input.getValue());

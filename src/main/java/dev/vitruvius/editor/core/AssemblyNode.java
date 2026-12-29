@@ -32,6 +32,7 @@ public final class AssemblyNode extends Node implements HasFront {
     private int front;
     private List<Modifier> mods = new ArrayList<>();
     private Source source = new Local();
+    private ComponentGroups.GroupingMode groupingMode = ComponentGroups.GroupingMode.AUTHORED;
     private Map<String, JsonElement> paramOverrides = new LinkedHashMap<>();
 
     public AssemblyNode(UUID id, String name) {
@@ -90,6 +91,14 @@ public final class AssemblyNode extends Node implements HasFront {
         return source instanceof Link;
     }
 
+    public ComponentGroups.GroupingMode groupingMode() {
+        return groupingMode;
+    }
+
+    public void setGroupingMode(ComponentGroups.GroupingMode mode) {
+        this.groupingMode = mode == null ? ComponentGroups.GroupingMode.AUTHORED : mode;
+    }
+
     public Map<String, JsonElement> paramOverrides() {
         return Collections.unmodifiableMap(paramOverrides);
     }
@@ -122,6 +131,7 @@ public final class AssemblyNode extends Node implements HasFront {
                 && front == o.front
                 && mods.equals(o.mods)
                 && source.equals(o.source)
+                && groupingMode == o.groupingMode
                 && paramOverrides.equals(o.paramOverrides);
     }
 }

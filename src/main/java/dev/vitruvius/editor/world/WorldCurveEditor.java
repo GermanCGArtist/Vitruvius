@@ -260,6 +260,7 @@ public final class WorldCurveEditor {
             initialRoute=new Curve.OverrideData(points,closed,false,terrain,initialRoute==null?null:initialRoute.alignment());
         }
         commit(s, false);
+        notifyDragging(s, false);
         exit();
     }
 
@@ -268,6 +269,7 @@ public final class WorldCurveEditor {
             cancelModal(s);
             return;
         }
+        notifyDragging(s, false);
         if (ownerId != null && s.scene().byId(ownerId) instanceof AssemblyNode assembly && assembly.isLinked()) {
             points.clear();
             points.addAll(originalPoints);
@@ -276,6 +278,13 @@ public final class WorldCurveEditor {
             commit(s, true);
         }
         exit();
+    }
+
+    private void notifyDragging(EditorSession s, boolean active) {
+        if (ownerId != null && s.scene().byId(ownerId) instanceof AssemblyNode assembly && assembly.isLinked()) {
+            Path target = s.linkTarget(assembly, null);
+            if (target != null) dev.vitruvius.editor.mc.LasmCache.shared().setDragging(target, assembly, active);
+        }
     }
 
     public void exit() {
@@ -453,7 +462,10 @@ public final class WorldCurveEditor {
             pendingDragIdx = -1;
             gizmoDragAxis = -1;
             dragStartHoverWorld = null;
-            if (hadDrag) s.undoStack().breakMerge();
+            if (hadDrag) {
+                notifyDragging(s, false);
+                s.undoStack().breakMerge();
+            }
             return true;
         }
         if (action != GLFW.GLFW_PRESS) return false;
@@ -468,6 +480,7 @@ public final class WorldCurveEditor {
                 pendingDragIdx = -1;
                 gizmoDragAxis = -1;
                 dragStartHoverWorld = null;
+                notifyDragging(s, false);
                 return true;
             }
             finish(s);
@@ -860,6 +873,7 @@ public final class WorldCurveEditor {
                 double sc = LiskovUiHost.scale();
                 if (dragThresholdExceeded(pressCursorX, pressCursorY, LiskovUiHost.cursorX(), LiskovUiHost.cursorY(), DRAG_THRESHOLD_PX * sc)) {
                     dragging = true;
+                    notifyDragging(s, true);
                     selectedIdx = pendingDragIdx;
                     pendingDragIdx = -1;
                 }

@@ -37,6 +37,19 @@ import java.util.UUID;
  */
 public final class WorldHandleEditor {
     public boolean enabled = true;
+    private static UUID overlayOwner;
+    private static dev.vitruvius.editor.workbench.InspectionOverlayData overlayData;
+    private static boolean showChanged, showBroken, showClearance, showLight;
+
+    public static void setInspectionOverlay(UUID owner, dev.vitruvius.editor.workbench.InspectionOverlayData data,
+                                            boolean changed, boolean broken, boolean clearance, boolean light) {
+        overlayOwner = owner;
+        overlayData = data;
+        showChanged = changed;
+        showBroken = broken;
+        showClearance = clearance;
+        showLight = light;
+    }
 
     private record ActiveHandle(Handle handle, String controlId, boolean isVector, Vec3d worldPos, Vec3d worldAxis) {}
 
@@ -138,6 +151,15 @@ public final class WorldHandleEditor {
             }
         }
 
+        // Optional inspection overlay cells
+        if (overlayData != null && a.id().equals(overlayOwner)) {
+            if (showChanged) drawCellSet(overlayData.changedAdded(), world, camera, 0x4DF0A0);
+            if (showChanged) drawCellSet(overlayData.changedModified(), world, camera, 0xFFE066);
+            if (showBroken) drawCellSet(overlayData.brokenBoundaries(), world, camera, 0xF04E4E);
+            if (showClearance) drawCellSet(overlayData.clearanceViolations(), world, camera, 0xFF9F43);
+            if (showLight) drawCellSet(overlayData.darkCells(), world, camera, 0x9F7AEA);
+        }
+
         // Interactive handles bound to root controls
         List<ActiveHandle> list = new ArrayList<>();
         for (Handle h : meta.notes().handles) {
@@ -182,6 +204,10 @@ public final class WorldHandleEditor {
         if (action == GLFW.GLFW_RELEASE && button == GLFW.GLFW_MOUSE_BUTTON_LEFT && dragIndex >= 0) {
             dragIndex = -1;
             dragText = "";
+            if (s.scene().byId(visibleFor) instanceof AssemblyNode released && released.isLinked()) {
+                java.nio.file.Path target = s.linkTarget(released, null);
+                if (target != null) LasmCache.shared().setDragging(target, released, false);
+            }
             s.undoStack().breakMerge();
             return true;
         }
@@ -198,6 +224,8 @@ public final class WorldHandleEditor {
             return true;
         }
         dragIndex = hoverIndex;
+        java.nio.file.Path target = s.linkTarget(a, null);
+        if (target != null) LasmCache.shared().setDragging(target, a, true);
         dragAnchorWorld = ah.worldPos();
         dragAxisWorld = ah.worldAxis();
         var cur = a.paramOverrides().get(ah.controlId());
@@ -314,6 +342,18 @@ public final class WorldHandleEditor {
     /** Center of the handle block where axis handles are rendered and dragged. */
     static Vec3d handleAnchorCenter(Vec3d blockPos) {
         return new Vec3d(blockPos.x() + 0.5, blockPos.y() + 0.5, blockPos.z() + 0.5);
+    }
+
+    private static void drawCellSet(java.util.Set<dev.vitruvius.editor.core.Vec3i> cells, Transform world, Vec3 camera, int rgb) {
+        int col = argb(rgb, 0.75f);
+        int drawn = 0;
+        for (var cell : cells) {
+            if (++drawn > 512) break;
+            Vec3d wp = WorldCurveEditor.localToWorld(world, Vec3d.of(cell));
+            if (camera.distanceToSqr(center(wp)) > 64 * 64) continue;
+            AABB b = new AABB(wp.x(), wp.y(), wp.z(), wp.x() + 1, wp.y() + 1, wp.z() + 1);
+            Gizmos.cuboid(b, GizmoStyle.stroke(col, 1.5f)).setAlwaysOnTop();
+        }
     }
 
     private static Vec3 center(Vec3d p) { return new Vec3(p.x() + 0.5, p.y() + 0.5, p.z() + 0.5); }

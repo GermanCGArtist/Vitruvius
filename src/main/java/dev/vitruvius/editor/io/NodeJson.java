@@ -234,6 +234,11 @@ final class NodeJson {
                 }
                 // the parts of a linked assembly come from the .lasm, never from this file
                 if (!n.isLinked()) attach(n, readNodes(kids, where + ".children", ids));
+                String gMode = f.str("groupingMode", null);
+                if (gMode != null) {
+                    try { n.setGroupingMode(dev.vitruvius.editor.core.ComponentGroups.GroupingMode.valueOf(gMode)); }
+                    catch (IllegalArgumentException ignored) {}
+                }
                 JsonObject overrides = f.object("paramOverrides");
                 if (overrides != null) {
                     Map<String, JsonElement> map = new java.util.LinkedHashMap<>();
@@ -371,6 +376,9 @@ final class NodeJson {
                 src.addProperty("type", "local");
             }
             o.add("source", src);
+            if (a.groupingMode() != dev.vitruvius.editor.core.ComponentGroups.GroupingMode.AUTHORED) {
+                o.addProperty("groupingMode", a.groupingMode().name());
+            }
             if (!a.paramOverrides().isEmpty()) {
                 JsonObject overrides = new JsonObject();
                 for (Map.Entry<String, JsonElement> e : a.paramOverrides().entrySet()) {

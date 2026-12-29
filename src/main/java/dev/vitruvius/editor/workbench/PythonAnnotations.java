@@ -101,9 +101,25 @@ final class PythonAnnotations {
     static final class CurveObject implements PyObject {
         final Curve curve;
         private final PyScript py;
+        private final Annotations notes;
+        private final Origin source;
         private Route route;
-        CurveObject(Curve curve, PyScript py) { this.curve = curve; this.py = py; }
+        CurveObject(Curve curve, PyScript py) { this(curve, py, null, null); }
+        CurveObject(Curve curve, PyScript py, Annotations notes, Origin source) {
+            this.curve = curve; this.py = py; this.notes = notes; this.source = source;
+        }
         Route route() { return route == null ? route = Route.of(curve) : route; }
+        private static Map<Object, Object> frameDict(CurveAttachment.Frame f, boolean outOfRange) {
+            Map<Object, Object> m = new LinkedHashMap<>();
+            m.put("origin", tuple(f.origin()));
+            m.put("tangent", tuple(f.tangent()));
+            m.put("right", tuple(f.right()));
+            m.put("up", tuple(f.up()));
+            m.put("station", whole(f.station()));
+            m.put("elevation", whole(f.elevation()));
+            m.put("out_of_range", outOfRange);
+            return m;
+        }
         @Override public String typeName() { return "Curve"; }
         @Override public Object attribute(String name) {
             return switch (name) {
@@ -120,11 +136,37 @@ final class PythonAnnotations {
                 case "at" -> (Builtin) (a, k) -> { var in = new Args(py, "curve.at", a, k, "distance"); return tuple(curve.at(PyScript.num(in.need("distance")))); };
                 case "trim" -> (Builtin) (a, k) -> {
                     var in = new Args(py, "curve.trim", a, k, "start", "end");
-                    return new CurveObject(curve.trim(in.number("start", 0), in.number("end", curve.length())), py);
+                    return new CurveObject(curve.trim(in.number("start", 0), in.number("end", curve.length())), py, notes, source);
+                };
+                case "frame" -> (Builtin) (a, k) -> {
+                    var in = new Args(py, "curve.frame", a, k, "station");
+                    double s = in.number("station", 0);
+                    in.done();
+                    return frameDict(CurveAttachment.frameAt(curve, s), false);
+                };
+                case "attach" -> (Builtin) (a, k) -> {
+                    var in = new Args(py, "curve.attach", a, k, "id", "station", "offset");
+                    String id = in.text("id", "attach");
+                    double station = in.number("station", 0);
+                    double offset = in.number("offset", 0);
+                    Double minOff = in.limit("min_offset");
+                    Double maxOff = in.limit("max_offset");
+                    double lateral = in.number("lateral", 0);
+                    double halfW = in.number("half_width", 0);
+                    double clearance = in.number("clearance", 0);
+                    String param = in.text("parameter", null);
+                    in.done();
+                    var att = new CurveAttachment.Attachment(id, curve, station, offset, minOff, maxOff, lateral, halfW, clearance, param);
+                    if (notes != null) {
+                        notes.add(att.toHandle(source));
+                        notes.add(att.spanGuide(source));
+                        for (Diagnostic d : CurveAttachment.validateSweep(List.of(att), null, null, source)) notes.add(d);
+                    }
+                    return frameDict(att.frame(), att.outOfRange());
                 };
                 case "count", "__len__" -> (Builtin) (a, k) -> (long) route().points.size();
                 default -> throw new IllegalArgumentException("Curve has no attribute '" + name
-                        + "'. It has points, ids, segments, cells, owners, distances, repeated, path, length, closed, at(d), trim(start, end)");
+                        + "'. It has points, ids, segments, cells, owners, distances, repeated, path, length, closed, at(d), trim(start, end), frame(station), attach(...)");
             };
         }
     }
@@ -478,6 +520,25 @@ final class PythonAnnotations {
                     var found = RouteValidator.check(Route.of(c), new RouteValidator.Rules(checks, minimum, clearance, Severity.ERROR), source);
                     found.forEach(notes::add);
                     return found.stream().noneMatch(d -> d.severity() == Severity.ERROR);
+                };
+                case "sweep" -> (Builtin) (a, k) -> {
+                    var in = args(name, a, k, "curve", "station", "half_width");
+                    Curve c = curve(in, "curve", curve1);
+                    if (c == null) throw new IllegalArgumentException("validation.sweep() needs a curve");
+                    double station = in.number("station", 0);
+                    double offset = in.number("offset", 0);
+                    Double minOff = in.limit("min_offset");
+                    Double maxOff = in.limit("max_offset");
+                    double lateral = in.number("lateral", 0);
+                    double halfW = in.number("half_width", 0);
+                    double clearance = in.number("clearance", 0);
+                    String param = in.text("parameter", null);
+                    String id = in.text("id", "sweep");
+                    in.done();
+                    var att = new CurveAttachment.Attachment(id, c, station, offset, minOff, maxOff, lateral, halfW, clearance, param);
+                    var found = CurveAttachment.validateSweep(List.of(att), null, null, source);
+                    found.forEach(notes::add);
+                    return found.stream().noneMatch(Diagnostic::blocks);
                 };
                 case "is_valid" -> (Builtin) (a, k) -> notes.diagnostics.stream().noneMatch(d -> d.severity() == Severity.ERROR);
                 case "count" -> (Builtin) (a, k) -> (long) notes.diagnostics.size();

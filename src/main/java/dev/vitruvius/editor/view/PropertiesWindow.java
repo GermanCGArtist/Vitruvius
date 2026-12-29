@@ -812,12 +812,23 @@ public final class PropertiesWindow {
         for (var gn : ungrouped) drawAssemblyParameter(s, a, lasm, gn, readouts, effective);
         for (var entry : folders.entrySet()) {
             String folder = entry.getKey();
-            boolean open = ImGui.collapsingHeader(folder + "##hda_folder_" + a.id() + "_" + folder,
-                    imgui.flag.ImGuiTreeNodeFlags.DefaultOpen);
+            String folderKey = "hda_folder_" + a.id() + "_" + folder;
+            boolean open = !COLLAPSED.contains(folderKey);
             boolean folderModified = entry.getValue().stream().anyMatch(gn -> a.paramOverrides().containsKey(gn.id));
-            if (folderModified) {
-                ImGui.sameLine(Math.max(80f, ImGui.getContentRegionMaxX() - 56 * Ui.s()));
-                if (ImGui.smallButton("Reset##fld_" + a.id() + "_" + folder)) {
+            float availW = ImGui.getContentRegionAvailX();
+            float rowH = ImGui.getFrameHeight();
+            float resetW = 50f * Ui.s();
+            float gap = 4f * Ui.s();
+            var layout = FolderHeaderLayout.compute(ImGui.getCursorScreenPosX(), ImGui.getCursorScreenPosY(),
+                    availW, rowH, resetW, gap, folderModified);
+            if (ImGui.button((open ? "▼ " : "▶ ") + folder + "##hdr_" + folderKey, layout.headerRect().w(), rowH)) {
+                if (open) COLLAPSED.add(folderKey);
+                else COLLAPSED.remove(folderKey);
+                open = !open;
+            }
+            if (folderModified && layout.resetRect() != null) {
+                ImGui.sameLine(0, gap);
+                if (ImGui.button("Reset##fld_" + folderKey, layout.resetRect().w(), rowH)) {
                     var nextOv = new java.util.LinkedHashMap<>(a.paramOverrides());
                     for (var gn : entry.getValue()) nextOv.remove(gn.id);
                     s.actions.execute(new dev.vitruvius.editor.ops.EditAssemblyAsset(a, (AssemblyNode.Link) a.source(), nextOv));
@@ -826,6 +837,58 @@ public final class PropertiesWindow {
             }
             if (open) {
                 for (var gn : entry.getValue()) drawAssemblyParameter(s, a, lasm, gn, readouts, effective);
+            }
+        }
+        drawInspectionAndPosesSection(s, a, file, lasm);
+    }
+
+    private static boolean overlayChanged, overlayBroken, overlayClearance, overlayLight;
+    private static final java.util.List<dev.vitruvius.editor.workbench.InspectionOverlayData.SavedPose> savedPoses = new java.util.ArrayList<>();
+    private static final ImString POSE_NAME = new ImString("Pose 1", 48);
+    private static dev.vitruvius.editor.workbench.GraphEvaluator.Geometry inspectionBaseline;
+    private static dev.vitruvius.editor.workbench.InspectionOverlayData inspectionData;
+
+    private static void drawInspectionAndPosesSection(
+            EditorSession s, AssemblyNode a, java.nio.file.Path file, dev.vitruvius.editor.io.AssemblyIo.Lasm lasm) {
+        if (!ImGui.collapsingHeader("Inspection & Test Poses##insp_" + a.id())) return;
+        boolean changed = ImGui.checkbox("Changed blocks##ov_chg", overlayChanged);
+        if (changed) overlayChanged = !overlayChanged;
+        ImGui.sameLine();
+        if (ImGui.checkbox("Broken boundaries##ov_brk", overlayBroken)) overlayBroken = !overlayBroken;
+        if (ImGui.checkbox("Clearance (<3)##ov_clr", overlayClearance)) overlayClearance = !overlayClearance;
+        ImGui.sameLine();
+        if (ImGui.checkbox("Light coverage##ov_lgt", overlayLight)) overlayLight = !overlayLight;
+        if (overlayLight) {
+            Ui.colored(0xFFB020, dev.vitruvius.editor.workbench.InspectionOverlayData.LIGHT_ESTIMATE_LABEL);
+        }
+        if (ImGui.smallButton("Compare / Refresh") && file != null && lasm.graph != null) {
+            var cur = new dev.vitruvius.editor.workbench.GraphEvaluator(lasm.graph,
+                    new dev.vitruvius.editor.workbench.WorkbenchFiles(file.getParent()), a.paramOverrides())
+                    .geometry(lasm.graph.output);
+            inspectionData = dev.vitruvius.editor.workbench.InspectionOverlayData.compute(cur, inspectionBaseline, 3, 7);
+            dev.vitruvius.editor.world.WorldHandleEditor.setInspectionOverlay(a.id(), inspectionData,
+                    overlayChanged, overlayBroken, overlayClearance, overlayLight);
+        }
+        ImGui.sameLine();
+        if (ImGui.smallButton("Set Baseline") && file != null && lasm.graph != null) {
+            inspectionBaseline = new dev.vitruvius.editor.workbench.GraphEvaluator(lasm.graph,
+                    new dev.vitruvius.editor.workbench.WorkbenchFiles(file.getParent()), a.paramOverrides())
+                    .geometry(lasm.graph.output);
+        }
+        if (inspectionData != null) Ui.smallDim(inspectionData.comparisonSummary());
+        ImGui.separator();
+        ImGui.setNextItemWidth(140 * Ui.s());
+        ImGui.inputText("##pose_name", POSE_NAME);
+        ImGui.sameLine();
+        if (ImGui.smallButton("Save Pose") && !POSE_NAME.get().isBlank()) {
+            savedPoses.add(new dev.vitruvius.editor.workbench.InspectionOverlayData.SavedPose(
+                    POSE_NAME.get().strip(), a.paramOverrides()));
+        }
+        for (int i = 0; i < savedPoses.size(); i++) {
+            var pose = savedPoses.get(i);
+            if (ImGui.smallButton("Apply " + pose.name() + "##pose_" + i)) {
+                s.actions.execute(new dev.vitruvius.editor.ops.EditAssemblyAsset(
+                        a, (AssemblyNode.Link) a.source(), pose.overrides()));
             }
         }
     }
@@ -972,7 +1035,14 @@ public final class PropertiesWindow {
     }
 
     private static void commitDrag(EditorSession s, AssemblyNode a, String key, String id, int frame, com.google.gson.JsonElement edit) {
-        var result = drag.update(id,frame,edit,ImGui.isItemActive(),ImGui.isItemDeactivatedAfterEdit());
+        boolean active = ImGui.isItemActive();
+        boolean done = ImGui.isItemDeactivatedAfterEdit();
+        java.nio.file.Path target = s.linkTarget(a, null);
+        if (target != null) {
+            if (active) dev.vitruvius.editor.mc.LasmCache.shared().setDragging(target, a, true);
+            else if (done || ImGui.isItemDeactivated()) dev.vitruvius.editor.mc.LasmCache.shared().setDragging(target, a, false);
+        }
+        var result = drag.update(id,frame,edit,active,done);
         if (result != null && !result.equals(a.paramOverrides().get(key))) {
             s.undoStack().breakMerge();
             s.setAssetControl(a,key,result);

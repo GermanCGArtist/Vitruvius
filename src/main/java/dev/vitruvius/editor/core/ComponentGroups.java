@@ -4,6 +4,29 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 public final class ComponentGroups {
+    /** How procedural assembly output blocks are partitioned into scene component parts. */
+    public enum GroupingMode {
+        AUTHORED("Authored"),
+        BLOCK_ID("Block ID"),
+        FULL_STATE("Full State");
+
+        public final String label;
+        GroupingMode(String label) { this.label = label; }
+    }
+
+    /** Counts blocks by stripped block ID across a procedural geometry output. */
+    public static Map<String, Integer> materialTotals(dev.vitruvius.editor.workbench.GraphEvaluator.Geometry geo) {
+        Map<String, Integer> totals = new TreeMap<>();
+        if (geo == null) return totals;
+        for (var cell : geo.blocks.values()) {
+            String state = cell.state();
+            int br = state.indexOf('[');
+            String id = br >= 0 ? state.substring(0, br) : state;
+            totals.merge(id, 1, Integer::sum);
+        }
+        return totals;
+    }
+
     public record ComponentVisibility(Set<String> hidden,Set<String> shown,Set<String> excluded){
         public static final ComponentVisibility EMPTY=new ComponentVisibility(Set.of(),Set.of(),Set.of());
         public ComponentVisibility {

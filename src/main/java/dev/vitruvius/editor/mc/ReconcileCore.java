@@ -239,6 +239,11 @@ public final class ReconcileCore {
 
     /** Removes the placements of a project that is being closed (the ids of its linked parts go on the next call). */
     public void release(ProjectNode p) {
+        if (p != null && p.path() != null && !p.path().isBlank()) {
+            try {
+                lasms.cancelForBase(Path.of(p.path()));
+            } catch (RuntimeException ignored) {}
+        }
         for (Node n : p.subtree()) {
             if (!(n instanceof ObjectNode o)) continue;
             for (String id : o.placementIds().values()) {
