@@ -64,8 +64,12 @@ public final class ThumbnailCache {
         }
     }
 
+    private static final long KEY_TTL_NS = 2_000_000_000L;
+    private record CachedKey(String key, long checkedNs) {}
+
     private final Path cacheDir;
     private final Map<String, Entry> entries = new LinkedHashMap<>();
+    private final Map<Path, CachedKey> keyCache = new java.util.HashMap<>();
     private final ExecutorService pool = Executors.newFixedThreadPool(2, r -> {
         Thread t = new Thread(r, "Vitruvius thumbnails");
         t.setDaemon(true);
@@ -79,11 +83,21 @@ public final class ThumbnailCache {
 
     /** The entry of a file (made on first ask; the work starts in the background). Null when the file is gone. */
     public synchronized Entry get(Path file) {
+        if (file == null) return null;
+        long now = System.nanoTime();
         String key;
-        try {
-            key = ThumbFile.key(file);
-        } catch (Exception e) {
-            return null;
+        CachedKey ck = keyCache.get(file);
+        if (ck != null && (now - ck.checkedNs()) < KEY_TTL_NS) {
+            key = ck.key();
+        } else {
+            try {
+                key = ThumbFile.key(file);
+            } catch (Exception e) {
+                keyCache.remove(file);
+                return null;
+            }
+            if (keyCache.size() > 4096) keyCache.clear();
+            keyCache.put(file, new CachedKey(key, now));
         }
         Entry e = entries.get(key);
         if (e != null) return e;
@@ -226,6 +240,7 @@ public final class ThumbnailCache {
     /** Frees every texture (leaving the editor keeps the cache files). */
     public synchronized void dispose() {
         for (Entry e : entries.values()) release(e);
+        keyCache.clear();
     }
 
     static int abgr(int argb) {

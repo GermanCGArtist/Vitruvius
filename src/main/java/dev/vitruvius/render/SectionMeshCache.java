@@ -98,6 +98,7 @@ public final class SectionMeshCache {
     public static final class GpuSection implements AutoCloseable {
         public final long key;
         public final int sx, sy, sz;
+        public final net.minecraft.world.phys.AABB bounds;
         public GpuLayer solid;
         public GpuLayer cutout;
         public GpuLayer translucent;
@@ -115,6 +116,10 @@ public final class SectionMeshCache {
             this.sx = sx;
             this.sy = sy;
             this.sz = sz;
+            double x0 = sx << 4;
+            double y0 = sy << 4;
+            double z0 = sz << 4;
+            this.bounds = new net.minecraft.world.phys.AABB(x0, y0, z0, x0 + 16.0, y0 + 16.0, z0 + 16.0);
         }
 
         public boolean hasBlocks() {

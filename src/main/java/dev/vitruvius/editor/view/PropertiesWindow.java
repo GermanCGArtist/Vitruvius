@@ -561,9 +561,11 @@ public final class PropertiesWindow {
     // A cached definition is read-only. Socket wiring changes only when it is reloaded.
     private static final java.util.Map<String,dev.vitruvius.editor.workbench.PythonNode.Param> controls =
             new java.util.HashMap<>();
+    private static final long LASM_STAT_TTL_NS = 1_000_000_000L;
     private static java.nio.file.Path cachedLasmPath;
     private static long cachedLasmMtime;
     private static long cachedLasmSize;
+    private static long cachedLasmCheckedNs;
     private static dev.vitruvius.editor.io.AssemblyIo.Lasm cachedLasm;
     private static UUID cachedReadoutNode;
     private static java.nio.file.Path cachedReadoutPath;
@@ -590,10 +592,16 @@ public final class PropertiesWindow {
     };
 
     private static dev.vitruvius.editor.io.AssemblyIo.Lasm cachedLasm(java.nio.file.Path file) {
-        if (file == null || !java.nio.file.Files.isRegularFile(file)) return null;
+        if (file == null) return null;
+        long now = System.nanoTime();
+        if (cachedLasm != null && file.equals(cachedLasmPath) && (now - cachedLasmCheckedNs) < LASM_STAT_TTL_NS) {
+            return cachedLasm;
+        }
+        if (!java.nio.file.Files.isRegularFile(file)) return null;
         try {
             long mtime = java.nio.file.Files.getLastModifiedTime(file).toMillis();
             long size = java.nio.file.Files.size(file);
+            cachedLasmCheckedNs = now;
             if (file.equals(cachedLasmPath) && mtime == cachedLasmMtime && size == cachedLasmSize && cachedLasm != null) return cachedLasm;
             cachedLasm = dev.vitruvius.editor.io.AssemblyIo.read(file);
             controls.clear();
@@ -608,6 +616,7 @@ public final class PropertiesWindow {
 
     private static void invalidateCachedLasm() {
         cachedLasmPath = null;
+        cachedLasmCheckedNs = 0L;
         cachedLasm = null;
         cachedReadoutNode = null;
     }

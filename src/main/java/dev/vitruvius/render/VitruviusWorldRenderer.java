@@ -352,7 +352,7 @@ public final class VitruviusWorldRenderer {
         float alpha = ghostAlpha;
         boolean ghosted = usesGhostTint(alpha);
 
-        List<DrawItem> solids = new ArrayList<>();
+        List<DrawItem> solids = new ArrayList<>(Math.min(cachedSections, 512));
         List<DrawItem> cutouts = new ArrayList<>();
         List<DrawItem> translucents = new ArrayList<>();
         List<DrawItem> ghostBlocks = new ArrayList<>();
@@ -365,7 +365,7 @@ public final class VitruviusWorldRenderer {
         if (renderScene) {
             ChunkHandoff handoff = chunkHandoff(mc, camPos);
             record VisibleSection(SectionMeshCache.GpuSection sec, double distSq, float ox, float oy, float oz) {}
-            List<VisibleSection> visible = new ArrayList<>();
+            List<VisibleSection> visible = new ArrayList<>(Math.min(cachedSections, 1024));
 
             for (SectionMeshCache.GpuSection sec : CACHE.sections()) {
                 boolean wantBlocks = sec.hasBlocks() || !sec.signs.isEmpty();
@@ -395,7 +395,12 @@ public final class VitruviusWorldRenderer {
             }
             drawnSections = visible.size();
 
-            visible.sort((a, b) -> Double.compare(b.distSq(), a.distSq()));
+            // Back-to-front for translucent ghost blending; front-to-back for opaque early-Z rejection.
+            if (ghosted) {
+                visible.sort((a, b) -> Double.compare(b.distSq(), a.distSq()));
+            } else {
+                visible.sort((a, b) -> Double.compare(a.distSq(), b.distSq()));
+            }
 
             for (VisibleSection vs : visible) {
                 SectionMeshCache.GpuSection sec = vs.sec();
@@ -909,10 +914,7 @@ public final class VitruviusWorldRenderer {
     }
 
     private static boolean isInFrustum(net.minecraft.client.renderer.culling.Frustum frustum, SectionMeshCache.GpuSection sec) {
-        double x0 = sec.sx << 4;
-        double y0 = sec.sy << 4;
-        double z0 = sec.sz << 4;
-        return frustum.isVisible(new AABB(x0, y0, z0, x0 + 16.0, y0 + 16.0, z0 + 16.0));
+        return frustum.isVisible(sec.bounds);
     }
 
     private static void onBeforeGizmos(LevelRenderContext ctx) {
