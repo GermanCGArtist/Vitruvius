@@ -25,10 +25,28 @@ public final class SceneOutput {
     public static final class Blocked extends IOException {
         Blocked(String why) { super(why); }
     }
-    /** Stops geometry with blocking validation problems on its way into the world or a file. */
+    /** Stops geometry with blocking validation problems or draft previews on its way into the world or a file. */
     static void requirePlaceable(GraphEvaluator.Geometry geometry) throws Blocked {
+        if (geometry != null && geometry.isDraft()) {
+            throw new Blocked("Draft preview geometry cannot be exported or saved as final");
+        }
         String why = Diagnostic.blockReason(geometry);
         if (why != null) throw new Blocked(why);
+    }
+
+    /** Hard guard ensuring a detailed evaluation result is full-detail and free of blocking diagnostics before export/save. */
+    public static void requireExportable(DetailedResult detailed) throws Blocked {
+        if (detailed == null) throw new Blocked("No evaluation result");
+        if (detailed.draft()) {
+            throw new Blocked("Draft preview geometry cannot be exported or saved as final");
+        }
+        if (detailed.result() != null && detailed.result().notes() != null) {
+            var blocking = detailed.result().notes().diagnostics.stream().filter(Diagnostic::blocks).toList();
+            if (!blocking.isEmpty()) {
+                throw new Blocked((blocking.size() == 1 ? "1 blocking problem: " : blocking.size() + " blocking problems, first: ")
+                        + blocking.getFirst().text());
+            }
+        }
     }
 
     /**
@@ -59,6 +77,44 @@ public final class SceneOutput {
             Annotations notes,
             dev.vitruvius.editor.core.Box bounds
     ) {}
+
+    /** Extended evaluation result carrying generation, draft flag, component fingerprints, in-memory schematics, and telemetry. */
+    public record DetailedResult(
+            Result result,
+            long generation,
+            boolean draft,
+            Map<String, String> componentFingerprints,
+            Map<String, Schematic> componentSchematics,
+            EvaluationTelemetry.Snapshot telemetry
+    ) {
+        public DetailedResult {
+            componentFingerprints = componentFingerprints == null || componentFingerprints.isEmpty()
+                    ? Map.of() : Map.copyOf(componentFingerprints);
+            componentSchematics = componentSchematics == null || componentSchematics.isEmpty()
+                    ? Map.of() : Map.copyOf(componentSchematics);
+        }
+
+        public boolean isExportable() {
+            if (draft) return false;
+            if (result == null || result.notes() == null) return true;
+            return result.notes().diagnostics.stream().noneMatch(Diagnostic::blocks);
+        }
+    }
+
+    /** Result of splitting evaluated geometry into per-component scene parts with content fingerprints. */
+    public record SplitResult(
+            List<ObjectNode> parts,
+            Map<String, String> fingerprints,
+            Map<String, Schematic> schematics,
+            int diskWrites,
+            int skippedDiskWrites
+    ) {
+        public SplitResult {
+            parts = List.copyOf(parts);
+            fingerprints = fingerprints == null || fingerprints.isEmpty() ? Map.of() : Map.copyOf(fingerprints);
+            schematics = schematics == null || schematics.isEmpty() ? Map.of() : Map.copyOf(schematics);
+        }
+    }
 
     public static List<Node> parts(Path file, Path base, AssemblyIo.Lasm assembly,
                                    Map<String, JsonElement> overrides) throws IOException {
@@ -97,50 +153,89 @@ public final class SceneOutput {
 
     public static Result evaluate(Path file,Path base,AssemblyIo.Lasm assembly,Map<String,JsonElement> overrides,
                                   AlignmentChunker.Slice slice,String slot,OutputFiles files) throws IOException {
-        ProceduralAssets.validateSources(assembly, file.getParent());
-        var sources = new WorkbenchFiles(file.getParent());
-        long start = System.nanoTime();
-        var result = new GraphEvaluator(assembly.graph, sources, overrides,slice==null?GraphEvaluator.LIMIT:16_000_000).slice(slice)
-                .cancelWhen(Thread.currentThread()::isInterrupted).geometry(assembly.graph.output);
-        long evalNanos = System.nanoTime() - start;
-        requirePlaceable(result);
-        String scope=file.toAbsolutePath()+"#"+(slice==null?"full":slice.index());
-        List<Node> parts = new ArrayList<>();
-        var roles=new TreeMap<String,List<GraphEvaluator.Region>>();
-        for(var region:result.regions){
-            var role=region.metadata().get("role");
-            roles.computeIfAbsent(role==null?"CUSTOM":role.getAsString(),k->new ArrayList<>()).add(region);
+        return evaluateDetailed(file, base, assembly, overrides, slice, slot, files, EvaluationOptions.defaults()).result();
+    }
+
+    /**
+     * Evaluates an assembly using {@link EvaluationOptions} (generation ID, cancellation token, bounded cache,
+     * lightweight non-exportable draft mode, optional zero-disk in-memory schematics, fingerprint reuse, telemetry).
+     */
+    public static DetailedResult evaluateDetailed(
+            Path file,
+            Path base,
+            AssemblyIo.Lasm assembly,
+            Map<String, JsonElement> overrides,
+            AlignmentChunker.Slice slice,
+            String slot,
+            OutputFiles files,
+            EvaluationOptions options) throws IOException {
+        EvaluationOptions opts = options == null ? EvaluationOptions.defaults() : options;
+        if (opts.isCancelled()) {
+            if (opts.telemetry() != null) opts.telemetry().recordCancellation();
+            throw new java.util.concurrent.CancellationException("Evaluation cancelled");
         }
-        for(var entry:roles.entrySet()){
-            var path="Earthworks/"+entry.getKey();
-            var heavy = new ExternalNode(stable(scope,path), assembly.name + " "+path, "heavymatica:heavymatic");
+        EvaluationOptions effectiveOpts = opts.withCancelled(() -> opts.isCancelled() || Thread.currentThread().isInterrupted());
+        Path fileParent = file != null ? file.getParent() : null;
+        if (fileParent != null) ProceduralAssets.validateSources(assembly, fileParent);
+        GraphEvaluator.Sources sources = fileParent != null ? new WorkbenchFiles(fileParent) : path -> {
+            throw new IllegalArgumentException("No base directory for source: " + path);
+        };
+        long start = System.nanoTime();
+        var result = new GraphEvaluator(assembly.graph, sources, overrides, slice == null ? GraphEvaluator.LIMIT : 16_000_000)
+                .slice(slice)
+                .options(effectiveOpts)
+                .geometry(assembly.graph.output);
+        long evalNanos = System.nanoTime() - start;
+        if (effectiveOpts.telemetry() != null && effectiveOpts.telemetry().evalNanos() == 0L) {
+            effectiveOpts.telemetry().addEvalNanos(evalNanos);
+        }
+        boolean isDraft = effectiveOpts.draft() || result.isDraft();
+        if (!isDraft) requirePlaceable(result);
+        String scope = (file != null ? file.toAbsolutePath() : assembly.name) + "#" + (slice == null ? "full" : slice.index());
+        List<Node> parts = new ArrayList<>();
+        var roles = new TreeMap<String, List<GraphEvaluator.Region>>();
+        for (var region : result.regions) {
+            var role = region.metadata().get("role");
+            roles.computeIfAbsent(role == null ? "CUSTOM" : role.getAsString(), k -> new ArrayList<>()).add(region);
+        }
+        for (var entry : roles.entrySet()) {
+            var path = "Earthworks/" + entry.getKey();
+            var heavy = new ExternalNode(stable(scope, path), assembly.name + " " + path, "heavymatica:heavymatic");
             var spec = new GraphEvaluator.Geometry();
             spec.regions.addAll(entry.getValue());
-            heavy.setComponent(path,spec.regions.size());
-            var mode=CutawayMode.WIREFRAME;
-            var control=assembly.graph.nodes.stream().filter(n->"Cutaway_Mode".equals(n.name)).findFirst();
-            String cutKey=control.map(n->n.id).orElse("Cutaway_Mode");
-            var setting=overrides==null?null:overrides.getOrDefault(cutKey,overrides.get("Cutaway_Mode"));
-            if(setting!=null || control.isPresent()){
-                var value=setting==null?Long.toString(Math.round(control.get().value)):setting.getAsString();
-                try { mode=CutawayMode.valueOf(value); }
-                catch(IllegalArgumentException ignored){
-                    mode=switch(value){case "0" -> CutawayMode.ON; case "1" -> CutawayMode.CUTAWAY_ONLY;
-                        case "3" -> CutawayMode.OFF; default -> CutawayMode.WIREFRAME;};
+            heavy.setComponent(path, spec.regions.size());
+            var mode = CutawayMode.WIREFRAME;
+            var control = assembly.graph.nodes.stream().filter(n -> "Cutaway_Mode".equals(n.name)).findFirst();
+            String cutKey = control.map(n -> n.id).orElse("Cutaway_Mode");
+            var setting = overrides == null ? null : overrides.getOrDefault(cutKey, overrides.get("Cutaway_Mode"));
+            if (setting != null || control.isPresent()) {
+                var value = setting == null ? Long.toString(Math.round(control.get().value)) : setting.getAsString();
+                try { mode = CutawayMode.valueOf(value); }
+                catch (IllegalArgumentException ignored) {
+                    mode = switch (value) {
+                        case "0" -> CutawayMode.ON;
+                        case "1" -> CutawayMode.CUTAWAY_ONLY;
+                        case "3" -> CutawayMode.OFF;
+                        default -> CutawayMode.WIREFRAME;
+                    };
                 }
             }
-            heavy.data().addProperty("cutaway",mode.name());
-            var regionBounds=spec.regions.getFirst().box();
-            for(var region:spec.regions) regionBounds=regionBounds.union(region.box());
+            heavy.data().addProperty("cutaway", mode.name());
+            if (isDraft) heavy.extra().addProperty("draft", true);
+            var regionBounds = spec.regions.getFirst().box();
+            for (var region : spec.regions) regionBounds = regionBounds.union(region.box());
             heavy.data().addProperty("spec", WorkbenchFiles.regionsJson(spec, assembly.name, regionBounds.min()));
             heavy.setTransform(Transform.IDENTITY.withPos(regionBounds.min()));
             parts.add(heavy);
         }
-        parts.addAll(splitBlocks(result,base,assembly.name,scope,slot,files));
+        SplitResult split = splitBlocks(result, base, assembly.name, scope, slot, files, effectiveOpts.withDraft(isDraft));
+        parts.addAll(split.parts());
         Annotations notes = new Annotations();
         notes.addAll(result.notes, Placement.IDENTITY);
-        return new Result(List.copyOf(parts), result.blocks.size(), result.regions.size(),
+        Result summary = new Result(List.copyOf(parts), result.blocks.size(), result.regions.size(),
                 evalNanos, notes, result.bounds());
+        EvaluationTelemetry.Snapshot snap = effectiveOpts.telemetry() != null ? effectiveOpts.telemetry().snapshot() : null;
+        return new DetailedResult(summary, effectiveOpts.generation(), isDraft, split.fingerprints(), split.schematics(), snap);
     }
 
     private static UUID stable(String scope,String group){
@@ -179,41 +274,186 @@ public final class SceneOutput {
     /** First group owns overlapping positions. Keep the existing single part for ungrouped graphs. */
     public static List<ObjectNode> splitBlocks(GraphEvaluator.Geometry result,Path base,String name,String scope) throws IOException {
         try (var files = new OutputFiles()) {
-            var parts = splitBlocks(result,base,name,scope,"",files);
+            var split = splitBlocks(result,base,name,scope,"",files,EvaluationOptions.defaults());
             files.publish();
-            return parts;
+            return split.parts();
         }
     }
 
-    private static List<ObjectNode> splitBlocks(GraphEvaluator.Geometry result,Path base,String name,String scope,
-                                                 String slot,OutputFiles files) throws IOException {
-        var primary=new HashMap<dev.vitruvius.editor.core.Vec3i,String>();
+    public static SplitResult splitBlocks(
+            GraphEvaluator.Geometry result,
+            Path base,
+            String name,
+            String scope,
+            String slot,
+            OutputFiles files,
+            EvaluationOptions options) throws IOException {
+        EvaluationOptions opts = options == null ? EvaluationOptions.defaults() : options;
+        long splitStart = System.nanoTime();
+        var cancel = opts.cancelled();
+        var telemetry = opts.telemetry();
+        boolean isDraft = opts.draft() || result.isDraft();
+        boolean writeDisk = opts.writeDisk() && base != null;
+        if (cancel.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+            if (telemetry != null) telemetry.recordCancellation();
+            throw new java.util.concurrent.CancellationException("Split cancelled");
+        }
+        var primary = new HashMap<dev.vitruvius.editor.core.Vec3i, String>(Math.max(16, (int) (result.blocks.size() * 4L / 3L) + 1));
+        int visited = 0;
         // Prefer hierarchical component tags over legacy selection/weathering groups.
-        for(boolean hierarchical:new boolean[]{true,false})
-            result.groups.forEach((path,members)->{
-                if(path.contains("/")==hierarchical) members.forEach(p->primary.putIfAbsent(p,path));
-            });
-        var groups=new TreeMap<String,GraphEvaluator.Geometry>();
-        result.blocks.forEach((p,cell)->groups.computeIfAbsent(primary.getOrDefault(p,primary.isEmpty()?"":"Other"),
-            k->new GraphEvaluator.Geometry()).blocks.put(p,cell));
-        var parts=new ArrayList<ObjectNode>();
-        for(var entry:groups.entrySet()){
-            var path=entry.getKey();
-            var geo=entry.getValue();
-            var origin=geo.bounds().min();
-            var local=new GraphEvaluator.Geometry();
-            geo.blocks.forEach((p,b)->local.blocks.put(p.sub(origin),b));
-            Path output=base.resolve(".cache/assemblies/"+stable(scope+slot,path)+".litematic");
-            java.nio.file.Files.createDirectories(output.getParent());
-            if(Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
-            var schematic=WorkbenchFiles.toSchematic(local,name,"Vitruvius");
-            dev.vitruvius.schematic.SchematicIo.writeLitematic(schematic,files.stage(output,schematic));
-            var part=new ObjectNode(stable(scope,path),path.isEmpty()?name:name+" "+path);
-            if(!path.isEmpty()) part.setComponent(path,geo.blocks.size());
-            part.setFile(base.relativize(output).toString().replace('\\','/'));
+        for (boolean hierarchical : new boolean[]{true, false}) {
+            for (var g : result.groups.entrySet()) {
+                String path = g.getKey();
+                if (path.contains("/") != hierarchical) continue;
+                for (var p : g.getValue()) {
+                    if ((visited++ & 4095) == 0 && (cancel.getAsBoolean() || Thread.currentThread().isInterrupted())) {
+                        if (telemetry != null) telemetry.recordCancellation();
+                        throw new java.util.concurrent.CancellationException("Split cancelled");
+                    }
+                    primary.putIfAbsent(p, path);
+                }
+            }
+        }
+        var groups = new TreeMap<String, GraphEvaluator.Geometry>();
+        for (var entry : result.blocks.entrySet()) {
+            if ((visited++ & 4095) == 0 && (cancel.getAsBoolean() || Thread.currentThread().isInterrupted())) {
+                if (telemetry != null) telemetry.recordCancellation();
+                throw new java.util.concurrent.CancellationException("Split cancelled");
+            }
+            var p = entry.getKey();
+            var key = primary.getOrDefault(p, primary.isEmpty() ? "" : "Other");
+            groups.computeIfAbsent(key, k -> new GraphEvaluator.Geometry()).blocks.put(p, entry.getValue());
+        }
+        var parts = new ArrayList<ObjectNode>(groups.size());
+        var fingerprints = new LinkedHashMap<String, String>(groups.size());
+        var schematics = new LinkedHashMap<String, Schematic>(groups.size());
+        int diskWrites = 0;
+        int skippedDiskWrites = 0;
+        var prevFingerprints = opts.previousFingerprints();
+        for (var entry : groups.entrySet()) {
+            if (cancel.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+                if (telemetry != null) telemetry.recordCancellation();
+                throw new java.util.concurrent.CancellationException("Split cancelled");
+            }
+            var path = entry.getKey();
+            var geo = entry.getValue();
+            var fpInfo = fingerprintAndBounds(path, geo, cancel, telemetry);
+            var bounds = fpInfo.bounds();
+            var origin = bounds.min();
+            var fp = fpInfo.fingerprint();
+            fingerprints.put(path, fp);
+
+            Path output = base != null ? base.resolve(".cache/assemblies/" + stable(scope + slot, path) + ".litematic") : null;
+            String prevFp = prevFingerprints.get(path);
+            boolean unchanged = fp.equals(prevFp) && (!writeDisk || (output != null && java.nio.file.Files.isRegularFile(output)));
+
+            var part = new ObjectNode(stable(scope, path), path.isEmpty() ? name : name + " " + path);
+            if (!path.isEmpty()) part.setComponent(path, geo.blocks.size());
+            if (output != null && base != null) part.setFile(base.relativize(output).toString().replace('\\', '/'));
             part.setTransform(Transform.IDENTITY.withPos(origin));
+            part.extra().addProperty("fingerprint", fp);
+            if (isDraft) part.extra().addProperty("draft", true);
+            if (!writeDisk) part.extra().addProperty("inMemory", true);
+
+            if (unchanged) {
+                skippedDiskWrites++;
+                if (telemetry != null) telemetry.recordSkippedDiskWrite();
+            } else {
+                var schematic = WorkbenchFiles.toSchematic(geo, name, "Vitruvius", origin, bounds,
+                        () -> cancel.getAsBoolean() || Thread.currentThread().isInterrupted());
+                schematics.put(path, schematic);
+                if (writeDisk && output != null && files != null) {
+                    long writeStart = System.nanoTime();
+                    java.nio.file.Files.createDirectories(output.getParent());
+                    if (cancel.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+                        if (telemetry != null) telemetry.recordCancellation();
+                        throw new java.util.concurrent.CancellationException("Split cancelled");
+                    }
+                    dev.vitruvius.schematic.SchematicIo.writeLitematic(schematic, files.stage(output, schematic));
+                    diskWrites++;
+                    if (telemetry != null) {
+                        telemetry.recordDiskWrite();
+                        telemetry.addWriteNanos(System.nanoTime() - writeStart);
+                    }
+                } else {
+                    skippedDiskWrites++;
+                    if (telemetry != null) telemetry.recordSkippedDiskWrite();
+                }
+            }
             parts.add(part);
         }
-        return parts;
+        if (telemetry != null) telemetry.addSplitNanos(System.nanoTime() - splitStart);
+        return new SplitResult(parts, fingerprints, schematics, diskWrites, skippedDiskWrites);
+    }
+
+    private record FingerprintInfo(String fingerprint, dev.vitruvius.editor.core.Box bounds) {}
+
+    /** Order-independent 128-bit content fingerprint computed in a single pass alongside component bounds. */
+    private static FingerprintInfo fingerprintAndBounds(
+            String path,
+            GraphEvaluator.Geometry geo,
+            java.util.function.BooleanSupplier cancel,
+            EvaluationTelemetry telemetry) {
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        long xorA = 0L, xorB = 0L, sumA = 0L, sumB = 0L, mix = 0L;
+        Map<String, long[]> stateHashes = new HashMap<>(64);
+        int visited = 0;
+        for (var entry : geo.blocks.entrySet()) {
+            if ((visited++ & 4095) == 0 && (cancel.getAsBoolean() || Thread.currentThread().isInterrupted())) {
+                if (telemetry != null) telemetry.recordCancellation();
+                throw new java.util.concurrent.CancellationException("Fingerprint cancelled");
+            }
+            var p = entry.getKey();
+            int x = p.x(), y = p.y(), z = p.z();
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (z < minZ) minZ = z;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+            if (z > maxZ) maxZ = z;
+            var cell = entry.getValue();
+            String state = cell.state() == null ? "" : cell.state();
+            long[] sh = stateHashes.computeIfAbsent(state, SceneOutput::hashString128);
+            long beHash = cell.blockEntity() == null ? 0L : hashString128(cell.blockEntity().toString())[0];
+            long posHash = mix64(x * 0x9E3779B97F4A7C15L ^ y * 0xBF58476D1CE4E5B9L ^ z * 0x94D049BB133111EBL);
+            long h1 = mix64(posHash ^ sh[0] ^ beHash);
+            long h2 = mix64(Long.rotateLeft(posHash, 21) ^ sh[1] ^ Long.rotateLeft(beHash, 37));
+            xorA ^= h1;
+            xorB ^= h2;
+            sumA += h1;
+            sumB += h2;
+            mix += Long.rotateLeft(h1 ^ h2, (int) (h1 & 63L));
+        }
+        var bounds = geo.blocks.isEmpty()
+                ? dev.vitruvius.editor.core.Box.ofSize(dev.vitruvius.editor.core.Vec3i.ZERO)
+                : new dev.vitruvius.editor.core.Box(
+                        new dev.vitruvius.editor.core.Vec3i(minX, minY, minZ),
+                        new dev.vitruvius.editor.core.Vec3i(maxX + 1, maxY + 1, maxZ + 1));
+        long[] pathHash = hashString128(path);
+        long hi = mix64(pathHash[0] ^ xorA ^ sumB ^ (long) geo.blocks.size() * 0x9E3779B97F4A7C15L
+                ^ mix64(minX * 31L + minY) ^ mix64(minZ * 31L + maxX));
+        long lo = mix64(pathHash[1] ^ xorB ^ sumA ^ mix
+                ^ mix64(maxY * 31L + maxZ) ^ Long.rotateLeft(xorA, 17));
+        return new FingerprintInfo(String.format(Locale.ROOT, "%016x%016x", hi, lo), bounds);
+    }
+
+    private static long[] hashString128(String s) {
+        long h1 = 0xCBF29CE484222325L;
+        long h2 = 0x84222325CBF29CE4L;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            h1 ^= c;
+            h1 *= 0x100000001B3L;
+            h2 ^= c + (long) i * 31L;
+            h2 *= 0x9E3779B97F4A7C15L;
+        }
+        return new long[]{mix64(h1 ^ s.length()), mix64(h2 ^ ((long) s.length() << 16))};
+    }
+
+    private static long mix64(long z) {
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
     }
 }
