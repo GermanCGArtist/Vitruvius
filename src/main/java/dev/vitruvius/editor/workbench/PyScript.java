@@ -22,7 +22,23 @@ public final class PyScript {
     @FunctionalInterface public interface Builtin { Object call(List<Object> args, Map<String,Object> kwargs); }
 
     /** An object with attributes (modules, geometry): attributes are values or bound built-ins. */
-    public interface PyObject { Object attribute(String name); String typeName(); }
+    public interface PyObject {
+        Object NO_FAST_CALL = new Object();
+        Object attribute(String name);
+        String typeName();
+        default Object callMethod(String name, List<Object> args) { return NO_FAST_CALL; }
+    }
+
+    private static final int BOX_MIN = -512, BOX_MAX = 511;
+    private static final Long[] LONG_CACHE = initLongCache();
+    private static Long[] initLongCache() {
+        Long[] arr = new Long[BOX_MAX - BOX_MIN + 1];
+        for (int i = 0; i < arr.length; i++) arr[i] = (long) (BOX_MIN + i);
+        return arr;
+    }
+    static Long boxed(long v) {
+        return v >= BOX_MIN && v <= BOX_MAX ? LONG_CACHE[(int) (v - BOX_MIN)] : Long.valueOf(v);
+    }
 
     /** Immutable Python tuple backed directly by an array with a cached hash code for fast dict/set keys. */
     public static final class Tuple {
@@ -681,9 +697,9 @@ public final class PyScript {
     private static final BreakSignal BREAK = new BreakSignal();
     private static final ContinueSignal CONTINUE = new ContinueSignal();
 
-    private final Map<String,Object> globals = new LinkedHashMap<>();
-    private final Map<String,Object> builtins = new LinkedHashMap<>();
-    private final Map<String,Module> modules = new LinkedHashMap<>();
+    private final Map<String,Object> globals = new HashMap<>(64);
+    private final Map<String,Object> builtins = new HashMap<>(64);
+    private final Map<String,Module> modules = new HashMap<>(8);
     private final StringBuilder printed = new StringBuilder();
     private final long budget;
     private final BooleanSupplier cancelled;
@@ -810,7 +826,7 @@ public final class PyScript {
                     if (step > 0) {
                         for (; v < stop; v += step) {
                             tick();
-                            assign(target, v, scope, globalNames);
+                            assign(target, boxed(v), scope, globalNames);
                             try { exec(b, scope, globalNames); }
                             catch (BreakSignal x) { break; }
                             catch (ContinueSignal x) { /* next */ }
@@ -818,7 +834,7 @@ public final class PyScript {
                     } else {
                         for (; v > stop; v += step) {
                             tick();
-                            assign(target, v, scope, globalNames);
+                            assign(target, boxed(v), scope, globalNames);
                             try { exec(b, scope, globalNames); }
                             catch (BreakSignal x) { break; }
                             catch (ContinueSignal x) { /* next */ }
@@ -1026,6 +1042,27 @@ public final class PyScript {
                         int saved = line;
                         tick();
                         Object result = method(target, attrName, values, Map.of());
+                        line = saved;
+                        return result;
+                    }
+                    if (target instanceof PyObject pyObj) {
+                        int n = args.size();
+                        List<Object> values;
+                        if (n == 0) values = List.of();
+                        else {
+                            Object[] arr = new Object[n];
+                            for (int i = 0; i < n; i++) arr[i] = eval(args.get(i), scope);
+                            values = Arrays.asList(arr);
+                        }
+                        int saved = line;
+                        tick();
+                        Object fast = pyObj.callMethod(attrName, values);
+                        if (fast != PyObject.NO_FAST_CALL) {
+                            line = saved;
+                            return fast;
+                        }
+                        Object f = attribute(target, attrName);
+                        Object result = call(f, values, Map.of());
                         line = saved;
                         return result;
                     }
@@ -1347,17 +1384,17 @@ public final class PyScript {
         if (a instanceof Long l1 && b instanceof Long l2) {
             long x = l1, y = l2;
             switch (op) {
-                case "+": return Math.addExact(x, y);
-                case "-": return Math.subtractExact(x, y);
-                case "*": return Math.multiplyExact(x, y);
-                case "//": if (y == 0) throw new IllegalArgumentException("integer division by zero"); return Math.floorDiv(x, y);
-                case "%": if (y == 0) throw new IllegalArgumentException("integer modulo by zero"); return Math.floorMod(x, y);
-                case "**": if (y >= 0) { double r = Math.pow(x, y); if (Math.abs(r) < 9e18) return (long) r; return r; } return Math.pow(x, y);
-                case "&": return x & y;
-                case "|": return x | y;
-                case "^": return x ^ y;
-                case "<<": return x << Math.clamp(y, 0, 63);
-                case ">>": return x >> Math.clamp(y, 0, 63);
+                case "+": return boxed(Math.addExact(x, y));
+                case "-": return boxed(Math.subtractExact(x, y));
+                case "*": return boxed(Math.multiplyExact(x, y));
+                case "//": if (y == 0) throw new IllegalArgumentException("integer division by zero"); return boxed(Math.floorDiv(x, y));
+                case "%": if (y == 0) throw new IllegalArgumentException("integer modulo by zero"); return boxed(Math.floorMod(x, y));
+                case "**": if (y >= 0) { double r = Math.pow(x, y); if (Math.abs(r) < 9e18) return boxed((long) r); return r; } return Math.pow(x, y);
+                case "&": return boxed(x & y);
+                case "|": return boxed(x | y);
+                case "^": return boxed(x ^ y);
+                case "<<": return boxed(x << Math.clamp(y, 0, 63));
+                case ">>": return boxed(x >> Math.clamp(y, 0, 63));
                 default: break;
             }
         }
@@ -1447,6 +1484,18 @@ public final class PyScript {
     }
 
     private boolean compare(String op, Object a, Object b) {
+        if (a instanceof Long l1 && b instanceof Long l2) {
+            long x = l1, y = l2;
+            switch (op) {
+                case "==": return x == y;
+                case "!=": return x != y;
+                case "<": return x < y;
+                case "<=": return x <= y;
+                case ">": return x > y;
+                case ">=": return x >= y;
+                default: break;
+            }
+        }
         return switch (op) {
             case "==" -> equal(a, b);
             case "!=" -> !equal(a, b);
@@ -1463,19 +1512,29 @@ public final class PyScript {
     }
 
     private boolean contains(Object container, Object x) {
-        if (container instanceof String s) return s.contains(str(x));
         if (container instanceof Map<?,?> m) return m.containsKey(key(x));
-        if (container instanceof Tuple t) return t.items().stream().anyMatch(i -> equal(i, x));
-        if (container instanceof List<?> l) return l.stream().anyMatch(i -> equal(i, x));
+        if (container instanceof String s) return s.contains(str(x));
+        if (container instanceof Tuple t) {
+            Object[] d = t.data;
+            for (int i = 0; i < d.length; i++) if (equal(d[i], x)) return true;
+            return false;
+        }
+        if (container instanceof List<?> l) {
+            for (int i = 0, sz = l.size(); i < sz; i++) if (equal(l.get(i), x)) return true;
+            return false;
+        }
         if (container instanceof PyObject p && p.attribute("__contains__") instanceof Builtin b) return truthy(b.call(Collections.singletonList(x), Map.of()));
         throw new IllegalArgumentException("argument of type '" + type(container) + "' is not iterable");
     }
 
     public static boolean equal(Object a, Object b) {
-        if (a == null || b == null) return a == b;
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        if (a instanceof Long l1 && b instanceof Long l2) return l1.longValue() == l2.longValue();
+        if (a instanceof String s1 && b instanceof String s2) return s1.equals(s2);
         if ((a instanceof Long || a instanceof Double || a instanceof Boolean) && (b instanceof Long || b instanceof Double || b instanceof Boolean))
             return num(a) == num(b);
-        if (a instanceof Tuple x && b instanceof Tuple y) return seqEqual(x.items(), y.items());
+        if (a instanceof Tuple x && b instanceof Tuple y) return x.equals(y);
         if (a instanceof List<?> x && b instanceof List<?> y && !(a instanceof Tuple) && !(b instanceof Tuple)) return seqEqual(x, y);
         return a.equals(b);
     }

@@ -502,9 +502,18 @@ public final class PythonNode {
             if (readOnly) throw new IllegalArgumentException("geo1 and geo2 are read only: " + what + " on geo, or on new_geo()");
         }
 
-        private static Vec3i pos(List<Object> a, int at, String fn) {
+        private Vec3i lastVec;
+        private String lastGroupName;
+        private Set<Vec3i> lastGroupSet;
+
+        private Vec3i pos(List<Object> a, int at, String fn) {
             if (a.size() < at + 3) throw new IllegalArgumentException(fn + "() needs x, y, z");
-            return new Vec3i(coord(a.get(at)), coord(a.get(at + 1)), coord(a.get(at + 2)));
+            int x = coord(a.get(at)), y = coord(a.get(at + 1)), z = coord(a.get(at + 2));
+            Vec3i lv = lastVec;
+            if (lv != null && lv.x() == x && lv.y() == y && lv.z() == z) return lv;
+            Vec3i v = new Vec3i(x, y, z);
+            lastVec = v;
+            return v;
         }
 
         private static JsonObject metadata(List<Object> args, Map<String,Object> kw, int start) {
@@ -523,6 +532,11 @@ public final class PythonNode {
         }
 
         private static int coord(Object o) {
+            if (o instanceof Long l) {
+                long v = l;
+                if (v >= -30_000_000L && v <= 30_000_000L) return (int) v;
+                throw new IllegalArgumentException("coordinate out of range: " + v);
+            }
             double d = PyScript.num(o);
             if (!Double.isFinite(d) || Math.abs(d) > 30_000_000) throw new IllegalArgumentException("coordinate out of range: " + d);
             return (int) Math.floor(d);
@@ -558,6 +572,42 @@ public final class PythonNode {
             previousBlock = s;
             normalizedBlock = s.contains(":") ? s : "minecraft:" + s;
             return normalizedBlock;
+        }
+
+        @Override public Object callMethod(String name, List<Object> a) {
+            return switch (name) {
+                case "set" -> {
+                    writable("set");
+                    if (a.size() < 4) throw new IllegalArgumentException("set(x, y, z, block)");
+                    put(pos(a, 0, "set"), block(a.get(3)), true);
+                    yield null;
+                }
+                case "get" -> {
+                    Cell c = g.blocks.get(pos(a, 0, "get"));
+                    yield c == null ? null : c.state();
+                }
+                case "has" -> g.blocks.containsKey(pos(a, 0, "has"));
+                case "remove" -> {
+                    writable("remove");
+                    delete(pos(a, 0, "remove"));
+                    yield null;
+                }
+                case "add_to_group" -> {
+                    writable("add_to_group");
+                    if (a.size() < 4) throw new IllegalArgumentException("add_to_group(name, x, y, z)");
+                    String grpName = PyScript.str(a.getFirst());
+                    Set<Vec3i> set = grpName.equals(lastGroupName) ? lastGroupSet : null;
+                    if (set == null) {
+                        set = g.groups.computeIfAbsent(grpName, n -> new LinkedHashSet<>());
+                        lastGroupName = grpName;
+                        lastGroupSet = set;
+                    }
+                    set.add(pos(a, 1, "add_to_group"));
+                    yield null;
+                }
+                case "count", "__len__" -> (long) g.blocks.size();
+                default -> NO_FAST_CALL;
+            };
         }
 
         @Override public Object attribute(String name) {
@@ -636,7 +686,7 @@ public final class PythonNode {
                     for (var e : g.blocks.entrySet()) {
                         if ((visited++ & 4095) == 0) py.checkCancellation();
                         Vec3i p = e.getKey();
-                        out.add(Tuple.of((long) p.x(), (long) p.y(), (long) p.z(), e.getValue().state()));
+                        out.add(Tuple.of(PyScript.boxed(p.x()), PyScript.boxed(p.y()), PyScript.boxed(p.z()), e.getValue().state()));
                     }
                     return out;
                 };
@@ -645,7 +695,7 @@ public final class PythonNode {
                     int visited = 0;
                     for (Vec3i p : g.blocks.keySet()) {
                         if ((visited++ & 4095) == 0) py.checkCancellation();
-                        out.add(Tuple.of((long) p.x(), (long) p.y(), (long) p.z()));
+                        out.add(Tuple.of(PyScript.boxed(p.x()), PyScript.boxed(p.y()), PyScript.boxed(p.z())));
                     }
                     return out;
                 };
@@ -680,14 +730,21 @@ public final class PythonNode {
                 case "group" -> (Builtin) (a, k) -> {
                     Set<Vec3i> grp = g.groups.getOrDefault(PyScript.str(a.isEmpty() ? "" : a.getFirst()), Set.of());
                     List<Object> out = new ArrayList<>(grp.size());
-                    for (Vec3i p : grp) if (g.blocks.containsKey(p)) out.add(Tuple.of((long) p.x(), (long) p.y(), (long) p.z()));
+                    for (Vec3i p : grp) if (g.blocks.containsKey(p)) out.add(Tuple.of(PyScript.boxed(p.x()), PyScript.boxed(p.y()), PyScript.boxed(p.z())));
                     return out;
                 };
                 case "groups" -> (Builtin) (a, k) -> new ArrayList<Object>(g.groups.keySet());
                 case "add_to_group" -> (Builtin) (a, k) -> {
                     writable("add_to_group");
                     if (a.size() < 4) throw new IllegalArgumentException("add_to_group(name, x, y, z)");
-                    g.groups.computeIfAbsent(PyScript.str(a.getFirst()), n -> new LinkedHashSet<>()).add(pos(a, 1, "add_to_group"));
+                    String grpName = PyScript.str(a.getFirst());
+                    Set<Vec3i> set = grpName.equals(lastGroupName) ? lastGroupSet : null;
+                    if (set == null) {
+                        set = g.groups.computeIfAbsent(grpName, n -> new LinkedHashSet<>());
+                        lastGroupName = grpName;
+                        lastGroupSet = set;
+                    }
+                    set.add(pos(a, 1, "add_to_group"));
                     return null;
                 };
                 case "__contains__" -> (Builtin) (a, k) -> {
