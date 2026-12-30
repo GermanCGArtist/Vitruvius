@@ -126,11 +126,13 @@ public final class EditorInputLayer implements UiLayer {
         ContextMenus.draw(s);
         dev.vitruvius.editor.view.PieMenu.draw();
 
-        if ((++frame & 1) == 0) Picking.updateHover(mc, LiskovUiHost.imguiWantsMouse() || s.gizmo.owningMouse() || s.boxEdit.owningMouse() || s.curveEdit.owningMouse() || s.handleEdit.owningMouse());
+        if ((++frame & 1) == 0) Picking.updateHover(mc, LiskovUiHost.imguiWantsMouse() || s.gizmo.owningMouse() || s.boxEdit.owningMouse() || s.curveEdit.owningMouse() || s.handleEdit.owningMouse() || s.routePaint.owningMouse());
         WorldOverlay.drawTags();
         WorldOverlay.drawOverlapLabels();
         WorldOverlay.drawPickerHud(s);
         s.curveEdit.drawHud(s);
+        s.routePaint.tickDrag(s, mc);
+        s.routePaint.drawHud(s);
         s.handleEdit.drawLabels();
         Toasts.draw(s);
         s.popupOpen = ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopupId | imgui.flag.ImGuiPopupFlags.AnyPopupLevel);
@@ -201,6 +203,7 @@ public final class EditorInputLayer implements UiLayer {
             return;
         }
         if (s.curveEdit.onKey(s, key, mods)) return;
+        if (s.routePaint.onKey(s, key, mods)) return;
         boolean layerRepeat = key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN
                 || key == GLFW.GLFW_KEY_LEFT_BRACKET || key == GLFW.GLFW_KEY_RIGHT_BRACKET;
         if (action == GLFW.GLFW_REPEAT && !s.gizmo.typedActive() && !s.boxEdit.typedActive() && !s.curveEdit.typedActive() && !layerRepeat) return;
@@ -244,6 +247,10 @@ public final class EditorInputLayer implements UiLayer {
             return;
         }
         if (s != null && !overUi && !EditorCamera.get().isNavigating()) {
+            if (s.routePaint.active && s.routePaint.onMouseButton(s, mc, button, action)) {
+                Picking.cancelPress();
+                return;
+            }
             if (s.curveEdit.active() && s.curveEdit.onMouseButton(s, mc, button, action)) {
                 Picking.cancelPress();
                 return;

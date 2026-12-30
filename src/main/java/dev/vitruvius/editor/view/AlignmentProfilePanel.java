@@ -10,7 +10,7 @@ import java.util.*;
 import static dev.vitruvius.editor.workbench.AlignmentData.*;
 
 final class AlignmentProfilePanel {
-    private static final int[] COLORS={0xffffff,0x5BD66F,0xC48F52,0x4DE8F0,0xFF9F43,0x9F7AEA,0xE05288};
+    private static final int[] COLORS={0xffffff,0x5BD66F,0xC48F52,0x4DE8F0,0xFF9F43,0x9F7AEA,0xE05288,0xFFB84D,0xFF7043};
     private static int start=-1,mode,style,offset;
 
     static void draw(EditorSession session,AssemblyNode owner,String key,Curve.OverrideData data){
@@ -18,12 +18,20 @@ final class AlignmentProfilePanel {
         if(!curve.isOrthogonal()){ImGui.text("Route needs orthogonal spans");return;}
         var cfg=data.alignment();
         var terrain=data.terrain();
-        if(ImGui.smallButton("Refresh Terrain") && Minecraft.getInstance().level!=null){
-            terrain=WorldTerrainSampler.sample(Minecraft.getInstance().level,session.scene().worldTransform(owner),curve,48,null);
+        int worldY=session.scene().worldTransform(owner).pos().y();
+        if(ImGui.smallButton("Recapture Terrain") && Minecraft.getInstance().level!=null){
+            var paint=RouteModel.fromOverrides(owner.paramOverrides());
+            terrain=WorldTerrainSampler.sample(Minecraft.getInstance().level,session.scene().worldTransform(owner),curve,48,null,paint.fallbackWorldY());
             session.setAssetControl(owner,key,Curve.toOverrideJson(new Curve.OverrideData(data.points(),data.closed(),false,terrain,cfg)));
         }
         ImGui.sameLine();
-        ImGui.textDisabled(terrain==null?"Unsampled":terrain.columns().size()+" columns");
+        boolean stale=terrain!=null && terrain.isStale(session.scene().worldTransform(owner).pos());
+        if(stale) Ui.colored(0xFF9F43,"STALE ("+terrain.columns().size()+" cols)");
+        else ImGui.textDisabled(terrain==null?"Unsampled":terrain.countLoaded()+" loaded / "+terrain.countUnknown()+" unknown");
+        if(terrain!=null && terrain.worldOrigin()!=null) {
+            ImGui.sameLine();
+            ImGui.textDisabled("@ Y"+terrain.worldOrigin().y()+" (now Y"+worldY+")");
+        }
         if(!ImGui.collapsingHeader("Open Profile")) return;
         var list=stations(curve,terrain,cfg);
         if(list.isEmpty()) return;

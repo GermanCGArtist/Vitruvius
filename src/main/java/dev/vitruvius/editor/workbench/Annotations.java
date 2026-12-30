@@ -10,26 +10,41 @@ public final class Annotations {
     public final List<Guide> guides = new ArrayList<>();
     public final List<Handle> handles = new ArrayList<>();
     public final List<Diagnostic> diagnostics = new ArrayList<>();
+    public final List<RouteModel.ChannelSpec> paintChannels = new ArrayList<>();
+    public final List<RouteModel.RouteDef> routes = new ArrayList<>();
     /** An Array of a thousand copies must not draw a thousand copies of every guide. */
     static final int MOST_GUIDES = 4096, MOST_HANDLES = 1024, MOST_DIAGNOSTICS = 1024;
     private final Set<Object> known = new HashSet<>();
+    private final Set<String> knownChannels = new HashSet<>();
+    private final Set<String> knownRoutes = new HashSet<>();
     private record GuideKey(Origin source, String id, Placement frame) {}
 
-    public boolean isEmpty() { return guides.isEmpty() && handles.isEmpty() && diagnostics.isEmpty(); }
+    public boolean isEmpty() {
+        return guides.isEmpty() && handles.isEmpty() && diagnostics.isEmpty()
+                && paintChannels.isEmpty() && routes.isEmpty();
+    }
 
     /** The same guide at the same place is kept once. */
     public void add(Guide g) { if (guides.size() < MOST_GUIDES && known.add(new GuideKey(g.source(), g.id(), g.frame()))) guides.add(g); }
     /** One handle per ID and node: copies of an asset made by Array or Instance share the parameters of the first. */
     public void add(Handle h) { if (handles.size() < MOST_HANDLES && known.add(h.key())) handles.add(h); }
     public void add(Diagnostic d) { if (diagnostics.size() < MOST_DIAGNOSTICS && known.add(d.key())) diagnostics.add(d); }
+    public void addChannel(RouteModel.ChannelSpec c) { if (c != null && knownChannels.add(c.id())) paintChannels.add(c); }
+    public void addRoute(RouteModel.RouteDef r) { if (r != null && knownRoutes.add(r.id())) routes.add(r); }
 
     public void addAll(Annotations other, Placement frame) {
         if (other == this || other.isEmpty()) return;
         for (Guide g : other.guides) add(frame == Placement.IDENTITY ? g : g.moved(frame));
         for (Handle h : other.handles) add(frame == Placement.IDENTITY ? h : h.moved(frame));
         for (Diagnostic d : other.diagnostics) add(frame == Placement.IDENTITY ? d : d.moved(frame));
+        for (RouteModel.ChannelSpec c : other.paintChannels) addChannel(c);
+        for (RouteModel.RouteDef r : other.routes) addRoute(r);
     }
-    void clear() { guides.clear(); handles.clear(); diagnostics.clear(); known.clear(); }
+    void clear() {
+        guides.clear(); handles.clear(); diagnostics.clear();
+        paintChannels.clear(); routes.clear();
+        known.clear(); knownChannels.clear(); knownRoutes.clear();
+    }
     /** Decides again which findings stop placement. */
     void gate(CheckSpec.Gate gate) {
         diagnostics.replaceAll(d -> d.blocking(switch (gate) {

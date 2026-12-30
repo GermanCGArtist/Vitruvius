@@ -72,7 +72,7 @@ public final class LasmCache {
                               TerrainProfile terrain, boolean draft, ComponentGroups.GroupingMode groupingMode,
                               List<Chunk> chunks) {}
     private record Request(Path base, long mtime, long size, Map<String, JsonElement> overrides, boolean draft,
-                           ComponentGroups.GroupingMode groupingMode) {}
+                           ComponentGroups.GroupingMode groupingMode, int worldY) {}
 
     private static final class KeyState {
         long latestGen;
@@ -93,7 +93,8 @@ public final class LasmCache {
             long generation,
             ComponentGroups.GroupingMode groupingMode,
             Map<String, String> fingerprints,
-            Map<String, Schematic> schematics
+            Map<String, Schematic> schematics,
+            int worldY
     ) {}
 
     private record FailedEntry(
@@ -103,6 +104,7 @@ public final class LasmCache {
             Map<String, JsonElement> overrides,
             boolean draft,
             ComponentGroups.GroupingMode groupingMode,
+            int worldY,
             String message
     ) {}
 
@@ -184,7 +186,7 @@ public final class LasmCache {
                     if (prev != null && prev.draft()) {
                         forceFullInstances.remove(instance.id());
                         ComponentGroups.GroupingMode mode = instance.groupingMode();
-                        Request req = new Request(base, prev.mtime, prev.size, prev.overrides, false, mode);
+                        Request req = new Request(base, prev.mtime, prev.size, prev.overrides, false, mode, prev.worldY);
                         cancelState(key, false);
                         long gen = nextGeneration.incrementAndGet();
                         KeyState state = new KeyState();
@@ -407,7 +409,7 @@ public final class LasmCache {
                             evalCache, draft, writeDisk,
                             prev != null ? prev.fingerprints : Map.of(),
                             telemetry
-                    );
+                    ).withInstanceWorldY(request.worldY());
                     SceneOutput.DetailedResult detailed = SceneOutput.evaluateDetailed(
                             key.file(), base, assembly, overrides, slice, "#" + key.instance(), files, opts, groupingMode);
                     sliceResult = detailed.result();
@@ -434,7 +436,7 @@ public final class LasmCache {
         EvaluationOptions opts = EvaluationOptions.preview(
                 gen, () -> cancelFlag.get() || Thread.currentThread().isInterrupted(),
                 evalCache, draft, writeDisk, prevFingerprints, telemetry
-        );
+        ).withInstanceWorldY(request.worldY());
         SceneOutput.DetailedResult detailed = SceneOutput.evaluateDetailed(
                 key.file(), base, assembly, overrides, null, "#" + key.instance(), files, opts, groupingMode);
         Map<String, String> fps = detailed.componentFingerprints() != null ? detailed.componentFingerprints() : Map.of();
@@ -558,13 +560,29 @@ public final class LasmCache {
 
         boolean draft = instance != null && interactiveInstances.contains(instance.id());
         boolean forceFull = instance != null && !draft && forceFullInstances.remove(instance.id());
-        Request request = new Request(base, mtime, size, overrides, draft, groupingMode);
+        boolean usesWorldY = overrides.containsKey(RouteModel.OVERRIDE_KEY);
+        int worldY = usesWorldY && instance != null ? instance.transform().pos().y() : 0;
+        if (!usesWorldY && instance != null) {
+            for (var ovVal : overrides.values()) {
+                if (ovVal != null && ovVal.isJsonObject()) {
+                    var obj = ovVal.getAsJsonObject();
+                    if (obj.has("terrain") && obj.get("terrain").isJsonObject()
+                            && obj.getAsJsonObject("terrain").has("fallbackWorldY")) {
+                        usesWorldY = true;
+                        worldY = instance.transform().pos().y();
+                        break;
+                    }
+                }
+            }
+        }
+        Request request = new Request(base, mtime, size, overrides, draft, groupingMode, worldY);
 
         Entry e = cache.get(key);
         boolean cacheHit = !forceFull && e != null
                 && e.base.equals(base) && e.mtime == mtime && e.size == size
                 && e.overrides.equals(overrides)
                 && e.groupingMode == groupingMode
+                && e.worldY == worldY
                 && (draft || !e.draft);
         if (cacheHit) {
             failures.remove(key);
@@ -575,7 +593,7 @@ public final class LasmCache {
 
         FailedEntry f = failures.get(key);
         if (!forceFull && f != null && f.base.equals(base) && f.mtime == mtime && f.size == size
-                && f.overrides.equals(overrides) && f.draft == draft && f.groupingMode == groupingMode) {
+                && f.overrides.equals(overrides) && f.draft == draft && f.groupingMode == groupingMode && f.worldY == worldY) {
             // Keep the last valid preview visible during transient invalid curves/parameters.
             return e == null ? null : e.parts;
         }
@@ -654,7 +672,7 @@ public final class LasmCache {
                     updateQueueDepth();
                     cache.remove(key);
                     String msg = "parse error: " + parseEx.getMessage();
-                    failures.put(key, new FailedEntry(base, mtime, size, overrides, request.draft, request.groupingMode, msg));
+                    failures.put(key, new FailedEntry(base, mtime, size, overrides, request.draft, request.groupingMode, request.worldY, msg));
                     problems.put(key, msg);
                     problemInfos.put(key, new ProblemInfo(FailureKind.PARSE_ERROR, msg, List.of(), List.of(), false));
                     revision++;
@@ -695,7 +713,7 @@ public final class LasmCache {
                 if (route == null) routes.remove(key);
                 else routes.put(key, route);
                 cache.put(key, new Entry(base, mtime, size, overrides, parts, meta, isDraftResult, gen,
-                        request.groupingMode, fingerprints, schematics));
+                        request.groupingMode, fingerprints, schematics, request.worldY));
                 failures.remove(key);
                 reported.remove(file);
                 problems.remove(key);
@@ -748,7 +766,7 @@ public final class LasmCache {
                     kind = FailureKind.EVAL_ERROR;
                     message = "evaluation error: " + ex.getMessage();
                 }
-                failures.put(key, new FailedEntry(base, mtime, size, overrides, request.draft, request.groupingMode, message));
+                failures.put(key, new FailedEntry(base, mtime, size, overrides, request.draft, request.groupingMode, request.worldY, message));
                 problems.put(key, message);
                 problemInfos.put(key, new ProblemInfo(kind, message, diags, controls, kept != null));
                 revision++;

@@ -26,9 +26,18 @@ public final class GraphEvaluator {
     private int limit=LIMIT;
     private Curve.OverrideData route;
     private JsonElement routeKey;
+    private RouteModel.PaintData paintData = RouteModel.PaintData.EMPTY;
+    private JsonElement paintKey;
+    private int instanceWorldY;
     private AlignmentChunker.Slice slice;
 
     GraphEvaluator slice(AlignmentChunker.Slice value){slice=value; return this;}
+    public GraphEvaluator instanceWorldY(int worldY){this.instanceWorldY=worldY; return this;}
+    public GraphEvaluator routePaint(RouteModel.PaintData data){
+        this.paintData = data == null ? RouteModel.PaintData.EMPTY : data;
+        this.paintKey = this.paintData.isEmpty() ? null : RouteModel.toJson(this.paintData);
+        return this;
+    }
 
     public static List<Region> compactRegions(List<Region> input) {
         record Row(JsonObject meta,int a,int b,int c,int d) {}
@@ -271,6 +280,7 @@ public final class GraphEvaluator {
         this.cache = options.cache();
         this.draft = options.draft();
         this.telemetry = options.telemetry();
+        this.instanceWorldY = options.instanceWorldY();
         return this;
     }
     /** Sets the monotonic generation ID associated with this evaluation. */
@@ -381,11 +391,20 @@ public final class GraphEvaluator {
     public GraphEvaluator(AssemblyGraph graph,Sources sources,Map<String,JsonElement> paramOverrides,int budget) {
         if(budget<1 || budget>16_000_000) throw new IllegalArgumentException("Invalid evaluation budget");
         limit=budget;
-        if(paramOverrides!=null) for(var value:paramOverrides.values()){
-            if(value.isJsonObject() && (value.getAsJsonObject().has("alignment") || value.getAsJsonObject().has("terrain"))){
-                routeKey=value.deepCopy();
-                route=Curve.parseOverride(value);
-                break;
+        if (paramOverrides != null) {
+            if (paramOverrides.containsKey(RouteModel.OVERRIDE_KEY)) {
+                var pEl = paramOverrides.get(RouteModel.OVERRIDE_KEY);
+                if (pEl != null && pEl.isJsonObject()) {
+                    paintKey = pEl.deepCopy();
+                    paintData = RouteModel.fromJson(pEl);
+                }
+            }
+            for (var value : paramOverrides.values()) {
+                if (value.isJsonObject() && (value.getAsJsonObject().has("alignment") || value.getAsJsonObject().has("terrain"))) {
+                    routeKey = value.deepCopy();
+                    route = Curve.parseOverride(value);
+                    break;
+                }
             }
         }
         graph.validate();
@@ -406,6 +425,9 @@ public final class GraphEvaluator {
         limit=parent.limit;
         route=parent.route;
         routeKey=parent.routeKey;
+        paintData=parent.paintData;
+        paintKey=parent.paintKey;
+        instanceWorldY=parent.instanceWorldY;
         slice=parent.slice;
         this.resolving = parent.resolving;
         this.cancelled = parent.cancelled;
@@ -785,7 +807,7 @@ public final class GraphEvaluator {
             if (stamp == null) return null;
         }
         int baseLen = NODE_SIG_FIELDS.length;
-        int extra = 5; // routeKey, slice, limit, sources.cacheKey, draft flag, (plus upstream, stamp)
+        int extra = 7; // routeKey, paintKey, instanceWorldY, slice, limit, sources.cacheKey, draft flag, (plus upstream, stamp)
         Object[] snap = new Object[baseLen + extra + 2];
         for (int i = 0; i < baseLen; i++) {
             try {
@@ -796,6 +818,8 @@ public final class GraphEvaluator {
         }
         int idx = baseLen;
         snap[idx++] = routeKey;
+        snap[idx++] = paintKey;
+        snap[idx++] = instanceWorldY;
         snap[idx++] = slice;
         snap[idx++] = limit;
         snap[idx++] = sources.cacheKey();
@@ -1285,7 +1309,9 @@ public final class GraphEvaluator {
                 }
                 var run = PythonNode.run(n.code, first, second, scalar(n,"a",n.mathA), scalar(n,"b",n.value), scalar(n,"c",n.mathC),
                         resolvedSeed, extra, cancelled, n.id,
-                        new PythonNode.Context(n.sockets().contains("curve1") ? (Curve)input(n,"curve1",null,()->Curve.EMPTY) : Curve.EMPTY,origin(n),route,slice,limit));
+                        new PythonNode.Context(
+                                n.sockets().contains("curve1") ? (Curve) input(n, "curve1", null, () -> Curve.EMPTY) : Curve.EMPTY,
+                                origin(n), route, slice, limit, paintData, instanceWorldY));
                 return run.geometry();
             }
             case SHELL -> {

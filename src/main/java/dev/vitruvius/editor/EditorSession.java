@@ -728,6 +728,7 @@ public final class EditorSession {
     public String blockSampleLabel;
     public final dev.vitruvius.editor.world.WorldCurveEditor curveEdit = new dev.vitruvius.editor.world.WorldCurveEditor();
     public final dev.vitruvius.editor.world.WorldHandleEditor handleEdit = new dev.vitruvius.editor.world.WorldHandleEditor();
+    public final dev.vitruvius.editor.world.WorldRoutePaintEditor routePaint = new dev.vitruvius.editor.world.WorldRoutePaintEditor();
 
     public record WorldBlockHit(Vec3i pos, Vec3i normal, String blockState, boolean fromSchematic) {}
 

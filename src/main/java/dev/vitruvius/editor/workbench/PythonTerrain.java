@@ -4,26 +4,37 @@ import java.util.*;
 import dev.vitruvius.editor.workbench.PyScript.*;
 import static dev.vitruvius.editor.workbench.AlignmentData.*;
 
-record PythonTerrain(TerrainProfile data) implements PyObject {
-    public String typeName(){return "terrain";}
-    static int num(List<Object> a,int i){return ((Number)a.get(i)).intValue();}
-    static Long height(int y){return y==TerrainProfile.NONE?null:(long)y;}
-    public Object attribute(String name){
-        if(name.equals("has_data")) return data!=null;
-        return (Builtin)(a,k)->{
-            int x=num(a,0),z=num(a,1);
-            var col=data==null?TerrainProfile.UNKNOWN:data.at(x,z);
-            return switch(name){
+record PythonTerrain(TerrainProfile data, int instanceWorldY) implements PyObject {
+    PythonTerrain(TerrainProfile data) { this(data, 0); }
+    public String typeName() { return "terrain"; }
+    static int num(List<Object> a, int i) { return ((Number) a.get(i)).intValue(); }
+    static Long height(int y) { return y == TerrainProfile.NONE ? null : (long) y; }
+    public Object attribute(String name) {
+        if (name.equals("has_data")) return data != null;
+        if (name.equals("world_origin_y")) return data == null || data.worldOrigin() == null ? null : (long) data.worldOrigin().y();
+        if (name.equals("fallback_world_y")) return data == null || data.fallbackWorldY() == null ? null : (long) data.fallbackWorldY();
+        if (name.equals("is_stale")) return data != null && data.isStale(new dev.vitruvius.editor.core.Vec3i(
+                data.worldOrigin() != null ? data.worldOrigin().x() : 0,
+                instanceWorldY,
+                data.worldOrigin() != null ? data.worldOrigin().z() : 0));
+        return (Builtin) (a, k) -> {
+            if (name.equals("fallback_local_y")) {
+                int localDef = a.isEmpty() ? 0 : num(a, 0);
+                return data == null ? (long) localDef : (long) data.resolveLocalFallbackY(localDef, instanceWorldY);
+            }
+            int x = num(a, 0), z = num(a, 1);
+            var col = data == null ? TerrainProfile.UNKNOWN : data.at(x, z);
+            return switch (name) {
                 case "loaded" -> col.loaded();
                 case "surface_y" -> height(col.surfaceY());
                 case "solid_y" -> height(col.solidY());
                 case "water_y" -> height(col.waterY());
                 case "stats" -> {
-                    if(data==null) yield null;
-                    var s=data.stats(x,z,num(a,2),num(a,3));
-                    yield new Tuple(Arrays.asList(height(s.minSolid()),height(s.maxSolid()),height(s.maxWater()),(long)s.loaded(),(long)s.total()));
+                    if (data == null) yield null;
+                    var s = data.stats(x, z, num(a, 2), num(a, 3));
+                    yield new Tuple(Arrays.asList(height(s.minSolid()), height(s.maxSolid()), height(s.maxWater()), (long) s.loaded(), (long) s.total()));
                 }
-                default -> throw new IllegalArgumentException("Unknown terrain query "+name);
+                default -> throw new IllegalArgumentException("Unknown terrain query " + name);
             };
         };
     }

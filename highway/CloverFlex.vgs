@@ -1,0 +1,2462 @@
+top_lower = number_input name="A94_Lanes" integer=true value=3 paramUi.min=2 paramUi.max=4 paramUi.step=1 paramUi.folder="Lanes per direction"
+top_upper = number_input name="A99_Lanes" integer=true value=2 paramUi.min=2 paramUi.max=4 paramUi.step=1 paramUi.folder="Lanes per direction"
+top_directnwa94 = number_input name="Direct_NW_A94_Merge" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_NW"
+top_directnwa99 = number_input name="Direct_NW_A99_Split" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_NW"
+top_loopnwa94 = number_input name="Loop_NW_A94_Split" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_NW"
+top_loopnwa99 = number_input name="Loop_NW_A99_Merge" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_NW"
+top_directnea94 = number_input name="Direct_NE_A94_Split" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_NE"
+top_directnea99 = number_input name="Direct_NE_A99_Merge" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_NE"
+top_loopnea94 = number_input name="Loop_NE_A94_Merge" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_NE"
+top_loopnea99 = number_input name="Loop_NE_A99_Split" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_NE"
+top_directswa94 = number_input name="Direct_SW_A94_Split" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_SW"
+top_directswa99 = number_input name="Direct_SW_A99_Merge" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_SW"
+top_loopswa94 = number_input name="Loop_SW_A94_Merge" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_SW"
+top_loopswa99 = number_input name="Loop_SW_A99_Split" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_SW"
+top_directsea94 = number_input name="Direct_SE_A94_Merge" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_SE"
+top_directsea99 = number_input name="Direct_SE_A99_Split" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_SE"
+top_loopsea94 = number_input name="Loop_SE_A94_Split" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_SE"
+top_loopsea99 = number_input name="Loop_SE_A99_Merge" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_SE"
+top_deepdepth = number_input name="Deep_Tunnel_Depth" integer=true value=25 paramUi.min=11 paramUi.max=64 paramUi.step=1 paramUi.folder="Earthworks"
+top_tunneldepth = number_input name="Tunnel_Depth" integer=true value=17 paramUi.min=11 paramUi.max=64 paramUi.step=1 paramUi.folder="Earthworks"
+top_trench = number_input name="Trench" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks"
+top_bench = number_input name="Trench_Bench" integer=true value=2 paramUi.min=1 paramUi.max=6 paramUi.step=1 paramUi.folder="Earthworks"
+top_cutheight = number_input name="Fallback_Surface_Y" integer=true value=12 paramUi.min=-2 paramUi.max=64 paramUi.step=1 paramUi.folder="Earthworks"
+top_earthworks = number_input name="Heavymatics" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks"
+top_clearance = number_input name="Clearance" integer=true value=7 paramUi.min=1 paramUi.max=7 paramUi.step=1 paramUi.folder="Earthworks"
+top_cutaway = number_input name="Cutaway_Mode" integer=true value=2 paramUi.min=0 paramUi.max=3 paramUi.step=1 paramUi.folder="Earthworks" paramUi.widget=CHOICE paramUi.choices=["ON","CUTAWAY_ONLY","WIREFRAME","OFF"]
+top_draft = number_input name="Layout_Only" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.widget=TOGGLE paramUi.folder="Preview"
+top_A94 = curve_input name="A94" paramUi.folder="Alignments" paramUi.tooltip="Draw XZ centerline from end to end. Only approaches beyond the forks move."
+top_A99 = curve_input name="A99" paramUi.folder="Alignments" paramUi.tooltip="Draw XZ centerline from end to end. Only approaches beyond the forks move."
+top_Loop_NW = curve_input name="Loop_NW" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+top_Loop_NE = curve_input name="Loop_NE" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+top_Loop_SW = curve_input name="Loop_SW" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+top_Loop_SE = curve_input name="Loop_SE" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+top_Direct_NW = curve_input name="Direct_NW" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+top_Direct_NE = curve_input name="Direct_NE" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+top_Direct_SW = curve_input name="Direct_SW" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+top_Direct_SE = curve_input name="Direct_SE" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+hda = assembly name="CloverFlex"
+enter hda fresh
+in_lower = number_input name="A94_Lanes" integer=true value=3 paramUi.min=2 paramUi.max=4 paramUi.step=1 paramUi.folder="Lanes per direction"
+in_upper = number_input name="A99_Lanes" integer=true value=2 paramUi.min=2 paramUi.max=4 paramUi.step=1 paramUi.folder="Lanes per direction"
+in_directnwa94 = number_input name="Direct_NW_A94_Merge" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_NW"
+in_directnwa99 = number_input name="Direct_NW_A99_Split" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_NW"
+in_loopnwa94 = number_input name="Loop_NW_A94_Split" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_NW"
+in_loopnwa99 = number_input name="Loop_NW_A99_Merge" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_NW"
+in_directnea94 = number_input name="Direct_NE_A94_Split" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_NE"
+in_directnea99 = number_input name="Direct_NE_A99_Merge" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_NE"
+in_loopnea94 = number_input name="Loop_NE_A94_Merge" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_NE"
+in_loopnea99 = number_input name="Loop_NE_A99_Split" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_NE"
+in_directswa94 = number_input name="Direct_SW_A94_Split" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_SW"
+in_directswa99 = number_input name="Direct_SW_A99_Merge" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_SW"
+in_loopswa94 = number_input name="Loop_SW_A94_Merge" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_SW"
+in_loopswa99 = number_input name="Loop_SW_A99_Split" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_SW"
+in_directsea94 = number_input name="Direct_SE_A94_Merge" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_SE"
+in_directsea99 = number_input name="Direct_SE_A99_Split" integer=true value=0 paramUi.min=-12 paramUi.max=12 paramUi.step=1 paramUi.folder="Direct_SE"
+in_loopsea94 = number_input name="Loop_SE_A94_Split" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_SE"
+in_loopsea99 = number_input name="Loop_SE_A99_Merge" integer=true value=0 paramUi.min=-10 paramUi.max=6 paramUi.step=1 paramUi.folder="Loop_SE"
+in_deepdepth = number_input name="Deep_Tunnel_Depth" integer=true value=25 paramUi.min=11 paramUi.max=64 paramUi.step=1 paramUi.folder="Earthworks"
+in_tunneldepth = number_input name="Tunnel_Depth" integer=true value=17 paramUi.min=11 paramUi.max=64 paramUi.step=1 paramUi.folder="Earthworks"
+in_trench = number_input name="Trench" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks"
+in_bench = number_input name="Trench_Bench" integer=true value=2 paramUi.min=1 paramUi.max=6 paramUi.step=1 paramUi.folder="Earthworks"
+in_cutheight = number_input name="Fallback_Surface_Y" integer=true value=12 paramUi.min=-2 paramUi.max=64 paramUi.step=1 paramUi.folder="Earthworks"
+in_earthworks = number_input name="Heavymatics" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks"
+in_clearance = number_input name="Clearance" integer=true value=7 paramUi.min=1 paramUi.max=7 paramUi.step=1 paramUi.folder="Earthworks"
+in_draft = number_input name="Layout_Only" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.widget=TOGGLE paramUi.folder="Preview"
+in_A94 = curve_input name="A94" paramUi.folder="Alignments" paramUi.tooltip="Draw XZ centerline from end to end. Only approaches beyond the forks move."
+in_A99 = curve_input name="A99" paramUi.folder="Alignments" paramUi.tooltip="Draw XZ centerline from end to end. Only approaches beyond the forks move."
+in_Loop_NW = curve_input name="Loop_NW" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+in_Loop_NE = curve_input name="Loop_NE" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+in_Loop_SW = curve_input name="Loop_SW" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+in_Loop_SE = curve_input name="Loop_SE" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+in_Direct_NW = curve_input name="Direct_NW" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+in_Direct_NE = curve_input name="Direct_NE" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+in_Direct_SW = curve_input name="Direct_SW" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+in_Direct_SE = curve_input name="Direct_SE" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+road_Direct_SE = python name="road_Direct_SE"
+code road_Direct_SE <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+# @param directsea94 int "Direct_SE_A94_Merge" 0 -12 12
+# @param directsea99 int "Direct_SE_A99_Split" 0 -12 12
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+sx=1
+sz=1
+loop=False
+guide=[]
+if loop:
+    for i in range(161):
+        t=i*math.pi*1.5/160
+        guide.append((62+40*math.sin(t),62-40*math.cos(t)))
+else:
+    for rev in [0,1]:
+        for i in range(81):
+            t=i/80 if rev==0 else 1-i/80
+            k=1-t
+            u=28*k*k*k+84*k*k*t+219*k*t*t+106*t*t*t
+            v=194*k*k*k+471*k*k*t+423*k*t*t+106*t*t*t
+            if rev==0:
+                guide.append((u,v))
+            else:
+                guide.append((v,u))
+if curve1 is not None:
+    handles.curve("stripe",curve=curve1,parameter="Direct_SE",spline_type="catmull_rom",snap=1,label="Direct_SE")
+    custom=[]
+    for x,y,z in curve1.path:
+        # Curves use the authored 3/2 frame. Apply lane widening once at emission.
+        custom.append((max(22,min(194,sx*x)),max(22,min(194,sz*z-4))))
+    if len(custom)>0:
+        u,v=guide[0]
+        if (custom[0][0]-u)**2+(custom[0][1]-v)**2>(custom[-1][0]-u)**2+(custom[-1][1]-v)**2:
+            custom=custom[::-1]
+        guide=guide[:9]+custom+guide[-9:]
+samples=[]
+for i in range(1,len(guide)):
+    u,v=guide[i-1]
+    U,V=guide[i]
+    # Translate the tangent with its fork, blending back into the free bend.
+    t=(i-1)/(len(guide)-1)
+    T=i/(len(guide)-1)
+    if not loop:
+        t=1-t
+        T=1-T
+    u=u+directsea94*min(1,max(0,(0.48-t)/0.31))
+    U=U+directsea94*min(1,max(0,(0.48-T)/0.31))
+    v=v+directsea99*min(1,max(0,(t-0.52)/0.31))
+    V=V+directsea99*min(1,max(0,(T-0.52)/0.31))
+    u=max(22,min(210,u))
+    U=max(22,min(210,U))
+    v=max(22,min(210,v))
+    V=max(22,min(210,V))
+    n=max(1,int(math.ceil(math.sqrt((U-u)**2+(V-v)**2)*1.5)))
+    for k in range(n):
+        samples.append((u+(U-u)*k/n,v+(V-v)*k/n))
+pixels={}
+for i in range(len(samples)):
+    u,v=samples[i]
+    h=round(10*min(1,max(0,(i/len(samples)-0.125)/0.75))) if loop else 0
+    for x in range(round(u)-4,round(u)+5):
+        for z in range(round(v)-4,round(v)+5):
+            d=(x-u)**2+(z-v)**2
+            key=(x,z)
+            if d<=20.25 and d<pixels.get(key,(100,0))[0]:
+                pixels[key]=(d,h)
+for key in pixels:
+    u,v=key
+    h=pixels[key][1]
+    if v<=26:
+        h=cf_axis_y(False,u,sx,0)
+    elif u<=26:
+        legacy_h=max(0,10-max(0,v-96)*10//62)
+        h=cf_axis_y(True,v,sz,legacy_h)
+    elif routes.has_paint:
+        rid=("Loop_" if loop else "Direct_")+("N" if sz<0 else "S")+("W" if sx<0 else "E")
+        h=int(round(h+routes.value(rid,"grade_offset",float(u+v),0.0)))
+    geo.set(sx*(u+dx),h,sz*(v+dz),road)
+>>>
+set road_Direct_SE lower=in_lower upper=in_upper directsea94=in_directsea94 directsea99=in_directsea99 curve1=in_Direct_SE
+road_Direct_SW = python name="road_Direct_SW"
+code road_Direct_SW <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+# @param directswa94 int "Direct_SW_A94_Split" 0 -12 12
+# @param directswa99 int "Direct_SW_A99_Merge" 0 -12 12
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+sx=-1
+sz=1
+loop=False
+guide=[]
+if loop:
+    for i in range(161):
+        t=i*math.pi*1.5/160
+        guide.append((62+40*math.sin(t),62-40*math.cos(t)))
+else:
+    for rev in [0,1]:
+        for i in range(81):
+            t=i/80 if rev==0 else 1-i/80
+            k=1-t
+            u=28*k*k*k+84*k*k*t+219*k*t*t+106*t*t*t
+            v=194*k*k*k+471*k*k*t+423*k*t*t+106*t*t*t
+            if rev==0:
+                guide.append((u,v))
+            else:
+                guide.append((v,u))
+if curve1 is not None:
+    handles.curve("stripe",curve=curve1,parameter="Direct_SW",spline_type="catmull_rom",snap=1,label="Direct_SW")
+    custom=[]
+    for x,y,z in curve1.path:
+        # Curves use the authored 3/2 frame. Apply lane widening once at emission.
+        custom.append((max(22,min(194,sx*x)),max(22,min(194,sz*z-4))))
+    if len(custom)>0:
+        u,v=guide[0]
+        if (custom[0][0]-u)**2+(custom[0][1]-v)**2>(custom[-1][0]-u)**2+(custom[-1][1]-v)**2:
+            custom=custom[::-1]
+        guide=guide[:9]+custom+guide[-9:]
+samples=[]
+for i in range(1,len(guide)):
+    u,v=guide[i-1]
+    U,V=guide[i]
+    # Translate the tangent with its fork, blending back into the free bend.
+    t=(i-1)/(len(guide)-1)
+    T=i/(len(guide)-1)
+    if not loop:
+        t=1-t
+        T=1-T
+    u=u+directswa94*min(1,max(0,(0.48-t)/0.31))
+    U=U+directswa94*min(1,max(0,(0.48-T)/0.31))
+    v=v+directswa99*min(1,max(0,(t-0.52)/0.31))
+    V=V+directswa99*min(1,max(0,(T-0.52)/0.31))
+    u=max(22,min(210,u))
+    U=max(22,min(210,U))
+    v=max(22,min(210,v))
+    V=max(22,min(210,V))
+    n=max(1,int(math.ceil(math.sqrt((U-u)**2+(V-v)**2)*1.5)))
+    for k in range(n):
+        samples.append((u+(U-u)*k/n,v+(V-v)*k/n))
+pixels={}
+for i in range(len(samples)):
+    u,v=samples[i]
+    h=round(10*min(1,max(0,(i/len(samples)-0.125)/0.75))) if loop else 0
+    for x in range(round(u)-4,round(u)+5):
+        for z in range(round(v)-4,round(v)+5):
+            d=(x-u)**2+(z-v)**2
+            key=(x,z)
+            if d<=20.25 and d<pixels.get(key,(100,0))[0]:
+                pixels[key]=(d,h)
+for key in pixels:
+    u,v=key
+    h=pixels[key][1]
+    if v<=26:
+        h=cf_axis_y(False,u,sx,0)
+    elif u<=26:
+        legacy_h=max(0,10-max(0,v-96)*10//62)
+        h=cf_axis_y(True,v,sz,legacy_h)
+    elif routes.has_paint:
+        rid=("Loop_" if loop else "Direct_")+("N" if sz<0 else "S")+("W" if sx<0 else "E")
+        h=int(round(h+routes.value(rid,"grade_offset",float(u+v),0.0)))
+    geo.set(sx*(u+dx),h,sz*(v+dz),road)
+>>>
+set road_Direct_SW lower=in_lower upper=in_upper directswa94=in_directswa94 directswa99=in_directswa99 curve1=in_Direct_SW
+join_Direct_SW = merge upper=road_Direct_SW lower=road_Direct_SE
+road_Direct_NE = python name="road_Direct_NE"
+code road_Direct_NE <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+# @param directnea94 int "Direct_NE_A94_Split" 0 -12 12
+# @param directnea99 int "Direct_NE_A99_Merge" 0 -12 12
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+sx=1
+sz=-1
+loop=False
+guide=[]
+if loop:
+    for i in range(161):
+        t=i*math.pi*1.5/160
+        guide.append((62+40*math.sin(t),62-40*math.cos(t)))
+else:
+    for rev in [0,1]:
+        for i in range(81):
+            t=i/80 if rev==0 else 1-i/80
+            k=1-t
+            u=28*k*k*k+84*k*k*t+219*k*t*t+106*t*t*t
+            v=194*k*k*k+471*k*k*t+423*k*t*t+106*t*t*t
+            if rev==0:
+                guide.append((u,v))
+            else:
+                guide.append((v,u))
+if curve1 is not None:
+    handles.curve("stripe",curve=curve1,parameter="Direct_NE",spline_type="catmull_rom",snap=1,label="Direct_NE")
+    custom=[]
+    for x,y,z in curve1.path:
+        # Curves use the authored 3/2 frame. Apply lane widening once at emission.
+        custom.append((max(22,min(194,sx*x)),max(22,min(194,sz*z-4))))
+    if len(custom)>0:
+        u,v=guide[0]
+        if (custom[0][0]-u)**2+(custom[0][1]-v)**2>(custom[-1][0]-u)**2+(custom[-1][1]-v)**2:
+            custom=custom[::-1]
+        guide=guide[:9]+custom+guide[-9:]
+samples=[]
+for i in range(1,len(guide)):
+    u,v=guide[i-1]
+    U,V=guide[i]
+    # Translate the tangent with its fork, blending back into the free bend.
+    t=(i-1)/(len(guide)-1)
+    T=i/(len(guide)-1)
+    if not loop:
+        t=1-t
+        T=1-T
+    u=u+directnea94*min(1,max(0,(0.48-t)/0.31))
+    U=U+directnea94*min(1,max(0,(0.48-T)/0.31))
+    v=v+directnea99*min(1,max(0,(t-0.52)/0.31))
+    V=V+directnea99*min(1,max(0,(T-0.52)/0.31))
+    u=max(22,min(210,u))
+    U=max(22,min(210,U))
+    v=max(22,min(210,v))
+    V=max(22,min(210,V))
+    n=max(1,int(math.ceil(math.sqrt((U-u)**2+(V-v)**2)*1.5)))
+    for k in range(n):
+        samples.append((u+(U-u)*k/n,v+(V-v)*k/n))
+pixels={}
+for i in range(len(samples)):
+    u,v=samples[i]
+    h=round(10*min(1,max(0,(i/len(samples)-0.125)/0.75))) if loop else 0
+    for x in range(round(u)-4,round(u)+5):
+        for z in range(round(v)-4,round(v)+5):
+            d=(x-u)**2+(z-v)**2
+            key=(x,z)
+            if d<=20.25 and d<pixels.get(key,(100,0))[0]:
+                pixels[key]=(d,h)
+for key in pixels:
+    u,v=key
+    h=pixels[key][1]
+    if v<=26:
+        h=cf_axis_y(False,u,sx,0)
+    elif u<=26:
+        legacy_h=max(0,10-max(0,v-96)*10//62)
+        h=cf_axis_y(True,v,sz,legacy_h)
+    elif routes.has_paint:
+        rid=("Loop_" if loop else "Direct_")+("N" if sz<0 else "S")+("W" if sx<0 else "E")
+        h=int(round(h+routes.value(rid,"grade_offset",float(u+v),0.0)))
+    geo.set(sx*(u+dx),h,sz*(v+dz),road)
+>>>
+set road_Direct_NE lower=in_lower upper=in_upper directnea94=in_directnea94 directnea99=in_directnea99 curve1=in_Direct_NE
+join_Direct_NE = merge upper=road_Direct_NE lower=join_Direct_SW
+road_Direct_NW = python name="road_Direct_NW"
+code road_Direct_NW <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+# @param directnwa94 int "Direct_NW_A94_Merge" 0 -12 12
+# @param directnwa99 int "Direct_NW_A99_Split" 0 -12 12
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+sx=-1
+sz=-1
+loop=False
+guide=[]
+if loop:
+    for i in range(161):
+        t=i*math.pi*1.5/160
+        guide.append((62+40*math.sin(t),62-40*math.cos(t)))
+else:
+    for rev in [0,1]:
+        for i in range(81):
+            t=i/80 if rev==0 else 1-i/80
+            k=1-t
+            u=28*k*k*k+84*k*k*t+219*k*t*t+106*t*t*t
+            v=194*k*k*k+471*k*k*t+423*k*t*t+106*t*t*t
+            if rev==0:
+                guide.append((u,v))
+            else:
+                guide.append((v,u))
+if curve1 is not None:
+    handles.curve("stripe",curve=curve1,parameter="Direct_NW",spline_type="catmull_rom",snap=1,label="Direct_NW")
+    custom=[]
+    for x,y,z in curve1.path:
+        # Curves use the authored 3/2 frame. Apply lane widening once at emission.
+        custom.append((max(22,min(194,sx*x)),max(22,min(194,sz*z-4))))
+    if len(custom)>0:
+        u,v=guide[0]
+        if (custom[0][0]-u)**2+(custom[0][1]-v)**2>(custom[-1][0]-u)**2+(custom[-1][1]-v)**2:
+            custom=custom[::-1]
+        guide=guide[:9]+custom+guide[-9:]
+samples=[]
+for i in range(1,len(guide)):
+    u,v=guide[i-1]
+    U,V=guide[i]
+    # Translate the tangent with its fork, blending back into the free bend.
+    t=(i-1)/(len(guide)-1)
+    T=i/(len(guide)-1)
+    if not loop:
+        t=1-t
+        T=1-T
+    u=u+directnwa94*min(1,max(0,(0.48-t)/0.31))
+    U=U+directnwa94*min(1,max(0,(0.48-T)/0.31))
+    v=v+directnwa99*min(1,max(0,(t-0.52)/0.31))
+    V=V+directnwa99*min(1,max(0,(T-0.52)/0.31))
+    u=max(22,min(210,u))
+    U=max(22,min(210,U))
+    v=max(22,min(210,v))
+    V=max(22,min(210,V))
+    n=max(1,int(math.ceil(math.sqrt((U-u)**2+(V-v)**2)*1.5)))
+    for k in range(n):
+        samples.append((u+(U-u)*k/n,v+(V-v)*k/n))
+pixels={}
+for i in range(len(samples)):
+    u,v=samples[i]
+    h=round(10*min(1,max(0,(i/len(samples)-0.125)/0.75))) if loop else 0
+    for x in range(round(u)-4,round(u)+5):
+        for z in range(round(v)-4,round(v)+5):
+            d=(x-u)**2+(z-v)**2
+            key=(x,z)
+            if d<=20.25 and d<pixels.get(key,(100,0))[0]:
+                pixels[key]=(d,h)
+for key in pixels:
+    u,v=key
+    h=pixels[key][1]
+    if v<=26:
+        h=cf_axis_y(False,u,sx,0)
+    elif u<=26:
+        legacy_h=max(0,10-max(0,v-96)*10//62)
+        h=cf_axis_y(True,v,sz,legacy_h)
+    elif routes.has_paint:
+        rid=("Loop_" if loop else "Direct_")+("N" if sz<0 else "S")+("W" if sx<0 else "E")
+        h=int(round(h+routes.value(rid,"grade_offset",float(u+v),0.0)))
+    geo.set(sx*(u+dx),h,sz*(v+dz),road)
+>>>
+set road_Direct_NW lower=in_lower upper=in_upper directnwa94=in_directnwa94 directnwa99=in_directnwa99 curve1=in_Direct_NW
+join_Direct_NW = merge upper=road_Direct_NW lower=join_Direct_NE
+road_Loop_SE = python name="road_Loop_SE"
+code road_Loop_SE <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+# @param loopsea94 int "Loop_SE_A94_Split" 0 -10 6
+# @param loopsea99 int "Loop_SE_A99_Merge" 0 -10 6
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+sx=1
+sz=1
+loop=True
+guide=[]
+if loop:
+    for i in range(161):
+        t=i*math.pi*1.5/160
+        guide.append((62+40*math.sin(t),62-40*math.cos(t)))
+else:
+    for rev in [0,1]:
+        for i in range(81):
+            t=i/80 if rev==0 else 1-i/80
+            k=1-t
+            u=28*k*k*k+84*k*k*t+219*k*t*t+106*t*t*t
+            v=194*k*k*k+471*k*k*t+423*k*t*t+106*t*t*t
+            if rev==0:
+                guide.append((u,v))
+            else:
+                guide.append((v,u))
+if curve1 is not None:
+    handles.curve("stripe",curve=curve1,parameter="Loop_SE",spline_type="catmull_rom",snap=1,label="Loop_SE")
+    custom=[]
+    for x,y,z in curve1.path:
+        # Curves use the authored 3/2 frame. Apply lane widening once at emission.
+        custom.append((max(22,min(194,sx*x)),max(22,min(194,sz*z-4))))
+    if len(custom)>0:
+        u,v=guide[0]
+        if (custom[0][0]-u)**2+(custom[0][1]-v)**2>(custom[-1][0]-u)**2+(custom[-1][1]-v)**2:
+            custom=custom[::-1]
+        guide=guide[:9]+custom+guide[-9:]
+samples=[]
+for i in range(1,len(guide)):
+    u,v=guide[i-1]
+    U,V=guide[i]
+    # Translate the tangent with its fork, blending back into the free bend.
+    t=(i-1)/(len(guide)-1)
+    T=i/(len(guide)-1)
+    if not loop:
+        t=1-t
+        T=1-T
+    u=u+loopsea94*min(1,max(0,(0.48-t)/0.31))
+    U=U+loopsea94*min(1,max(0,(0.48-T)/0.31))
+    v=v+loopsea99*min(1,max(0,(t-0.52)/0.31))
+    V=V+loopsea99*min(1,max(0,(T-0.52)/0.31))
+    u=max(22,min(210,u))
+    U=max(22,min(210,U))
+    v=max(22,min(210,v))
+    V=max(22,min(210,V))
+    n=max(1,int(math.ceil(math.sqrt((U-u)**2+(V-v)**2)*1.5)))
+    for k in range(n):
+        samples.append((u+(U-u)*k/n,v+(V-v)*k/n))
+pixels={}
+for i in range(len(samples)):
+    u,v=samples[i]
+    h=round(10*min(1,max(0,(i/len(samples)-0.125)/0.75))) if loop else 0
+    for x in range(round(u)-4,round(u)+5):
+        for z in range(round(v)-4,round(v)+5):
+            d=(x-u)**2+(z-v)**2
+            key=(x,z)
+            if d<=20.25 and d<pixels.get(key,(100,0))[0]:
+                pixels[key]=(d,h)
+for key in pixels:
+    u,v=key
+    h=pixels[key][1]
+    if v<=26:
+        h=cf_axis_y(False,u,sx,0)
+    elif u<=26:
+        legacy_h=max(0,10-max(0,v-96)*10//62)
+        h=cf_axis_y(True,v,sz,legacy_h)
+    elif routes.has_paint:
+        rid=("Loop_" if loop else "Direct_")+("N" if sz<0 else "S")+("W" if sx<0 else "E")
+        h=int(round(h+routes.value(rid,"grade_offset",float(u+v),0.0)))
+    geo.set(sx*(u+dx),h,sz*(v+dz),road)
+>>>
+set road_Loop_SE lower=in_lower upper=in_upper loopsea94=in_loopsea94 loopsea99=in_loopsea99 curve1=in_Loop_SE
+join_Loop_SE = merge upper=road_Loop_SE lower=join_Direct_NW
+road_Loop_SW = python name="road_Loop_SW"
+code road_Loop_SW <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+# @param loopswa94 int "Loop_SW_A94_Merge" 0 -10 6
+# @param loopswa99 int "Loop_SW_A99_Split" 0 -10 6
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+sx=-1
+sz=1
+loop=True
+guide=[]
+if loop:
+    for i in range(161):
+        t=i*math.pi*1.5/160
+        guide.append((62+40*math.sin(t),62-40*math.cos(t)))
+else:
+    for rev in [0,1]:
+        for i in range(81):
+            t=i/80 if rev==0 else 1-i/80
+            k=1-t
+            u=28*k*k*k+84*k*k*t+219*k*t*t+106*t*t*t
+            v=194*k*k*k+471*k*k*t+423*k*t*t+106*t*t*t
+            if rev==0:
+                guide.append((u,v))
+            else:
+                guide.append((v,u))
+if curve1 is not None:
+    handles.curve("stripe",curve=curve1,parameter="Loop_SW",spline_type="catmull_rom",snap=1,label="Loop_SW")
+    custom=[]
+    for x,y,z in curve1.path:
+        # Curves use the authored 3/2 frame. Apply lane widening once at emission.
+        custom.append((max(22,min(194,sx*x)),max(22,min(194,sz*z-4))))
+    if len(custom)>0:
+        u,v=guide[0]
+        if (custom[0][0]-u)**2+(custom[0][1]-v)**2>(custom[-1][0]-u)**2+(custom[-1][1]-v)**2:
+            custom=custom[::-1]
+        guide=guide[:9]+custom+guide[-9:]
+samples=[]
+for i in range(1,len(guide)):
+    u,v=guide[i-1]
+    U,V=guide[i]
+    # Translate the tangent with its fork, blending back into the free bend.
+    t=(i-1)/(len(guide)-1)
+    T=i/(len(guide)-1)
+    if not loop:
+        t=1-t
+        T=1-T
+    u=u+loopswa94*min(1,max(0,(0.48-t)/0.31))
+    U=U+loopswa94*min(1,max(0,(0.48-T)/0.31))
+    v=v+loopswa99*min(1,max(0,(t-0.52)/0.31))
+    V=V+loopswa99*min(1,max(0,(T-0.52)/0.31))
+    u=max(22,min(210,u))
+    U=max(22,min(210,U))
+    v=max(22,min(210,v))
+    V=max(22,min(210,V))
+    n=max(1,int(math.ceil(math.sqrt((U-u)**2+(V-v)**2)*1.5)))
+    for k in range(n):
+        samples.append((u+(U-u)*k/n,v+(V-v)*k/n))
+pixels={}
+for i in range(len(samples)):
+    u,v=samples[i]
+    h=round(10*min(1,max(0,(i/len(samples)-0.125)/0.75))) if loop else 0
+    for x in range(round(u)-4,round(u)+5):
+        for z in range(round(v)-4,round(v)+5):
+            d=(x-u)**2+(z-v)**2
+            key=(x,z)
+            if d<=20.25 and d<pixels.get(key,(100,0))[0]:
+                pixels[key]=(d,h)
+for key in pixels:
+    u,v=key
+    h=pixels[key][1]
+    if v<=26:
+        h=cf_axis_y(False,u,sx,0)
+    elif u<=26:
+        legacy_h=max(0,10-max(0,v-96)*10//62)
+        h=cf_axis_y(True,v,sz,legacy_h)
+    elif routes.has_paint:
+        rid=("Loop_" if loop else "Direct_")+("N" if sz<0 else "S")+("W" if sx<0 else "E")
+        h=int(round(h+routes.value(rid,"grade_offset",float(u+v),0.0)))
+    geo.set(sx*(u+dx),h,sz*(v+dz),road)
+>>>
+set road_Loop_SW lower=in_lower upper=in_upper loopswa94=in_loopswa94 loopswa99=in_loopswa99 curve1=in_Loop_SW
+join_Loop_SW = merge upper=road_Loop_SW lower=join_Loop_SE
+road_Loop_NE = python name="road_Loop_NE"
+code road_Loop_NE <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+# @param loopnea94 int "Loop_NE_A94_Merge" 0 -10 6
+# @param loopnea99 int "Loop_NE_A99_Split" 0 -10 6
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+sx=1
+sz=-1
+loop=True
+guide=[]
+if loop:
+    for i in range(161):
+        t=i*math.pi*1.5/160
+        guide.append((62+40*math.sin(t),62-40*math.cos(t)))
+else:
+    for rev in [0,1]:
+        for i in range(81):
+            t=i/80 if rev==0 else 1-i/80
+            k=1-t
+            u=28*k*k*k+84*k*k*t+219*k*t*t+106*t*t*t
+            v=194*k*k*k+471*k*k*t+423*k*t*t+106*t*t*t
+            if rev==0:
+                guide.append((u,v))
+            else:
+                guide.append((v,u))
+if curve1 is not None:
+    handles.curve("stripe",curve=curve1,parameter="Loop_NE",spline_type="catmull_rom",snap=1,label="Loop_NE")
+    custom=[]
+    for x,y,z in curve1.path:
+        # Curves use the authored 3/2 frame. Apply lane widening once at emission.
+        custom.append((max(22,min(194,sx*x)),max(22,min(194,sz*z-4))))
+    if len(custom)>0:
+        u,v=guide[0]
+        if (custom[0][0]-u)**2+(custom[0][1]-v)**2>(custom[-1][0]-u)**2+(custom[-1][1]-v)**2:
+            custom=custom[::-1]
+        guide=guide[:9]+custom+guide[-9:]
+samples=[]
+for i in range(1,len(guide)):
+    u,v=guide[i-1]
+    U,V=guide[i]
+    # Translate the tangent with its fork, blending back into the free bend.
+    t=(i-1)/(len(guide)-1)
+    T=i/(len(guide)-1)
+    if not loop:
+        t=1-t
+        T=1-T
+    u=u+loopnea94*min(1,max(0,(0.48-t)/0.31))
+    U=U+loopnea94*min(1,max(0,(0.48-T)/0.31))
+    v=v+loopnea99*min(1,max(0,(t-0.52)/0.31))
+    V=V+loopnea99*min(1,max(0,(T-0.52)/0.31))
+    u=max(22,min(210,u))
+    U=max(22,min(210,U))
+    v=max(22,min(210,v))
+    V=max(22,min(210,V))
+    n=max(1,int(math.ceil(math.sqrt((U-u)**2+(V-v)**2)*1.5)))
+    for k in range(n):
+        samples.append((u+(U-u)*k/n,v+(V-v)*k/n))
+pixels={}
+for i in range(len(samples)):
+    u,v=samples[i]
+    h=round(10*min(1,max(0,(i/len(samples)-0.125)/0.75))) if loop else 0
+    for x in range(round(u)-4,round(u)+5):
+        for z in range(round(v)-4,round(v)+5):
+            d=(x-u)**2+(z-v)**2
+            key=(x,z)
+            if d<=20.25 and d<pixels.get(key,(100,0))[0]:
+                pixels[key]=(d,h)
+for key in pixels:
+    u,v=key
+    h=pixels[key][1]
+    if v<=26:
+        h=cf_axis_y(False,u,sx,0)
+    elif u<=26:
+        legacy_h=max(0,10-max(0,v-96)*10//62)
+        h=cf_axis_y(True,v,sz,legacy_h)
+    elif routes.has_paint:
+        rid=("Loop_" if loop else "Direct_")+("N" if sz<0 else "S")+("W" if sx<0 else "E")
+        h=int(round(h+routes.value(rid,"grade_offset",float(u+v),0.0)))
+    geo.set(sx*(u+dx),h,sz*(v+dz),road)
+>>>
+set road_Loop_NE lower=in_lower upper=in_upper loopnea94=in_loopnea94 loopnea99=in_loopnea99 curve1=in_Loop_NE
+join_Loop_NE = merge upper=road_Loop_NE lower=join_Loop_SW
+road_Loop_NW = python name="road_Loop_NW"
+code road_Loop_NW <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+# @param loopnwa94 int "Loop_NW_A94_Split" 0 -10 6
+# @param loopnwa99 int "Loop_NW_A99_Merge" 0 -10 6
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+sx=-1
+sz=-1
+loop=True
+guide=[]
+if loop:
+    for i in range(161):
+        t=i*math.pi*1.5/160
+        guide.append((62+40*math.sin(t),62-40*math.cos(t)))
+else:
+    for rev in [0,1]:
+        for i in range(81):
+            t=i/80 if rev==0 else 1-i/80
+            k=1-t
+            u=28*k*k*k+84*k*k*t+219*k*t*t+106*t*t*t
+            v=194*k*k*k+471*k*k*t+423*k*t*t+106*t*t*t
+            if rev==0:
+                guide.append((u,v))
+            else:
+                guide.append((v,u))
+if curve1 is not None:
+    handles.curve("stripe",curve=curve1,parameter="Loop_NW",spline_type="catmull_rom",snap=1,label="Loop_NW")
+    custom=[]
+    for x,y,z in curve1.path:
+        # Curves use the authored 3/2 frame. Apply lane widening once at emission.
+        custom.append((max(22,min(194,sx*x)),max(22,min(194,sz*z-4))))
+    if len(custom)>0:
+        u,v=guide[0]
+        if (custom[0][0]-u)**2+(custom[0][1]-v)**2>(custom[-1][0]-u)**2+(custom[-1][1]-v)**2:
+            custom=custom[::-1]
+        guide=guide[:9]+custom+guide[-9:]
+samples=[]
+for i in range(1,len(guide)):
+    u,v=guide[i-1]
+    U,V=guide[i]
+    # Translate the tangent with its fork, blending back into the free bend.
+    t=(i-1)/(len(guide)-1)
+    T=i/(len(guide)-1)
+    if not loop:
+        t=1-t
+        T=1-T
+    u=u+loopnwa94*min(1,max(0,(0.48-t)/0.31))
+    U=U+loopnwa94*min(1,max(0,(0.48-T)/0.31))
+    v=v+loopnwa99*min(1,max(0,(t-0.52)/0.31))
+    V=V+loopnwa99*min(1,max(0,(T-0.52)/0.31))
+    u=max(22,min(210,u))
+    U=max(22,min(210,U))
+    v=max(22,min(210,v))
+    V=max(22,min(210,V))
+    n=max(1,int(math.ceil(math.sqrt((U-u)**2+(V-v)**2)*1.5)))
+    for k in range(n):
+        samples.append((u+(U-u)*k/n,v+(V-v)*k/n))
+pixels={}
+for i in range(len(samples)):
+    u,v=samples[i]
+    h=round(10*min(1,max(0,(i/len(samples)-0.125)/0.75))) if loop else 0
+    for x in range(round(u)-4,round(u)+5):
+        for z in range(round(v)-4,round(v)+5):
+            d=(x-u)**2+(z-v)**2
+            key=(x,z)
+            if d<=20.25 and d<pixels.get(key,(100,0))[0]:
+                pixels[key]=(d,h)
+for key in pixels:
+    u,v=key
+    h=pixels[key][1]
+    if v<=26:
+        h=cf_axis_y(False,u,sx,0)
+    elif u<=26:
+        legacy_h=max(0,10-max(0,v-96)*10//62)
+        h=cf_axis_y(True,v,sz,legacy_h)
+    elif routes.has_paint:
+        rid=("Loop_" if loop else "Direct_")+("N" if sz<0 else "S")+("W" if sx<0 else "E")
+        h=int(round(h+routes.value(rid,"grade_offset",float(u+v),0.0)))
+    geo.set(sx*(u+dx),h,sz*(v+dz),road)
+>>>
+set road_Loop_NW lower=in_lower upper=in_upper loopnwa94=in_loopnwa94 loopnwa99=in_loopnwa99 curve1=in_Loop_NW
+join_Loop_NW = merge upper=road_Loop_NW lower=join_Loop_NE
+road_A99 = python name="road_A99"
+code road_A99 <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+# @param directnwa99 int "Direct_NW_A99_Split" 0 -12 12
+# @param directnea99 int "Direct_NE_A99_Merge" 0 -12 12
+# @param directswa99 int "Direct_SW_A99_Merge" 0 -12 12
+# @param directsea99 int "Direct_SE_A99_Split" 0 -12 12
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+vertical=True
+extra=dx if vertical else dz
+longer=dz if vertical else dx
+offset={}
+if curve1 is not None:
+    handles.curve("axis",curve=curve1,parameter="A99",spline_type="catmull_rom",snap=1,label="A99")
+    path=curve1.path
+    for n in range(1,len(path)):
+        x,y,z=path[n-1]
+        X,Y,Z=path[n]
+        if vertical:
+            x,z=z,x
+            X,Z=Z,X
+        if X<x:
+            x,X,z,Z=X,x,Z,z
+        for k in range(max(-E-longer,int(x)),min(E+longer,int(X))+1):
+            offset[k]=z+(Z-z)*(k-x)/max(1,X-x)
+for sign in [-1,1]:
+    prev=0
+    for dist in range(0,E+longer+1):
+        if dist==0 and sign<0:
+            continue
+        i=sign*dist
+        a=max(0,dist-longer)
+        # Keep central crossing and collectors fixed. Ease into the approach.
+        lateral=round(min(1,max(0,(a-208)/35))*offset.get(i,0))
+        side=max(prev-1,min(prev+1,max(-42,min(42,lateral))))
+        old=prev
+        prev=side
+        h=0
+        if vertical:
+            # Keep both carriageways level through the furthest loop throat.
+            extend=18
+            legacy_h=max(0,10-max(0,a-78-extend)*10//(80-extend))
+            h=cf_axis_y(True,a,sign,legacy_h)
+        else:
+            h=cf_axis_y(False,a,sign,0)
+        station=a
+        if vertical:
+            neg=directnwa99 if sign<0 else directswa99
+            pos=directnea99 if sign<0 else directsea99
+        else:
+            neg=directnwa99 if sign<0 else directnea99
+            pos=directswa99 if sign<0 else directsea99
+        for direction in [-1,1]:
+            delta=neg if direction<0 else pos
+            a=station-delta
+            if station>=236+delta:
+                a=236+round((station-236-delta)*38/(38-delta))
+            t=min(1,max(0,(a-196)/32))
+            shift=round(6*t*t*(3-2*t))
+            drop=min(6,max(0,(a-220)//4))
+            width=26 if a<187 else 32-shift-drop-round(4*min(1,max(0,(a-249)/18)))
+            for j in range(-width-extra,0) if direction<0 else range(width+extra+1):
+                q=abs(j)
+                r=q-extra
+                m=road
+                if q<3 or (r==17 and a<196):
+                    m=dirt
+                elif q==3 or (r>=16 and r<=18 and a==196) or (r in [16,18] and a<197):
+                    m=edge
+                elif q==4 or (q>4 and r<12 and q%4==0 and i%8<4):
+                    m=paint
+                elif r==12 and (a<227 or a>=271 or a%8<4):
+                    m=paint
+                elif r==19-shift and a<219:
+                    m=paint
+                elif 219<=a and a<227 and r==14-(a-219)//4:
+                    m=paint
+                elif 190<=a and a<236 and r==25-shift-drop and a%8<4:
+                    m=paint
+                elif 263<=a and a<272 and r==15-(a-263)//3:
+                    m=paint
+                if (q==width+extra and a>=273) or (side!=old and (j==3+old-side or j==-3+old-side)):
+                    m=edge
+                if vertical:
+                    geo.set(j+side,h,i,m)
+                else:
+                    geo.set(i,h,j+side,m)
+>>>
+set road_A99 lower=in_lower upper=in_upper directnwa99=in_directnwa99 directnea99=in_directnea99 directswa99=in_directswa99 directsea99=in_directsea99 curve1=in_A99
+join_A99 = merge upper=road_A99 lower=join_Loop_NW
+road_A94 = python name="road_A94"
+code road_A94 <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+# @param directnwa94 int "Direct_NW_A94_Merge" 0 -12 12
+# @param directnea94 int "Direct_NE_A94_Split" 0 -12 12
+# @param directswa94 int "Direct_SW_A94_Split" 0 -12 12
+# @param directsea94 int "Direct_SE_A94_Merge" 0 -12 12
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+vertical=False
+extra=dx if vertical else dz
+longer=dz if vertical else dx
+offset={}
+if curve1 is not None:
+    handles.curve("axis",curve=curve1,parameter="A94",spline_type="catmull_rom",snap=1,label="A94")
+    path=curve1.path
+    for n in range(1,len(path)):
+        x,y,z=path[n-1]
+        X,Y,Z=path[n]
+        if vertical:
+            x,z=z,x
+            X,Z=Z,X
+        if X<x:
+            x,X,z,Z=X,x,Z,z
+        for k in range(max(-E-longer,int(x)),min(E+longer,int(X))+1):
+            offset[k]=z+(Z-z)*(k-x)/max(1,X-x)
+for sign in [-1,1]:
+    prev=0
+    for dist in range(0,E+longer+1):
+        if dist==0 and sign<0:
+            continue
+        i=sign*dist
+        a=max(0,dist-longer)
+        # Keep central crossing and collectors fixed. Ease into the approach.
+        lateral=round(min(1,max(0,(a-208)/35))*offset.get(i,0))
+        side=max(prev-1,min(prev+1,max(-42,min(42,lateral))))
+        old=prev
+        prev=side
+        h=0
+        if vertical:
+            # Keep both carriageways level through the furthest loop throat.
+            extend=18
+            legacy_h=max(0,10-max(0,a-78-extend)*10//(80-extend))
+            h=cf_axis_y(True,a,sign,legacy_h)
+        else:
+            h=cf_axis_y(False,a,sign,0)
+        station=a
+        if vertical:
+            neg=directnwa94 if sign<0 else directswa94
+            pos=directnea94 if sign<0 else directsea94
+        else:
+            neg=directnwa94 if sign<0 else directnea94
+            pos=directswa94 if sign<0 else directsea94
+        for direction in [-1,1]:
+            delta=neg if direction<0 else pos
+            a=station-delta
+            if station>=236+delta:
+                a=236+round((station-236-delta)*38/(38-delta))
+            t=min(1,max(0,(a-196)/32))
+            shift=round(6*t*t*(3-2*t))
+            drop=min(6,max(0,(a-220)//4))
+            width=26 if a<187 else 32-shift-drop-round(4*min(1,max(0,(a-249)/18)))
+            for j in range(-width-extra,0) if direction<0 else range(width+extra+1):
+                q=abs(j)
+                r=q-extra
+                m=road
+                if q<3 or (r==17 and a<196):
+                    m=dirt
+                elif q==3 or (r>=16 and r<=18 and a==196) or (r in [16,18] and a<197):
+                    m=edge
+                elif q==4 or (q>4 and r<12 and q%4==0 and i%8<4):
+                    m=paint
+                elif r==12 and (a<227 or a>=271 or a%8<4):
+                    m=paint
+                elif r==19-shift and a<219:
+                    m=paint
+                elif 219<=a and a<227 and r==14-(a-219)//4:
+                    m=paint
+                elif 190<=a and a<236 and r==25-shift-drop and a%8<4:
+                    m=paint
+                elif 263<=a and a<272 and r==15-(a-263)//3:
+                    m=paint
+                if (q==width+extra and a>=273) or (side!=old and (j==3+old-side or j==-3+old-side)):
+                    m=edge
+                if vertical:
+                    geo.set(j+side,h,i,m)
+                else:
+                    geo.set(i,h,j+side,m)
+>>>
+set road_A94 lower=in_lower upper=in_upper directnwa94=in_directnwa94 directnea94=in_directnea94 directswa94=in_directswa94 directsea94=in_directsea94 curve1=in_A94
+join_A94 = merge upper=road_A94 lower=join_A99
+finish = python name="finish"
+code finish <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+# The lower road and flyover share X/Z. Keep their masks separate.
+def bridge(x,y,z):
+    return y==10 and abs(x)<=26+dx and abs(z)<B
+outside={}
+env={}
+for x,y,z,m in geo1.blocks():
+    group=1 if bridge(x,y,z) else 0
+    key=(x,z,group)
+    if key in env:
+        validation.error("overlap","A curve overlaps another road at a different height")
+    env[key]=y
+front={}
+for key in env:
+    x,z,g=key
+    y=env[key]
+    if abs(x)>=E+dx or abs(z)>=E+dz:
+        continue
+    for u,v in around:
+        if (x+u,z+v,g) not in env:
+            if abs(x+u)<=26+dx and abs(abs(z)-B)<=1 and (x+u,z+v,1-g) in env and env[(x+u,z+v,1-g)]==y:
+                continue
+            front[key]=y
+            break
+for key in front:
+    x,z,g=key
+    h=front[key]
+    geo.set(x,h,z,"minecraft:gold_block")
+    if abs(x)<263+dx and abs(z)<263+dz:
+        for u,v,d in dirs:
+            k=(x+u,z+v,g)
+            if k in env and k not in front:
+                y=env[k]
+                if geo1.get(x+u,y,z+v)==road:
+                    geo.set(x+u,y,z+v,paint)
+for x,y,z,m in geo1.blocks():
+    if m==edge:
+        geo.set(x,y,z,"minecraft:gold_block")
+    if bridge(x,y,z):
+        geo.set(x,9,z,deck)
+        if m==dirt:
+            geo.set(x,y,z,deck)
+    else:
+        geo.set(x,y-1,z,edge)
+for step in range(3):
+    nextrow={}
+    for key in front:
+        x,z,g=key
+        for u,v in around:
+            X=x+u
+            Z=z+v
+            if abs(X)<=E+dx and abs(Z)<=E+dz and (X,Z,g) not in env:
+                if abs(X)<=29+dx and abs(Z)<B and g==0 and front[key]>0:
+                    continue
+                if g==1 and abs(Z)>=B:
+                    continue
+                nextrow[(X,Z,g)]=front[key]
+    for key in nextrow:
+        x,z,g=key
+        h=nextrow[key]
+        env[key]=h
+        geo.set(x,h-1,z,deck if g else edge)
+        geo.set(x,h,z,deck if g else dirt)
+    front=nextrow
+for key in front:
+    x,z,g=key
+    h=front[key]
+    for u,v in around:
+        if (x+u,z+v,g) not in env and abs(x+u)<=E+dx and abs(z+v)<=E+dz:
+            if abs(x+u)<=29+dx and abs(abs(z)-B)<=1 and (x+u,z+v,1-g) in env and env[(x+u,z+v,1-g)]==10:
+                continue
+            geo.set(x,h,z,"minecraft:diamond_block")
+            break
+>>>
+set finish lower=in_lower upper=in_upper geometry=join_A94
+bank = python name="bank"
+code bank <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+# Grow a one-to-one shell from elevated verges only.
+# Supports painted BRIDGE replacing EMBANKMENT locally, and lakebed/fixed-world-Y base extension.
+occupied={}
+seeds={}
+w=29+dx
+painted_bridge={}
+has_paint=routes.has_paint
+for x,y,z,m in geo1.blocks():
+    if not (abs(x)<=w and abs(z)<B and y>=8):
+        occupied[(x,z)]=1
+        if m=="minecraft:diamond_block" and y>0:
+            if has_paint and cf_mode(x,z,y)=="BRIDGE":
+                painted_bridge[(x,z)]=y
+            else:
+                seeds[(x,z)]=y
+for x in range(-w,w+1):
+    for s in [-1,1]:
+        seeds[(x,s*B)]=8
+        geo.set(x,8,s*B,deck)
+        geo.set(x,8,s*(B-1),deck)
+# Track dynamic base Y per column for embankment extension (hollow shell + stone_brick backing).
+emb_base_y=0
+if has_paint:
+    use_slope=routes.embankment_slope("A99.NB",0.0)
+else:
+    use_slope=1.0
+for h in range(10,0,-1):
+    newrow={}
+    for key in seeds:
+        if seeds[key]==h:
+            x,z=key
+            for u,v in around:
+                k=(x+u,z+v)
+                if k not in occupied and k not in seeds and k not in painted_bridge:
+                    if abs(x+u)<=w and abs(z+v)<B and h-1>abs(z+v)-B+8:
+                        continue
+                    if has_paint and cf_mode(x+u,z+v,h-1)=="BRIDGE":
+                        painted_bridge[k]=h-1
+                        continue
+                    newrow[k]=h-1
+    for k in newrow:
+        seeds[k]=h-1
+        x,z=k
+        geo.set(x,h-1,z,dirt)
+        geo.set(x,h-2,z,edge)
+        geo.add_to_group("Earthworks/dirt",x,h-1,z)
+# Extend painted EMBANKMENT toes down to solid terrain/lakebed (hollow shell with stone-brick backing).
+if has_paint:
+    for (x,z),hy in list(seeds.items()):
+        if hy==1 and (abs(x)>w or abs(z)>=B):
+            solid=terrain.solid_y(x,z) if (terrain.has_data and terrain.loaded(x,z)) else None
+            rid,st=cf_route_for(x,z,hy)
+            base_info=routes.embankment_base(rid,st,hy,solid)
+            base_y=base_info[0]
+            unresolved=base_info[1]
+            if unresolved:
+                validation.warning("embankment_base","Embankment base unresolved at ("+str(x)+","+str(z)+")",suggestion="Recapture lakebed terrain, switch to Bridge, or set Fixed World Y")
+            if base_y<0:
+                step=max(1,int(round(use_slope)))
+                for d in range(1,hy-base_y+1):
+                    ny=hy-d
+                    nx=x+(step*d if x>0 else (-step*d if x<0 else 0))
+                    nz=z
+                    if abs(nx)>E+dx or abs(nz)>E+dz or (nx,nz) in occupied:
+                        break
+                    geo.set(nx,ny,nz,dirt)
+                    geo.set(nx,ny-1,nz,edge)
+                    geo.add_to_group("Earthworks/dirt",nx,ny,nz)
+for z in range(1-B,B):
+    for s in [-1,1]:
+        geo.set(s,8,z,deck)
+        geo.set(s*(w-1),8,z,deck)
+        m="east" if s<0 else "west"
+        if abs(z)!=B-1:
+            geo.set(s*w,8,z,"minecraft:cobblestone_stairs[facing="+m+",half=top,shape=straight]")
+for z in [-31-dz,0,31+dz]:
+    for s in [-1,1]:
+        for c in [8+dx//2,22+dx]:
+            for i in range(-5,6):
+                x=s*(c+i)
+                geo.fill(x,8,z-1,x,8,z+1,deck)
+                if abs(i)>=3:
+                    pier_base=1
+                    if has_paint and terrain.has_data and terrain.loaded(x,z):
+                        sy=terrain.solid_y(x,z)
+                        if sy is not None and sy<1:
+                            pier_base=sy
+                    geo.fill(x,pier_base,z-1,x,1,z+1,edge)
+                    if z!=0:
+                        geo.fill(x,min(-1,pier_base),z-1,x,0,z+1,edge)
+                    for j in [-1,0,1]:
+                        if abs(i)==4 or j==0:
+                            geo.fill(x,2,z+j,x,7,z+j,deck)
+# Painted bridge supports along approach spans where dam was replaced by BRIDGE.
+if has_paint and len(painted_bridge)>0:
+    placed_piers={}
+    for (x,z),hy in sorted(painted_bridge.items()):
+        if hy>=8:
+            geo.set(x,hy-1,z,deck)
+            if (x%24==0 or z%24==0) and (x//24,z//24) not in placed_piers:
+                placed_piers[(x//24,z//24)]=True
+                sy=terrain.solid_y(x,z) if (terrain.has_data and terrain.loaded(x,z)) else 0
+                if sy is None:
+                    sy=0
+                if sy<hy-1 and not (abs(x)<=26+dx and abs(z)<=26+dz):
+                    geo.fill(x,sy,z,x,hy-2,z,deck)
+                    geo.set(x,sy,z,edge)
+>>>
+set bank lower=in_lower upper=in_upper geometry=finish
+barriers = python name="barriers"
+code barriers <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+walls={}
+fences={}
+for x,y,z,m in geo1.blocks():
+    if m=="minecraft:gold_block":
+        walls[(x,y+1,z)]=1
+        geo.set(x,y,z,edge)
+        for u,v,d in dirs:
+            if geo1.get(x-u,y,z-v) in [paint,road]:
+                geo.set(x,y,z,"minecraft:stone_brick_stairs[facing="+d+",half=bottom,shape=straight]")
+                break
+    if m=="minecraft:diamond_block":
+        fences[(x,y,z)]=1
+# Remove only one-cell dead-end spurs backed by a three-way corner.
+for net in [walls,fences]:
+    for x,y,z in list(net):
+        if abs(x)<E+dx and abs(z)<E+dz:
+            links=[]
+            for u,v,d in dirs:
+                for dh in [0,-1,1]:
+                    if (x+u,y+dh,z+v) in net:
+                        links.append((x+u,y+dh,z+v))
+                        break
+            if len(links)==1:
+                X,Y,Z=links[0]
+                count=0
+                for u,v,d in dirs:
+                    for dh in [0,1,-1]:
+                        if (X+u,Y+dh,Z+v) in net:
+                            count+=1
+                            break
+                if count>=3:
+                    net.pop((x,y,z))
+                    if geo1.get(x,y,z)=="minecraft:diamond_block":
+                        geo.set(x,y,z,deck)
+                    else:
+                        geo.set(x,y-1,z,edge)
+for x,y,z in list(walls):
+    for u,v,d in dirs:
+        if (x+u,y+1,z+v) in walls:
+            walls[(x,y+1,z)]=1
+for x,y,z in walls:
+    sides=[]
+    for u,v,d in dirs:
+        if (x+u,y,z+v) in walls:
+            sides.append(d+"=low")
+    up="true"
+    if sides==["east=low","west=low"] or sides==["south=low","north=low"]:
+        up="false"
+    sides.append("up="+up)
+    geo.set(x,y,z,"minecraft:stone_brick_wall["+",".join(sides)+"]")
+taken={}
+for x,y,z in sorted(fences):
+    sides=[]
+    for u,v,d in dirs:
+        for j in [0,-1,1,2,-2]:
+            if (x+u,y+j,z+v) in fences:
+                if j==2:
+                    geo.set(x,y+3,z,deck)
+                sides.append(d+"=true")
+                break
+    geo.set(x,y,z,deck)
+    if (x,y,z) not in taken:
+        geo.fill(x,y+1,z,x,y+2,z,deck)
+        for i in range(-7,8):
+            for j in range(-7,8):
+                if i*i+j*j<57:
+                    for h in range(-2,3):
+                        taken[(x+i,y+h,z+j)]=1
+    else:
+        geo.fill(x,y+1,z,x,y+2,z,"minecraft:iron_bars["+",".join(sides)+"]")
+>>>
+set barriers lower=in_lower upper=in_upper geometry=bank
+lights = python name="lights"
+code lights <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+# @param trench int "Trench" 1 0 1
+# @param cutheight int "Fallback_Surface_Y" 12 -2 64
+# @param earthworks int "Heavymatics" 1 0 1
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+# Edge and median lighting plus pads in hollow approach interiors.
+torch="minecraft:torch"
+for x,y,z,m in geo1.blocks():
+    if m==paint and not geo1.has(x,y+1,z):
+        border=False
+        for u,v,d in dirs:
+            block=geo1.get(x+u,y,z+v)
+            if block is not None and ("stairs" in block or block==deck):
+                border=True
+        axis=x if abs(x)>abs(z) else z
+        if abs(x)<=26+dx and abs(z)<=26+dz:
+            axis=z if y==10 else x
+        if axis%7==0 or (abs(axis)>=220 and axis%6==0) or (border and abs(x)>26+dx and abs(z)>26+dz and (x+z)%11==0):
+            geo.set(x,y+1,z,torch)
+    if m==dirt and not geo1.has(x,y+1,z) and ((x+3*z)%29==0 or (y>0 and (x+3*z)%17==0)):
+        geo.set(x,y+1,z,torch)
+    if y>=1 and (m==edge or m==dirt or m==deck) and (x+3*z)%23==0 and not geo1.has(x,0,z) and not geo1.has(x,-1,z):
+        ground=routes.fallback_y(cutheight)
+        if terrain.has_data and terrain.loaded(x,z):
+            actual=terrain.solid_y(x,z)
+            if actual is not None:
+                ground=actual
+        if not earthworks or not trench or ground<0:
+            geo.set(x,-1,z,edge)
+            geo.set(x,0,z,torch)
+    if m==deck and y>=2 and not geo1.has(x,y+1,z) and not geo1.has(x,y+2,z):
+        if (abs(x)>2 or (x==1 and z%9==0)) and geo1.get(x,y-1,z)==deck and geo1.get(x,y-2,z)==deck:
+            geo.set(x,y+1,z,torch)
+>>>
+set lights lower=in_lower upper=in_upper trench=in_trench cutheight=in_cutheight earthworks=in_earthworks geometry=barriers
+preview = switch name="View"
+set preview index=in_draft in0=lights in1=join_A94
+earthwork_regions = python name="earthwork_regions"
+code earthwork_regions <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+# @param deepdepth int "Deep_Tunnel_Depth" 25 11 64
+# @param tunneldepth int "Tunnel_Depth" 17 11 64
+# @param trench int "Trench" 1 0 1
+# @param bench int "Trench_Bench" 2 1 6
+# @param cutheight int "Fallback_Surface_Y" 12 -2 64
+# @param earthworks int "Heavymatics" 1 0 1
+# @param clearance int "Clearance" 7 1 7
+# @param draft int "Layout_Only" 0 0 1
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+# Integer X runs, then coalesce identical runs across adjacent Z rows.
+# No terrain writes. Regions are linked to the instance transform in SceneOutput.
+routes.declare_route("A94.EB","A94 Eastbound",group="A94",paired="A94.WB",length=float(2*(E+dx)),points=[[-E-dx,0,12],[E+dx,0,12]],anchors=[["west",0,"end"],["center",float(E+dx),"junction"],["east",float(2*(E+dx)),"end"]])
+routes.declare_route("A94.WB","A94 Westbound",group="A94",paired="A94.EB",length=float(2*(E+dx)),points=[[-E-dx,0,-12],[E+dx,0,-12]],anchors=[["west",0,"end"],["center",float(E+dx),"junction"],["east",float(2*(E+dx)),"end"]])
+routes.declare_route("A99.NB","A99 Northbound",group="A99",paired="A99.SB",length=float(2*(E+dz)),points=[[12,10,-E-dz],[12,10,E+dz]],anchors=[["north",0,"end"],["center",float(E+dz),"junction"],["south",float(2*(E+dz)),"end"]])
+routes.declare_route("A99.SB","A99 Southbound",group="A99",paired="A99.NB",length=float(2*(E+dz)),points=[[-12,10,-E-dz],[-12,10,E+dz]],anchors=[["north",0,"end"],["center",float(E+dz),"junction"],["south",float(2*(E+dz)),"end"]])
+for q in ["NW","NE","SW","SE"]:
+    routes.declare_route("Loop_"+q,"Loop "+q,group="Loops",length=180.0,anchors=[["start",0,"fork"],["end",180,"merge"]])
+    routes.declare_route("Direct_"+q,"Direct "+q,group="Directs",length=280.0,anchors=[["start",0,"fork"],["end",280,"merge"]])
+routes.declare_channel("structure_mode","Structure Mode","ENUM",min=0.0,max=7.0,default=0.0,values=CF_MODES,blend="CONFIDENCE")
+routes.declare_channel("grade_offset","Grade Offset","NUMERIC_TARGET",units="blocks",min=-16.0,max=16.0,default=0.0,blend="ADD")
+routes.declare_channel("embankment_depth","Embankment Extra Depth","NUMERIC_TARGET",units="blocks",min=0.0,max=48.0,default=0.0,blend="REPLACE")
+routes.declare_channel("embankment_slope","Embankment Slope","SCALAR",units="H:V",min=0.5,max=4.0,default=1.0,blend="REPLACE")
+routes.declare_channel("portal_mask","Portal Mask","MASK",min=0.0,max=1.0,default=0.0,blend="MAX")
+if earthworks:
+    rows={}
+    floors={}
+    tops={}
+    for x,y,z,m in geo1.blocks():
+        col=(x,z)
+        if m!="minecraft:torch":
+            floors[col]=min(floors.get(col,y),y)
+        if m==road or m==paint:
+            tops[col]=max(tops.get(col,y),y)
+    # Before final material grouping only the actual bank skin carries this tag.
+    dam={}
+    for x,y,z in geo1.group("Earthworks/dirt"):
+        dam[(x,z)]=y
+    # Bundesstrasse low and deep cross sections, widened to the finished pavement.
+    # Respects painted structure_mode per route station and world-space fallback surface Y.
+    covered={}
+    full=False
+    eff_cut=routes.fallback_y(cutheight)
+    has_paint=routes.has_paint
+    if not draft and (terrain.has_data or eff_cut>=tunneldepth or has_paint):
+        w=29+dx
+        r=29+dz
+        grades={}
+        deep={}
+        forced_open=False
+        for k in floors:
+            x,z=k
+            if k in dam and not (abs(x)<=w and abs(z)<B):
+                continue
+            h=10 if abs(x)<=w and abs(z)<=B else tops.get(k,floors[k]+1)
+            g=eff_cut
+            if terrain.has_data and terrain.loaded(x,z):
+                actual=terrain.solid_y(x,z)
+                if actual is not None:
+                    g=actual
+            pm=cf_mode(x,z,h) if has_paint else "AUTO"
+            if pm in ["AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH"]:
+                forced_open=True
+                continue
+            if pm=="LOW_TUNNEL":
+                grades[k]=h
+                deep[k]=False
+            elif pm=="DEEP_TUNNEL":
+                grades[k]=h
+                deep[k]=True
+            elif g-h>=tunneldepth:
+                grades[k]=h
+                deep[k]=g-h>=deepdepth
+        full=not forced_open
+        for key in floors:
+            if key not in grades and key not in dam:
+                full=False
+                break
+        if len(grades)>0:
+            # Keep the original open-air asset only outside the roof footprint.
+            geo.clear()
+            for x,y,z,m in geo1.blocks():
+                if (x,z) not in grades and ((x,z) not in dam or not full):
+                    geo.set(x,y,z,m)
+            slab="minecraft:smooth_stone_slab[type=top]"
+            reverse={"east":"west","west":"east","north":"south","south":"north"}
+            # Duplicate the collector median instead of taking width out of lanes.
+            # The two extra stations on each approach keep every existing curve sample.
+            source={}
+            if full:
+                expanded={}
+                for x,z in grades:
+                    sx=1 if x>0 else -1
+                    sz=1 if z>0 else -1
+                    for a in range(3) if abs(x)==17+dx else [2 if abs(x)>17+dx else 0]:
+                        for b in range(3) if abs(z)==17+dz else [2 if abs(z)>17+dz else 0]:
+                            p=(x+a*sx,z+b*sz)
+                            source[p]=(x,z)
+                            expanded[p]=grades[(x,z)]
+                grades=expanded
+                w=w+2
+                r=r+2
+            stairs={}
+            for bottompass in [False,True]:
+                cells={}
+                lanes={}
+                gutters={}
+                shoulders={}
+                walls={}
+                for k in grades:
+                    x,z=k
+                    if bottompass and (abs(x)>w or abs(z)>r):
+                        continue
+                    h=0 if bottompass else grades[k]
+                    cells[k]=h
+                    X,Z=source.get(k,k)
+                    m=geo1.get(X,h,Z)
+                    if m==road or m==paint:
+                        lanes[k]=m
+                    if not bottompass:
+                        covered[k]=-100
+                # Infer the high side from all adjoining pavement, including bends.
+                for k in cells:
+                    if k in lanes:
+                        continue
+                    x,z=k
+                    h=cells[k]
+                    candidates=[]
+                    for u,v,d in dirs:
+                        p=(x-u,z-v)
+                        if p in lanes and abs(cells[p]-h)<=1:
+                            candidates.append(d)
+                    if len(candidates)>0:
+                        gutters[k]=candidates[0]
+                for k in cells:
+                    if k in lanes or k in gutters:
+                        continue
+                    x,z=k
+                    for u,v,d in dirs:
+                        p=(x-u,z-v)
+                        if p in gutters and abs(cells[p]-cells[k])<=1:
+                            shoulders[k]=d
+                            break
+                for k in cells:
+                    if k in lanes or k in gutters or k in shoulders:
+                        continue
+                    x,z=k
+                    for u,v in around:
+                        p=(x+u,z+v)
+                        if (p in shoulders or p in gutters) and abs(cells[p]-cells[k])<=1:
+                            walls[k]=True
+                            break
+                # Keep only walls joined to a longer run. A taper can leave
+                # two or three cells between gutters without a supporting wall.
+                visited={}
+                for seed in list(walls):
+                    if seed in visited:
+                        continue
+                    run=[seed]
+                    visited[seed]=True
+                    idx=0
+                    while idx<len(run):
+                        x,z=run[idx]
+                        idx=idx+1
+                        for u,v,d in dirs:
+                            p=(x+u,z+v)
+                            if p in walls and p not in visited and abs(cells[p]-cells[(x,z)])<=1:
+                                run.append(p)
+                                visited[p]=True
+                    if len(run)<5:
+                        for p in run:
+                            walls.pop(p)
+                            shoulders[p]="north"
+                # Measure from the lining, never the roadside markings. Where a
+                # wall stops the soffit rises smoothly into the shared chamber.
+                bands={}
+                faces={}
+                front=walls
+                for n in range(1,6):
+                    nxt={}
+                    for X,Z in front:
+                        for u,v,d in dirs:
+                            p=(X-u,Z-v)
+                            if p in cells and p not in walls and p not in bands and abs(cells[p]-cells[(X,Z)])<=1:
+                                if p in lanes or p in gutters or p in shoulders:
+                                    bands[p]=n
+                                    faces[p]=d
+                                    nxt[p]=True
+                    front=nxt
+                # Bridge diagonal pairs on the chamber side. At a wall nose
+                # this forms a continuous U instead of an isolated tip block.
+                for tier in [1,2,5]:
+                    elbows={}
+                    for x,z in cells:
+                        k=(x,z)
+                        if k in walls or (tier==1 and k in lanes):
+                            continue
+                        if bands.get(k,6)!=tier+1 and not (tier==2 and bands.get(k,6)==4):
+                            continue
+                        if k not in lanes and k not in shoulders and k not in gutters:
+                            continue
+                        adjacent=[]
+                        for u,v,d in dirs:
+                            p=(x+u,z+v)
+                            if bands.get(p,0)==tier and cells[p]==cells[k]:
+                                adjacent.append((d,faces[p]))
+                        if len(adjacent)==2 and adjacent[0][0]!=reverse[adjacent[1][0]]:
+                            a,b=adjacent[0]
+                            c,f=adjacent[1]
+                            if b==c or f==a:
+                                elbows[k]=a if b==c else c
+                    for k in elbows:
+                        bands[k]=tier
+                        faces[k]=elbows[k]
+                        if tier==1:
+                            x,z=k
+                            for u,v,d in dirs:
+                                p=(x-u,z-v)
+                                if bands.get(p,0)==3 and cells[p]==cells[k]:
+                                    bands[p]=2
+                                    faces[p]=d
+                # Monotone underside in half blocks. No full block projects
+                # below the thin edge of a stair. Keep the highest tier flat.
+                opening={}
+                for k in cells:
+                    if k in lanes or k in gutters or k in shoulders:
+                        rise=6
+                        if deep[source.get(k,k)]:
+                            n=bands.get(k,6)
+                            if n==1 and k not in lanes:
+                                rise=4
+                            elif n>=4:
+                                rise=7
+                        opening[k]=cells[k]+rise
+                for k in cells:
+                    x,z=k
+                    h=cells[k]
+                    if k not in opening and k not in walls:
+                        continue
+                    isdeep=deep[source.get(k,k)]
+                    roof=h+7
+                    if isdeep:
+                        roof=h+(5 if k in walls else 8 if bands.get(k,6)>=4 else 7)
+                        for u,v in around:
+                            p=(x+u,z+v)
+                            if p in opening and abs(cells[p]-h)<=2:
+                                roof=max(roof,opening[p])
+                    if k in walls:
+                        geo.fill(x,h,z,x,roof,z,deck if isdeep else edge)
+                    else:
+                        if k in gutters:
+                            stairs[(x,h,z)]=(gutters[k],"bottom")
+                        else:
+                            geo.set(x,h,z,lanes.get(k,deck))
+                        if isdeep:
+                            spring=opening[k]
+                            n=bands.get(k,6)
+                            if n==4:
+                                geo.fill(x,spring,z,x,roof,z,deck)
+                            else:
+                                if n in [1,2,5]:
+                                    stairs[(x,spring,z)]=(faces[k],"top")
+                                else:
+                                    geo.set(x,spring,z,slab)
+                                geo.fill(x,spring+1,z,x,roof,z,deck)
+                        else:
+                            geo.set(x,roof,z,deck)
+                            if k in shoulders:
+                                geo.set(x,h+6,z,slab)
+                    # Native rock supports the deep floor. Retain the backing
+                    # beneath gravity-affected white concrete powder.
+                    base=h
+                    if not full or not isdeep or lanes.get(k)==paint:
+                        base=h-1
+                        geo.set(x,base,z,edge)
+                    covered[k]=max(covered[k],roof)
+                    if full:
+                        # Independent bores leave natural rock between the decks.
+                        for role,lo,hi in [("DIG",base,h),("CLEAR",h+1,roof)]:
+                            key=(role,lo,hi,z)
+                            if key not in rows:
+                                rows[key]=[]
+                            rows[key].append(x)
+                    elif bottompass:
+                        floors[k]=min(floors[k],h-1)
+                    else:
+                        floors[k]=h-1
+                # Standing torches on paint. Flood along the actual road surface,
+                # then fill isolated shadows at broad merges from the road itself.
+                light={}
+                front={}
+                for k in lanes:
+                    x,z=k
+                    if lanes[k]==paint and (x%9==0 or z%9==0):
+                        for u,v,d in dirs:
+                            if (x+u,z+v) in gutters and (x*v+z*u)%9==0:
+                                front[k]=True
+                                break
+                for k in front:
+                    x,z=k
+                    geo.set(x,cells[k]+1,z,"minecraft:torch")
+                    light[k]=14
+                for step in range(13):
+                    nxt={}
+                    for x,z in front:
+                        for u,v,d in dirs:
+                            p=(x+u,z+v)
+                            if p in lanes or p in shoulders or p in gutters:
+                                value=light[(x,z)]-1-abs(cells[(x,z)]-cells[p])
+                                if value>light.get(p,0):
+                                    light[p]=value
+                                    nxt[p]=True
+                    front=nxt
+                for candidates in [lanes,shoulders]:
+                    for k in sorted(candidates):
+                        if k in light:
+                            continue
+                        x,z=k
+                        if k in shoulders:
+                            for u,v in around:
+                                q=(x+u,z+v)
+                                if q in lanes and abs(cells[q]-cells[k])<=1:
+                                    k=q
+                                    x,z=q
+                                    break
+                        geo.set(x,cells[k]+1,z,"minecraft:torch")
+                        light[k]=14
+                        front={k:True}
+                        for step in range(13):
+                            nxt={}
+                            for X,Z in front:
+                                for u,v,d in dirs:
+                                    p=(X+u,Z+v)
+                                    if p in lanes or p in shoulders or p in gutters:
+                                        value=light[(X,Z)]-1-abs(cells[(X,Z)]-cells[p])
+                                        if value>light.get(p,0):
+                                            light[p]=value
+                                            nxt[p]=True
+                            front=nxt
+    
+            # Resolve vanilla stair shapes after both levels have been placed.
+            # Front perpendicular stair -> outer, rear -> inner, subject to
+            # the parallel-neighbor guard on the opposite side of the turn.
+            left={"east":"north","north":"west","west":"south","south":"east"}
+            vector={"east":(1,0),"west":(-1,0),"north":(0,-1),"south":(0,1)}
+            for x,y,z in stairs:
+                d,half=stairs[(x,y,z)]
+                u,v=vector[d]
+                shape="straight"
+                for sign in [1,-1]:
+                    other=stairs.get((x+sign*u,y,z+sign*v))
+                    if other is None or other[1]!=half:
+                        continue
+                    turn=other[0]
+                    if turn==d or turn==reverse[d]:
+                        continue
+                    a,b=vector[turn]
+                    if stairs.get((x-sign*a,y,z-sign*b))==(d,half):
+                        continue
+                    shape=("outer_" if sign==1 else "inner_")+("left" if turn==left[d] else "right")
+                    break
+                material="stone_brick_stairs" if half=="bottom" else "cobblestone_stairs"
+                geo.set(x,y,z,"minecraft:"+material+"[facing="+d+",half="+half+",shape="+shape+"]")
+    cuts={}
+    if trench and not full:
+        # Seed the cut from the fence sill at actual road grade, never the bank toe.
+        front={}
+        eff_cut_t=routes.fallback_y(cutheight)
+        for x,y,z,m in geo1.blocks():
+            if (x,z) not in covered and m==deck and geo1.get(x,y-1,z)==edge:
+                cap=geo1.get(x,y+1,z)
+                if cap is not None and ("iron_bars" in cap or cap==deck):
+                    front[(x,z)]=y
+        # Allow a two-block landing after each eight lifts on deep cuts.
+        limit=64 if terrain.has_data else max(1,eff_cut_t)
+        for step in range(1,limit+2*(limit//8)+bench+2):
+            if len(front)==0:
+                break
+            nxt={}
+            for col in front:
+                x,z=col
+                h=front[col]
+                if step>bench and (step-bench-1)%10<8:
+                    h=h+1
+                for u,v in around:
+                    X=x+u
+                    Z=z+v
+                    k=(X,Z)
+                    if k in covered:
+                        continue
+                    if abs(X)>E+dx or abs(Z)>E+dz or h>=cuts.get(k,1000):
+                        continue
+                    # A suspended deck can have a lower road trench beneath it.
+                    if k in floors and k not in dam and not (abs(X)<=29+dx and abs(Z)<B and floors[k]>=8):
+                        continue
+                    # Narrow vertical retaining walls when RETAINED_TRENCH is painted.
+                    if routes.has_paint and step>2 and cf_mode(X,Z,h)=="RETAINED_TRENCH":
+                        continue
+                    g=eff_cut_t
+                    if terrain.has_data and terrain.loaded(X,Z):
+                        actual=terrain.solid_y(X,Z)
+                        if actual is not None:
+                            g=actual
+                    if h<g:
+                        cuts[k]=h
+                        nxt[k]=h
+            front=nxt
+        # A single excavation interval per column, leaving the native surface at h.
+        for k in cuts:
+            if k not in dam:
+                floors[k]=cuts[k]+1
+    # The lower road needs continuous open bays, including between H-frame legs.
+    for x in range(-29-dx,30+dx):
+        for sign in [-1,1]:
+            for a in range(30+dz,B-7):
+                k=(x,sign*a)
+                if k not in covered:
+                    floors[k]=min(1,floors.get(k,1))
+    # Flare the exposed end faces into the adjoining trench, one step per block.
+    if trench and not full:
+        for sx in [-1,1]:
+            for sz in [-1,1]:
+                for i in range(1,9):
+                    for a in range(30+dz,B):
+                        k=(sx*(29+dx+i),sz*a)
+                        h=i+max(0,a-B+8)
+                        if k in covered:
+                            continue
+                        if k in dam:
+                            cuts[k]=min(cuts.get(k,1000),h)
+                        elif k not in floors or k in cuts:
+                            floors[k]=min(floors.get(k,1000),h+1)
+    for col in [] if full else floors:
+        x,z=col
+        if covered.get(col,0)==-100:
+            continue
+        bottom=floors[col]
+        if col in dam and col not in covered:
+            # A buried batter is not a wall. Remove only native terrain above
+            # the higher of the bank skin and the incoming road cut.
+            if abs(z)<B and abs(x)<=29+dx:
+                bottom=dam[col]
+            elif col in cuts:
+                bottom=max(dam[col],cuts[col]+1)
+            else:
+                continue
+        ground=routes.fallback_y(cutheight)
+        if terrain.has_data and terrain.loaded(x,z):
+            actual=terrain.surface_y(x,z)
+            if actual is not None:
+                ground=actual
+        # Dig through the bank and verge footprint. No blanket cuts in loop interiors.
+        if col in covered:
+            ground=covered[col]
+        top=tops.get(col,ground)
+        if bottom<=min(top,ground):
+            key=("DIG",bottom,min(top,ground),z)
+            if key not in rows:
+                rows[key]=[]
+            rows[key].append(x)
+        if col in tops:
+            key=("CLEAR",top+1,ground if col in covered else max(top+clearance,ground),z)
+            if key not in rows:
+                rows[key]=[]
+            rows[key].append(x)
+    spans={}
+    for key in sorted(rows):
+        role,lo,hi,z=key
+        xs=sorted(rows[key])
+        start=xs[0]
+        last=start
+        for x in xs+[xs[-1]+2]:
+            if x>last+1:
+                k=(role,lo,hi,start,last)
+                if k in spans:
+                    first,end=spans[k]
+                    if end+1==z:
+                        spans[k]=(first,z)
+                    else:
+                        geo.role_box(start,lo,first,last,hi,end,role,"Earthworks/"+role)
+                        spans[k]=(z,z)
+                else:
+                    spans[k]=(z,z)
+                start=x
+            last=x
+    for k in spans:
+        role,lo,hi,start,last=k
+        first,end=spans[k]
+        geo.role_box(start,lo,first,last,hi,end,role,"Earthworks/"+role)
+>>>
+set earthwork_regions lower=in_lower upper=in_upper deepdepth=in_deepdepth tunneldepth=in_tunneldepth trench=in_trench bench=in_bench cutheight=in_cutheight earthworks=in_earthworks clearance=in_clearance geometry=preview draft=in_draft
+groups = python name="groups"
+code groups <<<
+# @param lower int "A94_Lanes" 3 2 4
+# @param upper int "A99_Lanes" 2 2 4
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=43+dz
+E=274
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+def cf_route_for(x,z,y):
+    if y>=8 and abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(z)<=29+dz and abs(x)<=E+dx:
+        return ("A94.EB" if z>=0 else "A94.WB", float(x+E+dx))
+    if abs(x)<=29+dx and abs(z)<=E+dz:
+        return ("A99.NB" if x>=0 else "A99.SB", float(z+E+dz))
+    if abs(x)<=120+dx and abs(z)<=120+dz:
+        q=("N" if z<0 else "S")+("W" if x<0 else "E")
+        return ("Loop_"+q, float(abs(x)+abs(z)))
+    q=("N" if z<0 else "S")+("W" if x<0 else "E")
+    return ("Direct_"+q, float(abs(x)+abs(z)))
+def cf_mode(x,z,y):
+    if not routes.has_paint:
+        return "AUTO"
+    rid,s=cf_route_for(x,z,y)
+    return routes.mode(rid,s,"AUTO")
+def cf_deck_y(rid,s,default_y):
+    if not routes.has_paint:
+        return default_y
+    return int(round(routes.deck_y(rid,s,default_y)))
+def cf_axis_y(vertical,a,sign,default_y):
+    if not routes.has_paint:
+        return default_y
+    use_legacy=routes.elevation_param("use_legacy",1)
+    y=default_y if use_legacy else int(routes.solve_axis_y(vertical,a,E,sign))
+    rid=("A99.NB" if sign>0 else "A99.SB") if vertical else ("A94.EB" if sign>0 else "A94.WB")
+    s=float(E+dz+sign*a) if vertical else float(E+dx+sign*a)
+    off=routes.value(rid,"grade_offset",s,0.0)
+    return int(round(y+off))
+torch="minecraft:torch"
+# Each block has exactly one component path. Preserve directional states.
+paths={}
+for x,y,z,m in geo.blocks():
+    if m not in paths:
+        kind=m.split("[")[0].split(":")[-1]
+        category="Structure"
+        if m==road or m==paint:
+            category="Roadway"
+        elif m==dirt or m==edge:
+            category="Earthworks"
+        elif kind in ["iron_bars","stone_brick_wall","stone_brick_stairs"]:
+            category="Barriers"
+        elif m==torch or kind=="wall_torch":
+            category="Lighting"
+        paths[m]=category+"/"+kind
+    geo.add_to_group(paths[m],x,y,z)
+>>>
+set groups lower=in_lower upper=in_upper geometry=earthwork_regions
+output groups
+arrange
+leave
+connect top_lower -> hda.A94_Lanes
+connect top_upper -> hda.A99_Lanes
+connect top_directnwa94 -> hda.Direct_NW_A94_Merge
+connect top_directnwa99 -> hda.Direct_NW_A99_Split
+connect top_loopnwa94 -> hda.Loop_NW_A94_Split
+connect top_loopnwa99 -> hda.Loop_NW_A99_Merge
+connect top_directnea94 -> hda.Direct_NE_A94_Split
+connect top_directnea99 -> hda.Direct_NE_A99_Merge
+connect top_loopnea94 -> hda.Loop_NE_A94_Merge
+connect top_loopnea99 -> hda.Loop_NE_A99_Split
+connect top_directswa94 -> hda.Direct_SW_A94_Split
+connect top_directswa99 -> hda.Direct_SW_A99_Merge
+connect top_loopswa94 -> hda.Loop_SW_A94_Merge
+connect top_loopswa99 -> hda.Loop_SW_A99_Split
+connect top_directsea94 -> hda.Direct_SE_A94_Merge
+connect top_directsea99 -> hda.Direct_SE_A99_Split
+connect top_loopsea94 -> hda.Loop_SE_A94_Split
+connect top_loopsea99 -> hda.Loop_SE_A99_Merge
+connect top_deepdepth -> hda.Deep_Tunnel_Depth
+connect top_tunneldepth -> hda.Tunnel_Depth
+connect top_trench -> hda.Trench
+connect top_bench -> hda.Trench_Bench
+connect top_cutheight -> hda.Fallback_Surface_Y
+connect top_earthworks -> hda.Heavymatics
+connect top_clearance -> hda.Clearance
+connect top_draft -> hda.Layout_Only
+connect top_A94 -> hda.A94
+connect top_A99 -> hda.A99
+connect top_Loop_NW -> hda.Loop_NW
+connect top_Loop_NE -> hda.Loop_NE
+connect top_Loop_SW -> hda.Loop_SW
+connect top_Loop_SE -> hda.Loop_SE
+connect top_Direct_NW -> hda.Direct_NW
+connect top_Direct_NE -> hda.Direct_NE
+connect top_Direct_SW -> hda.Direct_SW
+connect top_Direct_SE -> hda.Direct_SE
+output hda
+display hda
+arrange

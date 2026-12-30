@@ -75,6 +75,7 @@ public final class WorldOverlay {
         if (assetGhost == null) assetGhost = dev.vitruvius.editor.assets.AssetBrowserWindow.dragGhost(s);
         s.curveEdit.renderGizmos(s, mc);
         s.handleEdit.renderGizmos(s, mc);
+        s.routePaint.renderGizmos(s, mc);
         if (s.blockSampleCallback != null) {
             var hit = s.raycastBlockAtCursor(true);
             if (hit != null) {

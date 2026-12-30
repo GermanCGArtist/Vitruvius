@@ -1,0 +1,43 @@
+# Non-road reusable route-painting example HDA: Stone Wall with painted moss weight and battlement style.
+top_length = number_input name="Length" integer=true value=48 paramUi.min=8 paramUi.max=256 paramUi.step=1 paramUi.folder="Wall" paramUi.unit="blocks"
+top_height = number_input name="Height" integer=true value=6 paramUi.min=2 paramUi.max=20 paramUi.step=1 paramUi.folder="Wall" paramUi.unit="blocks"
+top_curve = curve_input name="Wall_Path" paramUi.folder="Wall" paramUi.tooltip="Optional wall path; falls back to straight +X wall."
+hda = assembly name="RoutePaint_Wall_Example"
+enter hda fresh
+  in_length = number_input name="Length" integer=true value=48 paramUi.min=8 paramUi.max=256
+  in_height = number_input name="Height" integer=true value=6 paramUi.min=2 paramUi.max=20
+  in_curve = curve_input name="Wall_Path"
+  wall = python name="wall_gen"
+  code wall <<<
+# @param length int "Length" 48 8 256
+# @param height int "Height" 6 2 20
+routes.declare_route("wall_main", "Main Wall", group="Wall", length=float(length), points=[[0,0,0],[length,0,0]], anchors=[["start",0,"end"],["end",float(length),"end"]])
+routes.declare_channel("moss_weight", "Moss Weight", "SCALAR", units="ratio", min=0.0, max=1.0, default=0.0, blend="REPLACE", routes=["wall_main"])
+routes.declare_channel("battlement_style", "Battlement Style", "ENUM", min=0.0, max=2.0, default=0.0, values=["FLAT","CRENELLATED","COVERED"], blend="CONFIDENCE", routes=["wall_main"])
+for s in range(0, length + 1):
+    x = s
+    z = 0
+    moss = routes.value("wall_main", "moss_weight", float(s), 0.0)
+    style = int(round(routes.value("wall_main", "battlement_style", float(s), 0.0)))
+    for y in range(0, height):
+        hval = hash(x, y, z, 7)
+        mat = "minecraft:mossy_stone_bricks" if hval < moss else "minecraft:stone_bricks"
+        geo.set(x, y, z, mat)
+        geo.add_to_group("Wall/Body", x, y, z)
+    if style == 1 and s % 2 == 0:
+        geo.set(x, height, z, "minecraft:stone_brick_wall")
+        geo.add_to_group("Wall/Top", x, height, z)
+    elif style == 2:
+        geo.set(x, height, z, "minecraft:dark_oak_planks")
+        geo.add_to_group("Wall/Roof", x, height, z)
+>>>
+  set wall length=in_length height=in_height curve1=in_curve
+  output wall
+  arrange
+leave
+connect top_length -> hda.Length
+connect top_height -> hda.Height
+connect top_curve -> hda.Wall_Path
+output hda
+display hda
+arrange

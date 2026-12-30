@@ -729,6 +729,15 @@ public final class PropertiesWindow {
                 s.handleEdit.enabled = !s.handleEdit.enabled;
             }
             Ui.tooltip("Toggle in-world interactive handles and guides for this HDA.");
+            boolean hasRoutes = meta.notes() != null && (!meta.notes().routes.isEmpty() || !meta.notes().paintChannels.isEmpty());
+            if (hasRoutes) {
+                ImGui.sameLine();
+                boolean painting = s.routePaint.active && a.id().equals(s.routePaint.ownerId);
+                if (ImGui.smallButton(painting ? "Route Paint ✓" : "Route Paint")) {
+                    s.routePaint.toggle(s, a);
+                }
+                Ui.tooltip("Open Blender-style Route Paint tool to paint modes, heights, masks, and embankment slopes.");
+            }
             if (meta.notes() != null && !meta.notes().diagnostics.isEmpty()) {
                 var dedup = dev.vitruvius.editor.workbench.EvaluationReport.deduplicate(meta.notes().diagnostics);
                 int errs = (int) dedup.stream()
@@ -791,6 +800,7 @@ public final class PropertiesWindow {
 
         // Presets + copy/paste params bar
         drawHdaPresetsBar(s, a, file, lasm, inputs);
+        ElevationPanel.draw(s, a);
 
         // Parameter search bar for larger HDAs
         String filterText = "";

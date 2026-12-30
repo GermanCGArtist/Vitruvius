@@ -16,11 +16,24 @@ public record EvaluationOptions(
         boolean draft,
         boolean writeDisk,
         Map<String, String> previousFingerprints,
-        EvaluationTelemetry telemetry
+        EvaluationTelemetry telemetry,
+        int instanceWorldY
 ) {
     private static final BooleanSupplier NEVER = () -> false;
     private static final EvaluationOptions DEFAULTS =
-            new EvaluationOptions(0L, NEVER, null, false, true, Map.of(), null);
+            new EvaluationOptions(0L, NEVER, null, false, true, Map.of(), null, 0);
+
+    public EvaluationOptions(
+            long generation,
+            BooleanSupplier cancelled,
+            EvaluationCache cache,
+            boolean draft,
+            boolean writeDisk,
+            Map<String, String> previousFingerprints,
+            EvaluationTelemetry telemetry
+    ) {
+        this(generation, cancelled, cache, draft, writeDisk, previousFingerprints, telemetry, 0);
+    }
 
     public EvaluationOptions {
         cancelled = cancelled == null ? NEVER : cancelled;
@@ -42,7 +55,7 @@ public record EvaluationOptions(
             Map<String, String> previousFingerprints,
             EvaluationTelemetry telemetry
     ) {
-        return new EvaluationOptions(generation, cancelled, cache, draft, writeDisk, previousFingerprints, telemetry);
+        return new EvaluationOptions(generation, cancelled, cache, draft, writeDisk, previousFingerprints, telemetry, 0);
     }
 
     public boolean isCancelled() {
@@ -50,22 +63,26 @@ public record EvaluationOptions(
     }
 
     public EvaluationOptions withCancelled(BooleanSupplier next) {
-        return new EvaluationOptions(generation, next, cache, draft, writeDisk, previousFingerprints, telemetry);
+        return new EvaluationOptions(generation, next, cache, draft, writeDisk, previousFingerprints, telemetry, instanceWorldY);
     }
 
     public EvaluationOptions withCache(EvaluationCache next) {
-        return new EvaluationOptions(generation, cancelled, next, draft, writeDisk, previousFingerprints, telemetry);
+        return new EvaluationOptions(generation, cancelled, next, draft, writeDisk, previousFingerprints, telemetry, instanceWorldY);
     }
 
     public EvaluationOptions withDraft(boolean next) {
-        return new EvaluationOptions(generation, cancelled, cache, next, writeDisk, previousFingerprints, telemetry);
+        return new EvaluationOptions(generation, cancelled, cache, next, writeDisk, previousFingerprints, telemetry, instanceWorldY);
     }
 
     public EvaluationOptions withWriteDisk(boolean next) {
-        return new EvaluationOptions(generation, cancelled, cache, draft, next, previousFingerprints, telemetry);
+        return new EvaluationOptions(generation, cancelled, cache, draft, next, previousFingerprints, telemetry, instanceWorldY);
     }
 
     public EvaluationOptions withTelemetry(EvaluationTelemetry next) {
-        return new EvaluationOptions(generation, cancelled, cache, draft, writeDisk, previousFingerprints, next);
+        return new EvaluationOptions(generation, cancelled, cache, draft, writeDisk, previousFingerprints, next, instanceWorldY);
+    }
+
+    public EvaluationOptions withInstanceWorldY(int worldY) {
+        return new EvaluationOptions(generation, cancelled, cache, draft, writeDisk, previousFingerprints, telemetry, worldY);
     }
 }

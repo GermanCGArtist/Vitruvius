@@ -362,8 +362,19 @@ public final class PythonNode {
     }
 
     /** What a script knows about its place: the curve wired into it and which node it is, for the handles it declares. */
-    record Context(Curve curve, Origin origin, Curve.OverrideData route, AlignmentChunker.Slice slice, int limit) {
-        Context(Curve curve,Origin origin){this(curve,origin,null,null,GraphEvaluator.LIMIT);}
+    record Context(
+            Curve curve,
+            Origin origin,
+            Curve.OverrideData route,
+            AlignmentChunker.Slice slice,
+            int limit,
+            RouteModel.PaintData paint,
+            int instanceWorldY
+    ) {
+        Context(Curve curve, Origin origin, Curve.OverrideData route, AlignmentChunker.Slice slice, int limit) {
+            this(curve, origin, route, slice, limit, RouteModel.PaintData.EMPTY, 0);
+        }
+        Context(Curve curve, Origin origin) { this(curve, origin, null, null, GraphEvaluator.LIMIT, RouteModel.PaintData.EMPTY, 0); }
         static final Context NONE = new Context(Curve.EMPTY, new Origin(List.of(), ""));
     }
 
@@ -390,8 +401,9 @@ public final class PythonNode {
         py.set("geo1", new GeoObject(input1, true, py));
         py.set("geo2", new GeoObject(input2, true, py));
         Curve curve = context.curve().points().isEmpty() ? null : context.curve();
-        py.set("terrain",new PythonTerrain(context.route()==null?null:context.route().terrain()));
-        py.set("alignment",new PythonTerrain.Route(context));
+        py.set("terrain", new PythonTerrain(context.route() == null ? null : context.route().terrain(), context.instanceWorldY()));
+        py.set("alignment", new PythonTerrain.Route(context));
+        py.set("routes", new PythonRoutePaint(context.paint(), context.instanceWorldY(), out.notes));
         py.set("curve1", curve == null ? null : new PythonAnnotations.CurveObject(curve, py, out.notes, context.origin()));
         // a control named like one of these wins, as in scripts written before they existed
         py.set("guides", new PythonAnnotations.Guides(out.notes, context.origin(), py, new int[1]));
