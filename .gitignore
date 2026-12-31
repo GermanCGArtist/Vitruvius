@@ -9,3 +9,9 @@ logs/
 libs/
 install.bat
 tools/
+__pycache__/
+*.pyc
+.inn-backup/
+.inn-deps/
+CloverFlex/backup/
+CloverFlex/stage/
