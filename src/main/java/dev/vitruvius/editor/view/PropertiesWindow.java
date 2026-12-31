@@ -426,12 +426,22 @@ public final class PropertiesWindow {
      * One axis row: [tag][drag field][-][+][lock]. Changes are Move commands that merge into one undo step. With
      * {@code lockIds} the row ends in the padlock of that axis, and a locked axis is greyed out.
      */
+    private static Vec3i pivotOf(EditorSession s, List<UUID> ids) {
+        Vec3i pivot = s.pivotOf(ids);
+        if (pivot != null) return pivot;
+        for (UUID id : dev.vitruvius.editor.ops.Locks.editableTransforms(s.scene(), ids)) {
+            Node n = s.scene().byId(id);
+            if (n != null) return s.scene().worldTransform(n).pos();
+        }
+        return Vec3i.ZERO;
+    }
+
     private static void rotate(EditorSession s, List<UUID> ids, int turns) {
-        s.actions.execute(new dev.vitruvius.editor.ops.Rotate(ids, s.pivotOf(ids), turns));
+        s.actions.execute(new dev.vitruvius.editor.ops.Rotate(ids, pivotOf(s, ids), turns));
     }
 
     private static void mirror(EditorSession s, List<UUID> ids) {
-        s.actions.execute(new dev.vitruvius.editor.ops.MirrorX(ids, s.pivotOf(ids)));
+        s.actions.execute(new dev.vitruvius.editor.ops.MirrorX(ids, pivotOf(s, ids)));
     }
 
     private static void axisRow(EditorSession s, int axis, int[] cur, List<UUID> ids, boolean showLock, Node n) {
