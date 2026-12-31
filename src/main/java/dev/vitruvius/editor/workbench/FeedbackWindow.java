@@ -92,7 +92,7 @@ public final class FeedbackWindow {
     public void draw() {
         if (!open) return;
         ImGui.setNextWindowSize(880, 620, ImGuiCond.FirstUseEver);
-        if (!ImGui.begin("Screenshot Feedback -> LLM Prompt", ImGui.getStateStorage().getBool(0) ? null : null)) {
+        if (!ImGui.begin("Screenshot Feedback -> LLM Prompt")) {
             ImGui.end();
             return;
         }

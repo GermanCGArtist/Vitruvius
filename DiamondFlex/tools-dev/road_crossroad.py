@@ -2,7 +2,7 @@
 r_cross_stripe, r_cross_curb = cross_metrics(cross_lanes)
 w_ramp, ramp_gap, z_ramp, z_bridge, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
 deck_h = clearance + 3
-cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
 
 # Intersection Z-bands where the 4 parallel slip ramps meet the crossroad at Y=deck_h
 z_int_lo = z_ramp - w_ramp + 1
@@ -10,7 +10,7 @@ z_int_hi = z_ramp + w_ramp - 1
 
 for z in range(-cross_half, cross_half + 1):
     a = abs(z)
-    h = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+    h = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
     on_bridge = (a <= z_bridge)
     in_int = (z_int_lo <= a <= z_int_hi)
     under = deck if on_bridge else subbase

@@ -5,7 +5,7 @@ r_cross_stripe, r_cross_curb = cross_metrics(cross_lanes)
 w_ramp, ramp_gap, z_ramp, z_bridge, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
 deck_h = clearance + 3
 hwy_half = hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, hwy_stub, clearance, sw_off, se_on, ne_off, nw_on)
-cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
 
 blocks_map = {}
 for x, y, z, m in geo1.blocks():
@@ -89,7 +89,7 @@ z_int_hi = z_ramp + w_ramp - 1
 
 for z in range(-cross_half, cross_half + 1):
     a = abs(z)
-    h = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+    h = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
     in_int = (z_int_lo <= a <= z_int_hi)
     on_bridge = (a <= z_bridge)
     for sx in [-1, 1]:
@@ -99,7 +99,7 @@ for z in range(-cross_half, cross_half + 1):
             cx = sx * r_cross_curb
             walls[(cx, h + 1, z)] = 1
             if a < cross_half:
-                hn = cross_y_at(z + (1 if z >= 0 else -1), hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+                hn = cross_y_at(z + (1 if z >= 0 else -1), hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
                 if hn != h:
                     walls[(cx, max(h, hn) + 1, z)] = 1
             if lighting == 1 and a > z_int_hi + 1 and z % 8 == 0:
@@ -222,7 +222,7 @@ if lighting == 1:
         a = abs(z)
         if z_int_lo <= a <= z_int_hi:
             continue
-        h = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+        h = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
         for sx in [-1, 1]:
             tx = sx * (r_cross_curb - 1)
             if blocks_map.get((tx, h + 1, z)) is None and blocks_map.get((tx, h, z)) is not None:

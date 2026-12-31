@@ -3,7 +3,9 @@ top_hwy_lanes = number_input name="Highway_Lanes" integer=true value=2 paramUi.m
 top_cross_lanes = number_input name="Crossroad_Lanes" integer=true value=1 paramUi.min=1 paramUi.max=2 paramUi.step=1 paramUi.folder="Lanes" paramUi.unit="lanes" paramUi.tooltip="Driving lanes per direction on the perpendicular arterial crossroad (Z-axis)."
 top_ramp_lanes = number_input name="Ramp_Lanes" integer=true value=1 paramUi.min=1 paramUi.max=2 paramUi.step=1 paramUi.folder="Lanes" paramUi.unit="lanes" paramUi.tooltip="Driving lanes on each of the four parallel slip ramps."
 top_ramp_style = number_input name="Ramp_Style" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Geometry" paramUi.widget=CHOICE paramUi.choices=["Tight Urban (Retaining Wall)", "Sloped Embankment (1:1)"] paramUi.tooltip="Tight Urban uses a sculpted stone-brick/smooth-stone retaining wall right beside the highway; Sloped Embankment uses 1:1 dirt banks on both sides."
-top_cross_approach = number_input name="Crossroad_Approach" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Geometry" paramUi.widget=CHOICE paramUi.choices=["Descend to Y=0", "Stay Flat at Overpass"] paramUi.tooltip="Whether the crossroad descends back to Y=0 beyond the ramp intersections or stays flat at overpass level."
+top_cross_approach = number_input name="Crossroad_Approach" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Geometry" paramUi.widget=CHOICE paramUi.choices=["Use End Heights (N/S)", "Stay Flat at Overpass"] paramUi.tooltip="Use Crossroad_North_Y / Crossroad_South_Y target elevations, or force both ends flat at overpass level."
+top_cross_north_y = number_input name="Crossroad_North_Y" integer=true value=0 paramUi.min=0 paramUi.max=16 paramUi.step=1 paramUi.folder="Geometry" paramUi.unit="Y" paramUi.tooltip="Target elevation of the North (-Z) crossroad end when Crossroad_Approach = Use End Heights."
+top_cross_south_y = number_input name="Crossroad_South_Y" integer=true value=0 paramUi.min=0 paramUi.max=16 paramUi.step=1 paramUi.folder="Geometry" paramUi.unit="Y" paramUi.tooltip="Target elevation of the South (+Z) crossroad end when Crossroad_Approach = Use End Heights."
 top_ramp_grade = number_input name="Ramp_Grade" integer=true value=12 paramUi.min=8 paramUi.max=16 paramUi.step=1 paramUi.folder="Geometry" paramUi.unit="blocks/Y" paramUi.tooltip="Horizontal run per 1-block elevation step along the climbing slip ramps (12 matches Inntal)."
 top_taper_len = number_input name="Taper_Length" integer=true value=48 paramUi.min=24 paramUi.max=80 paramUi.step=1 paramUi.folder="Geometry" paramUi.unit="blocks" paramUi.tooltip="Length of the deceleration and acceleration lanes along the highway."
 top_hwy_stub = number_input name="Highway_Stub" integer=true value=16 paramUi.min=8 paramUi.max=32 paramUi.step=1 paramUi.folder="Geometry" paramUi.unit="blocks" paramUi.tooltip="Straight highway approach length beyond the outermost ramp taper."
@@ -31,7 +33,9 @@ in_hwy_lanes = number_input name="Highway_Lanes" integer=true value=3 paramUi.mi
 in_cross_lanes = number_input name="Crossroad_Lanes" integer=true value=2 paramUi.min=1 paramUi.max=2 paramUi.step=1 paramUi.folder="Lanes" paramUi.unit="lanes" paramUi.tooltip="Driving lanes per direction on the perpendicular arterial crossroad (Z-axis)."
 in_ramp_lanes = number_input name="Ramp_Lanes" integer=true value=1 paramUi.min=1 paramUi.max=2 paramUi.step=1 paramUi.folder="Lanes" paramUi.unit="lanes" paramUi.tooltip="Driving lanes on each of the four parallel slip ramps."
 in_ramp_style = number_input name="Ramp_Style" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Geometry" paramUi.widget=CHOICE paramUi.choices=["Tight Urban (Retaining Wall)", "Sloped Embankment (1:1)"] paramUi.tooltip="Tight Urban uses a sculpted stone-brick/smooth-stone retaining wall right beside the highway; Sloped Embankment uses 1:1 dirt banks on both sides."
-in_cross_approach = number_input name="Crossroad_Approach" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Geometry" paramUi.widget=CHOICE paramUi.choices=["Descend to Y=0", "Stay Flat at Overpass"] paramUi.tooltip="Whether the crossroad descends back to Y=0 beyond the ramp intersections or stays flat at overpass level."
+in_cross_approach = number_input name="Crossroad_Approach" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Geometry" paramUi.widget=CHOICE paramUi.choices=["Use End Heights (N/S)", "Stay Flat at Overpass"] paramUi.tooltip="Use Crossroad_North_Y / Crossroad_South_Y target elevations, or force both ends flat at overpass level."
+in_cross_north_y = number_input name="Crossroad_North_Y" integer=true value=0 paramUi.min=0 paramUi.max=16 paramUi.step=1 paramUi.folder="Geometry" paramUi.unit="Y" paramUi.tooltip="Target elevation of the North (-Z) crossroad end when Crossroad_Approach = Use End Heights."
+in_cross_south_y = number_input name="Crossroad_South_Y" integer=true value=0 paramUi.min=0 paramUi.max=16 paramUi.step=1 paramUi.folder="Geometry" paramUi.unit="Y" paramUi.tooltip="Target elevation of the South (+Z) crossroad end when Crossroad_Approach = Use End Heights."
 in_ramp_grade = number_input name="Ramp_Grade" integer=true value=12 paramUi.min=8 paramUi.max=16 paramUi.step=1 paramUi.folder="Geometry" paramUi.unit="blocks/Y" paramUi.tooltip="Horizontal run per 1-block elevation step along the climbing slip ramps (12 matches Inntal)."
 in_taper_len = number_input name="Taper_Length" integer=true value=48 paramUi.min=24 paramUi.max=80 paramUi.step=1 paramUi.folder="Geometry" paramUi.unit="blocks" paramUi.tooltip="Length of the deceleration and acceleration lanes along the highway."
 in_hwy_stub = number_input name="Highway_Stub" integer=true value=16 paramUi.min=8 paramUi.max=32 paramUi.step=1 paramUi.folder="Geometry" paramUi.unit="blocks" paramUi.tooltip="Straight highway approach length beyond the outermost ramp taper."
@@ -60,6 +64,8 @@ code road_highway <<<
 # @param ramp_lanes int "Ramp_Lanes" 1 1 2
 # @param ramp_style int "Ramp_Style" 0 0 1
 # @param cross_approach int "Crossroad_Approach" 0 0 1
+# @param cross_north_y int "Crossroad_North_Y" 0 0 16
+# @param cross_south_y int "Crossroad_South_Y" 0 0 16
 # @param ramp_grade int "Ramp_Grade" 12 8 16
 # @param taper_len int "Taper_Length" 48 24 80
 # @param hwy_stub int "Highway_Stub" 16 8 32
@@ -130,24 +136,29 @@ def hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, tap
             best = x_ret
     return best + hwy_stub
 
-def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     z_int_outer = z_ramp + w_ramp
     if cross_approach == 1:
         return z_int_outer + 24
-    return z_int_outer + 10 + deck_h * 12 + 18
+    max_dy = max(abs(deck_h - cross_north_y), abs(deck_h - cross_south_y))
+    return z_int_outer + 10 + max_dy * 12 + 18
 
-def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     if cross_approach == 1:
         return deck_h
+    target = cross_north_y if z < 0 else cross_south_y
     z_crest = z_ramp + w_ramp + 10
     a = abs(z)
-    if a <= z_crest:
+    if a <= z_crest or target == deck_h:
         return deck_h
-    return max(0, deck_h - (a - z_crest) // 12)
+    steps = (a - z_crest) // 12
+    if target < deck_h:
+        return max(target, deck_h - steps)
+    return min(target, deck_h + steps)
 
 def ramp_profile(a, hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, clearance, offset):
     _, _, z_ramp, _, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
@@ -286,7 +297,7 @@ for x in range(-hwy_half, hwy_half + 1):
                     geo.set(x, -1, sz * r, subbase)
                     geo.set(x, 0, sz * r, verge)
 >>>
-set road_highway hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub dam_berm=in_dam_berm sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance pavement=in_pavement marking=in_marking subbase=in_subbase verge=in_verge
+set road_highway hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach cross_north_y=in_cross_north_y cross_south_y=in_cross_south_y ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub dam_berm=in_dam_berm sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance pavement=in_pavement marking=in_marking subbase=in_subbase verge=in_verge
 road_crossroad = python name="road_crossroad"
 code road_crossroad <<<
 # @param hwy_lanes int "Highway_Lanes" 3 2 4
@@ -294,6 +305,8 @@ code road_crossroad <<<
 # @param ramp_lanes int "Ramp_Lanes" 1 1 2
 # @param ramp_style int "Ramp_Style" 0 0 1
 # @param cross_approach int "Crossroad_Approach" 0 0 1
+# @param cross_north_y int "Crossroad_North_Y" 0 0 16
+# @param cross_south_y int "Crossroad_South_Y" 0 0 16
 # @param ramp_grade int "Ramp_Grade" 12 8 16
 # @param taper_len int "Taper_Length" 48 24 80
 # @param hwy_stub int "Highway_Stub" 16 8 32
@@ -363,24 +376,29 @@ def hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, tap
             best = x_ret
     return best + hwy_stub
 
-def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     z_int_outer = z_ramp + w_ramp
     if cross_approach == 1:
         return z_int_outer + 24
-    return z_int_outer + 10 + deck_h * 12 + 18
+    max_dy = max(abs(deck_h - cross_north_y), abs(deck_h - cross_south_y))
+    return z_int_outer + 10 + max_dy * 12 + 18
 
-def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     if cross_approach == 1:
         return deck_h
+    target = cross_north_y if z < 0 else cross_south_y
     z_crest = z_ramp + w_ramp + 10
     a = abs(z)
-    if a <= z_crest:
+    if a <= z_crest or target == deck_h:
         return deck_h
-    return max(0, deck_h - (a - z_crest) // 12)
+    steps = (a - z_crest) // 12
+    if target < deck_h:
+        return max(target, deck_h - steps)
+    return min(target, deck_h + steps)
 
 def ramp_profile(a, hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, clearance, offset):
     _, _, z_ramp, _, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
@@ -404,7 +422,7 @@ def lip_stair(face):
 r_cross_stripe, r_cross_curb = cross_metrics(cross_lanes)
 w_ramp, ramp_gap, z_ramp, z_bridge, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
 deck_h = clearance + 3
-cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
 
 # Intersection Z-bands where the 4 parallel slip ramps meet the crossroad at Y=deck_h
 z_int_lo = z_ramp - w_ramp + 1
@@ -412,7 +430,7 @@ z_int_hi = z_ramp + w_ramp - 1
 
 for z in range(-cross_half, cross_half + 1):
     a = abs(z)
-    h = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+    h = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
     on_bridge = (a <= z_bridge)
     in_int = (z_int_lo <= a <= z_int_hi)
     under = deck if on_bridge else subbase
@@ -439,7 +457,7 @@ for z in range(-cross_half, cross_half + 1):
         geo.set(x, h - 1, z, under)
         geo.set(x, h, z, m)
 >>>
-set road_crossroad hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance pavement=in_pavement marking=in_marking subbase=in_subbase deck=in_deck
+set road_crossroad hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach cross_north_y=in_cross_north_y cross_south_y=in_cross_south_y ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance pavement=in_pavement marking=in_marking subbase=in_subbase deck=in_deck
 road_ramps = python name="road_ramps"
 code road_ramps <<<
 # @param hwy_lanes int "Highway_Lanes" 3 2 4
@@ -447,6 +465,8 @@ code road_ramps <<<
 # @param ramp_lanes int "Ramp_Lanes" 1 1 2
 # @param ramp_style int "Ramp_Style" 0 0 1
 # @param cross_approach int "Crossroad_Approach" 0 0 1
+# @param cross_north_y int "Crossroad_North_Y" 0 0 16
+# @param cross_south_y int "Crossroad_South_Y" 0 0 16
 # @param ramp_grade int "Ramp_Grade" 12 8 16
 # @param taper_len int "Taper_Length" 48 24 80
 # @param hwy_stub int "Highway_Stub" 16 8 32
@@ -517,24 +537,29 @@ def hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, tap
             best = x_ret
     return best + hwy_stub
 
-def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     z_int_outer = z_ramp + w_ramp
     if cross_approach == 1:
         return z_int_outer + 24
-    return z_int_outer + 10 + deck_h * 12 + 18
+    max_dy = max(abs(deck_h - cross_north_y), abs(deck_h - cross_south_y))
+    return z_int_outer + 10 + max_dy * 12 + 18
 
-def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     if cross_approach == 1:
         return deck_h
+    target = cross_north_y if z < 0 else cross_south_y
     z_crest = z_ramp + w_ramp + 10
     a = abs(z)
-    if a <= z_crest:
+    if a <= z_crest or target == deck_h:
         return deck_h
-    return max(0, deck_h - (a - z_crest) // 12)
+    steps = (a - z_crest) // 12
+    if target < deck_h:
+        return max(target, deck_h - steps)
+    return min(target, deck_h + steps)
 
 def ramp_profile(a, hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, clearance, offset):
     _, _, z_ramp, _, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
@@ -617,7 +642,7 @@ for sx, sz, off, is_off in quads:
                 geo.set(x, -1, sz * r, subbase)
                 geo.set(x, 0, sz * r, verge)
 >>>
-set road_ramps hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub dam_berm=in_dam_berm sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance pavement=in_pavement marking=in_marking subbase=in_subbase verge=in_verge
+set road_ramps hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach cross_north_y=in_cross_north_y cross_south_y=in_cross_south_y ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub dam_berm=in_dam_berm sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance pavement=in_pavement marking=in_marking subbase=in_subbase verge=in_verge
 merge_hc = merge upper=road_crossroad lower=road_highway
 layout = merge upper=road_ramps lower=merge_hc
 earthworks = python name="earthworks"
@@ -627,6 +652,8 @@ code earthworks <<<
 # @param ramp_lanes int "Ramp_Lanes" 1 1 2
 # @param ramp_style int "Ramp_Style" 0 0 1
 # @param cross_approach int "Crossroad_Approach" 0 0 1
+# @param cross_north_y int "Crossroad_North_Y" 0 0 16
+# @param cross_south_y int "Crossroad_South_Y" 0 0 16
 # @param ramp_grade int "Ramp_Grade" 12 8 16
 # @param taper_len int "Taper_Length" 48 24 80
 # @param hwy_stub int "Highway_Stub" 16 8 32
@@ -699,24 +726,29 @@ def hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, tap
             best = x_ret
     return best + hwy_stub
 
-def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     z_int_outer = z_ramp + w_ramp
     if cross_approach == 1:
         return z_int_outer + 24
-    return z_int_outer + 10 + deck_h * 12 + 18
+    max_dy = max(abs(deck_h - cross_north_y), abs(deck_h - cross_south_y))
+    return z_int_outer + 10 + max_dy * 12 + 18
 
-def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     if cross_approach == 1:
         return deck_h
+    target = cross_north_y if z < 0 else cross_south_y
     z_crest = z_ramp + w_ramp + 10
     a = abs(z)
-    if a <= z_crest:
+    if a <= z_crest or target == deck_h:
         return deck_h
-    return max(0, deck_h - (a - z_crest) // 12)
+    steps = (a - z_crest) // 12
+    if target < deck_h:
+        return max(target, deck_h - steps)
+    return min(target, deck_h + steps)
 
 def ramp_profile(a, hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, clearance, offset):
     _, _, z_ramp, _, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
@@ -742,7 +774,7 @@ r_cross_stripe, r_cross_curb = cross_metrics(cross_lanes)
 w_ramp, ramp_gap, z_ramp, z_bridge, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
 deck_h = clearance + 3
 hwy_half = hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, hwy_stub, clearance, sw_off, se_on, ne_off, nw_on)
-cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
 
 # Copy incoming layout blocks and record road top heights
 road_top = {}
@@ -887,10 +919,10 @@ for col in road_top:
         continue
     seed_cols[col] = h
 
-# Expand flat berm (dam_berm blocks wide at exact road height h) outside elevated road edges
+# Expand flat berm (dam_berm + 1 blocks wide at exact road height h so the perimeter fence sits 1 full block inside the slope edge!)
 berm_h = {}
 frontier = dict(seed_cols)
-for _ in range(dam_berm):
+for _ in range(dam_berm + 1):
     nxt = {}
     for (x, z), h in frontier.items():
         for dx, dz in NEAR8:
@@ -906,8 +938,9 @@ for _ in range(dam_berm):
     frontier = nxt
 
 # Propagate 1:1 stepped dirt slope outward from the flat berm edge
+max_h = max(deck_h, cross_north_y, cross_south_y)
 buckets = {}
-for yy in range(0, deck_h + 2):
+for yy in range(0, max_h + 2):
     buckets[yy] = []
 
 bank_h = {}
@@ -918,7 +951,7 @@ for col, h in berm_h.items():
     if h in buckets:
         buckets[h].append(col)
 
-for cur_h in range(deck_h, 0, -1):
+for cur_h in range(max_h, 0, -1):
     next_h = cur_h - 1
     for x, z in buckets[cur_h]:
         for dx, dz in NEAR8:
@@ -965,7 +998,7 @@ for col in seed_cols:
     if h >= 2:
         geo.set(x, -1, z, subbase)
 >>>
-set earthworks hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub dam_berm=in_dam_berm sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance lighting=in_lighting pavement=in_pavement marking=in_marking subbase=in_subbase deck=in_deck verge=in_verge geometry=layout
+set earthworks hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach cross_north_y=in_cross_north_y cross_south_y=in_cross_south_y ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub dam_berm=in_dam_berm sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance lighting=in_lighting pavement=in_pavement marking=in_marking subbase=in_subbase deck=in_deck verge=in_verge geometry=layout
 barriers_lights = python name="barriers_lights"
 code barriers_lights <<<
 # @param hwy_lanes int "Highway_Lanes" 3 2 4
@@ -973,6 +1006,8 @@ code barriers_lights <<<
 # @param ramp_lanes int "Ramp_Lanes" 1 1 2
 # @param ramp_style int "Ramp_Style" 0 0 1
 # @param cross_approach int "Crossroad_Approach" 0 0 1
+# @param cross_north_y int "Crossroad_North_Y" 0 0 16
+# @param cross_south_y int "Crossroad_South_Y" 0 0 16
 # @param ramp_grade int "Ramp_Grade" 12 8 16
 # @param taper_len int "Taper_Length" 48 24 80
 # @param hwy_stub int "Highway_Stub" 16 8 32
@@ -1044,24 +1079,29 @@ def hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, tap
             best = x_ret
     return best + hwy_stub
 
-def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     z_int_outer = z_ramp + w_ramp
     if cross_approach == 1:
         return z_int_outer + 24
-    return z_int_outer + 10 + deck_h * 12 + 18
+    max_dy = max(abs(deck_h - cross_north_y), abs(deck_h - cross_south_y))
+    return z_int_outer + 10 + max_dy * 12 + 18
 
-def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     if cross_approach == 1:
         return deck_h
+    target = cross_north_y if z < 0 else cross_south_y
     z_crest = z_ramp + w_ramp + 10
     a = abs(z)
-    if a <= z_crest:
+    if a <= z_crest or target == deck_h:
         return deck_h
-    return max(0, deck_h - (a - z_crest) // 12)
+    steps = (a - z_crest) // 12
+    if target < deck_h:
+        return max(target, deck_h - steps)
+    return min(target, deck_h + steps)
 
 def ramp_profile(a, hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, clearance, offset):
     _, _, z_ramp, _, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
@@ -1088,7 +1128,7 @@ r_cross_stripe, r_cross_curb = cross_metrics(cross_lanes)
 w_ramp, ramp_gap, z_ramp, z_bridge, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
 deck_h = clearance + 3
 hwy_half = hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, hwy_stub, clearance, sw_off, se_on, ne_off, nw_on)
-cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
 
 blocks_map = {}
 for x, y, z, m in geo1.blocks():
@@ -1172,7 +1212,7 @@ z_int_hi = z_ramp + w_ramp - 1
 
 for z in range(-cross_half, cross_half + 1):
     a = abs(z)
-    h = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+    h = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
     in_int = (z_int_lo <= a <= z_int_hi)
     on_bridge = (a <= z_bridge)
     for sx in [-1, 1]:
@@ -1182,7 +1222,7 @@ for z in range(-cross_half, cross_half + 1):
             cx = sx * r_cross_curb
             walls[(cx, h + 1, z)] = 1
             if a < cross_half:
-                hn = cross_y_at(z + (1 if z >= 0 else -1), hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+                hn = cross_y_at(z + (1 if z >= 0 else -1), hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
                 if hn != h:
                     walls[(cx, max(h, hn) + 1, z)] = 1
             if lighting == 1 and a > z_int_hi + 1 and z % 8 == 0:
@@ -1305,7 +1345,7 @@ if lighting == 1:
         a = abs(z)
         if z_int_lo <= a <= z_int_hi:
             continue
-        h = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+        h = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
         for sx in [-1, 1]:
             tx = sx * (r_cross_curb - 1)
             if blocks_map.get((tx, h + 1, z)) is None and blocks_map.get((tx, h, z)) is not None:
@@ -1336,7 +1376,7 @@ if lighting == 1:
                 if has_roof:
                     set_b(x, 0, z, torch_block)
 >>>
-set barriers_lights hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub dam_berm=in_dam_berm sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance noise_fence=in_noise_fence lighting=in_lighting subbase=in_subbase deck=in_deck verge=in_verge geometry=earthworks
+set barriers_lights hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach cross_north_y=in_cross_north_y cross_south_y=in_cross_south_y ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub dam_berm=in_dam_berm sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance noise_fence=in_noise_fence lighting=in_lighting subbase=in_subbase deck=in_deck verge=in_verge geometry=earthworks
 preview = switch name="View"
 set preview index=in_draft in0=barriers_lights in1=layout
 heavy_groups = python name="heavy_groups"
@@ -1346,6 +1386,8 @@ code heavy_groups <<<
 # @param ramp_lanes int "Ramp_Lanes" 1 1 2
 # @param ramp_style int "Ramp_Style" 0 0 1
 # @param cross_approach int "Crossroad_Approach" 0 0 1
+# @param cross_north_y int "Crossroad_North_Y" 0 0 16
+# @param cross_south_y int "Crossroad_South_Y" 0 0 16
 # @param ramp_grade int "Ramp_Grade" 12 8 16
 # @param taper_len int "Taper_Length" 48 24 80
 # @param hwy_stub int "Highway_Stub" 16 8 32
@@ -1423,24 +1465,29 @@ def hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, tap
             best = x_ret
     return best + hwy_stub
 
-def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     z_int_outer = z_ramp + w_ramp
     if cross_approach == 1:
         return z_int_outer + 24
-    return z_int_outer + 10 + deck_h * 12 + 18
+    max_dy = max(abs(deck_h - cross_north_y), abs(deck_h - cross_south_y))
+    return z_int_outer + 10 + max_dy * 12 + 18
 
-def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     if cross_approach == 1:
         return deck_h
+    target = cross_north_y if z < 0 else cross_south_y
     z_crest = z_ramp + w_ramp + 10
     a = abs(z)
-    if a <= z_crest:
+    if a <= z_crest or target == deck_h:
         return deck_h
-    return max(0, deck_h - (a - z_crest) // 12)
+    steps = (a - z_crest) // 12
+    if target < deck_h:
+        return max(target, deck_h - steps)
+    return min(target, deck_h + steps)
 
 def ramp_profile(a, hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, clearance, offset):
     _, _, z_ramp, _, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
@@ -1466,7 +1513,7 @@ r_cross_stripe, r_cross_curb = cross_metrics(cross_lanes)
 w_ramp, ramp_gap, z_ramp, z_bridge, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
 deck_h = clearance + 3
 hwy_half = hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, hwy_stub, clearance, sw_off, se_on, ne_off, nw_on)
-cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
 
 # Copy incoming geometry and track road levels, structural floors, and fence columns
 road_levels = {}
@@ -1587,7 +1634,7 @@ if heavymatics == 1 and draft == 0:
             a = abs(z)
             if a <= z_bridge:
                 continue
-            ch = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+            ch = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
             for x in range(-(r_cross_curb + dam_berm), r_cross_curb + dam_berm + 1):
                 col = (x, z)
                 if col not in trench_floor or ch < trench_floor[col]:
@@ -1691,7 +1738,7 @@ for x, y, z, m in geo.blocks():
         paths[m] = cat + "/" + kind
     geo.add_to_group(paths[m], x, y, z)
 >>>
-set heavy_groups hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub dam_berm=in_dam_berm sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance noise_fence=in_noise_fence heavymatics=in_heavymatics trench=in_trench trench_top=in_trench_top trench_bench=in_trench_bench draft=in_draft pavement=in_pavement marking=in_marking subbase=in_subbase deck=in_deck verge=in_verge geometry=preview
+set heavy_groups hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach cross_north_y=in_cross_north_y cross_south_y=in_cross_south_y ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub dam_berm=in_dam_berm sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance noise_fence=in_noise_fence heavymatics=in_heavymatics trench=in_trench trench_top=in_trench_top trench_bench=in_trench_bench draft=in_draft pavement=in_pavement marking=in_marking subbase=in_subbase deck=in_deck verge=in_verge geometry=preview
 output heavy_groups
 arrange
 leave
@@ -1700,6 +1747,8 @@ connect top_cross_lanes -> hda.Crossroad_Lanes
 connect top_ramp_lanes -> hda.Ramp_Lanes
 connect top_ramp_style -> hda.Ramp_Style
 connect top_cross_approach -> hda.Crossroad_Approach
+connect top_cross_north_y -> hda.Crossroad_North_Y
+connect top_cross_south_y -> hda.Crossroad_South_Y
 connect top_ramp_grade -> hda.Ramp_Grade
 connect top_taper_len -> hda.Taper_Length
 connect top_hwy_stub -> hda.Highway_Stub

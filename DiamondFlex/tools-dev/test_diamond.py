@@ -102,7 +102,8 @@ def check_geometry(geo, env, label):
         hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, hwy_stub, clearance,
         sw_off, se_on, ne_off, nw_on
     )
-    cross_half = env["cross_half_len"](hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+    cross_north_y, cross_south_y = env["cross_north_y"], env["cross_south_y"]
+    cross_half = env["cross_half_len"](hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
     deck_h = clearance + 3
 
     # 1. Bounding volume check (< 16,000,000 cells Workbench limit)
@@ -127,7 +128,7 @@ def check_geometry(geo, env, label):
             rx = sx * (2 + 4 * lane)
             prev_y = None
             for z in range(-cross_half, cross_half + 1):
-                y = env["cross_y_at"](z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+                y = env["cross_y_at"](z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
                 assert cells.get((rx, y, z)) in (pavement, marking), f"{label}: missing crossroad at {(rx, y, z)}"
                 if prev_y is not None:
                     assert abs(y - prev_y) <= 1, f"{label}: crossroad jump at z={z}: {prev_y}->{y}"
@@ -226,7 +227,7 @@ def check_geometry(geo, env, label):
         dark_cross = 0
         for sx in (-1, 1):
             for z in range(-cross_half + 4, cross_half - 3, 4):
-                y = env["cross_y_at"](z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+                y = env["cross_y_at"](z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
                 if light.get((sx * 2, y + 1, z), 0) == 0:
                     dark_cross += 1
         assert dark_hwy == 0 and dark_cross == 0, f"{label}: dark samples hwy={dark_hwy} cross={dark_cross}"
@@ -351,7 +352,7 @@ def run_cli_matrix(vgs_path):
         ("sloped_embankment", {"ramp_style": 1}),
         ("flat_crossroad", {"cross_approach": 1}),
         ("layout_only_draft", {"draft": 1}),
-        ("asymmetric_offsets", {"sw_off": -16, "se_on": 16, "ne_off": 12, "nw_on": -12}),
+        ("asymmetric_offsets", {"sw_off": -16, "se_on": 16, "ne_off": 12, "nw_on": -12, "cross_north_y": 10, "cross_south_y": 4}),
     ]
     for name, ov in cases:
         txt = base_txt
@@ -381,7 +382,7 @@ if __name__ == "__main__":
         ("sloped_embankment", {"ramp_style": 1}),
         ("flat_crossroad", {"cross_approach": 1}),
         ("layout_only_draft", {"draft": 1}),
-        ("asymmetric_offsets", {"sw_off": -16, "se_on": 16, "ne_off": 12, "nw_on": -12}),
+        ("asymmetric_offsets", {"sw_off": -16, "se_on": 16, "ne_off": 12, "nw_on": -12, "cross_north_y": 10, "cross_south_y": 4}),
     ]:
         g_c, e_c = eval_local(**ov)
         check_geometry(g_c, e_c, cname)

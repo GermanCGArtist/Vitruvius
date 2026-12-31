@@ -55,24 +55,29 @@ def hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, tap
             best = x_ret
     return best + hwy_stub
 
-def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     z_int_outer = z_ramp + w_ramp
     if cross_approach == 1:
         return z_int_outer + 24
-    return z_int_outer + 10 + deck_h * 12 + 18
+    max_dy = max(abs(deck_h - cross_north_y), abs(deck_h - cross_south_y))
+    return z_int_outer + 10 + max_dy * 12 + 18
 
-def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance):
+def cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y=0, cross_south_y=0):
     w_ramp, _, z_ramp, _, _, _ = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
     deck_h = clearance + 3
     if cross_approach == 1:
         return deck_h
+    target = cross_north_y if z < 0 else cross_south_y
     z_crest = z_ramp + w_ramp + 10
     a = abs(z)
-    if a <= z_crest:
+    if a <= z_crest or target == deck_h:
         return deck_h
-    return max(0, deck_h - (a - z_crest) // 12)
+    steps = (a - z_crest) // 12
+    if target < deck_h:
+        return max(target, deck_h - steps)
+    return min(target, deck_h + steps)
 
 def ramp_profile(a, hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, clearance, offset):
     _, _, z_ramp, _, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)

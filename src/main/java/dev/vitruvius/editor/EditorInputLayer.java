@@ -80,6 +80,7 @@ public final class EditorInputLayer implements UiLayer {
             s.workbench.draw(s);
             if (s.showAssets) dev.vitruvius.editor.assets.AssetBrowserWindow.draw(s);
             dev.vitruvius.editor.plan.PlanningWindow.draw(s);
+            dev.vitruvius.editor.workbench.FeedbackWindow.shared().draw();
             s.workspaces.draw(s);
             EditorUiTest.frame(s);
             return;
@@ -100,6 +101,7 @@ public final class EditorInputLayer implements UiLayer {
         }
         if (s.searchOpen) dev.vitruvius.editor.view.SearchWindow.draw(s);
         dev.vitruvius.editor.plan.PlanningWindow.draw(s);
+        dev.vitruvius.editor.workbench.FeedbackWindow.shared().draw();
         EditorChrome.draw(s);
         s.workspaces.draw(s);
         s.gizmo.frame(mc);

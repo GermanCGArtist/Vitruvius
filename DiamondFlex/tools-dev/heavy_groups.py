@@ -4,7 +4,7 @@ r_cross_stripe, r_cross_curb = cross_metrics(cross_lanes)
 w_ramp, ramp_gap, z_ramp, z_bridge, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
 deck_h = clearance + 3
 hwy_half = hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, hwy_stub, clearance, sw_off, se_on, ne_off, nw_on)
-cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
 
 # Copy incoming geometry and track road levels, structural floors, and fence columns
 road_levels = {}
@@ -125,7 +125,7 @@ if heavymatics == 1 and draft == 0:
             a = abs(z)
             if a <= z_bridge:
                 continue
-            ch = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+            ch = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
             for x in range(-(r_cross_curb + dam_berm), r_cross_curb + dam_berm + 1):
                 col = (x, z)
                 if col not in trench_floor or ch < trench_floor[col]:

@@ -4,7 +4,7 @@ r_cross_stripe, r_cross_curb = cross_metrics(cross_lanes)
 w_ramp, ramp_gap, z_ramp, z_bridge, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
 deck_h = clearance + 3
 hwy_half = hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, hwy_stub, clearance, sw_off, se_on, ne_off, nw_on)
-cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance, cross_north_y, cross_south_y)
 
 # Copy incoming layout blocks and record road top heights
 road_top = {}
@@ -149,10 +149,10 @@ for col in road_top:
         continue
     seed_cols[col] = h
 
-# Expand flat berm (dam_berm blocks wide at exact road height h) outside elevated road edges
+# Expand flat berm (dam_berm + 1 blocks wide at exact road height h so the perimeter fence sits 1 full block inside the slope edge!)
 berm_h = {}
 frontier = dict(seed_cols)
-for _ in range(dam_berm):
+for _ in range(dam_berm + 1):
     nxt = {}
     for (x, z), h in frontier.items():
         for dx, dz in NEAR8:
@@ -168,8 +168,9 @@ for _ in range(dam_berm):
     frontier = nxt
 
 # Propagate 1:1 stepped dirt slope outward from the flat berm edge
+max_h = max(deck_h, cross_north_y, cross_south_y)
 buckets = {}
-for yy in range(0, deck_h + 2):
+for yy in range(0, max_h + 2):
     buckets[yy] = []
 
 bank_h = {}
@@ -180,7 +181,7 @@ for col, h in berm_h.items():
     if h in buckets:
         buckets[h].append(col)
 
-for cur_h in range(deck_h, 0, -1):
+for cur_h in range(max_h, 0, -1):
     next_h = cur_h - 1
     for x, z in buckets[cur_h]:
         for dx, dz in NEAR8:

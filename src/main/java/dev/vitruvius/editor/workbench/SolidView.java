@@ -88,6 +88,7 @@ final class SolidView {
     private long texture;
     /** The geometry's faces (rebuilt with the geometry), and the ones this camera angle shows (rebuilt when it turns). */
     private FaceSet.Exposed exposed;
+    private String lastSliceKey = "";
     private FaceSet.View faces;
     /** The faces the perspective eye sees, and the eye they were built for. */
     private FaceSet.Perspective eyeView;
@@ -134,8 +135,19 @@ final class SolidView {
     }
 
     private void rebuild(GraphEvaluator.Geometry g) {
-        if (previous != g || exposed == null) {
-            exposed = FaceSet.exposed(g.blocks,GraphEvaluator.Cell::state,s->models.computeIfAbsent(s,ThumbnailCompat::resolveBlock));
+        QaOverlayState qa = QaOverlayState.shared();
+        String sliceKey = qa.sliceEnabled() ? qa.sliceAxis() + ":" + qa.sliceAt() : "";
+        if (previous != g || exposed == null || !sliceKey.equals(lastSliceKey)) {
+            lastSliceKey = sliceKey;
+            Map<Vec3i, GraphEvaluator.Cell> blocks = g.blocks;
+            if (qa.sliceEnabled()) {
+                blocks = new HashMap<>(g.blocks.size());
+                for (var entry : g.blocks.entrySet()) {
+                    Vec3i p = entry.getKey();
+                    if (qa.passesSlice(p.x(), p.y(), p.z())) blocks.put(p, entry.getValue());
+                }
+            }
+            exposed = FaceSet.exposed(blocks,GraphEvaluator.Cell::state,s->models.computeIfAbsent(s,ThumbnailCompat::resolveBlock));
             int n = exposed.quads.size();
             quadUv = new float[n][];
             quadColor = new int[n];
