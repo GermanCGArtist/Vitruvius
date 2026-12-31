@@ -1,0 +1,10 @@
+{
+  "cameras": [
+    { "name": "top_plan", "mode": "workbench", "pos": [-2860, 236, -690], "yaw": 0, "pitch": 90, "fov": 70, "time_of_day": 6000, "size": 768, "note": "Top-down plan view" },
+    { "name": "under_bridge", "mode": "world", "pos": [-2888, 59, -678], "yaw": -65, "pitch": -5, "fov": 70, "time_of_day": 6000, "size": 768, "note": "Under-bridge clearance & bearings" },
+    { "name": "gore_closeup", "mode": "world", "pos": [-3000, 72, -652], "yaw": -140, "pitch": 22, "fov": 65, "time_of_day": 6000, "size": 768, "note": "SW gore taper & retaining wall" },
+    { "name": "retaining_wall", "mode": "world", "pos": [-2935, 70, -640], "yaw": -165, "pitch": 15, "fov": 65, "time_of_day": 6000, "size": 768, "note": "Retaining wall profile & connections" },
+    { "name": "pier_detail", "mode": "world", "pos": [-2842, 62, -674], "yaw": 45, "pitch": -8, "fov": 65, "time_of_day": 6000, "size": 768, "note": "Pier cap footing & abutment bearing" },
+    { "name": "night_lighting", "mode": "world", "pos": [-2950, 90, -620], "yaw": -130, "pitch": 26, "fov": 70, "time_of_day": 18000, "size": 768, "note": "Night lighting coverage check" }
+  ]
+}

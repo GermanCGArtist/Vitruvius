@@ -43,6 +43,7 @@ public final class WorkbenchCli {
                 case "run" -> cmdRun(args, in, out);
                 case "eval" -> cmdEval(args, out);
                 case "lint" -> cmdLint(args, out);
+                case "matrix" -> cmdMatrix(args, out);
                 case "types" -> cmdTypes(args, out);
                 case "example" -> cmdExample(args, out);
                 default -> {
@@ -69,6 +70,7 @@ public final class WorkbenchCli {
                   run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y] [--manifest out.manifest.json] [--overrides file.json|project.vproj] [--strict] [--report out.json|-]
                   eval <file.lasm> [--node name] [--stats] [--slice y] [--manifest out.manifest.json] [--overrides file.json|project.vproj] [--strict] [--report out.json|-]
                   lint <file.lasm|script.vgs> [--node name] [--overrides file.json|project.vproj] [--structural] [--strict] [--json]
+                  matrix <file.lasm|script.vgs> [--config qa-matrix.json] [--out dir] [--size px] [--structural]
                   types [type]
                   example [name] [out.lasm]     list the examples, print one as a script, or write it""");
     }
@@ -262,6 +264,35 @@ public final class WorkbenchCli {
         }
         if (strict && (report.errors() > 0 || report.warnings() > 0)) return 3;
         return report.errors() > 0 ? 3 : 0;
+    }
+
+    private static int cmdMatrix(String[] args, PrintStream out) throws IOException {
+        if (args.length < 2) throw new IllegalArgumentException("Usage: matrix <file.lasm|script.vgs> [--config qa-matrix.json] [--out dir] [--size px] [--structural]");
+        Path file = Path.of(args[1]).toAbsolutePath().normalize();
+        Path config = file.getParent() != null ? file.getParent().resolve(MatrixRunner.DEFAULT_CONFIG) : Path.of(MatrixRunner.DEFAULT_CONFIG);
+        Path outDir = Path.of("tmp/qa-matrix").resolve(VgsReload.stripExtension(file.getFileName().toString()));
+        int size = 256;
+        boolean structural = false;
+        for (int i = 2; i < args.length; i++) {
+            switch (args[i]) {
+                case "--config" -> config = Path.of(needArg(args, ++i, "--config"));
+                case "--out" -> outDir = Path.of(needArg(args, ++i, "--out"));
+                case "--size" -> size = Integer.parseInt(needArg(args, ++i, "--size"));
+                case "--structural" -> structural = true;
+                default -> throw new IllegalArgumentException("Unknown option: " + args[i]);
+            }
+        }
+        List<MatrixRunner.Preset> presets = MatrixRunner.loadPresets(config);
+        MatrixRunner.RunResult run = MatrixRunner.run(file, presets, outDir, size, structural);
+        out.println("MATRIX " + file.getFileName() + ": presets=" + run.results().size() + ", failed=" + run.failedCount());
+        out.println("  html: " + run.htmlReport());
+        out.println("  md:   " + run.mdReport());
+        for (MatrixRunner.PresetResult r : run.results()) {
+            out.println("  [" + r.name() + "] ok=" + r.ok() + " blocks=" + r.blocks() + " vol=" + r.volume()
+                    + " overlaps=" + r.overlaps() + " errors=" + r.lintErrors() + " warnings=" + r.lintWarnings()
+                    + (r.error() == null ? "" : " err=" + r.error()));
+        }
+        return run.failedCount() > 0 ? 3 : 0;
     }
 
     private static AssemblyIo.Lasm readLasmWithClassification(Path file, String reportArg, PrintStream out) throws IOException {

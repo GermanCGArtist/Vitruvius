@@ -1,5 +1,7 @@
 package dev.vitruvius.editor.workbench;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.vitruvius.mcp.McpServer;
 import dev.vitruvius.mcp.McpServer.Result;
@@ -13,7 +15,8 @@ import java.util.function.Supplier;
 
 /**
  * Registers the Asset Iteration & QA MCP tools ({@code reload_asset}, {@code qa_lint},
- * {@code feedback_latest}) on {@link McpServer}. See {@code docs/qa-workflow.md}.
+ * {@code feedback_latest}, {@code camera_rig}, {@code qa_overlays}, {@code run_matrix})
+ * on {@link McpServer}. See {@code docs/qa-workflow.md}.
  */
 public final class QaMcpTools {
     private final LiveAssetWatcher watcher;
@@ -46,6 +49,41 @@ public final class QaMcpTools {
                 "Load the latest annotated screenshot feedback bundle (prompt.md, meta.json, and optionally annotated.png). See docs/qa-workflow.md.",
                 schema(bool("include_image", "Include annotated.png in the response; default true")),
                 this::feedbackLatest));
+
+        server.add(new Tool(
+                "camera_rig",
+                "Manage named qa-cameras.json bookmarks and diff before/after PNGs (actions: list, init, diff).",
+                schema(
+                        str("action", "list, init, or diff", true),
+                        str("rig_path", "Path to qa-cameras.json", false),
+                        str("before_png", "Before PNG path (for diff)", false),
+                        str("after_png", "After PNG path (for diff)", false),
+                        str("diff_out", "Optional output path for diff heatmap PNG", false)),
+                this::cameraRig));
+
+        server.add(new Tool(
+                "qa_overlays",
+                "Toggle live visual QA overlays (block-light heatmap, clearance envelope, lint markers) and interactive X/Y/Z slice plane.",
+                schema(
+                        bool("light", "Toggle block-light heatmap overlay"),
+                        bool("clearance", "Toggle clearance envelope overlay"),
+                        bool("lint", "Toggle lint markers overlay"),
+                        num("min_clearance", "Minimum clearance headroom in blocks (1..32)"),
+                        bool("slice_enabled", "Enable or disable X/Y/Z slice clipping plane"),
+                        str("slice_axis", "Slice axis: x, y, or z", false),
+                        num("slice_at", "Slice plane coordinate")),
+                this::qaOverlays));
+
+        server.add(new Tool(
+                "run_matrix",
+                "Run parameter preset sweep from qa-matrix.json and emit HTML/Markdown/JSON QA reports with thumbnails.",
+                schema(
+                        str("asset", "Path to .vgs or .lasm file", true),
+                        str("config_path", "Optional qa-matrix.json path", false),
+                        str("out_dir", "Output directory for report.html, report.md, thumbnails", false),
+                        num("size", "Thumbnail size in pixels (default 256)"),
+                        bool("structural", "Include floating/overlap checks; default true")),
+                this::runMatrix));
     }
 
     private Result reloadAsset(JsonObject args) {
@@ -106,11 +144,84 @@ public final class QaMcpTools {
         }
     }
 
+    private Result cameraRig(JsonObject args) {
+        String action = args.has("action") ? args.get("action").getAsString() : "list";
+        try {
+            return switch (action) {
+                case "list" -> {
+                    Path p = Path.of(args.has("rig_path") ? args.get("rig_path").getAsString() : CameraRig.DEFAULT_FILENAME);
+                    yield Result.ok(CameraRig.load(p).toJson());
+                }
+                case "init" -> {
+                    Path p = Path.of(args.has("rig_path") ? args.get("rig_path").getAsString() : CameraRig.DEFAULT_FILENAME);
+                    CameraRig rig = CameraRig.defaultHighwayRig(0, 56, 0);
+                    rig.save(p);
+                    yield Result.ok(rig.toJson());
+                }
+                case "diff" -> {
+                    if (!args.has("before_png") || !args.has("after_png")) {
+                        yield Result.fail("diff requires before_png and after_png");
+                    }
+                    byte[] a = Files.readAllBytes(Path.of(args.get("before_png").getAsString()));
+                    byte[] b = Files.readAllBytes(Path.of(args.get("after_png").getAsString()));
+                    CameraRig.DiffResult diff = CameraRig.diffPng(a, b, 8);
+                    if (args.has("diff_out")) {
+                        Path out = Path.of(args.get("diff_out").getAsString());
+                        if (out.getParent() != null) Files.createDirectories(out.getParent());
+                        Files.write(out, diff.heatmapPng());
+                    }
+                    yield Result.withImages(diff.toJson(), List.of(diff.heatmapPng()));
+                }
+                default -> Result.fail("Unknown camera_rig action: " + action);
+            };
+        } catch (Exception ex) {
+            return Result.fail(ex.getClass().getSimpleName() + ": " + ex.getMessage());
+        }
+    }
+
+    private Result qaOverlays(JsonObject args) {
+        QaOverlayState st = QaOverlayState.shared();
+        if (args.has("light")) st.setBlockLightHeatmap(args.get("light").getAsBoolean());
+        if (args.has("clearance")) st.setClearanceEnvelope(args.get("clearance").getAsBoolean());
+        if (args.has("lint")) st.setLintMarkers(args.get("lint").getAsBoolean());
+        if (args.has("min_clearance")) st.setMinClearance(args.get("min_clearance").getAsInt());
+        if (args.has("slice_enabled") || args.has("slice_axis") || args.has("slice_at")) {
+            boolean en = args.has("slice_enabled") ? args.get("slice_enabled").getAsBoolean() : st.sliceEnabled();
+            String ax = args.has("slice_axis") ? args.get("slice_axis").getAsString() : st.sliceAxis();
+            int at = args.has("slice_at") ? args.get("slice_at").getAsInt() : st.sliceAt();
+            st.setSlice(en, ax, at);
+        }
+        return Result.ok(st.toJson());
+    }
+
+    private Result runMatrix(JsonObject args) {
+        if (!args.has("asset") || args.get("asset").getAsString().isBlank()) {
+            return Result.fail("Missing required argument: asset");
+        }
+        Path asset = Path.of(args.get("asset").getAsString()).toAbsolutePath().normalize();
+        if (!Files.isRegularFile(asset)) return Result.fail("Asset not found: " + asset);
+        Path cfg = args.has("config_path")
+                ? Path.of(args.get("config_path").getAsString())
+                : (asset.getParent() != null ? asset.getParent().resolve(MatrixRunner.DEFAULT_CONFIG) : Path.of(MatrixRunner.DEFAULT_CONFIG));
+        Path outDir = args.has("out_dir")
+                ? Path.of(args.get("out_dir").getAsString())
+                : Path.of("tmp/qa-matrix").resolve(VgsReload.stripExtension(asset.getFileName().toString()));
+        int size = args.has("size") ? args.get("size").getAsInt() : 256;
+        boolean structural = !args.has("structural") || args.get("structural").getAsBoolean();
+        try {
+            List<MatrixRunner.Preset> presets = MatrixRunner.loadPresets(cfg);
+            MatrixRunner.RunResult res = MatrixRunner.run(asset, presets, outDir, size, structural);
+            return Result.ok(res.toJson());
+        } catch (Exception ex) {
+            return Result.fail(ex.getClass().getSimpleName() + ": " + ex.getMessage());
+        }
+    }
+
     private static JsonObject schema(Prop... props) {
         JsonObject root = new JsonObject();
         root.addProperty("type", "object");
         JsonObject properties = new JsonObject();
-        com.google.gson.JsonArray required = new com.google.gson.JsonArray();
+        JsonArray required = new JsonArray();
         for (Prop p : props) {
             JsonObject o = new JsonObject();
             o.addProperty("type", p.type);
@@ -126,4 +237,5 @@ public final class QaMcpTools {
     private record Prop(String name, String type, String description, boolean required) {}
     private static Prop str(String n, String d, boolean r) { return new Prop(n, "string", d, r); }
     private static Prop bool(String n, String d) { return new Prop(n, "boolean", d, false); }
+    private static Prop num(String n, String d) { return new Prop(n, "number", d, false); }
 }

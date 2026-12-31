@@ -1,0 +1,9 @@
+{
+  "presets": [
+    { "name": "default_3_2_1_urban", "overrides": {} },
+    { "name": "compact_2_1_1", "overrides": { "hwy_lanes": 2, "cross_lanes": 1, "ramp_lanes": 1 } },
+    { "name": "wide_4_2_2", "overrides": { "hwy_lanes": 4, "cross_lanes": 2, "ramp_lanes": 2 } },
+    { "name": "sloped_embankment", "overrides": { "ramp_style": 1 } },
+    { "name": "layout_only_draft", "overrides": { "draft": 1 } }
+  ]
+}
