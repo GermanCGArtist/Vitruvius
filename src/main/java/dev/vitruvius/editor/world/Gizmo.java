@@ -126,6 +126,8 @@ public final class Gizmo {
     private boolean ringHover;
     /** The gizmo as drawn last frame (null: none drawn), so a press on any part of it never falls through to picking. */
     private GizmoLayout drawn;
+    private View drawnView;
+    private Vec3i drawnAnchor;
     private boolean drawnRing;
     private double[] drawnRingCentre;
     private Preview preview;
@@ -190,8 +192,24 @@ public final class Gizmo {
         return held(mc, GLFW.GLFW_KEY_LEFT_SHIFT, GLFW.GLFW_KEY_RIGHT_SHIFT);
     }
 
+    private static double[] displaySize(Minecraft mc) {
+        double sw = Math.max(1, mc.getWindow().getScreenWidth());
+        double sh = Math.max(1, mc.getWindow().getScreenHeight());
+        if (LiskovUiHost.isInitialized()) {
+            float dw = ImGui.getIO().getDisplaySizeX();
+            float dh = ImGui.getIO().getDisplaySizeY();
+            if (dw > 1f && dh > 1f) return new double[] {dw, dh};
+        }
+        return new double[] {sw, sh};
+    }
+
     private static double[] cursor(Minecraft mc) {
-        return new double[] {dev.liskov.ui.host.LiskovUiHost.cursorX(), dev.liskov.ui.host.LiskovUiHost.cursorY()};
+        double x = dev.liskov.ui.host.LiskovUiHost.cursorX();
+        double y = dev.liskov.ui.host.LiskovUiHost.cursorY();
+        double sw = Math.max(1, mc.getWindow().getScreenWidth());
+        double sh = Math.max(1, mc.getWindow().getScreenHeight());
+        double[] disp = displaySize(mc);
+        return ViewMath.toDisplay(x, y, sw, sh, disp[0], disp[1]);
     }
 
     private record View(ViewMath.Basis basis, double[] cam, double fov, double w, double h) {}
@@ -199,8 +217,9 @@ public final class Gizmo {
     private static View view(Minecraft mc) {
         EditorCamera cam = EditorCamera.get();
         var p = cam.position();
+        double[] disp = displaySize(mc);
         return new View(ViewMath.Basis.of(cam.yaw(), cam.pitch()), new double[] {p.x, p.y, p.z}, mc.options.fov().get(),
-                Math.max(1, mc.getWindow().getScreenWidth()), Math.max(1, mc.getWindow().getScreenHeight()));
+                disp[0], disp[1]);
     }
 
     /** The block the move gizmo is drawn on: the pivot, or a block of a big selection that is close to the camera. */
@@ -432,26 +451,36 @@ public final class Gizmo {
         EditorCamera cam = EditorCamera.get();
         if (cam.isNavigating()) return false;
         if (handles.press(mc)) return true;
-        Tool tool = s.tool();
-        if ((tool == Tool.MOVE || tool == Tool.ROTATE) && !s.selection.isEmpty() && !s.selectionLocked() && snapshot(false)) {
-            View v = view(mc);
-            gAnchor = tool == Tool.MOVE ? moveAnchor(v, gPivot, gUnion) : gPivot;
-            GizmoLayout g = GizmoLayout.of(v.basis(), v.cam(), v.fov(), v.w(), v.h(), centre(gAnchor), LiskovUiHost.scale());
-            if (g != null) {
-                if (tool == Tool.MOVE) {
-                    Part p = unlocked(g.hit(c[0], c[1], true));
-                    if (p != Part.NONE && beginMoveDrag(mc, p, c)) return true;
-                } else if (!rotLocked && ringDistance(v, g, centre(gPivot), c) <= GizmoLayout.RING_HIT * g.sc && beginRing(mc, c)) {
+        // Hit-test directly against the exact drawn gizmo layout from the rendered frame.
+        GizmoLayout g = drawn;
+        if (g != null && !s.selection.isEmpty()) {
+            View dv = drawnView != null ? drawnView : view(mc);
+            if (!drawnRing) {
+                Part raw = g.hit(c[0], c[1], true);
+                Part p = unlocked(raw);
+                if (p != Part.NONE && !s.selectionLocked() && snapshot(false)) {
+                    gAnchor = drawnAnchor != null ? drawnAnchor : gPivot;
+                    if (beginMoveDrag(mc, p, c)) return true;
+                }
+                if (g.covers(c[0], c[1])) {
+                    if (s.selectionLocked()) s.toast(ToastQueue.Level.WARN, "Cannot move the selection: " + s.selectionLockReason());
+                    else if (raw != Part.NONE && p == Part.NONE) {
+                        s.toast(ToastQueue.Level.WARN, "That axis is locked. Unlock it in the Properties window");
+                    }
+                    return true;
+                }
+            } else if (drawnRingCentre != null) {
+                double rd = ringDistance(dv, g, drawnRingCentre, c);
+                if (rd <= GizmoLayout.RING_HIT * g.sc && !rotLocked && !s.selectionLocked() && snapshot(false)) {
+                    gAnchor = gPivot;
+                    if (beginRing(mc, c)) return true;
+                }
+                if (g.coversRing(rd, c[0], c[1])) {
+                    if (s.selectionLocked()) s.toast(ToastQueue.Level.WARN, "Cannot move the selection: " + s.selectionLockReason());
+                    else if (rotLocked) s.toast(ToastQueue.Level.WARN, "The selection is locked against turning");
                     return true;
                 }
             }
-        }
-        if (onDrawnGizmo(mc, c)) {                          // no drag could start (locked, degenerate axis, centre): still ours
-            if (s.selectionLocked()) s.toast(ToastQueue.Level.WARN, "Cannot move the selection: " + s.selectionLockReason());
-            else if (drawnRing ? rotLocked : drawn.hit(c[0], c[1], true) != Part.NONE && unlocked(drawn.hit(c[0], c[1], true)) == Part.NONE) {
-                s.toast(ToastQueue.Level.WARN, drawnRing ? "The selection is locked against turning" : "That axis is locked. Unlock it in the Properties window");
-            }
-            return true;
         }
         return false;
     }
@@ -465,14 +494,6 @@ public final class Gizmo {
             case PLANE -> (lockMask & (Node.LOCK_X | Node.LOCK_Z)) == (Node.LOCK_X | Node.LOCK_Z) ? Part.NONE : p;
             default -> p;
         };
-    }
-
-    /** Whether a window position is on the gizmo drawn last frame. */
-    private boolean onDrawnGizmo(Minecraft mc, double[] c) {
-        GizmoLayout g = drawn;
-        if (g == null) return false;
-        if (!drawnRing) return g.covers(c[0], c[1]);
-        return g.coversRing(ringDistance(view(mc), g, drawnRingCentre, c), c[0], c[1]);
     }
 
     /** After a press that picking handled: remember it so a drag from empty space becomes a box select. */
@@ -682,6 +703,9 @@ public final class Gizmo {
         hover = Part.NONE;
         ringHover = false;
         drawn = null;
+        drawnView = null;
+        drawnAnchor = null;
+        drawnRingCentre = null;
         preview = null;
         hud = null;
         LiskovUiHost.Cursor cursorWanted = null;
@@ -731,6 +755,8 @@ public final class Gizmo {
             GizmoLayout g = origin == null ? null : GizmoLayout.of(v.basis(), v.cam(), v.fov(), v.w(), v.h(), centre(origin), sc);
             if (g != null) {
                 drawn = g;
+                drawnView = v;
+                drawnAnchor = origin;
                 drawnRing = tool == Tool.ROTATE;
                 drawnRingCentre = centre(pv);
                 if (tool == Tool.MOVE && mode != Mode.RING) {

@@ -12,7 +12,9 @@ public final class GizmoLayout {
     public static final double HIT_RADIUS = 9, RING_RADIUS = 72, RING_HIT = 8;
     /** How far past the arrow tip the axis letter is drawn. */
     public static final double LETTER_GAP = 12;
-    /** A block along an axis that projects to fewer pixels than this makes the arrow unusable (it points at the camera). */
+    /** Maximum |dot(axisDir, viewDir)| before an axis is considered foreshortened (pointing at the camera). */
+    public static final double MAX_AXIS_COS = 0.96;
+    /** Kept for compatibility; arrow usability now uses {@link #MAX_AXIS_COS} so far-away gizmos stay draggable. */
     public static final double MIN_PX_PER_BLOCK = 2;
     /** The plane handle hides when its area is smaller than this (px squared at scale 1). */
     public static final double MIN_PLANE_AREA = 60;
@@ -48,7 +50,28 @@ public final class GizmoLayout {
     }
 
     private static Arrow arrow(ViewMath.Basis b, double[] cam, double fov, double w, double h, double[] pivot, double[] o, int a) {
-        double step = 0.5;
+        double dist = Math.abs(o[2]);
+        double step = ViewMath.ortho() ? Math.max(0.5, ViewMath.orthoHalfHeight() * 0.01) : Math.max(0.5, dist * 0.01);
+        double vx, vy, vz;
+        if (ViewMath.ortho()) {
+            vx = b.fx();
+            vy = b.fy();
+            vz = b.fz();
+        } else {
+            double rx = pivot[0] - cam[0], ry = pivot[1] - cam[1], rz = pivot[2] - cam[2];
+            double rlen = Math.sqrt(rx * rx + ry * ry + rz * rz);
+            if (rlen > 1e-9) {
+                vx = rx / rlen;
+                vy = ry / rlen;
+                vz = rz / rlen;
+            } else {
+                vx = b.fx();
+                vy = b.fy();
+                vz = b.fz();
+            }
+        }
+        double dot = a == 0 ? vx : a == 1 ? vy : vz;
+        boolean notForeshortened = Math.abs(dot) < MAX_AXIS_COS;
         for (int sign = 1; sign >= -1; sign -= 2) {
             double[] p = pivot.clone();
             p[a] += sign * step;
@@ -58,7 +81,7 @@ public final class GizmoLayout {
             double len = Math.hypot(dx, dy);
             double px = len / step;
             if (len < 1e-6) return new Arrow(a, 0, 0, 0, false);
-            return new Arrow(a, dx / len, dy / len, px, px >= MIN_PX_PER_BLOCK);
+            return new Arrow(a, dx / len, dy / len, px, notForeshortened);
         }
         return new Arrow(a, 0, 0, 0, false);
     }

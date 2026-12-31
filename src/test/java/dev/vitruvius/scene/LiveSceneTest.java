@@ -9,6 +9,9 @@ import dev.vitruvius.editor.workbench.AssemblyGraph;
 import dev.vitruvius.editor.workbench.SceneOutput;
 import dev.vitruvius.schematic.BlockPaletteGrid;
 import dev.vitruvius.schematic.Schematic;
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -20,6 +23,11 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class LiveSceneTest {
+    @BeforeAll static void bootstrapMinecraft() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
     @Test void batchPublishesOnlyFinalComponentAndOwnerState() {
         var scene = new LiveScene();
         var owner = UUID.randomUUID();
@@ -219,5 +227,29 @@ final class LiveSceneTest {
         scene.putPlacement(new LivePlacement(
                 "hda-1", "ProcBox", null, evaluated, Transform.IDENTITY, true, true, 1, null, List.of(), Set.of()));
         assertEquals("minecraft:quartz_block", scene.blockStateAt(2, 1, 3));
+    }
+
+    @Test
+    void ownerIdAtTracksExactVoxelOwnerInOverlappingSections() {
+        LiveScene scene = new LiveScene();
+        UUID frontOwner = new UUID(0, 1);
+        UUID backOwner = new UUID(0, 2);
+
+        // frontOwner has a block at (0,0,0) and air at (1,0,0) inside a 2x1x1 box.
+        BlockPaletteGrid.Builder frontGrid = BlockPaletteGrid.builder(2, 1, 1);
+        frontGrid.set(0, 0, 0, "minecraft:stone");
+        Schematic frontSch = Schematic.singleRegion("Front", "Test", frontGrid.build());
+
+        // backOwner fills both (0,0,0) and (1,0,0) with a higher (rear) front order.
+        Schematic backSch = cube("minecraft:oak_planks", 2, 1, 1);
+
+        scene.putPlacement(new LivePlacement("front", "front", null, frontSch,
+                Transform.IDENTITY, true, true, 1, frontOwner, List.of(), Set.of()));
+        scene.putPlacement(new LivePlacement("back", "back", null, backSch,
+                Transform.IDENTITY, true, true, 2, backOwner, List.of(), Set.of()));
+
+        assertEquals(frontOwner, scene.ownerIdAt(0, 0, 0));
+        assertEquals(backOwner, scene.ownerIdAt(1, 0, 0));
+        assertNull(scene.ownerIdAt(2, 0, 0));
     }
 }

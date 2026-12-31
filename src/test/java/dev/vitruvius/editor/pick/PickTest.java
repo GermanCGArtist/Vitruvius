@@ -147,4 +147,47 @@ class PickTest {
         wb = new WorldBoxes(scene, n -> new Vec3i(1, 1, 1));
         assertTrue(wb.owners().isEmpty());
     }
+
+    @Test
+    void farAwayAssetOver1000BlocksIsPickableAndSpanIsBounded() {
+        UUID far = new UUID(0, 10);
+        List<PickMath.Candidate> all = List.of(
+                new PickMath.Candidate(far, 0, List.of(box(1200, 0, 0, 600, 100, 600))));
+        double[] o = {0, 50, 300}, d = {1, 0, 0};
+        double maxDist = PickMath.maxPickDistance(all, o);
+        assertTrue(maxDist >= 2048.0, "maxDist should be at least 2048: " + maxDist);
+        double[] span = PickMath.raySpan(all, o, d, maxDist);
+        assertNotNull(span);
+        assertEquals(1200.0, span[0], 1e-6);
+        assertEquals(1800.0, span[1], 1e-6);
+        assertEquals(far, PickMath.choose(all, null, null, o, d, maxDist));
+        assertNull(PickMath.raySpan(all, o, new double[] {-1, 0, 0}, maxDist));
+    }
+
+    @Test
+    void cameraInsideBoxIgnoresEnclosingBoxWhenExteriorSurfaceIsHit() {
+        UUID outer = new UUID(0, 1), inner = new UUID(0, 2);
+        List<PickMath.Candidate> all = List.of(
+                new PickMath.Candidate(outer, 0, List.of(box(-50, -50, -50, 100, 100, 100))),
+                new PickMath.Candidate(inner, 10, List.of(box(0, 0, 10, 4, 4, 4))));
+        double[] o = {2, 2, 0}, d = {0, 0, 1};
+        assertEquals(inner, PickMath.choose(all, null, null, o, d, 200));
+        // If no exterior box is along the ray, still falls back to the enclosing box.
+        assertEquals(outer, PickMath.choose(all, null, null, o, new double[] {0, 0, -1}, 200));
+        assertEquals(List.of(inner, outer), PickMath.along(all, o, d, 200));
+    }
+
+    @Test
+    void overlappingAabbsPreferExactVoxelOwnerOverFrontOrder() {
+        UUID frontBoxOwner = new UUID(0, 1);
+        UUID rearOrderVoxelOwner = new UUID(0, 2);
+        List<PickMath.Candidate> all = List.of(
+                new PickMath.Candidate(frontBoxOwner, 1, List.of(box(0, 0, 0, 10, 10, 10))),
+                new PickMath.Candidate(rearOrderVoxelOwner, 5, List.of(box(0, 0, 0, 10, 10, 10))));
+        double[] o = {2.5, 2.5, -5}, d = {0, 0, 1};
+        // Legacy AABB-only overload picks lower FrontOrder (1).
+        assertEquals(frontBoxOwner, PickMath.choose(all, new Vec3i(2, 2, 0), o, d, 100));
+        // Exact voxel owner overload picks the actual owner of the hit voxel even with higher FrontOrder (5).
+        assertEquals(rearOrderVoxelOwner, PickMath.choose(all, new Vec3i(2, 2, 0), rearOrderVoxelOwner, o, d, 100));
+    }
 }

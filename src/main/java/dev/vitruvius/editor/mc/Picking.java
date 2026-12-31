@@ -31,7 +31,7 @@ import java.util.UUID;
  * (the input layer checks that). The maths is in {@link PickMath} and {@link ViewMath}.
  */
 public final class Picking {
-    private static final double MAX_DIST = 512.0;
+    private static final double MAX_DIST = PickMath.MIN_PICK_DIST;
     private static final double CLICK_MAX_MOVE_PX = 5.0;
     private static final long DOUBLE_CLICK_NANOS = 350_000_000L;
 
@@ -68,19 +68,33 @@ public final class Picking {
         return new double[] {o[0], o[1], o[2], d[0], d[1], d[2]};
     }
 
+    /** A composed schematic voxel hit together with the exact owning node UUID of that voxel. */
+    public record SurfaceHit(BlockHitResult hit, UUID ownerId) {}
+
     /**
-     * First composed schematic voxel along the ray. Placement can query all visible surfaces while selection can
-     * disregard voxels belonging to inactive projects.
+     * First composed schematic voxel along the ray, returning both the {@link BlockHitResult} and its owning node ID.
+     * Placement can query all visible surfaces while selection can disregard voxels belonging to inactive projects.
      */
-    public static BlockHitResult schematicSurface(Vec3 from, Vec3 to, boolean foregroundOnly) {
+    public static SurfaceHit schematicSurfaceHit(Vec3 from, Vec3 to, boolean foregroundOnly) {
         LiveScene live = LiveScene.shared();
         if (!live.isRenderingEnabled() || live.populatedSections().isEmpty()) return null;
         return BlockGetter.traverseBlocks(from, to, live, (scene, pos) -> {
             int x = pos.getX(), y = pos.getY(), z = pos.getZ();
             if (foregroundOnly && scene.dimmedAt(x, y, z)) return null;
             if (BlockPaletteGrid.isAir(scene.blockStateAt(x, y, z))) return null;
-            return Shapes.block().clip(from, to, pos);
+            BlockHitResult hit = Shapes.block().clip(from, to, pos);
+            if (hit == null) return null;
+            return new SurfaceHit(hit, scene.ownerIdAt(x, y, z));
         }, scene -> null);
+    }
+
+    /**
+     * First composed schematic voxel along the ray. Placement can query all visible surfaces while selection can
+     * disregard voxels belonging to inactive projects.
+     */
+    public static BlockHitResult schematicSurface(Vec3 from, Vec3 to, boolean foregroundOnly) {
+        SurfaceHit s = schematicSurfaceHit(from, to, foregroundOnly);
+        return s == null ? null : s.hit();
     }
 
     /** The owner under a window position, plus the cycle order for Alt. {@code null} when nothing is there. */
@@ -92,14 +106,21 @@ public final class Picking {
         if (all.isEmpty()) return new Result(null, List.of());
         double[] ray = rayAt(mc, sx, sy);
         double[] o = {ray[0], ray[1], ray[2]}, d = {ray[3], ray[4], ray[5]};
-        Vec3 from = new Vec3(o[0], o[1], o[2]);
-        Vec3 to = from.add(d[0] * MAX_DIST, d[1] * MAX_DIST, d[2] * MAX_DIST);
-        BlockHitResult surface = schematicSurface(from, to, true);
-        var hit = surface == null ? null : surface.getBlockPos();
+        double maxDist = PickMath.maxPickDistance(all, o);
+        double[] span = PickMath.raySpan(all, o, d, maxDist);
+        if (span == null) return new Result(null, List.of());
+        // Traverse voxels only within the entry/exit interval of candidate boxes so long rays stay fast.
+        double t0 = Math.max(0.0, span[0] - 0.5);
+        double t1 = Math.min(maxDist, span[1] + 0.5);
+        Vec3 from = new Vec3(o[0] + d[0] * t0, o[1] + d[1] * t0, o[2] + d[2] * t0);
+        Vec3 to = new Vec3(o[0] + d[0] * t1, o[1] + d[1] * t1, o[2] + d[2] * t1);
+        SurfaceHit surface = schematicSurfaceHit(from, to, true);
+        var hit = surface == null ? null : surface.hit().getBlockPos();
         Vec3i block = hit == null ? null : new Vec3i(hit.getX(), hit.getY(), hit.getZ());
-        UUID primary = PickMath.choose(all, block, o, d, MAX_DIST);
+        UUID owner = surface == null ? null : surface.ownerId();
+        UUID primary = PickMath.choose(all, block, owner, o, d, maxDist);
         if (primary == null) return new Result(null, List.of());
-        return new Result(primary, PickMath.cycleOrder(primary, PickMath.along(all, o, d, MAX_DIST)));
+        return new Result(primary, PickMath.cycleOrder(primary, PickMath.along(all, o, d, maxDist)));
     }
 
     // ------------------------------------------------------------------ events (from EditorInputLayer)

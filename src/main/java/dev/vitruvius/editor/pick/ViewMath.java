@@ -63,6 +63,15 @@ public final class ViewMath {
     }
 
     /**
+     * Maps cursor coordinates from window/screen space ({@code winW x winH}) into ImGui display/draw space
+     * ({@code dispW x dispH}) so drawing and hit-testing always share the same coordinate space under DPI scaling.
+     */
+    public static double[] toDisplay(double sx, double sy, double winW, double winH, double dispW, double dispH) {
+        if (winW <= 0 || winH <= 0 || dispW <= 0 || dispH <= 0) return new double[] {sx, sy};
+        return new double[] {sx * (dispW / winW), sy * (dispH / winH)};
+    }
+
+    /**
      * The screen position of a world point as {x, y, depth}, or null when it is behind the camera.
      *
      * @param c the camera position (x, y, z)

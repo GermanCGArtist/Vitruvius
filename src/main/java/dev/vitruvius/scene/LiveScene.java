@@ -36,6 +36,7 @@ public final class LiveScene {
     private final SectionGrid grid = new SectionGrid();
     private final Map<Long, BitSet> dimmedSections = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Long, Set<UUID>> sectionOwners = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<Long, UUID[]> sectionVoxelOwners = new java.util.concurrent.ConcurrentHashMap<>();
     private Set<UUID> foregroundOwners;
     private final Set<Long> pendingEmphasis = new LinkedHashSet<>();
 
@@ -151,6 +152,17 @@ public final class LiveScene {
     public Set<UUID> ownerIdsInSection(int sx, int sy, int sz) {
         Set<UUID> owners = sectionOwners.get(SectionGrid.sectionKey(sx, sy, sz));
         return owners == null ? Set.of() : owners;
+    }
+
+    /** Returns the exact owning node UUID of the winning non-air voxel at {@code (x,y,z)}, or null if air/empty. */
+    public UUID ownerIdAt(int x, int y, int z) {
+        if (BlockPaletteGrid.isAir(blockStateAt(x, y, z))) return null;
+        long key = SectionGrid.sectionKey(x >> 4, y >> 4, z >> 4);
+        Set<UUID> owners = sectionOwners.get(key);
+        if (owners == null || owners.isEmpty()) return null;
+        if (owners.size() == 1) return owners.iterator().next();
+        UUID[] voxelOwners = sectionVoxelOwners.get(key);
+        return voxelOwners == null ? null : voxelOwners[SectionGrid.localIndex(x, y, z)];
     }
 
     /**
@@ -325,6 +337,7 @@ public final class LiveScene {
             sectionComponents.clear();
             dimmedSections.clear();
             sectionOwners.clear();
+            sectionVoxelOwners.clear();
             pendingEmphasis.clear();
             foregroundOwners = null;
             version.incrementAndGet();
@@ -504,6 +517,7 @@ public final class LiveScene {
             sectionComponents.remove(key);
             dimmedSections.remove(key);
             sectionOwners.remove(key);
+            sectionVoxelOwners.remove(key);
             grid.setSection(key, null);
             return;
         }
@@ -519,6 +533,7 @@ public final class LiveScene {
         BitSet dimmed = null;
         String[] result = null;
         String[] parts=null;
+        UUID[] voxelOwners = null;
         Set<UUID> owners = null;
         for (int ly = 0; ly < 16; ly++) {
             int wy = baseY + ly;
@@ -532,6 +547,8 @@ public final class LiveScene {
                         if (BlockPaletteGrid.isAir(raw) || isCutByBooleans(wx, wy, wz, placement)) continue;
                         if (result == null) result = new String[4096];
                         result[voxel] = raw;
+                        if (voxelOwners == null) voxelOwners = new UUID[4096];
+                        voxelOwners[voxel] = placement.ownerId();
                         if(components.contains(placement.id())){
                             if(parts==null) parts=new String[4096];
                             parts[voxel]=placement.id();
@@ -551,13 +568,20 @@ public final class LiveScene {
         else dimmedSections.put(key, dimmed);
         if(parts==null) sectionComponents.remove(key);
         else sectionComponents.put(key,parts);
-        if (owners == null) sectionOwners.remove(key);
-        else sectionOwners.put(key, Set.copyOf(owners));
+        if (owners == null) {
+            sectionOwners.remove(key);
+            sectionVoxelOwners.remove(key);
+        } else {
+            sectionOwners.put(key, Set.copyOf(owners));
+            if (owners.size() > 1 && voxelOwners != null) sectionVoxelOwners.put(key, voxelOwners);
+            else sectionVoxelOwners.remove(key);
+        }
         grid.setSection(key, result);
     }
 
     private void evaluateUnrotatedSection(long key, int baseX, int baseY, int baseZ, List<LivePlacement> candidates) {
         String[] result = null, parts = null;
+        UUID[] voxelOwners = null;
         BitSet dimmed = null;
         Set<UUID> owners = new HashSet<>();
         for (LivePlacement p : candidates) {
@@ -596,6 +620,8 @@ public final class LiveScene {
                             if (BlockPaletteGrid.isAir(raw)) continue;
                             if (result == null) result = new String[4096];
                             result[voxel] = raw;
+                            if (voxelOwners == null) voxelOwners = new UUID[4096];
+                            voxelOwners[voxel] = p.ownerId();
                             contributed = true;
                             if (grouped) {
                                 if (parts == null) parts = new String[4096];
@@ -616,8 +642,14 @@ public final class LiveScene {
         else sectionComponents.put(key,parts);
         if (dimmed == null) dimmedSections.remove(key);
         else dimmedSections.put(key, dimmed);
-        if (result == null) sectionOwners.remove(key);
-        else sectionOwners.put(key, Set.copyOf(owners));
+        if (result == null) {
+            sectionOwners.remove(key);
+            sectionVoxelOwners.remove(key);
+        } else {
+            sectionOwners.put(key, Set.copyOf(owners));
+            if (owners.size() > 1 && voxelOwners != null) sectionVoxelOwners.put(key, voxelOwners);
+            else sectionVoxelOwners.remove(key);
+        }
         grid.setSection(key, result);
     }
 

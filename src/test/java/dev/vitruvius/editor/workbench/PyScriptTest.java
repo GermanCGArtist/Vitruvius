@@ -287,8 +287,8 @@ class PyScriptTest {
     }
 
     @Test void aPastedGraphScriptKeepsOnlyItsPython() throws Exception {
-        String vgs = java.nio.file.Files.readString(java.nio.file.Path.of("skyscraper_generator.vgs"));
-        String py = java.nio.file.Files.readString(java.nio.file.Path.of("skyscraper_generator.py")).replace("\r", "");
+        String vgs = java.nio.file.Files.readString(java.nio.file.Path.of("examples/skyscraper_generator.vgs"));
+        String py = java.nio.file.Files.readString(java.nio.file.Path.of("examples/skyscraper_generator.py")).replace("\r", "");
         assertEquals(py.stripTrailing() + "\n", PythonNode.unwrapGraphScript(vgs.replace("\r", "")));
         assertEquals(py.stripTrailing() + "\n", PythonNode.unwrapGraphScript(vgs.replace("\r", "").replace("\n", "\r\n")).replace("\r", ""));
         String small = PythonNode.unwrapGraphScript("x = 1\ncode a <<<\n# @param n int \"N\" 3 1 9\ngeo.set(0, 0, 0, 'stone')\n>>>\noutput a\n");

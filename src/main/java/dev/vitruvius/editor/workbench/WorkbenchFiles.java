@@ -164,53 +164,7 @@ public final class WorkbenchFiles implements GraphEvaluator.Sources {
         return SignTextData.toTag(hanging, signText, signColor, signGlow);
     }
     @Override public void connectNeighbors(Geometry geometry) {
-        Map<String,Optional<BlockState>> palette = new HashMap<>();
-        Map<BlockState,String> serialized = new HashMap<>();
-        List<Map.Entry<Vec3i,Cell>> walls = new ArrayList<>();
-        for (var entry : geometry.blocks.entrySet()) {
-            Cell cell = entry.getValue();
-            BlockState original = parsed(cell,palette);
-            if (original == null) continue;
-            if (original.getBlock() instanceof WallBlock) {
-                walls.add(entry);
-                continue;
-            }
-            if (!(original.getBlock() instanceof IronBarsBlock || original.getBlock() instanceof FenceBlock)) continue;
-            BlockState connected = original;
-            for (var side : CrossCollisionBlock.PROPERTY_BY_DIRECTION.entrySet()) {
-                Direction direction = side.getKey();
-                Vec3i neighborPos = offset(entry.getKey(),direction);
-                BlockState neighbor = parsed(geometry.blocks.get(neighborPos),palette);
-                boolean attaches = false;
-                if (neighbor != null) {
-                    Direction face = direction.getOpposite();
-                    boolean sturdy = neighbor.isFaceSturdy(EmptyBlockGetter.INSTANCE,pos(neighborPos),face);
-                    attaches = original.getBlock() instanceof FenceBlock fence
-                            ? neighbor.is(fence) || fence.connectsTo(neighbor,sturdy,face)
-                            : ((IronBarsBlock)original.getBlock()).attachsTo(neighbor,sturdy);
-                }
-                connected = connected.setValue(side.getValue(),attaches);
-            }
-            if (connected != original)
-                entry.setValue(new Cell(serialized.computeIfAbsent(connected,BlockStateParser::serialize),cell.blockEntity()));
-        }
-        // A lower wall can inherit its post from the wall above it.
-        walls.sort(Comparator.comparingInt((Map.Entry<Vec3i,Cell> entry) -> entry.getKey().y()).reversed());
-        for (var entry : walls) {
-            Cell cell = entry.getValue();
-            BlockState original = parsed(cell,palette);
-            BlockState connected = WallConnections.connect(original,pos(entry.getKey()),neighbor ->
-                    parsed(geometry.blocks.get(new Vec3i(neighbor.getX(),neighbor.getY(),neighbor.getZ())),palette));
-            if (connected != original)
-                entry.setValue(new Cell(serialized.computeIfAbsent(connected,BlockStateParser::serialize),cell.blockEntity()));
-        }
-    }
-    private static BlockState parsed(Cell cell, Map<String,Optional<BlockState>> palette) {
-        return cell == null ? null : palette.computeIfAbsent(cell.state(),
-                id -> Optional.ofNullable(BlockParsing.parse(id))).orElse(null);
-    }
-    private static Vec3i offset(Vec3i position, Direction direction) {
-        return position.add(new Vec3i(direction.getStepX(),direction.getStepY(),direction.getStepZ()));
+        NeighborConnections.connect(geometry);
     }
     private static BlockState state(String id) {
         BlockState s = BlockParsing.parse(id);

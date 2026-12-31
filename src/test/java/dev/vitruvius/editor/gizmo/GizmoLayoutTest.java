@@ -121,4 +121,36 @@ class GizmoLayoutTest {
         assertTrue(GizmoLayout.distToPolyline(ring, p[0], p[1]) < 1e-6);
         assertTrue(GizmoLayout.distToPolyline(ring, W / 2, H / 2) > 20, "the centre is far from the ring");
     }
+
+    @Test
+    void farAwayGizmoAt1500BlocksRemainsDraggable() {
+        ViewMath.Basis b = ViewMath.Basis.of(30, 35);
+        double dist = 1500;
+        double[] cam = {PIVOT[0] - b.fx() * dist, PIVOT[1] - b.fy() * dist, PIVOT[2] - b.fz() * dist};
+        GizmoLayout g = GizmoLayout.of(b, cam, FOV, W, H, PIVOT, 1);
+        assertNotNull(g);
+        for (int a = 0; a < 3; a++) {
+            assertTrue(g.arrow(a).usable(), "axis " + a + " should stay usable at 1500 blocks");
+            double[] p = g.along(a, 50);
+            assertEquals(a == 0 ? Part.X : a == 1 ? Part.Y : Part.Z, g.hit(p[0], p[1], false));
+        }
+        assertTrue(g.planeVisible(), "XZ plane handle should stay visible at 1500 blocks");
+    }
+
+    @Test
+    void dpiScaledCursorMapsToDrawnArrowSpace() {
+        double winW = 1280, winH = 720;
+        double dispW = 2560, dispH = 1440;
+        double scale = 2.0;
+        ViewMath.Basis b = ViewMath.Basis.of(30, 35);
+        double[] cam = {PIVOT[0] - b.fx() * 20, PIVOT[1] - b.fy() * 20, PIVOT[2] - b.fz() * 20};
+        GizmoLayout g = GizmoLayout.of(b, cam, FOV, dispW, dispH, PIVOT, scale);
+        assertNotNull(g);
+        double[] arrowMid = g.along(0, 50);
+        // Simulate raw window-space cursor pointing at the same relative screen position.
+        double rawX = arrowMid[0] * (winW / dispW);
+        double rawY = arrowMid[1] * (winH / dispH);
+        double[] mapped = ViewMath.toDisplay(rawX, rawY, winW, winH, dispW, dispH);
+        assertEquals(Part.X, g.hit(mapped[0], mapped[1], false));
+    }
 }

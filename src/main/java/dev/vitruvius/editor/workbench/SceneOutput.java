@@ -118,6 +118,17 @@ public final class SceneOutput {
             Path file,
             AssemblyIo.Lasm assembly,
             Map<String, JsonElement> paramOverrides) throws IOException {
+        return evaluateToSchematic(file, assembly, paramOverrides, true);
+    }
+
+    /**
+     * Evaluates a procedural assembly graph in memory with optional per-instance parameter overrides.
+     */
+    public static Schematic evaluateToSchematic(
+            Path file,
+            AssemblyIo.Lasm assembly,
+            Map<String, JsonElement> paramOverrides,
+            boolean connectNeighbors) throws IOException {
         Path baseDir = file != null ? file.getParent() : null;
         if (baseDir != null) ProceduralAssets.validateSources(assembly, baseDir);
         GraphEvaluator.Sources sources = baseDir != null ? new WorkbenchFiles(baseDir) : path -> {
@@ -127,6 +138,9 @@ public final class SceneOutput {
                 .geometry(assembly.graph.output);
         requirePlaceable(result);
         if (result.blocks.isEmpty()) return null;
+        if (connectNeighbors) {
+            result = NeighborConnections.connected(result, true, false);
+        }
         return WorkbenchFiles.toSchematic(result, assembly.name, "Vitruvius");
     }
 
@@ -289,6 +303,9 @@ public final class SceneOutput {
         }
         boolean isDraft = effectiveOpts.draft() || result.isDraft();
         if (!isDraft) requirePlaceable(result, assembly.graph);
+        if (!isDraft && effectiveOpts.connectNeighbors() && !result.blocks.isEmpty()) {
+            result = NeighborConnections.connected(result, true, false);
+        }
         String scope = (file != null ? file.toAbsolutePath() : assembly.name) + "#" + (slice == null ? "full" : slice.index());
         List<Node> parts = new ArrayList<>();
         var roles = new TreeMap<String, List<GraphEvaluator.Region>>();
