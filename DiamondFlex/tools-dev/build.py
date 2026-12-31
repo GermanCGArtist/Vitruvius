@@ -18,7 +18,7 @@ def run_cli(*args):
     if cli_args.exists():
         cmd = [str(JAVA), "-Xmx3G", "@tmp/cli.args", *[str(a) for a in args]]
     else:
-        arg_str = " ".join(str(a) for a in args)
+        arg_str = " ".join(f'"{a}"' if " " in str(a) else str(a) for a in args)
         cmd = [str(ROOT / "gradlew.bat"), "-q", "workbenchCli", "-x", "compileJava", "-x", "processResources", f"--args={arg_str}"]
     p = subprocess.run(
         cmd,

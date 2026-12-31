@@ -15,7 +15,10 @@ top_nw_on = number_input name="NW_On_Offset" integer=true value=0 paramUi.min=-1
 top_clearance = number_input name="Clearance" integer=true value=7 paramUi.min=5 paramUi.max=9 paramUi.step=1 paramUi.folder="Structure" paramUi.unit="blocks" paramUi.tooltip="Minimum vertical headroom between highway pavement and overpass bridge."
 top_noise_fence = number_input name="Noise_Fence" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Structure" paramUi.widget=TOGGLE paramUi.tooltip="Continuous smooth_stone + iron_bars perimeter acoustic fence around the entire interchange."
 top_lighting = number_input name="Lighting" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Structure" paramUi.widget=TOGGLE paramUi.tooltip="Place periodic torches on median, flat berms, retaining-wall ledges, and hollow bank cavities (never on railings)."
-top_heavymatics = number_input name="Heavymatics" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks" paramUi.widget=TOGGLE paramUi.tooltip="Emit Earthworks/CLEAR and Earthworks/PROTECT Heavymatic regions."
+top_heavymatics = number_input name="Heavymatics" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks" paramUi.widget=TOGGLE paramUi.tooltip="Emit Earthworks/DIG trench, Earthworks/CLEAR headroom, and Earthworks/PROTECT foundation regions."
+top_trench = number_input name="Trench" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks" paramUi.widget=TOGGLE paramUi.tooltip="Emit flared Earthworks/DIG trench excavation for the Autobahn mainline, rising slip ramps, and outer fences."
+top_trench_top = number_input name="Trench_Surface_Y" integer=true value=12 paramUi.min=0 paramUi.max=48 paramUi.step=1 paramUi.folder="Earthworks" paramUi.unit="blocks" paramUi.tooltip="Fallback natural ground surface Y (local) for trench excavation when live terrain is not loaded."
+top_trench_bench = number_input name="Trench_Bench" integer=true value=2 paramUi.min=1 paramUi.max=6 paramUi.step=1 paramUi.folder="Earthworks" paramUi.unit="blocks" paramUi.tooltip="Flat margin outside the perimeter fence before the 1:1 trench cut slope begins."
 top_draft = number_input name="Layout_Only" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Preview" paramUi.widget=TOGGLE paramUi.tooltip="Fast draft mode showing road surfaces and markings only (skips earthworks, barriers, and lights)."
 top_pavement = block_state_input name="Pavement" block=minecraft:basalt[axis=y] paramUi.folder="Materials" paramUi.tooltip="Primary driving lane surface block."
 top_marking = block_state_input name="Marking_Block" block=minecraft:white_concrete_powder paramUi.folder="Materials" paramUi.tooltip="Lane dividers, edge stripes, gore chevrons, and stop bars."
@@ -40,7 +43,10 @@ in_nw_on = number_input name="NW_On_Offset" integer=true value=0 paramUi.min=-16
 in_clearance = number_input name="Clearance" integer=true value=7 paramUi.min=5 paramUi.max=9 paramUi.step=1 paramUi.folder="Structure" paramUi.unit="blocks" paramUi.tooltip="Minimum vertical headroom between highway pavement and overpass bridge."
 in_noise_fence = number_input name="Noise_Fence" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Structure" paramUi.widget=TOGGLE paramUi.tooltip="Continuous smooth_stone + iron_bars perimeter acoustic fence around the entire interchange."
 in_lighting = number_input name="Lighting" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Structure" paramUi.widget=TOGGLE paramUi.tooltip="Place periodic torches on median, flat berms, retaining-wall ledges, and hollow bank cavities (never on railings)."
-in_heavymatics = number_input name="Heavymatics" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks" paramUi.widget=TOGGLE paramUi.tooltip="Emit Earthworks/CLEAR and Earthworks/PROTECT Heavymatic regions."
+in_heavymatics = number_input name="Heavymatics" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks" paramUi.widget=TOGGLE paramUi.tooltip="Emit Earthworks/DIG trench, Earthworks/CLEAR headroom, and Earthworks/PROTECT foundation regions."
+in_trench = number_input name="Trench" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks" paramUi.widget=TOGGLE paramUi.tooltip="Emit flared Earthworks/DIG trench excavation for the Autobahn mainline, rising slip ramps, and outer fences."
+in_trench_top = number_input name="Trench_Surface_Y" integer=true value=12 paramUi.min=0 paramUi.max=48 paramUi.step=1 paramUi.folder="Earthworks" paramUi.unit="blocks" paramUi.tooltip="Fallback natural ground surface Y (local) for trench excavation when live terrain is not loaded."
+in_trench_bench = number_input name="Trench_Bench" integer=true value=2 paramUi.min=1 paramUi.max=6 paramUi.step=1 paramUi.folder="Earthworks" paramUi.unit="blocks" paramUi.tooltip="Flat margin outside the perimeter fence before the 1:1 trench cut slope begins."
 in_draft = number_input name="Layout_Only" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Preview" paramUi.widget=TOGGLE paramUi.tooltip="Fast draft mode showing road surfaces and markings only (skips earthworks, barriers, and lights)."
 in_pavement = block_state_input name="Pavement" block=minecraft:basalt[axis=y] paramUi.folder="Materials" paramUi.tooltip="Primary driving lane surface block."
 in_marking = block_state_input name="Marking_Block" block=minecraft:white_concrete_powder paramUi.folder="Materials" paramUi.tooltip="Lane dividers, edge stripes, gore chevrons, and stop bars."
@@ -1343,12 +1349,17 @@ code heavy_groups <<<
 # @param ramp_grade int "Ramp_Grade" 12 8 16
 # @param taper_len int "Taper_Length" 48 24 80
 # @param hwy_stub int "Highway_Stub" 16 8 32
+# @param dam_berm int "Dam_Berm" 2 1 4
 # @param sw_off int "SW_Off_Offset" 0 -16 16
 # @param se_on int "SE_On_Offset" 0 -16 16
 # @param ne_off int "NE_Off_Offset" 0 -16 16
 # @param nw_on int "NW_On_Offset" 0 -16 16
 # @param clearance int "Clearance" 7 5 9
+# @param noise_fence int "Noise_Fence" 1 0 1
 # @param heavymatics int "Heavymatics" 1 0 1
+# @param trench int "Trench" 1 0 1
+# @param trench_top int "Trench_Surface_Y" 12 0 48
+# @param trench_bench int "Trench_Bench" 2 1 6
 # @param draft int "Layout_Only" 0 0 1
 # @param pavement block "Pavement" "minecraft:basalt[axis=y]"
 # @param marking block "Marking_Block" "minecraft:white_concrete_powder"
@@ -1449,47 +1460,194 @@ def curb_stair(face):
 
 def lip_stair(face):
     return "minecraft:cobblestone_stairs[facing=" + face + ",half=top,shape=straight]"
-# Optional Heavymatic CLEAR/PROTECT boxes (zero overlaps) and disjoint component grouping.
+# Optional Heavymatic trench DIG, headroom CLEAR, and foundation PROTECT boxes + disjoint component grouping.
 r_out_stripe, r_hwy_curb, r_hwy_verge = hwy_metrics(hwy_lanes)
 r_cross_stripe, r_cross_curb = cross_metrics(cross_lanes)
 w_ramp, ramp_gap, z_ramp, z_bridge, z_merge, shift_len = ramp_metrics(hwy_lanes, ramp_lanes, ramp_style)
+deck_h = clearance + 3
+hwy_half = hwy_half_len(hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, hwy_stub, clearance, sw_off, se_on, ne_off, nw_on)
+cross_half = cross_half_len(hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
 
-# Copy incoming geometry and track all road surface levels per column (supports stacked bridge + highway)
+# Copy incoming geometry and track road levels, structural floors, and fence columns
 road_levels = {}
+col_min_y = {}
+col_max_y = {}
+fence_cols = {}
 for x, y, z, m in geo1.blocks():
     if m == "minecraft:air":
         continue
     geo.set(x, y, z, m)
+    col = (x, z)
     if m == pavement or m == marking:
-        col = (x, z)
         if col not in road_levels:
             road_levels[col] = []
         if y not in road_levels[col]:
             road_levels[col].append(y)
+    if m != "minecraft:torch" and "wall_torch" not in m:
+        if col not in col_min_y or y < col_min_y[col]:
+            col_min_y[col] = y
+        if col not in col_max_y or y > col_max_y[col]:
+            col_max_y[col] = y
+    if "iron_bars" in m:
+        # Fence sill sits 1 block below lowest iron_bars (so road/berm height h = y - 2)
+        if col not in fence_cols or y - 2 < fence_cols[col]:
+            fence_cols[col] = y - 2
 
-# 1. Emit coalesced Heavymatic CLEAR and PROTECT regions with zero overlaps
+# Helper to query natural ground Y (live terrain if loaded, else fallback trench_top)
+def surface_ground(x, z):
+    g = trench_top
+    if terrain.has_data and terrain.loaded(x, z):
+        actual = terrain.solid_y(x, z)
+        if actual is not None:
+            g = actual
+    return g
+
+# 1. Emit coalesced Heavymatic DIG (flared trench), CLEAR (headroom), and PROTECT (foundation) regions
 if heavymatics == 1 and draft == 0:
     rows = {}
+
+    def add_row(role, lo, hi, x, z):
+        if lo > hi:
+            return
+        key = (role, lo, hi, z)
+        if key not in rows:
+            rows[key] = []
+        rows[key].append(x)
+
+    # 1a. Roadbed foundation PROTECT and driving headroom CLEAR
     for col in road_levels:
         x, z = col
         ys = sorted(road_levels[col])
-        # Foundation PROTECT strictly under the lowest road surface (Y = -1)
-        key_p = ("PROTECT", -1, -1, z)
-        if key_p not in rows:
-            rows[key_p] = []
-        rows[key_p].append(x)
-        # Headroom CLEAR strictly above each road level (clipped below upper deck if stacked)
+        add_row("PROTECT", -1, -1, x, z)
         for idx in range(len(ys)):
             y0 = ys[idx]
             hi = y0 + clearance
             if idx + 1 < len(ys):
                 hi = min(hi, ys[idx + 1] - 2)
             if hi >= y0 + 1:
-                key_c = ("CLEAR", y0 + 1, hi, z)
-                if key_c not in rows:
-                    rows[key_c] = []
-                rows[key_c].append(x)
+                add_row("CLEAR", y0 + 1, hi, x, z)
 
+    # 1b. Highway & climbing-ramp trench excavation (Earthworks/DIG), including outer perimeter fences!
+    if trench == 1:
+        # Map every column inside the Autobahn + climbing ramps + berms + perimeter fences to its trench floor height
+        trench_floor = {}
+
+        # Highway mainline + safety lane + median + retaining wall bay (|Z| <= z_bridge, flat at Y = 0)
+        for x in range(-hwy_half, hwy_half + 1):
+            for z in range(-z_bridge, z_bridge + 1):
+                trench_floor[(x, z)] = 0
+
+        # Highway outer approaches & auxiliary taper zones + fences (Y = 0)
+        quads = [
+            (-1, 1, sw_off),
+            (1, 1, se_on),
+            (1, -1, ne_off),
+            (-1, -1, nw_on),
+        ]
+        r_aux_curb = z_merge + w_ramp
+        for sx, sz, off in quads:
+            _, x_crest, x_foot, x_gore, x_taper_end, x_return_end = quad_stations(
+                hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, clearance, off
+            )
+            # Climbing ramp + S-curve + flat berm + outer perimeter fence: trench floor rises with ramp height h!
+            for a in range(r_cross_curb + 1, x_gore):
+                h, zc = ramp_profile(a, hwy_lanes, cross_lanes, ramp_lanes, ramp_style, ramp_grade, taper_len, clearance, off)
+                zi = int(round(zc))
+                x = sx * a
+                # Cover from inner ramp edge all the way through outer curb + flat berm + perimeter fence!
+                r_lo = max(z_bridge + 1, zi - w_ramp) if h > 0 else (r_out_stripe + 1)
+                r_hi = zi + w_ramp + dam_berm + (1 if noise_fence == 1 else 0)
+                for r in range(r_lo, r_hi + 1):
+                    col = (x, sz * r)
+                    if col not in trench_floor or h < trench_floor[col]:
+                        trench_floor[col] = h
+            # Ground-level auxiliary lane, return taper, and highway stub + perimeter fence (Y = 0)
+            for a in range(x_gore, hwy_half + 1):
+                x = sx * a
+                if a <= x_taper_end:
+                    rc = r_aux_curb
+                elif a <= x_return_end:
+                    q = float(a - x_taper_end) / 20.0
+                    s = q * q * (3.0 - 2.0 * q)
+                    rc = int(round(r_aux_curb + (r_hwy_curb - r_aux_curb) * s))
+                else:
+                    rc = r_hwy_curb
+                r_hi = rc + dam_berm + (1 if noise_fence == 1 else 0)
+                for r in range(z_bridge + 1, r_hi + 1):
+                    trench_floor[(x, sz * r)] = 0
+
+        # Ensure every actual iron_bars fence column is included at its exact sill height
+        for col in fence_cols:
+            fh = max(0, fence_cols[col])
+            if col not in trench_floor or fh < trench_floor[col]:
+                trench_floor[col] = fh
+
+        # Also include the two crossroad intersection pads at Y = deck_h if ground > deck_h
+        for z in range(-cross_half, cross_half + 1):
+            a = abs(z)
+            if a <= z_bridge:
+                continue
+            ch = cross_y_at(z, hwy_lanes, ramp_lanes, ramp_style, cross_approach, clearance)
+            for x in range(-(r_cross_curb + dam_berm), r_cross_curb + dam_berm + 1):
+                col = (x, z)
+                if col not in trench_floor or ch < trench_floor[col]:
+                    trench_floor[col] = ch
+
+        # Propagate flared 1:1 cut slopes outward from the trench perimeter (with trench_bench flat margin
+        # and a 2-block safety bench every 8 vertical lifts, matching CloverFlex/tools-dev/trench.py!)
+        cuts = dict(trench_floor)
+        front = {}
+        for col in trench_floor:
+            x, z = col
+            h = trench_floor[col]
+            for dx, dz in NEAR8:
+                nb = (x + dx, z + dz)
+                if nb not in trench_floor:
+                    front[col] = h
+                    break
+
+        max_steps = max(4, trench_top + 2 * (trench_top // 8) + trench_bench + 4)
+        for step in range(1, max_steps + 1):
+            if len(front) == 0:
+                break
+            nxt = {}
+            rise = 1 if (step > trench_bench and (step - trench_bench - 1) % 10 < 8) else 0
+            for col in front:
+                x, z = col
+                h = front[col] + rise
+                for dx, dz in NEAR8:
+                    nx = x + dx
+                    nz = z + dz
+                    if abs(nx) > hwy_half + 32 or abs(nz) > cross_half + 32:
+                        continue
+                    k = (nx, nz)
+                    if k in trench_floor:
+                        continue
+                    g = surface_ground(nx, nz)
+                    if h <= g and (k not in cuts or h < cuts[k]):
+                        cuts[k] = h
+                        nxt[k] = h
+            front = nxt
+
+        # Emit DIG spans from cut floor up to natural ground surface (clipping below bridge deck if stacked!)
+        for col in cuts:
+            x, z = col
+            lo = cuts[col]
+            g = surface_ground(x, z)
+            if lo > g:
+                continue
+            # Under the overpass bridge (|X| <= r_cross_curb and |Z| <= z_bridge), dig up to deck soffit (deck_h - 3)
+            # so DIG never cuts through the bridge deck itself!
+            if abs(x) <= r_cross_curb and abs(z) <= z_bridge:
+                hi = min(g, deck_h - 3)
+            else:
+                hi = g
+            # If column is inside the highway/ramp footprint, dig down to subbase (lo - 1) where needed
+            dig_lo = lo - 1 if (col in trench_floor and lo == 0) else lo
+            if dig_lo <= hi:
+                add_row("DIG", dig_lo, hi, x, z)
+
+    # Coalesce horizontal X runs and adjacent Z rows into compact Heavymatic role_box volumes
     spans = {}
     for key in sorted(rows):
         role, lo, hi, z = key
@@ -1533,7 +1691,7 @@ for x, y, z, m in geo.blocks():
         paths[m] = cat + "/" + kind
     geo.add_to_group(paths[m], x, y, z)
 >>>
-set heavy_groups hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance heavymatics=in_heavymatics draft=in_draft pavement=in_pavement marking=in_marking subbase=in_subbase deck=in_deck verge=in_verge geometry=preview
+set heavy_groups hwy_lanes=in_hwy_lanes cross_lanes=in_cross_lanes ramp_lanes=in_ramp_lanes ramp_style=in_ramp_style cross_approach=in_cross_approach ramp_grade=in_ramp_grade taper_len=in_taper_len hwy_stub=in_hwy_stub dam_berm=in_dam_berm sw_off=in_sw_off se_on=in_se_on ne_off=in_ne_off nw_on=in_nw_on clearance=in_clearance noise_fence=in_noise_fence heavymatics=in_heavymatics trench=in_trench trench_top=in_trench_top trench_bench=in_trench_bench draft=in_draft pavement=in_pavement marking=in_marking subbase=in_subbase deck=in_deck verge=in_verge geometry=preview
 output heavy_groups
 arrange
 leave
@@ -1554,6 +1712,9 @@ connect top_clearance -> hda.Clearance
 connect top_noise_fence -> hda.Noise_Fence
 connect top_lighting -> hda.Lighting
 connect top_heavymatics -> hda.Heavymatics
+connect top_trench -> hda.Trench
+connect top_trench_top -> hda.Trench_Surface_Y
+connect top_trench_bench -> hda.Trench_Bench
 connect top_draft -> hda.Layout_Only
 connect top_pavement -> hda.Pavement
 connect top_marking -> hda.Marking_Block

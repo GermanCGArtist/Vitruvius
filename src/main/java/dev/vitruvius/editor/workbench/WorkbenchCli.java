@@ -42,6 +42,7 @@ public final class WorkbenchCli {
                 case "dump" -> cmdDump(args, out);
                 case "run" -> cmdRun(args, in, out);
                 case "eval" -> cmdEval(args, out);
+                case "lint" -> cmdLint(args, out);
                 case "types" -> cmdTypes(args, out);
                 case "example" -> cmdExample(args, out);
                 default -> {
@@ -67,6 +68,7 @@ public final class WorkbenchCli {
                   dump <file.lasm>
                   run <script.vgs|-> [--in base.lasm] [--out out.lasm] [--eval] [--node name] [--stats] [--slice y] [--manifest out.manifest.json] [--overrides file.json|project.vproj] [--strict] [--report out.json|-]
                   eval <file.lasm> [--node name] [--stats] [--slice y] [--manifest out.manifest.json] [--overrides file.json|project.vproj] [--strict] [--report out.json|-]
+                  lint <file.lasm|script.vgs> [--node name] [--overrides file.json|project.vproj] [--structural] [--strict] [--json]
                   types [type]
                   example [name] [out.lasm]     list the examples, print one as a script, or write it""");
     }
@@ -214,6 +216,52 @@ public final class WorkbenchCli {
         lasm.graph.validate();
         Map<String, JsonElement> overrides = loadOverrides(overridesFile);
         return evaluateAndPrint(lasm.graph, file.getParent(), nodeKey, doStats, sliceY, manifestFile, overrides, strict, reportArg, out);
+    }
+
+    private static int cmdLint(String[] args, PrintStream out) throws IOException {
+        if (args.length < 2) throw new IllegalArgumentException("Usage: lint <file.lasm|script.vgs> [--node name] [--overrides file] [--structural] [--strict] [--json]");
+        Path file = Path.of(args[1]).toAbsolutePath().normalize();
+        String nodeKey = null;
+        Path overridesFile = null;
+        boolean structural = false, strict = false, json = false;
+        for (int i = 2; i < args.length; i++) {
+            switch (args[i]) {
+                case "--node" -> nodeKey = needArg(args, ++i, "--node");
+                case "--overrides" -> overridesFile = Path.of(needArg(args, ++i, "--overrides"));
+                case "--structural" -> structural = true;
+                case "--strict" -> strict = true;
+                case "--json" -> json = true;
+                default -> throw new IllegalArgumentException("Unknown option: " + args[i]);
+            }
+        }
+        AssemblyGraph graph;
+        if (VgsReload.isVgs(file)) {
+            graph = VgsReload.load(file).graph();
+        } else {
+            AssemblyIo.Lasm lasm = readLasmWithClassification(file, null, out);
+            if (lasm == null) return 1;
+            if (lasm.graph == null) throw new IllegalArgumentException(file + " has no procedural workbench graph");
+            graph = lasm.graph;
+        }
+        graph.validate();
+        Node target = nodeKey == null || nodeKey.isBlank() ? graph.find(graph.output) : GraphOps.require(graph, nodeKey);
+        Map<String, JsonElement> overrides = loadOverrides(overridesFile);
+        GraphEvaluator evaluator = new GraphEvaluator(graph, new HeadlessSources(file.getParent()), overrides.isEmpty() ? null : overrides);
+        Object value = evaluator.evaluate(target.id);
+        if (!(value instanceof Geometry geo)) {
+            throw new IllegalArgumentException("Node " + target.name + " does not output geometry");
+        }
+        AssetQaLinter.Report report = AssetQaLinter.lint(geo, new Origin(List.of(), target.id), structural);
+        if (json) {
+            out.println(new com.google.gson.GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create().toJson(report.toJson()));
+        } else {
+            out.println("LINT " + file.getFileName() + ": " + report.summaryLine());
+            for (Diagnostic d : report.diagnostics()) {
+                out.println("  " + d.severity() + " [" + d.id() + "] " + d.text());
+            }
+        }
+        if (strict && (report.errors() > 0 || report.warnings() > 0)) return 3;
+        return report.errors() > 0 ? 3 : 0;
     }
 
     private static AssemblyIo.Lasm readLasmWithClassification(Path file, String reportArg, PrintStream out) throws IOException {

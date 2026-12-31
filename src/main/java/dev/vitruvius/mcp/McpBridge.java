@@ -58,6 +58,18 @@ public final class McpBridge {
                 .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("dev");
         McpServer s = new McpServer("vitruvius", version, WorkbenchTools.INSTRUCTIONS);
         new WorkbenchTools(McpBridge::host).register(s);
+        new dev.vitruvius.editor.workbench.QaMcpTools(
+                new dev.vitruvius.editor.workbench.LiveAssetWatcher(res -> {
+                    if (res.ok()) {
+                        System.out.println("[Vitruvius] Hot-reloaded " + res.file().getFileName()
+                                + " (" + res.geometry().blocks.size() + " blocks, " + res.elapsedMs() + " ms)");
+                    } else {
+                        System.out.println("[Vitruvius] Hot-reload failed for " + res.file().getFileName()
+                                + ": " + res.error());
+                    }
+                }),
+                dev.vitruvius.editor.workbench.FeedbackWindow::defaultFeedbackRoot
+        ).register(s);
         new dev.vitruvius.perf.PerfTools(
                 dev.vitruvius.perf.PerfMonitor.get(),
                 VitruviusPaths.configDir().resolve("perf-traces"),
