@@ -8,7 +8,7 @@ for x,y,z,m in geo1.blocks():
             if geo1.get(x-u,y,z-v) in [paint,road]:
                 geo.set(x,y,z,"minecraft:stone_brick_stairs[facing="+d+",half=bottom,shape=straight]")
                 break
-    if m=="minecraft:diamond_block":
+    if m in ["minecraft:diamond_block","minecraft:lapis_block","minecraft:lapis_ore"]:
         fences[(x,y,z)]=1
 # Remove only one-cell dead-end spurs backed by a three-way corner.
 for net in [walls,fences]:
@@ -30,7 +30,7 @@ for net in [walls,fences]:
                             break
                 if count>=3:
                     net.pop((x,y,z))
-                    if geo1.get(x,y,z)=="minecraft:diamond_block":
+                    if geo1.get(x,y,z) in ["minecraft:diamond_block","minecraft:lapis_block","minecraft:lapis_ore"]:
                         geo.set(x,y,z,deck)
                     else:
                         geo.set(x,y-1,z,edge)
@@ -59,7 +59,8 @@ for x,y,z in sorted(fences):
                 sides.append(d+"=true")
                 break
     geo.set(x,y,z,deck)
-    if (x,y,z) not in taken:
+    marker=geo1.get(x,y,z)
+    if marker=="minecraft:lapis_block" or (marker!="minecraft:lapis_ore" and (x,y,z) not in taken):
         geo.fill(x,y+1,z,x,y+2,z,deck)
         for i in range(-7,8):
             for j in range(-7,8):

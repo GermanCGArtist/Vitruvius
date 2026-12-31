@@ -818,6 +818,10 @@ public final class EditorSession {
                 if (value != null && previous.graph.nodes.stream().anyMatch(old -> old.id.equals(input.id) && old.op == input.op))
                     controls.put(input.id, value);
             }
+            // Route paint is instance data, stored outside the graph's input sockets.
+            var paintKey = dev.vitruvius.editor.workbench.RouteModel.OVERRIDE_KEY;
+            var paint = assembly.paramOverrides().get(paintKey);
+            if (paint != null) controls.put(paintKey, paint.deepCopy());
             actions.execute(new dev.vitruvius.editor.ops.EditAssemblyAsset(assembly,
                     new AssemblyNode.Link(LinkPaths.relativeLink(base, pinned)), controls));
         } catch (java.io.IOException | RuntimeException e) {

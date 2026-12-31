@@ -3,7 +3,7 @@ import time
 files=list(map(Path,json.loads((root/'installed.json').read_bytes())))
 old=json.loads(files[2].read_bytes())
 assert files[2].read_bytes()==files[0].read_bytes()
-for i in [4,6]:assert files[i].read_bytes()==files[i+1].read_bytes()
+for i in ([] if "--linked-only" in sys.argv else [4,6]):assert files[i].read_bytes()==files[i+1].read_bytes()
 p=root/'highway/CloverFlex.lasm'
 s=p.read_text(encoding='utf8')
 def inputs(obj):
@@ -25,6 +25,7 @@ if '--install' in sys.argv:
  backup=root/'backup'/str(time.time_ns())
  backup.mkdir(parents=True)
  updates={0:f.read_bytes(),2:f.read_bytes(),4:s.encode(),5:s.encode(),6:p.with_suffix('.vgs').read_bytes(),7:p.with_suffix('.vgs').read_bytes()}
+ if "--linked-only" in sys.argv: updates={i:updates[i] for i in [0,2]}
  for i in updates:(backup/str(i)).write_bytes(files[i].read_bytes())
  for i,data in updates.items():
     files[i].write_bytes(data)

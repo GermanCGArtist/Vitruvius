@@ -15,6 +15,7 @@ if curve1 is not None:
             x,X,z,Z=X,x,Z,z
         for k in range(max(-E-longer,int(x)),min(E+longer,int(X))+1):
             offset[k]=z+(Z-z)*(k-x)/max(1,X-x)
+shifts={}
 for sign in [-1,1]:
     prev=0
     for dist in range(0,E+longer+1):
@@ -27,14 +28,50 @@ for sign in [-1,1]:
         side=max(prev-1,min(prev+1,max(-42,min(42,lateral))))
         old=prev
         prev=side
-        h=0
-        if vertical:
-            # Keep both carriageways level through the furthest loop throat.
-            extend=18
-            legacy_h=max(0,10-max(0,a-78-extend)*10//(80-extend))
-            h=cf_axis_y(True,a,sign,legacy_h)
-        else:
-            h=cf_axis_y(False,a,sign,0)
+        shifts[i]=(side,old)
+for direction in [-1,1]:
+    rid=("A99.NB" if direction>0 else "A99.SB") if vertical else ("A94.EB" if direction>0 else "A94.WB")
+    paired=("A99.SB" if direction>0 else "A99.NB") if vertical else ("A94.WB" if direction>0 else "A94.EB")
+    pts=[]
+    length=0.0
+    profile={}
+    for i in range(-E-longer,E+longer+1):
+        a=max(0,abs(i)-longer)
+        side,old=shifts[i]
+        h=max(0,10-max(0,a-96)*10//62) if vertical else 0
+        if routes.has_paint and not routes.elevation_param("use_legacy",1):
+            h=int(routes.solve_axis_y(vertical,a,E,1 if i>=0 else -1))
+        if len(pts)>0:
+            length+=math.sqrt(1+(side-lastSide)**2+(h-lastH)**2)
+        lastH=h
+        lastSide=side
+        pts.append([side+12*direction,h,i] if vertical else [i,h,side+12*direction])
+        profile[i]=(h,length)
+    routes.declare_route(rid,rid,group="A99" if vertical else "A94",paired=paired,length=length,points=pts,anchors=[["start",0,"end"]])
+    heights={}
+    for i in profile:
+        h,st=profile[i]
+        if routes.has_paint:
+            target=int(round(routes.deck_y(rid,st,h)))
+            # Preserve the shared crossing and merge elevations.
+            a=abs(i)-longer
+            fade=min(1,max(0,(a-100)/16),max(0,(abs(a-190)-29)/16))
+            h=round(h+(target-h)*fade)
+            if i-1 in heights:
+                h=max(heights[i-1]-1,min(heights[i-1]+1,h))
+        heights[i]=h
+    for i in range(E+longer-1,-E-longer-1,-1):
+        if routes.has_paint:
+            heights[i]=max(heights[i+1]-1,min(heights[i+1]+1,heights[i]))
+    for i in profile:
+        h=heights[i]
+        st=profile[i][1]
+        tag="CF/"+rid+"/"+str(int(round(st)))
+        pm=cf_resolve(rid,st) if routes.has_paint else "AUTO"
+        split=pm=="BRIDGE" or (viaduct and pm=="AUTO")
+        side,old=shifts[i]
+        sign=1 if i>=0 else -1
+        a=max(0,abs(i)-longer)
         station=a
         if vertical:
             neg=OFFSETNW if sign<0 else OFFSETSW
@@ -42,7 +79,7 @@ for sign in [-1,1]:
         else:
             neg=OFFSETNW if sign<0 else OFFSETNE
             pos=OFFSETSW if sign<0 else OFFSETSE
-        for direction in [-1,1]:
+        if True:
             delta=neg if direction<0 else pos
             a=station-delta
             if station>=236+delta:
@@ -73,10 +110,14 @@ for sign in [-1,1]:
                     m=paint
                 if (q==width+extra and a>=273) or (side!=old and (j==3+old-side or j==-3+old-side)):
                     m=edge
+                if split and q<3:
+                    m="minecraft:emerald_block" if q<2 else "minecraft:diamond_block"
                 if vertical:
                     geo.set(j+side,h,i,m)
                 else:
                     geo.set(i,h,j+side,m)
-    
-
-
+                if routes.has_paint:
+                    if vertical:
+                        geo.add_to_group(tag,j+side,h,i)
+                    else:
+                        geo.add_to_group(tag,i,h,j+side)

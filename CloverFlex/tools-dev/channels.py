@@ -1,0 +1,5 @@
+routes.declare_channel("structure_mode","Structure Mode","ENUM",min=0.0,max=7.0,default=0.0,values=CF_MODES,blend="CONFIDENCE")
+routes.declare_channel("grade_offset","Grade Offset","NUMERIC_TARGET",units="blocks",min=-16.0,max=16.0,default=0.0,blend="ADD")
+routes.declare_channel("embankment_depth","Embankment Extra Depth","NUMERIC_TARGET",units="blocks",min=0.0,max=48.0,default=0.0,blend="REPLACE")
+routes.declare_channel("embankment_slope","Embankment Slope","SCALAR",units="H:V",min=0.5,max=4.0,default=1.0,blend="REPLACE")
+routes.declare_channel("portal_mask","Portal Mask","MASK",min=0.0,max=1.0,default=0.0,blend="MAX")

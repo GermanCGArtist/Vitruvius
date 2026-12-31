@@ -14,7 +14,7 @@ for x,y,z,m in geo1.blocks():
             geo.set(x,y+1,z,torch)
     if m==dirt and not geo1.has(x,y+1,z) and ((x+3*z)%29==0 or (y>0 and (x+3*z)%17==0)):
         geo.set(x,y+1,z,torch)
-    if y>=1 and (m==edge or m==dirt or m==deck) and (x+3*z)%23==0 and not geo1.has(x,0,z) and not geo1.has(x,-1,z):
+    if not viaduct and not routes.has_paint and y>=1 and (m==edge or m==dirt or m==deck) and (x+3*z)%23==0 and not geo1.has(x,0,z) and not geo1.has(x,-1,z):
         ground=routes.fallback_y(cutheight)
         if terrain.has_data and terrain.loaded(x,z):
             actual=terrain.solid_y(x,z)
@@ -23,7 +23,7 @@ for x,y,z,m in geo1.blocks():
         if not earthworks or not trench or ground<0:
             geo.set(x,-1,z,edge)
             geo.set(x,0,z,torch)
-    if m==deck and y>=2 and not geo1.has(x,y+1,z) and not geo1.has(x,y+2,z):
+    if not viaduct and not routes.has_paint and m==deck and y>=2 and not geo1.has(x,y+1,z) and not geo1.has(x,y+2,z):
         if (abs(x)>2 or (x==1 and z%9==0)) and geo1.get(x,y-1,z)==deck and geo1.get(x,y-2,z)==deck:
             geo.set(x,y+1,z,torch)
 

@@ -49,25 +49,47 @@ for i in range(1,len(guide)):
     n=max(1,int(math.ceil(math.sqrt((U-u)**2+(V-v)**2)*1.5)))
     for k in range(n):
         samples.append((u+(U-u)*k/n,v+(V-v)*k/n))
+rid="SOCKET"
+stations=[]
+pts=[]
+length=0.0
 pixels={}
 for i in range(len(samples)):
     u,v=samples[i]
     h=round(10*min(1,max(0,(i/len(samples)-0.125)/0.75))) if loop else 0
+    if i>0:
+        length+=math.sqrt((u-U)**2+(v-V)**2+(h-H)**2)
+    U=u
+    V=v
+    H=h
+    stations.append(length)
+    pts.append([sx*(u+dx),h,sz*(v+dz)])
     for x in range(round(u)-4,round(u)+5):
         for z in range(round(v)-4,round(v)+5):
             d=(x-u)**2+(z-v)**2
             key=(x,z)
             if d<=20.25 and d<pixels.get(key,(100,0))[0]:
-                pixels[key]=(d,h)
+                pixels[key]=(d,h,i)
+routes.declare_route(rid,rid,group="Loops" if loop else "Directs",length=length,points=pts,anchors=[["start",0,"fork"]])
+profile=[]
+for i in range(len(pts)):
+    h=pts[i][1]
+    if routes.has_paint:
+        st=stations[i]
+        fade=min(1,max(0,(min(st,length-st)-36)/16))
+        h=round(h+(routes.deck_y(rid,st,h)-h)*fade)
+        if i>0:
+            h=max(profile[-1]-1,min(profile[-1]+1,h))
+    profile.append(h)
 for key in pixels:
     u,v=key
-    h=pixels[key][1]
+    idx=pixels[key][2]
+    h=profile[idx]
     if v<=26:
-        h=cf_axis_y(False,u,sx,0)
+        h=0
     elif u<=26:
         legacy_h=max(0,10-max(0,v-96)*10//62)
-        h=cf_axis_y(True,v,sz,legacy_h)
-    elif routes.has_paint:
-        rid=("Loop_" if loop else "Direct_")+("N" if sz<0 else "S")+("W" if sx<0 else "E")
-        h=int(round(h+routes.value(rid,"grade_offset",float(u+v),0.0)))
+        h=legacy_h
     geo.set(sx*(u+dx),h,sz*(v+dz),road)
+    if routes.has_paint:
+        geo.add_to_group("CF/"+rid+"/"+str(int(round(stations[idx]))),sx*(u+dx),h,sz*(v+dz))

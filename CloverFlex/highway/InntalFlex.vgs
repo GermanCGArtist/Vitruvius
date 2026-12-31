@@ -1,0 +1,2917 @@
+top_lower = number_input name="A8_Lanes" integer=true value=2 paramUi.min=2 paramUi.max=4 paramUi.step=1 paramUi.folder="Lanes per direction"
+top_upper = number_input name="A93_Lanes" integer=true value=2 paramUi.min=2 paramUi.max=4 paramUi.step=1 paramUi.folder="Lanes per direction"
+top_viaduct = number_input name="Elevated_Mode" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Viaduct" paramUi.widget=TOGGLE
+top_pierdepth = number_input name="Pier_Depth" integer=true value=8 paramUi.min=3 paramUi.max=96 paramUi.step=1 paramUi.folder="Viaduct"
+top_pierspan = number_input name="Pier_Spacing" integer=true value=24 paramUi.min=14 paramUi.max=36 paramUi.step=1 paramUi.folder="Viaduct"
+top_mergegap = number_input name="Tunnel_Merge_Distance" integer=true value=16 paramUi.min=0 paramUi.max=48 paramUi.step=1 paramUi.folder="Earthworks"
+top_deepdepth = number_input name="Deep_Tunnel_Depth" integer=true value=25 paramUi.min=11 paramUi.max=64 paramUi.step=1 paramUi.folder="Earthworks"
+top_tunneldepth = number_input name="Tunnel_Depth" integer=true value=17 paramUi.min=11 paramUi.max=64 paramUi.step=1 paramUi.folder="Earthworks"
+top_trench = number_input name="Trench" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks"
+top_bench = number_input name="Trench_Bench" integer=true value=2 paramUi.min=1 paramUi.max=6 paramUi.step=1 paramUi.folder="Earthworks"
+top_cutheight = number_input name="Fallback_Surface_Y" integer=true value=0 paramUi.min=-2 paramUi.max=64 paramUi.step=1 paramUi.folder="Earthworks"
+top_earthworks = number_input name="Heavymatics" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks"
+top_clearance = number_input name="Clearance" integer=true value=7 paramUi.min=1 paramUi.max=7 paramUi.step=1 paramUi.folder="Earthworks"
+top_canopy = number_input name="Tree_Clearance" integer=true value=40 paramUi.min=0 paramUi.max=96 paramUi.step=1 paramUi.folder="Earthworks"
+top_railturn = number_input name="Railing_Quarter_Turns" integer=true value=0 paramUi.min=0 paramUi.max=3 paramUi.step=1 paramUi.folder="Viaduct"
+top_bankdepth = number_input name="Embankment_Depth" integer=true value=0 paramUi.min=0 paramUi.max=48 paramUi.step=1 paramUi.folder="Earthworks"
+top_piermin = number_input name="Minimum_Pier_Depth" integer=true value=0 paramUi.min=0 paramUi.max=96 paramUi.step=1 paramUi.folder="Viaduct"
+top_cutmin = number_input name="Minimum_Cut_Height" integer=true value=0 paramUi.min=0 paramUi.max=48 paramUi.step=1 paramUi.folder="Earthworks"
+top_loopfork = number_input name="Loop_A8_Join" integer=true value=0 paramUi.min=-10 paramUi.max=10 paramUi.step=1 paramUi.folder="Loop"
+top_westfork = number_input name="West_A8_Join" integer=true value=0 paramUi.min=-10 paramUi.max=10 paramUi.step=1 paramUi.folder="West"
+top_southfork = number_input name="South_A8_Join" integer=true value=0 paramUi.min=-10 paramUi.max=10 paramUi.step=1 paramUi.folder="South"
+top_eastfork = number_input name="East_A8_Join" integer=true value=0 paramUi.min=-10 paramUi.max=10 paramUi.step=1 paramUi.folder="East"
+top_cutaway = number_input name="Cutaway_Mode" integer=true value=2 paramUi.min=0 paramUi.max=3 paramUi.step=1 paramUi.folder="Earthworks" paramUi.widget=CHOICE paramUi.choices=["ON","CUTAWAY_ONLY","WIREFRAME","OFF"]
+top_draft = number_input name="Layout_Only" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.widget=TOGGLE paramUi.folder="Preview"
+top_A8 = curve_input name="A8" paramUi.folder="Alignments" paramUi.tooltip="Draw XZ centerline from end to end. Only approaches beyond the forks move."
+top_A93 = curve_input name="A93" paramUi.folder="Alignments" paramUi.tooltip="Draw XZ centerline from end to end. Only approaches beyond the forks move."
+top_Loop = curve_input name="Loop" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+top_West = curve_input name="West" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+top_South = curve_input name="South" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+top_East = curve_input name="East" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+hda = assembly name="InntalFlex"
+enter hda fresh
+in_lower = number_input name="A8_Lanes" integer=true value=2 paramUi.min=2 paramUi.max=4 paramUi.step=1 paramUi.folder="Lanes per direction"
+in_upper = number_input name="A93_Lanes" integer=true value=2 paramUi.min=2 paramUi.max=4 paramUi.step=1 paramUi.folder="Lanes per direction"
+in_viaduct = number_input name="Elevated_Mode" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Viaduct" paramUi.widget=TOGGLE
+in_pierdepth = number_input name="Pier_Depth" integer=true value=8 paramUi.min=3 paramUi.max=96 paramUi.step=1 paramUi.folder="Viaduct"
+in_pierspan = number_input name="Pier_Spacing" integer=true value=24 paramUi.min=14 paramUi.max=36 paramUi.step=1 paramUi.folder="Viaduct"
+in_mergegap = number_input name="Tunnel_Merge_Distance" integer=true value=16 paramUi.min=0 paramUi.max=48 paramUi.step=1 paramUi.folder="Earthworks"
+in_deepdepth = number_input name="Deep_Tunnel_Depth" integer=true value=25 paramUi.min=11 paramUi.max=64 paramUi.step=1 paramUi.folder="Earthworks"
+in_tunneldepth = number_input name="Tunnel_Depth" integer=true value=17 paramUi.min=11 paramUi.max=64 paramUi.step=1 paramUi.folder="Earthworks"
+in_trench = number_input name="Trench" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks"
+in_bench = number_input name="Trench_Bench" integer=true value=2 paramUi.min=1 paramUi.max=6 paramUi.step=1 paramUi.folder="Earthworks"
+in_cutheight = number_input name="Fallback_Surface_Y" integer=true value=0 paramUi.min=-2 paramUi.max=64 paramUi.step=1 paramUi.folder="Earthworks"
+in_earthworks = number_input name="Heavymatics" integer=true value=1 paramUi.min=0 paramUi.max=1 paramUi.step=1 paramUi.folder="Earthworks"
+in_clearance = number_input name="Clearance" integer=true value=7 paramUi.min=1 paramUi.max=7 paramUi.step=1 paramUi.folder="Earthworks"
+in_canopy = number_input name="Tree_Clearance" integer=true value=40 paramUi.min=0 paramUi.max=96 paramUi.step=1 paramUi.folder="Earthworks"
+in_railturn = number_input name="Railing_Quarter_Turns" integer=true value=0 paramUi.min=0 paramUi.max=3 paramUi.step=1 paramUi.folder="Viaduct"
+in_bankdepth = number_input name="Embankment_Depth" integer=true value=0 paramUi.min=0 paramUi.max=48 paramUi.step=1 paramUi.folder="Earthworks"
+in_piermin = number_input name="Minimum_Pier_Depth" integer=true value=0 paramUi.min=0 paramUi.max=96 paramUi.step=1 paramUi.folder="Viaduct"
+in_cutmin = number_input name="Minimum_Cut_Height" integer=true value=0 paramUi.min=0 paramUi.max=48 paramUi.step=1 paramUi.folder="Earthworks"
+in_loopfork = number_input name="Loop_A8_Join" integer=true value=0 paramUi.min=-10 paramUi.max=10 paramUi.step=1 paramUi.folder="Loop"
+in_westfork = number_input name="West_A8_Join" integer=true value=0 paramUi.min=-10 paramUi.max=10 paramUi.step=1 paramUi.folder="West"
+in_southfork = number_input name="South_A8_Join" integer=true value=0 paramUi.min=-10 paramUi.max=10 paramUi.step=1 paramUi.folder="South"
+in_eastfork = number_input name="East_A8_Join" integer=true value=0 paramUi.min=-10 paramUi.max=10 paramUi.step=1 paramUi.folder="East"
+in_draft = number_input name="Layout_Only" integer=true value=0 paramUi.min=0 paramUi.max=1 paramUi.widget=TOGGLE paramUi.folder="Preview"
+in_A8 = curve_input name="A8" paramUi.folder="Alignments" paramUi.tooltip="Draw XZ centerline from end to end. Only approaches beyond the forks move."
+in_A93 = curve_input name="A93" paramUi.folder="Alignments" paramUi.tooltip="Draw XZ centerline from end to end. Only approaches beyond the forks move."
+in_Loop = curve_input name="Loop" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+in_West = curve_input name="West" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+in_South = curve_input name="South" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+in_East = curve_input name="East" paramUi.folder="Alignments" paramUi.tooltip="Draw the interior bend in XZ. The endpoints and grade are automatic."
+road_East = python name="road_East"
+code road_East <<<
+# @param lower int "A8_Lanes" 2 2 4
+# @param upper int "A93_Lanes" 2 2 4
+# @param eastfork int "East_A8_Join" 0 -10 10
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=40+dz
+E=308
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+
+rid="East"
+elevated=False
+guide=[[143, 0, 18], [129, 0, 19], [115, 0, 22], [103, 0, 27], [91, 0, 33], [81, 0, 40], [71, 0, 49], [63, 0, 58], [55, 0, 68], [48, 0, 77], [42, 0, 87], [33, 0, 102], [27, 0, 114], [21, 0, 126], [18, 0, 136], [16, 0, 146], [15, 0, 157]]
+path=guide
+if curve1 is not None:
+    handles.curve("stripe",curve=curve1,parameter=rid,spline_type="catmull_rom",snap=1,label=rid)
+    if len(curve1.path)>1:
+        path=curve1.path
+samples=[]
+dist=[]
+length=0.0
+cross=0.0
+best=1000
+for n in range(1,len(path)):
+    x,y,z=path[n-1]
+    X,Y,Z=path[n]
+    steps=max(1,int(math.ceil(math.sqrt((X-x)**2+(Z-z)**2)*1.6)))
+    for i in range(steps+1):
+        if i==0 and n>1:
+            continue
+        t=i/steps
+        u=x+(X-x)*t
+        v=z+(Z-z)*t
+        if elevated:
+            lock=max(0,min(1,(v+72)/20))*max(0,min(1,(30-abs(u))/12))
+            u=u*(1-lock)+guide[-1][0]*lock
+        if n==1 and i==0:
+            u=guide[0][0]
+            v=guide[0][2]
+        if v>130:
+            f=min(1,(v-130)/25)
+            u=u*(1-f)+guide[-1][0]*f
+        if n==len(path)-1 and i==steps:
+            u=guide[-1][0]
+            v=157
+        # Offset the legacy curve handles to keep both wider bores separate.
+        if elevated:
+            u+=(1 if rid=="West" else -1)*max(0,min(1,(v+92)/35))
+            if rid=="West":
+                v-=4*max(0,min(1,(-v-40)/55))
+        else:
+            u+=(3 if rid=="East" else -3)*max(0,min(1,(v-88)/36))
+        v+=1*2*max(0,1-length/50)
+        # Bring both carriageways into a shared section before the A93 seam.
+        if v>112:
+            blend=min(1,(v-112)/42)
+            blend=blend*blend*(3-2*blend)
+            target=(8 if elevated else 18)*(1 if guide[-1][0]>0 else -1)
+            u+=blend*(target-u)
+        u+=eastfork*max(0,1-length/53)
+        v+=1*dz*min(1,max(0,(157-v)/95))
+        if samples:
+            a,b=samples[-1]
+            length+=math.sqrt((u-a)**2+(v-b)**2)
+        samples.append((u,v))
+        dist.append(length)
+        if elevated and abs(v)<best:
+            best=abs(v)
+            cross=length
+pixels={}
+marks={}
+points=[]
+for n in range(len(samples)):
+    x,z=samples[n]
+    s=dist[n]
+    if int(s)%8<4:
+        marks[(round(x),round(z))]=1
+    h=0
+    if elevated:
+        h=max(0,10-int(max(0,abs(s-cross)-B)/(8 if s>cross else 12)))
+    if routes.has_paint:
+        fade=max(0,min(1,(min(s,length-s)-25)/20))
+        if elevated:
+            fade*=min(1,max(0,(abs(s-cross)-B-10)/20))
+        h=round(h+fade*(routes.deck_y(rid,s,h)-h))
+        if points:
+            h=max(points[-1][1]-1,min(points[-1][1]+1,h))
+    points.append([x,h,z])
+    for a in range(round(x)-5,round(x)+6):
+        for b in range(round(z)-5,round(z)+6):
+            d=(a-x)**2+(b-z)**2
+            radius=5.5
+            if b<=157 and d<=radius**2 and d<pixels.get((a,b),(100,0))[0]:
+                pixels[(a,b)]=(d,n)
+routes.declare_route(rid,rid,group="Ramps",points=points,length=length,anchors=[["start",0,"fork"]])
+for x,z in pixels:
+    n=pixels[(x,z)][1]
+    h=points[n][1]
+    if abs(z)<=22+dz and abs(x)>12:
+        h=0
+    if abs(x)<=11 and abs(z)<B and elevated:
+        h=10
+    material=road
+    if (x,z) in marks:
+        material=paint
+    if z>=144:
+        material=paint if abs(x) in [8,13,18] and z%8<4 else road
+    geo.set(x,h,z,material)
+    if routes.has_paint:
+        geo.add_to_group("CF/"+rid+"/"+str(int(round(dist[n]))),x,h,z)
+>>>
+set road_East lower=in_lower upper=in_upper eastfork=in_eastfork curve1=in_East
+road_South = python name="road_South"
+code road_South <<<
+# @param lower int "A8_Lanes" 2 2 4
+# @param upper int "A93_Lanes" 2 2 4
+# @param southfork int "South_A8_Join" 0 -10 10
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=40+dz
+E=308
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+
+rid="South"
+elevated=False
+guide=[[-143, 0, 18], [-129, 0, 19], [-115, 0, 22], [-103, 0, 27], [-91, 0, 33], [-81, 0, 40], [-71, 0, 49], [-63, 0, 58], [-55, 0, 68], [-48, 0, 77], [-42, 0, 87], [-33, 0, 102], [-27, 0, 114], [-21, 0, 126], [-18, 0, 136], [-16, 0, 146], [-15, 0, 157]]
+path=guide
+if curve1 is not None:
+    handles.curve("stripe",curve=curve1,parameter=rid,spline_type="catmull_rom",snap=1,label=rid)
+    if len(curve1.path)>1:
+        path=curve1.path
+samples=[]
+dist=[]
+length=0.0
+cross=0.0
+best=1000
+for n in range(1,len(path)):
+    x,y,z=path[n-1]
+    X,Y,Z=path[n]
+    steps=max(1,int(math.ceil(math.sqrt((X-x)**2+(Z-z)**2)*1.6)))
+    for i in range(steps+1):
+        if i==0 and n>1:
+            continue
+        t=i/steps
+        u=x+(X-x)*t
+        v=z+(Z-z)*t
+        if elevated:
+            lock=max(0,min(1,(v+72)/20))*max(0,min(1,(30-abs(u))/12))
+            u=u*(1-lock)+guide[-1][0]*lock
+        if n==1 and i==0:
+            u=guide[0][0]
+            v=guide[0][2]
+        if v>130:
+            f=min(1,(v-130)/25)
+            u=u*(1-f)+guide[-1][0]*f
+        if n==len(path)-1 and i==steps:
+            u=guide[-1][0]
+            v=157
+        # Offset the legacy curve handles to keep both wider bores separate.
+        if elevated:
+            u+=(1 if rid=="West" else -1)*max(0,min(1,(v+92)/35))
+            if rid=="West":
+                v-=4*max(0,min(1,(-v-40)/55))
+        else:
+            u+=(3 if rid=="East" else -3)*max(0,min(1,(v-88)/36))
+        v+=1*2*max(0,1-length/50)
+        # Bring both carriageways into a shared section before the A93 seam.
+        if v>112:
+            blend=min(1,(v-112)/42)
+            blend=blend*blend*(3-2*blend)
+            target=(8 if elevated else 18)*(1 if guide[-1][0]>0 else -1)
+            u+=blend*(target-u)
+        u+=southfork*max(0,1-length/53)
+        v+=1*dz*min(1,max(0,(157-v)/95))
+        if samples:
+            a,b=samples[-1]
+            length+=math.sqrt((u-a)**2+(v-b)**2)
+        samples.append((u,v))
+        dist.append(length)
+        if elevated and abs(v)<best:
+            best=abs(v)
+            cross=length
+pixels={}
+marks={}
+points=[]
+for n in range(len(samples)):
+    x,z=samples[n]
+    s=dist[n]
+    if int(s)%8<4:
+        marks[(round(x),round(z))]=1
+    h=0
+    if elevated:
+        h=max(0,10-int(max(0,abs(s-cross)-B)/(8 if s>cross else 12)))
+    if routes.has_paint:
+        fade=max(0,min(1,(min(s,length-s)-25)/20))
+        if elevated:
+            fade*=min(1,max(0,(abs(s-cross)-B-10)/20))
+        h=round(h+fade*(routes.deck_y(rid,s,h)-h))
+        if points:
+            h=max(points[-1][1]-1,min(points[-1][1]+1,h))
+    points.append([x,h,z])
+    for a in range(round(x)-5,round(x)+6):
+        for b in range(round(z)-5,round(z)+6):
+            d=(a-x)**2+(b-z)**2
+            radius=5.5
+            if b<=157 and d<=radius**2 and d<pixels.get((a,b),(100,0))[0]:
+                pixels[(a,b)]=(d,n)
+routes.declare_route(rid,rid,group="Ramps",points=points,length=length,anchors=[["start",0,"fork"]])
+for x,z in pixels:
+    n=pixels[(x,z)][1]
+    h=points[n][1]
+    if abs(z)<=22+dz and abs(x)>12:
+        h=0
+    if abs(x)<=11 and abs(z)<B and elevated:
+        h=10
+    material=road
+    if (x,z) in marks:
+        material=paint
+    if z>=144:
+        material=paint if abs(x) in [8,13,18] and z%8<4 else road
+    geo.set(x,h,z,material)
+    if routes.has_paint:
+        geo.add_to_group("CF/"+rid+"/"+str(int(round(dist[n]))),x,h,z)
+>>>
+set road_South lower=in_lower upper=in_upper southfork=in_southfork curve1=in_South
+join_South = merge upper=road_South lower=road_East
+road_West = python name="road_West"
+code road_West <<<
+# @param lower int "A8_Lanes" 2 2 4
+# @param upper int "A93_Lanes" 2 2 4
+# @param westfork int "West_A8_Join" 0 -10 10
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=40+dz
+E=308
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+
+rid="West"
+elevated=True
+guide=[[-172, 0, -18], [-164, 0, -19], [-156, 0, -23], [-149, 0, -29], [-143, 0, -37], [-137, 0, -46], [-131, 0, -56], [-124, 0, -66], [-118, 0, -76], [-110, 0, -86], [-102, 0, -95], [-92, 0, -103], [-81, 0, -109], [-69, 0, -113], [-55, 0, -114], [-42, 0, -113], [-30, 0, -109], [-20, 0, -104], [-11, 0, -96], [-4, 0, -87], [1, 0, -76], [4, 0, -64], [5, 0, -51], [5, 0, -38], [5, 0, -24], [5, 0, -9], [5, 0, 6], [5, 0, 22], [5, 0, 37], [5, 0, 53], [5, 0, 69], [5, 0, 85], [5, 0, 100], [5, 0, 116], [5, 0, 130], [5, 0, 144], [5, 0, 157]]
+path=guide
+if curve1 is not None:
+    handles.curve("stripe",curve=curve1,parameter=rid,spline_type="catmull_rom",snap=1,label=rid)
+    if len(curve1.path)>1:
+        path=curve1.path
+samples=[]
+dist=[]
+length=0.0
+cross=0.0
+best=1000
+for n in range(1,len(path)):
+    x,y,z=path[n-1]
+    X,Y,Z=path[n]
+    steps=max(1,int(math.ceil(math.sqrt((X-x)**2+(Z-z)**2)*1.6)))
+    for i in range(steps+1):
+        if i==0 and n>1:
+            continue
+        t=i/steps
+        u=x+(X-x)*t
+        v=z+(Z-z)*t
+        if elevated:
+            lock=max(0,min(1,(v+72)/20))*max(0,min(1,(30-abs(u))/12))
+            u=u*(1-lock)+guide[-1][0]*lock
+        if n==1 and i==0:
+            u=guide[0][0]
+            v=guide[0][2]
+        if v>130:
+            f=min(1,(v-130)/25)
+            u=u*(1-f)+guide[-1][0]*f
+        if n==len(path)-1 and i==steps:
+            u=guide[-1][0]
+            v=157
+        # Offset the legacy curve handles to keep both wider bores separate.
+        if elevated:
+            u+=(1 if rid=="West" else -1)*max(0,min(1,(v+92)/35))
+            if rid=="West":
+                v-=4*max(0,min(1,(-v-40)/55))
+        else:
+            u+=(3 if rid=="East" else -3)*max(0,min(1,(v-88)/36))
+        v+=-1*2*max(0,1-length/50)
+        # Bring both carriageways into a shared section before the A93 seam.
+        if v>112:
+            blend=min(1,(v-112)/42)
+            blend=blend*blend*(3-2*blend)
+            target=(8 if elevated else 18)*(1 if guide[-1][0]>0 else -1)
+            u+=blend*(target-u)
+        u+=westfork*max(0,1-length/53)
+        v+=-1*dz*min(1,max(0,(157-v)/95))
+        if samples:
+            a,b=samples[-1]
+            length+=math.sqrt((u-a)**2+(v-b)**2)
+        samples.append((u,v))
+        dist.append(length)
+        if elevated and abs(v)<best:
+            best=abs(v)
+            cross=length
+pixels={}
+marks={}
+points=[]
+for n in range(len(samples)):
+    x,z=samples[n]
+    s=dist[n]
+    if int(s)%8<4:
+        marks[(round(x),round(z))]=1
+    h=0
+    if elevated:
+        h=max(0,10-int(max(0,abs(s-cross)-B)/(8 if s>cross else 12)))
+    if routes.has_paint:
+        fade=max(0,min(1,(min(s,length-s)-25)/20))
+        if elevated:
+            fade*=min(1,max(0,(abs(s-cross)-B-10)/20))
+        h=round(h+fade*(routes.deck_y(rid,s,h)-h))
+        if points:
+            h=max(points[-1][1]-1,min(points[-1][1]+1,h))
+    points.append([x,h,z])
+    for a in range(round(x)-5,round(x)+6):
+        for b in range(round(z)-5,round(z)+6):
+            d=(a-x)**2+(b-z)**2
+            radius=5.5
+            if b<=157 and d<=radius**2 and d<pixels.get((a,b),(100,0))[0]:
+                pixels[(a,b)]=(d,n)
+routes.declare_route(rid,rid,group="Ramps",points=points,length=length,anchors=[["start",0,"fork"]])
+for x,z in pixels:
+    n=pixels[(x,z)][1]
+    h=points[n][1]
+    if abs(z)<=22+dz and abs(x)>12:
+        h=0
+    if abs(x)<=11 and abs(z)<B and elevated:
+        h=10
+    material=road
+    if (x,z) in marks:
+        material=paint
+    if z>=144:
+        material=paint if abs(x) in [8,13,18] and z%8<4 else road
+    geo.set(x,h,z,material)
+    if routes.has_paint:
+        geo.add_to_group("CF/"+rid+"/"+str(int(round(dist[n]))),x,h,z)
+>>>
+set road_West lower=in_lower upper=in_upper westfork=in_westfork curve1=in_West
+join_West = merge upper=road_West lower=join_South
+road_Loop = python name="road_Loop"
+code road_Loop <<<
+# @param lower int "A8_Lanes" 2 2 4
+# @param upper int "A93_Lanes" 2 2 4
+# @param loopfork int "Loop_A8_Join" 0 -10 10
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=40+dz
+E=308
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+
+rid="Loop"
+elevated=True
+guide=[[-55, 0, -18], [-67, 0, -19], [-77, 0, -23], [-85, 0, -28], [-91, 0, -35], [-96, 0, -42], [-99, 0, -51], [-100, 0, -60], [-99, 0, -69], [-97, 0, -78], [-92, 0, -85], [-86, 0, -92], [-77, 0, -97], [-67, 0, -101], [-55, 0, -102], [-41, 0, -100], [-29, 0, -95], [-19, 0, -88], [-12, 0, -78], [-7, 0, -65], [-5, 0, -51], [-5, 0, -38], [-5, 0, -24], [-5, 0, -9], [-5, 0, 6], [-5, 0, 22], [-5, 0, 37], [-5, 0, 53], [-5, 0, 69], [-5, 0, 85], [-5, 0, 100], [-5, 0, 116], [-5, 0, 130], [-5, 0, 144], [-5, 0, 157]]
+path=guide
+if curve1 is not None:
+    handles.curve("stripe",curve=curve1,parameter=rid,spline_type="catmull_rom",snap=1,label=rid)
+    if len(curve1.path)>1:
+        path=curve1.path
+samples=[]
+dist=[]
+length=0.0
+cross=0.0
+best=1000
+for n in range(1,len(path)):
+    x,y,z=path[n-1]
+    X,Y,Z=path[n]
+    steps=max(1,int(math.ceil(math.sqrt((X-x)**2+(Z-z)**2)*1.6)))
+    for i in range(steps+1):
+        if i==0 and n>1:
+            continue
+        t=i/steps
+        u=x+(X-x)*t
+        v=z+(Z-z)*t
+        if elevated:
+            lock=max(0,min(1,(v+72)/20))*max(0,min(1,(30-abs(u))/12))
+            u=u*(1-lock)+guide[-1][0]*lock
+        if n==1 and i==0:
+            u=guide[0][0]
+            v=guide[0][2]
+        if v>130:
+            f=min(1,(v-130)/25)
+            u=u*(1-f)+guide[-1][0]*f
+        if n==len(path)-1 and i==steps:
+            u=guide[-1][0]
+            v=157
+        # Offset the legacy curve handles to keep both wider bores separate.
+        if elevated:
+            u+=(1 if rid=="West" else -1)*max(0,min(1,(v+92)/35))
+            if rid=="West":
+                v-=4*max(0,min(1,(-v-40)/55))
+        else:
+            u+=(3 if rid=="East" else -3)*max(0,min(1,(v-88)/36))
+        v+=-1*2*max(0,1-length/50)
+        # Bring both carriageways into a shared section before the A93 seam.
+        if v>112:
+            blend=min(1,(v-112)/42)
+            blend=blend*blend*(3-2*blend)
+            target=(8 if elevated else 18)*(1 if guide[-1][0]>0 else -1)
+            u+=blend*(target-u)
+        u+=loopfork*max(0,1-length/53)
+        v+=-1*dz*min(1,max(0,(157-v)/95))
+        if samples:
+            a,b=samples[-1]
+            length+=math.sqrt((u-a)**2+(v-b)**2)
+        samples.append((u,v))
+        dist.append(length)
+        if elevated and abs(v)<best:
+            best=abs(v)
+            cross=length
+pixels={}
+marks={}
+points=[]
+for n in range(len(samples)):
+    x,z=samples[n]
+    s=dist[n]
+    if int(s)%8<4:
+        marks[(round(x),round(z))]=1
+    h=0
+    if elevated:
+        h=max(0,10-int(max(0,abs(s-cross)-B)/(8 if s>cross else 12)))
+    if routes.has_paint:
+        fade=max(0,min(1,(min(s,length-s)-25)/20))
+        if elevated:
+            fade*=min(1,max(0,(abs(s-cross)-B-10)/20))
+        h=round(h+fade*(routes.deck_y(rid,s,h)-h))
+        if points:
+            h=max(points[-1][1]-1,min(points[-1][1]+1,h))
+    points.append([x,h,z])
+    for a in range(round(x)-5,round(x)+6):
+        for b in range(round(z)-5,round(z)+6):
+            d=(a-x)**2+(b-z)**2
+            radius=5.5
+            if b<=157 and d<=radius**2 and d<pixels.get((a,b),(100,0))[0]:
+                pixels[(a,b)]=(d,n)
+routes.declare_route(rid,rid,group="Ramps",points=points,length=length,anchors=[["start",0,"fork"]])
+for x,z in pixels:
+    n=pixels[(x,z)][1]
+    h=points[n][1]
+    if abs(z)<=22+dz and abs(x)>12:
+        h=0
+    if abs(x)<=11 and abs(z)<B and elevated:
+        h=10
+    material=road
+    if (x,z) in marks:
+        material=paint
+    if z>=144:
+        material=paint if abs(x) in [8,13,18] and z%8<4 else road
+    geo.set(x,h,z,material)
+    if routes.has_paint:
+        geo.add_to_group("CF/"+rid+"/"+str(int(round(dist[n]))),x,h,z)
+>>>
+set road_Loop lower=in_lower upper=in_upper loopfork=in_loopfork curve1=in_Loop
+join_Loop = merge upper=road_Loop lower=join_West
+road_A93 = python name="road_A93"
+code road_A93 <<<
+# @param lower int "A8_Lanes" 2 2 4
+# @param upper int "A93_Lanes" 2 2 4
+# @param viaduct int "Elevated_Mode" 0 0 1
+# @param mergegap int "Tunnel_Merge_Distance" 16 0 48
+# @param loopfork int "Loop_A8_Join" 0 -10 10
+# @param westfork int "West_A8_Join" 0 -10 10
+# @param southfork int "South_A8_Join" 0 -10 10
+# @param eastfork int "East_A8_Join" 0 -10 10
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=40+dz
+E=308
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+routes.declare_channel("structure_mode","Structure Mode","ENUM",min=0.0,max=7.0,default=0.0,values=CF_MODES,blend="CONFIDENCE")
+routes.declare_channel("grade_offset","Grade Offset","NUMERIC_TARGET",units="blocks",min=-16.0,max=16.0,default=0.0,blend="ADD")
+routes.declare_channel("embankment_depth","Embankment Extra Depth","NUMERIC_TARGET",units="blocks",min=0.0,max=48.0,default=0.0,blend="REPLACE")
+routes.declare_channel("embankment_slope","Embankment Slope","SCALAR",units="H:V",min=0.5,max=4.0,default=1.0,blend="REPLACE")
+routes.declare_channel("portal_mask","Portal Mask","MASK",min=0.0,max=1.0,default=0.0,blend="MAX")
+# Resolve once per route metre, before generating median markers or solids.
+cf_cache={}
+def cf_raw(rid,s):
+    key=(rid,s)
+    if key not in cf_cache:
+        mode=routes.mode(rid,s,"AUTO")
+        if routes.value(rid,"portal_mask",s,0.0)>=0.5:
+            mode="OPEN_CUTTING"
+        cf_cache[key]=mode
+    return cf_cache[key]
+def cf_resolve(rid,s):
+    s=int(round(s))
+    mode=cf_raw(rid,s)
+    # Reserve the upper span including the two outer support frames.
+    if rid[:3]=="A99" and abs(s-E-dz)<=B+16 and mode in ["EMBANKMENT","AT_GRADE","RETAINED_TRENCH","OPEN_CUTTING"]:
+        return "BRIDGE" if viaduct else "AUTO"
+    if mode=="AUTO" and mergegap>0:
+        # Heal only small unassigned gaps between two painted bores.
+        ends=[]
+        for sign in [-1,1]:
+            for i in range(1,mergegap+1):
+                m=cf_raw(rid,s+i*sign)
+                if m!="AUTO":
+                    if m in ["LOW_TUNNEL","DEEP_TUNNEL"]:
+                        ends.append((i,m))
+                    break
+        if len(ends)==2 and ends[0][0]+ends[1][0]<=mergegap+1:
+            return ends[0][1] if ends[0][0]<=ends[1][0] else ends[1][1]
+    return mode
+vertical=True
+lo=158 if vertical else -292
+hi=308 if vertical else 255
+guide=[[0, 0, 158], [0, 0, 194], [0, 0, 228], [0, 0, 270], [0, 0, 308]]
+if curve1 is not None:
+    handles.curve("axis",curve=curve1,parameter="A93",spline_type="catmull_rom",snap=1,label="A93")
+    if len(curve1.path)>1:
+        guide=curve1.path
+offset={}
+for n in range(1,len(guide)):
+    x,y,z=guide[n-1]
+    X,Y,Z=guide[n]
+    if vertical:
+        x,z=z,x
+        X,Z=Z,X
+    for i in range(max(lo,int(x)),min(hi,int(X))+1):
+        offset[i]=z+(Z-z)*(i-x)/max(1,X-x)
+extra=dx if vertical else dz
+for side in [-1,1]:
+    rid=("A93.NB" if side>0 else "A93.SB") if vertical else ("A8.EB" if side>0 else "A8.WB")
+    other=("A93.SB" if side>0 else "A93.NB") if vertical else ("A8.WB" if side>0 else "A8.EB")
+    points=[]
+    st=0.0
+    shift=0
+    h=0
+    for i in range(lo,hi+1):
+        fade=max(0,min(1,(i-183)/40 if vertical else (abs(i)-200)/40))
+        target=round(fade*offset.get(i,0))
+        prev=shift
+        shift=max(prev-1,min(prev+1,target))
+        if i>lo:
+            st+=math.sqrt(1+(shift-prev)**2)
+        if routes.has_paint:
+            goal=round(fade*routes.deck_y(rid,st,0))
+            h=max(h-1,min(h+1,goal))
+        center=shift+side*(8+extra//2)
+        points.append([center,h,i] if vertical else [i,h,center])
+        mode=cf_resolve(rid,st) if routes.has_paint else "AUTO"
+        split=mode=="BRIDGE" or (mode=="AUTO" and viaduct)
+        tag="CF/"+rid+"/"+str(int(round(st)))
+        joined=False
+        auxiliary=0
+        width=16+extra
+        if vertical:
+            # Four branch lanes taper into the configured A93 through section.
+            width=23+round((extra-7)*min(1,max(0,(i-180)/100)))
+        else:
+            for sign,start,step in [(-1,-172+westfork,-1),(-1,-55+loopfork,1),(1,-143+southfork,-1),(1,143+eastfork,1)]:
+                dist=(i-start)*step
+                run=94
+                if side==sign and -38<=dist<=0:
+                    joined=True
+                if side==sign and -10<=dist<run:
+                    # Reuse the paved shoulder first, then move the barrier
+                    # with the lane edge. Ease both ends of the painted flare.
+                    dashEnd=dist+(3-i%8 if step>0 else i%8)
+                    f=min(1,(run-dist)/16)
+                    auxiliary=round(4*f*f*(3-2*f))
+                    auxiliary+=round(4*min(1,max(0,(run-dist-28)/36)))
+                    flare=round(4*max(0,1-abs(dist)/24))
+                    # Leave a one-station buffer for the diagonal curb mask.
+                    width=16+extra+round(max(0,auxiliary-3+flare)*min(1,(dist+10)/10))
+                    if dist>=0:
+                        prevF=min(1,(run-dist+1)/16)
+                        width=max(width,13+extra+round(4*prevF*prevF*(3-2*prevF)))
+        for j in range(0 if side>0 else 1,width+1):
+            m=road
+            if j<3:
+                m=dirt
+                if split:
+                    m="minecraft:emerald_block" if j<2 else "minecraft:diamond_block"
+            elif j==3 or j==width:
+                m=edge
+            elif j==4 or j==width-1 or (j%4==0 and j<12+extra and i%8<4):
+                m=paint
+            elif j==12+extra and (width==16+extra or i%8<4):
+                m=paint
+            if vertical and 4<j<width-1:
+                stripe=width-4+round(3*max(0,1-(i-158)/34))
+                m=road
+                if j==stripe or (i%8<4 and (j==8 or (j==12+round(max(0,1-(i-158)/32)) and stripe>=15) or (j==16+round(2*max(0,1-(i-158)/32)) and stripe>=19))):
+                    m=paint
+            if not vertical and j>=12+extra and j<width and auxiliary>0:
+                stripe=min(width-1,12+extra+auxiliary)
+                m=road
+                if j==stripe or (i%8<4 and j%4==0 and j<=stripe-4 and dashEnd<=(81 if j==12+extra else 34)):
+                    m=paint
+            if joined and j==width:
+                m=road
+            x=shift+j*side if vertical else i
+            z=i if vertical else shift+j*side
+            shoulder=(vertical and i>=164) or (not vertical)
+            if shoulder and j==width-1 and (vertical or auxiliary<3):
+                m=road
+            geo.set(x,h,z,m)
+            if shoulder and width-2<=j<width and m==road:
+                geo.add_to_group("UnmarkedShoulder",x,h,z)
+            if routes.has_paint:
+                geo.add_to_group(tag,x,h,z)
+    routes.declare_route(rid,rid,group="A93",paired=other,length=st,points=points,anchors=[["start",0,"end"]])
+>>>
+set road_A93 lower=in_lower upper=in_upper viaduct=in_viaduct mergegap=in_mergegap loopfork=in_loopfork westfork=in_westfork southfork=in_southfork eastfork=in_eastfork curve1=in_A93
+join_A93 = merge upper=road_A93 lower=join_Loop
+road_A8 = python name="road_A8"
+code road_A8 <<<
+# @param lower int "A8_Lanes" 2 2 4
+# @param upper int "A93_Lanes" 2 2 4
+# @param viaduct int "Elevated_Mode" 0 0 1
+# @param mergegap int "Tunnel_Merge_Distance" 16 0 48
+# @param loopfork int "Loop_A8_Join" 0 -10 10
+# @param westfork int "West_A8_Join" 0 -10 10
+# @param southfork int "South_A8_Join" 0 -10 10
+# @param eastfork int "East_A8_Join" 0 -10 10
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=40+dz
+E=308
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+routes.declare_channel("structure_mode","Structure Mode","ENUM",min=0.0,max=7.0,default=0.0,values=CF_MODES,blend="CONFIDENCE")
+routes.declare_channel("grade_offset","Grade Offset","NUMERIC_TARGET",units="blocks",min=-16.0,max=16.0,default=0.0,blend="ADD")
+routes.declare_channel("embankment_depth","Embankment Extra Depth","NUMERIC_TARGET",units="blocks",min=0.0,max=48.0,default=0.0,blend="REPLACE")
+routes.declare_channel("embankment_slope","Embankment Slope","SCALAR",units="H:V",min=0.5,max=4.0,default=1.0,blend="REPLACE")
+routes.declare_channel("portal_mask","Portal Mask","MASK",min=0.0,max=1.0,default=0.0,blend="MAX")
+# Resolve once per route metre, before generating median markers or solids.
+cf_cache={}
+def cf_raw(rid,s):
+    key=(rid,s)
+    if key not in cf_cache:
+        mode=routes.mode(rid,s,"AUTO")
+        if routes.value(rid,"portal_mask",s,0.0)>=0.5:
+            mode="OPEN_CUTTING"
+        cf_cache[key]=mode
+    return cf_cache[key]
+def cf_resolve(rid,s):
+    s=int(round(s))
+    mode=cf_raw(rid,s)
+    # Reserve the upper span including the two outer support frames.
+    if rid[:3]=="A99" and abs(s-E-dz)<=B+16 and mode in ["EMBANKMENT","AT_GRADE","RETAINED_TRENCH","OPEN_CUTTING"]:
+        return "BRIDGE" if viaduct else "AUTO"
+    if mode=="AUTO" and mergegap>0:
+        # Heal only small unassigned gaps between two painted bores.
+        ends=[]
+        for sign in [-1,1]:
+            for i in range(1,mergegap+1):
+                m=cf_raw(rid,s+i*sign)
+                if m!="AUTO":
+                    if m in ["LOW_TUNNEL","DEEP_TUNNEL"]:
+                        ends.append((i,m))
+                    break
+        if len(ends)==2 and ends[0][0]+ends[1][0]<=mergegap+1:
+            return ends[0][1] if ends[0][0]<=ends[1][0] else ends[1][1]
+    return mode
+vertical=False
+lo=158 if vertical else -292
+hi=308 if vertical else 255
+guide=[[-292, 0, 0], [-245, 0, 0], [-190, 0, 0], [0, 0, 0], [160, 0, 0], [210, 0, 0], [255, 0, 0]]
+if curve1 is not None:
+    handles.curve("axis",curve=curve1,parameter="A8",spline_type="catmull_rom",snap=1,label="A8")
+    if len(curve1.path)>1:
+        guide=curve1.path
+offset={}
+for n in range(1,len(guide)):
+    x,y,z=guide[n-1]
+    X,Y,Z=guide[n]
+    if vertical:
+        x,z=z,x
+        X,Z=Z,X
+    for i in range(max(lo,int(x)),min(hi,int(X))+1):
+        offset[i]=z+(Z-z)*(i-x)/max(1,X-x)
+extra=dx if vertical else dz
+for side in [-1,1]:
+    rid=("A93.NB" if side>0 else "A93.SB") if vertical else ("A8.EB" if side>0 else "A8.WB")
+    other=("A93.SB" if side>0 else "A93.NB") if vertical else ("A8.WB" if side>0 else "A8.EB")
+    points=[]
+    st=0.0
+    shift=0
+    h=0
+    for i in range(lo,hi+1):
+        fade=max(0,min(1,(i-183)/40 if vertical else (abs(i)-200)/40))
+        target=round(fade*offset.get(i,0))
+        prev=shift
+        shift=max(prev-1,min(prev+1,target))
+        if i>lo:
+            st+=math.sqrt(1+(shift-prev)**2)
+        if routes.has_paint:
+            goal=round(fade*routes.deck_y(rid,st,0))
+            h=max(h-1,min(h+1,goal))
+        center=shift+side*(8+extra//2)
+        points.append([center,h,i] if vertical else [i,h,center])
+        mode=cf_resolve(rid,st) if routes.has_paint else "AUTO"
+        split=mode=="BRIDGE" or (mode=="AUTO" and viaduct)
+        tag="CF/"+rid+"/"+str(int(round(st)))
+        joined=False
+        auxiliary=0
+        width=16+extra
+        if vertical:
+            # Four branch lanes taper into the configured A93 through section.
+            width=23+round((extra-7)*min(1,max(0,(i-180)/100)))
+        else:
+            for sign,start,step in [(-1,-172+westfork,-1),(-1,-55+loopfork,1),(1,-143+southfork,-1),(1,143+eastfork,1)]:
+                dist=(i-start)*step
+                run=94
+                if side==sign and -38<=dist<=0:
+                    joined=True
+                if side==sign and -10<=dist<run:
+                    # Reuse the paved shoulder first, then move the barrier
+                    # with the lane edge. Ease both ends of the painted flare.
+                    dashEnd=dist+(3-i%8 if step>0 else i%8)
+                    f=min(1,(run-dist)/16)
+                    auxiliary=round(4*f*f*(3-2*f))
+                    auxiliary+=round(4*min(1,max(0,(run-dist-28)/36)))
+                    flare=round(4*max(0,1-abs(dist)/24))
+                    # Leave a one-station buffer for the diagonal curb mask.
+                    width=16+extra+round(max(0,auxiliary-3+flare)*min(1,(dist+10)/10))
+                    if dist>=0:
+                        prevF=min(1,(run-dist+1)/16)
+                        width=max(width,13+extra+round(4*prevF*prevF*(3-2*prevF)))
+        for j in range(0 if side>0 else 1,width+1):
+            m=road
+            if j<3:
+                m=dirt
+                if split:
+                    m="minecraft:emerald_block" if j<2 else "minecraft:diamond_block"
+            elif j==3 or j==width:
+                m=edge
+            elif j==4 or j==width-1 or (j%4==0 and j<12+extra and i%8<4):
+                m=paint
+            elif j==12+extra and (width==16+extra or i%8<4):
+                m=paint
+            if vertical and 4<j<width-1:
+                stripe=width-4+round(3*max(0,1-(i-158)/34))
+                m=road
+                if j==stripe or (i%8<4 and (j==8 or (j==12+round(max(0,1-(i-158)/32)) and stripe>=15) or (j==16+round(2*max(0,1-(i-158)/32)) and stripe>=19))):
+                    m=paint
+            if not vertical and j>=12+extra and j<width and auxiliary>0:
+                stripe=min(width-1,12+extra+auxiliary)
+                m=road
+                if j==stripe or (i%8<4 and j%4==0 and j<=stripe-4 and dashEnd<=(81 if j==12+extra else 34)):
+                    m=paint
+            if joined and j==width:
+                m=road
+            x=shift+j*side if vertical else i
+            z=i if vertical else shift+j*side
+            shoulder=(vertical and i>=164) or (not vertical)
+            if shoulder and j==width-1 and (vertical or auxiliary<3):
+                m=road
+            geo.set(x,h,z,m)
+            if shoulder and width-2<=j<width and m==road:
+                geo.add_to_group("UnmarkedShoulder",x,h,z)
+            if routes.has_paint:
+                geo.add_to_group(tag,x,h,z)
+    routes.declare_route(rid,rid,group="A8",paired=other,length=st,points=points,anchors=[["start",0,"end"]])
+>>>
+set road_A8 lower=in_lower upper=in_upper viaduct=in_viaduct mergegap=in_mergegap loopfork=in_loopfork westfork=in_westfork southfork=in_southfork eastfork=in_eastfork curve1=in_A8
+join_A8 = merge upper=road_A8 lower=join_A93
+finish = python name="finish"
+code finish <<<
+# @param lower int "A8_Lanes" 2 2 4
+# @param upper int "A93_Lanes" 2 2 4
+# @param loopfork int "Loop_A8_Join" 0 -10 10
+# @param westfork int "West_A8_Join" 0 -10 10
+# @param southfork int "South_A8_Join" 0 -10 10
+# @param eastfork int "East_A8_Join" 0 -10 10
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=40+dz
+E=308
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+
+# The lower road and flyover share X/Z. Keep their masks separate.
+def bridge(x,y,z):
+    return y==10 and abs(x)<=11 and abs(z)<B
+outside={}
+env={}
+for x,y,z,m in geo1.blocks():
+    group=1 if bridge(x,y,z) else 0
+    key=(x,z,group)
+    if key in env:
+        validation.error("overlap","A curve overlaps another road at a different height")
+    env[key]=y
+front={}
+for key in env:
+    x,z,g=key
+    y=env[key]
+    if z==158 and abs(x)<3:
+        continue
+    if x<=-292 or x>=255 or z>=308:
+        continue
+    for u,v in around:
+        if (x+u,z+v,g) not in env:
+            if abs(x+u)<=11 and abs(abs(z)-B)<=1 and (x+u,z+v,1-g) in env and env[(x+u,z+v,1-g)]==y:
+                continue
+            front[key]=y
+            break
+for key in front:
+    x,z,g=key
+    h=front[key]
+    geo.set(x,h,z,"minecraft:gold_block")
+    if abs(x)<263+dx and abs(z)<263+dz:
+        for u,v,d in dirs:
+            k=(x+u,z+v,g)
+            if k in env and k not in front:
+                y=env[k]
+                if geo1.get(x+u,y,z+v)==road:
+                    geo.set(x+u,y,z+v,paint)
+for x,y,z,m in geo1.blocks():
+    if m==edge:
+        geo.set(x,y,z,"minecraft:gold_block")
+    if bridge(x,y,z):
+        geo.set(x,9,z,deck)
+        if m==dirt:
+            geo.set(x,y,z,deck)
+    else:
+        geo.set(x,y-1,z,edge)
+for step in range(3):
+    nextrow={}
+    for key in front:
+        x,z,g=key
+        for u,v in around:
+            X=x+u
+            Z=z+v
+            if -292<=X and X<=255 and Z<=308 and (X,Z,g) not in env:
+                if abs(X)<=14 and abs(Z)<B and g==0 and front[key]>0:
+                    continue
+                if g==1 and abs(Z)>=B:
+                    continue
+                nextrow[(X,Z,g)]=front[key]
+    for key in nextrow:
+        x,z,g=key
+        h=nextrow[key]
+        env[key]=h
+        geo.set(x,h-1,z,deck if g else edge)
+        geo.set(x,h,z,deck if g else dirt)
+    front=nextrow
+for key in front:
+    x,z,g=key
+    h=front[key]
+    for u,v in around:
+        if (x+u,z+v,g) not in env and -292<=x+u and x+u<=255 and z+v<=308:
+            if abs(x+u)<=14 and abs(abs(z)-B)<=1 and (x+u,z+v,1-g) in env and env[(x+u,z+v,1-g)]==10:
+                continue
+            geo.set(x,h,z,"minecraft:diamond_block")
+            break
+# Find the actual end of the island after the ramp and A8 masks meet.
+# Remove the automatic perimeter stripe on the outside of emergency shoulders.
+for X,H,Z in geo1.group("UnmarkedShoulder"):
+    if geo.get(X,H,Z)==paint:
+        geo.set(X,H,Z,road)
+for sign,start,step in [(-1,-172+westfork,-1),(-1,-55+loopfork,1),(1,-143+southfork,-1),(1,143+eastfork,1)]:
+    inner=15+dz
+    for offset in range(-44,1):
+        nose=start+step*offset
+        if not geo.has(nose,0,sign*(inner+1)):
+            continue
+        if geo.get(nose,0,sign*(inner+1))!="minecraft:gold_block":
+            continue
+        if geo.get(nose+step,0,sign*(inner+1)) not in [road,paint]:
+            continue
+        outer=inner
+        for j in range(inner+1,inner+6):
+            if geo.get(nose,0,sign*j)!="minecraft:gold_block":
+                break
+            outer=j
+        if outer==inner or geo.get(nose,0,sign*(outer+1))!=paint:
+            continue
+        # Paint the complete junction from the actual connected pavement width.
+        # The divider follows the midpoint of the two ramp lanes through the bend.
+        line=12+dz
+        taper=34
+        for t in range(1,taper+1):
+            X=nose+t*step
+            end=line
+            for j in range(line,34+dz):
+                if geo.get(X,0,sign*j) not in [road,paint]:
+                    break
+                end=j
+            if end<line+3:
+                break
+            # Start at the ramp edges and ease both lines onto the A8 grid.
+            if t==1:
+                initial=end
+                entry=outer+1
+            fan=(taper-t)/(taper-1)
+            target=line+8
+            stripe=min(end,round(target+(initial-target)*fan))
+            tip=max(line,min(stripe-8,round(line+(entry-line)*fan)))
+            divider=round((tip+stripe)/2)
+            for j in range(line,end+1):
+                m=road
+                if j==line and (tip>line or X%8<4):
+                    m=paint
+                if j==stripe or (j==tip and tip>line):
+                    m=paint
+                if stripe-tip>=6 and j==divider and X%8<4:
+                    m=paint
+                if t<=5 and j==inner+1 and tip>j:
+                    m="minecraft:gold_block"
+                geo.set(X,0,sign*j,m)
+        break
+
+# Narrow the paired A93 islands to one post line before the merge.
+for sign in [-1,1]:
+    for z in range(130,144):
+        x=sign*13
+        if geo.get(x,0,z)=="minecraft:gold_block" and geo.get(x,0,z+1)==paint:
+            for t in range(1,5):
+                if geo.get(x,0,z+t) not in [paint,road]:
+                    break
+                geo.set(x,0,z+t,"minecraft:gold_block")
+                for j in [12,14]:
+                    if geo.get(sign*j,0,z+t) in [paint,road]:
+                        geo.set(sign*j,0,z+t,paint)
+            break
+
+>>>
+set finish lower=in_lower upper=in_upper loopfork=in_loopfork westfork=in_westfork southfork=in_southfork eastfork=in_eastfork geometry=join_A8
+bank = python name="bank"
+code bank <<<
+# @param lower int "A8_Lanes" 2 2 4
+# @param upper int "A93_Lanes" 2 2 4
+# @param viaduct int "Elevated_Mode" 0 0 1
+# @param pierdepth int "Pier_Depth" 8 3 96
+# @param pierspan int "Pier_Spacing" 24 14 36
+# @param mergegap int "Tunnel_Merge_Distance" 16 0 48
+# @param cutheight int "Fallback_Surface_Y" 0 -2 64
+# @param bankdepth int "Embankment_Depth" 0 0 48
+# @param piermin int "Minimum_Pier_Depth" 0 0 96
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=40+dz
+E=308
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+routes.declare_channel("structure_mode","Structure Mode","ENUM",min=0.0,max=7.0,default=0.0,values=CF_MODES,blend="CONFIDENCE")
+routes.declare_channel("grade_offset","Grade Offset","NUMERIC_TARGET",units="blocks",min=-16.0,max=16.0,default=0.0,blend="ADD")
+routes.declare_channel("embankment_depth","Embankment Extra Depth","NUMERIC_TARGET",units="blocks",min=0.0,max=48.0,default=0.0,blend="REPLACE")
+routes.declare_channel("embankment_slope","Embankment Slope","SCALAR",units="H:V",min=0.5,max=4.0,default=1.0,blend="REPLACE")
+routes.declare_channel("portal_mask","Portal Mask","MASK",min=0.0,max=1.0,default=0.0,blend="MAX")
+# Resolve once per route metre, before generating median markers or solids.
+cf_cache={}
+def cf_raw(rid,s):
+    key=(rid,s)
+    if key not in cf_cache:
+        mode=routes.mode(rid,s,"AUTO")
+        if routes.value(rid,"portal_mask",s,0.0)>=0.5:
+            mode="OPEN_CUTTING"
+        cf_cache[key]=mode
+    return cf_cache[key]
+def cf_resolve(rid,s):
+    s=int(round(s))
+    mode=cf_raw(rid,s)
+    # Reserve the upper span including the two outer support frames.
+    if rid[:3]=="A99" and abs(s-E-dz)<=B+16 and mode in ["EMBANKMENT","AT_GRADE","RETAINED_TRENCH","OPEN_CUTTING"]:
+        return "BRIDGE" if viaduct else "AUTO"
+    if mode=="AUTO" and mergegap>0:
+        # Heal only small unassigned gaps between two painted bores.
+        ends=[]
+        for sign in [-1,1]:
+            for i in range(1,mergegap+1):
+                m=cf_raw(rid,s+i*sign)
+                if m!="AUTO":
+                    if m in ["LOW_TUNNEL","DEEP_TUNNEL"]:
+                        ends.append((i,m))
+                    break
+        if len(ends)==2 and ends[0][0]+ends[1][0]<=mergegap+1:
+            return ends[0][1] if ends[0][0]<=ends[1][0] else ends[1][1]
+    return mode
+# Sample the route once per station. Carry the label out to the verge
+# without letting the upper crossing steal the road below it.
+cf_index={}
+cf_profiles={}
+cf_stations={}
+cf_mixed=False
+if routes.has_paint:
+    for name in geo2.groups():
+        if name[:3]!="CF/":
+            continue
+        parts=name.split("/")
+        rid=parts[1]
+        st=int(parts[2])
+        mode=cf_resolve(rid,st)
+        if mode=="AUTO" and viaduct:
+            mode="BRIDGE"
+        cf_stations[(rid,st)]=mode
+        cf_profiles[name]=(rid,st,mode)
+        for x,y,z in geo2.group(name):
+            layer=1 if abs(x)<=14 and abs(z)<B and y>=6 else 0
+            if layer==1 and mode in ["EMBANKMENT","OPEN_CUTTING","RETAINED_TRENCH","AT_GRADE"]:
+                protected=name+"/crossing"
+                cf_profiles[protected]=(rid,st,"BRIDGE" if viaduct else "AUTO")
+                cf_index[(x,z,layer)]=(protected,y)
+                continue
+            key=(x,z,layer)
+            if key not in cf_index or rid[:1]=="A":
+                cf_index[key]=(name,y)
+    cf_mixed=len(cf_index)>0
+    if not cf_mixed:
+        validation.error("paint_routes","Missing road station groups")
+    def cf_join():
+        # At a fork the centreline changes owner. Close short unpainted
+        # pockets between adjacent bore footprints and their verges.
+        joins={}
+        for x,z,layer in cf_index:
+            name,h=cf_index[(x,z,layer)]
+            rid,st,mode=cf_profiles[name]
+            if mode not in ["LOW_TUNNEL","DEEP_TUNNEL"]:
+                continue
+            for u,v in [(1,0),(0,1),(1,1),(1,-1)]:
+                gap=[]
+                for i in range(1,min(mergegap,16)+2):
+                    q=(x+i*u,z+i*v,layer)
+                    if q not in cf_index:
+                        break
+                    n,H=cf_index[q]
+                    R,S,M=cf_profiles[n]
+                    if abs(H-h)>2:
+                        break
+                    if M in ["LOW_TUNNEL","DEEP_TUNNEL"]:
+                        for j in range(len(gap)):
+                            t=gap[j]
+                            joins[t]=(name if 2*j<len(gap) else n,cf_index[t][1])
+                        break
+                    if cf_raw(R,S)!="AUTO":
+                        break
+                    gap.append(q)
+        for k in joins:
+            cf_index[k]=joins[k]
+    front=cf_index
+    for step in range(4):
+        nxt={}
+        for x,z,layer in front:
+            for u,v in around:
+                k=(x+u,z+v,layer)
+                if k not in cf_index and k not in nxt:
+                    nxt[k]=front[(x,z,layer)]
+        for k in nxt:
+            cf_index[k]=nxt[k]
+        front=nxt
+    # The fork sill can belong to a different route from its lanes.
+    # Heal its short gaps after the verge expansion as well.
+    if mergegap>0:
+        cf_join()
+def cf_key(x,z,y):
+    layer=1 if abs(x)<=14 and abs(z)<B and y>=6 else 0
+    return (x,z,layer)
+def cf_pick(x,z,y):
+    k=cf_key(x,z,y)
+    if k in cf_index:
+        return cf_profiles[cf_index[k][0]]
+    return ("",0,"BRIDGE" if viaduct else "AUTO")
+def cf_mode(x,z,y):
+    return cf_pick(x,z,y)[2]
+w=14
+has_paint=routes.has_paint
+if viaduct or cf_mixed:
+    # Generate viaducts from the actual finished footprint, before barriers.
+    footprint={}
+    paving={}
+    # The axis carries the median along its edited alignment. Drop only
+    # that surface and its own backing so the crossing road survives.
+    geo.clear()
+    for x,y,z,m in geo1.blocks():
+        if m=="minecraft:emerald_block" or geo1.get(x,y+1,z)=="minecraft:emerald_block":
+            continue
+        geo.set(x,y,z,m)
+        if m==dirt and (not cf_mixed or cf_mode(x,z,y)=='BRIDGE'):
+            geo.set(x,y,z,deck)
+        if m==road or m==paint:
+            paving[(x,z)]=min(y,paving.get((x,z),y))
+        if m==edge or m==deck:
+            if geo1.has(x,y+1,z):
+                if not cf_mixed or cf_mode(x,z,y+1)=="BRIDGE":
+                    geo.set(x,y,z,deck)
+                footprint[(x,z)]=min(y,footprint.get((x,z),y))
+        if m=="minecraft:diamond_block":
+            geo.set(x,y-1,z,deck if not cf_mixed or cf_mode(x,z,y)=='BRIDGE' else edge)
+            # Carry the median station through to the post pass, even on bends.
+            for u,v,d in dirs:
+                if geo1.get(x+u,y,z+v)=="minecraft:emerald_block":
+                    station=z if u!=0 else x
+                    # A diagonal step can see the centre on two sides. Use the
+                    # road axis, not the last neighbour, to choose the station.
+                    if abs(x)>E-70 or abs(z)>E-70:
+                        station=x if abs(x)>abs(z) else z
+                    geo.set(x,y,z,"minecraft:lapis_block" if station%8==0 else "minecraft:lapis_ore")
+                    break
+    
+    # Mainline frames follow deck cross sections. Centre the supports on
+    # separate carriageways and skip stations where a ramp has peeled away.
+    frames=[]
+    for vertical in [False,True]:
+        extra=dx if vertical else dz
+        extent=E+(dz if vertical else dx)
+        for station in range(-extent,extent+1):
+            crossing=vertical and (station==0 or abs(station)==30+dz)
+            if vertical and not crossing and abs(station)<30+dz+pierspan//2:
+                continue
+            if not crossing and station%pierspan!=0 and abs(station)!=extent-3:
+                continue
+            if abs(station)>extent-3 and abs(station)!=extent-3:
+                continue
+            if abs(station)!=extent-3 and extent-3-abs(station)<pierspan//2:
+                continue
+            if vertical and not crossing and station!=0 and abs(station)<=25+dz:
+                continue
+            for sign in [-1,1]:
+                for offset in ([7] if vertical and station<158 else [9+extra//2]):
+                    x=sign*offset if vertical else station
+                    z=station if vertical else sign*offset
+                    if (x,z) in footprint:
+                        frames.append((x,z,1 if vertical else 0,0 if vertical else 1,4))
+    # Use points inside the road strip for curved spans. A spatial exclusion
+    # grid keeps adjacent frames apart independent of the curve heading.
+    near={}
+    for x,z,u,v,radius in frames:
+        near[(x,z)]=1
+    gap=max(10,pierspan-3)
+    for x,z in sorted(paving):
+        if abs(x)<=14 or abs(z)<=25+dz or (x+z)%2:
+            continue
+        if cf_mixed and cf_mode(x,z,paving[(x,z)])!="BRIDGE":
+            continue
+        countx=0
+        countz=0
+        for i in range(-5,6):
+            if (x+i,z) in paving:
+                countx+=1
+            if (x,z+i) in paving:
+                countz+=1
+        u=1 if countx<=countz else 0
+        v=1-u
+        if (x-3*u,z-3*v) not in paving or (x+3*u,z+3*v) not in paving:
+            continue
+        if (x,z) in near:
+            continue
+        frames.append((x,z,u,v,2))
+        for i in range(-gap,gap+1):
+            for j in range(-gap,gap+1):
+                if i*i+j*j<gap*gap:
+                    near[(x+i,z+j)]=1
+    for x,z,u,v,radius in frames:
+        h=footprint.get((x,z),-1)
+        if cf_mixed and cf_mode(x,z,h+1)!="BRIDGE":
+            continue
+        valid=True
+        for i in range(-radius-1,radius+2):
+            for j in [-1,0,1]:
+                a=x+i*u+j*v
+                b=z+i*v+j*u
+                if (a,b) not in footprint or abs(footprint[(a,b)]-h)>1:
+                    valid=False
+                h=min(h,footprint.get((a,b),h))
+        if not valid:
+            continue
+        for i in range(-radius-1,radius+2):
+            for j in [-1,0,1]:
+                a=x+i*u+j*v
+                b=z+i*v+j*u
+                geo.fill(a,h-1,b,a,footprint[(a,b)],b,deck)
+                leg=3 if u==1 and abs(x)==7 and z<158 else radius
+                if abs(abs(i)-leg)<=1:
+                    base=routes.fallback_y(-pierdepth)
+                    if terrain.has_data and terrain.loaded(a,b):
+                        actual=terrain.solid_y(a,b)
+                        if actual is not None:
+                            base=actual
+                    if piermin>0:
+                        base=min(base,h+1-piermin)
+                    if base<h-1:
+                        geo.fill(a,base,b,a,base+1,b,edge)
+                        # Through the median the shaft stays one block clear of
+                        # both fences. Only the footing and header span its width.
+                        middle=v==0 and z==0
+                        if (j==0 or (not middle and abs(i)==leg)) and base+2<h-1:
+                            geo.fill(a,base+2,b,a,h-2,b,deck)
+    # A painted span uses the same pier builder as the elevated asset.
+    # Build banks from their outer sill, following each local normal.
+    banks={}
+    if cf_mixed:
+        # Build one hollow shell from the full footprint. Each exposed
+        # edge, including the median and both ends, needs a return.
+        skin={}
+        slopes={}
+        bases={}
+        for x,z in footprint:
+            y=footprint[(x,z)]+1
+            if abs(x)<=14 and abs(z)<B:
+                continue
+            m=geo1.get(x,y,z)
+            rid,st,mode=cf_pick(x,z,y)
+            if mode=="AUTO" and (routes.value(rid,"embankment_depth",st,0.0)>0 or routes.value(rid,"embankment_slope",st,1.0)!=1):
+                mode="EMBANKMENT"
+            if mode=="RETAINED_TRENCH" and m=="minecraft:diamond_block":
+                g=routes.fallback_y(cutheight)
+                if terrain.has_data and terrain.loaded(x,z):
+                    t=terrain.solid_y(x,z)
+                    if t is not None:
+                        g=t
+                if g>y:
+                    geo.fill(x,y,z,x,g,z,edge)
+                    geo.set(x,g,z,deck)
+                continue
+            if mode not in ["EMBANKMENT","AT_GRADE","OPEN_CUTTING"]:
+                continue
+            ground=routes.fallback_y(-pierdepth if viaduct else 0)
+            if terrain.has_data and terrain.loaded(x,z):
+                actual=terrain.solid_y(x,z)
+                if actual is not None:
+                    ground=actual
+            if mode in ["AT_GRADE","OPEN_CUTTING"]:
+                bed=None
+                if terrain.has_data and terrain.loaded(x,z):
+                    bed=terrain.solid_y(x,z)
+                if bed is None:
+                    bed=-bankdepth if bankdepth>0 else min(-4,routes.fallback_y(0))
+                if bed>=y-1:
+                    continue
+                base=max(y-96,bed-1)
+            else:
+                base=routes.embankment_base(rid,st,y,ground)[0]
+            slope=max(0.5,min(4.0,routes.embankment_slope(rid,st)))
+            base=max(y-96,min(y-1,base,-bankdepth if bankdepth>0 and mode=="EMBANKMENT" else base))
+            skin[(x,z)]=y-1
+            bases[(x,z)]=base
+            slopes[(x,z)]=slope
+        # Propagate the exposed outline as complete rings, including the
+        # abutment under the next deck. Separate rays leave fins on bends.
+        front={}
+        for k in skin:
+            x,z=k
+            for u,v in around:
+                if (x+u,z+v) not in skin:
+                    front[k]=(skin[k]+1,bases[k],slopes[k])
+                    break
+        for i in range(1,385):
+            if not front:
+                break
+            nxt={}
+            for x,z in front:
+                start,base,slope=front[(x,z)]
+                H=max(base,start-int(math.ceil(i/slope)))
+                for u,v in around:
+                    X=x+u
+                    Z=z+v
+                    k=(X,Z)
+                    if k in skin or abs(X)>E+dx or abs(Z)>E+dz or (abs(X)<=14 and abs(Z)<B):
+                        continue
+                    level=H
+                    if k in footprint:
+                        if cf_mode(X,Z,footprint[k]+1) not in ["BRIDGE","AT_GRADE","AUTO"]:
+                            continue
+                        level=min(H,footprint[k]-1)
+                        if level<base:
+                            continue
+                    if level<=banks.get(k,-1000):
+                        continue
+                    banks[k]=level
+                    bases[k]=base
+                    if H>base:
+                        nxt[k]=(start,base,slope)
+            front=nxt
+        for k in banks:
+            skin[k]=banks[k]
+        for k in skin:
+            X,Z=k
+            H=skin[k]
+            lo=H-1 if k in banks else H
+            for u,v,d in dirs:
+                other=(X+u,Z+v)
+                lo=min(lo,skin.get(other,bases[k]-1))
+            if k in banks:
+                if geo.has(X,H,Z):
+                    continue
+                geo.fill(X,lo,Z,X,H-1,Z,edge)
+                geo.set(X,H,Z,dirt)
+                geo.add_to_group("Earthworks/dirt",X,H,Z)
+            elif lo<H:
+                geo.fill(X,lo,Z,X,H,Z,edge)
+if not viaduct:
+    # Grow a one-to-one shell from elevated verges only.
+    # Supports painted BRIDGE replacing EMBANKMENT locally, and lakebed/fixed-world-Y base extension.
+    occupied={}
+    seeds={}
+    w=14
+    painted_bridge={}
+    has_paint=routes.has_paint
+    for x,y,z,m in geo1.blocks():
+        if not (abs(x)<=w and abs(z)<B and y>=8):
+            occupied[(x,z)]=1
+            if m=="minecraft:diamond_block" and (y>0 or bankdepth>0 or terrain.has_data):
+                if cf_mixed and cf_mode(x,z,y)!="AUTO":
+                    painted_bridge[(x,z)]=y
+                else:
+                    seeds[(x,z)]=y
+    for x in range(-w,w+1):
+        for s in [-1,1]:
+            if cf_mixed and cf_mode(x,s*B,10) in ["BRIDGE","LOW_TUNNEL","DEEP_TUNNEL"]:
+                continue
+            seeds[(x,s*B)]=8
+            geo.set(x,8,s*B,deck)
+            geo.set(x,8,s*(B-1),deck)
+    for h in range(10,-max(bankdepth,48 if terrain.has_data else 0),-1):
+        newrow={}
+        for key in seeds:
+            if seeds[key]==h:
+                x,z=key
+                for u,v in around:
+                    k=(x+u,z+v)
+                    if k not in occupied and k not in seeds and k not in painted_bridge:
+                        if abs(x+u)<=w and abs(z+v)<B and h-1>abs(z+v)-B+8:
+                            continue
+                        if cf_mixed and cf_mode(x+u,z+v,h-1) not in ["AUTO","EMBANKMENT","AT_GRADE","OPEN_CUTTING"]:
+                            painted_bridge[k]=h-1
+                            continue
+                        if h<=0:
+                            if abs(x+u)<=w and abs(z+v)<B:
+                                continue
+                            toe=-bankdepth
+                            if terrain.has_data and terrain.loaded(x+u,z+v):
+                                bed=terrain.solid_y(x+u,z+v)
+                                if bed is not None:
+                                    toe=min(toe,bed)
+                            if h<=toe:
+                                continue
+                        newrow[k]=h-1
+        for k in newrow:
+            seeds[k]=h-1
+            x,z=k
+            geo.set(x,h-1,z,dirt)
+            geo.set(x,h-2,z,edge)
+            geo.add_to_group("Earthworks/dirt",x,h-1,z)
+    for z in range(1-B,B):
+        for s in [-1,1]:
+            geo.set(s,8,z,deck)
+            geo.set(s*(w-1),8,z,deck)
+            m="east" if s<0 else "west"
+            if abs(z)!=B-1:
+                geo.set(s*w,8,z,"minecraft:cobblestone_stairs[facing="+m+",half=top,shape=straight]")
+    for z in [-30-dz,0,30+dz]:
+        for s in [-1,1]:
+            for c in [7]:
+                if cf_mixed and cf_mode(s*c,z,10)!="AUTO":
+                    continue
+                for i in range(-5,6):
+                    x=s*(c+i)
+                    geo.fill(x,8,z-1,x,8,z+1,deck)
+                    if 2<=abs(i)<=4:
+                        pier_base=1
+                        if terrain.has_data and terrain.loaded(x,z):
+                            sy=terrain.solid_y(x,z)
+                            if sy is not None and sy<1:
+                                pier_base=sy
+                        if piermin>0:
+                            pier_base=min(pier_base,10-piermin)
+                        geo.fill(x,pier_base,z-1,x,1,z+1,edge)
+                        if z!=0:
+                            geo.fill(x,min(-1,pier_base),z-1,x,0,z+1,edge)
+                        for j in [-1,0,1]:
+                            if abs(i)==3 or j==0:
+                                geo.fill(x,2,z+j,x,7,z+j,deck)
+    # Continuous stepped abutments under the last eight deck stations.
+    for sign in [-1,1]:
+        for x in range(-w,w+1):
+            if cf_mode(x,sign*(B+1),10)=="BRIDGE":
+                continue
+            for rise in range(9):
+                z=sign*(B-8+rise)
+                if geo.has(x,rise,z):
+                    continue
+                geo.set(x,rise,z,dirt)
+                geo.set(x,rise-1,z,edge)
+                geo.add_to_group("Earthworks/dirt",x,rise,z)
+    
+>>>
+set bank lower=in_lower upper=in_upper viaduct=in_viaduct pierdepth=in_pierdepth pierspan=in_pierspan mergegap=in_mergegap cutheight=in_cutheight bankdepth=in_bankdepth piermin=in_piermin geometry=finish geometry2=join_A8
+barriers = python name="barriers"
+code barriers <<<
+# @param lower int "A8_Lanes" 2 2 4
+# @param upper int "A93_Lanes" 2 2 4
+# @param viaduct int "Elevated_Mode" 0 0 1
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=40+dz
+E=308
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+
+walls={}
+fences={}
+for x,y,z,m in geo1.blocks():
+    if m=="minecraft:gold_block":
+        walls[(x,y+1,z)]=1
+        geo.set(x,y,z,edge)
+        for u,v,d in dirs:
+            if geo1.get(x-u,y,z-v) in [paint,road]:
+                geo.set(x,y,z,"minecraft:stone_brick_stairs[facing="+d+",half=bottom,shape=straight]")
+                break
+    if m in ["minecraft:diamond_block","minecraft:lapis_block","minecraft:lapis_ore"]:
+        fences[(x,y,z)]=1
+# Remove only one-cell dead-end spurs backed by a three-way corner.
+for net in [walls,fences]:
+    for x,y,z in list(net):
+        if abs(x)<E+dx and abs(z)<E+dz:
+            links=[]
+            for u,v,d in dirs:
+                for dh in [0,-1,1]:
+                    if (x+u,y+dh,z+v) in net:
+                        links.append((x+u,y+dh,z+v))
+                        break
+            if len(links)==1:
+                X,Y,Z=links[0]
+                count=0
+                for u,v,d in dirs:
+                    for dh in [0,1,-1]:
+                        if (X+u,Y+dh,Z+v) in net:
+                            count+=1
+                            break
+                if count>=3:
+                    net.pop((x,y,z))
+                    if geo1.get(x,y,z) in ["minecraft:diamond_block","minecraft:lapis_block","minecraft:lapis_ore"]:
+                        geo.set(x,y,z,deck)
+                    else:
+                        geo.set(x,y-1,z,edge)
+for x,y,z in list(walls):
+    for u,v,d in dirs:
+        if (x+u,y+1,z+v) in walls:
+            walls[(x,y+1,z)]=1
+for x,y,z in walls:
+    sides=[]
+    for u,v,d in dirs:
+        if (x+u,y,z+v) in walls:
+            sides.append(d+"=low")
+    up="true"
+    if sides==["east=low","west=low"] or sides==["south=low","north=low"]:
+        up="false"
+    sides.append("up="+up)
+    geo.set(x,y,z,"minecraft:stone_brick_wall["+",".join(sides)+"]")
+taken={}
+for x,y,z in sorted(fences):
+    sides=[]
+    for u,v,d in dirs:
+        for j in [0,-1,1,2,-2]:
+            if (x+u,y+j,z+v) in fences:
+                if j==2:
+                    geo.set(x,y+3,z,deck)
+                sides.append(d+"=true")
+                break
+    geo.set(x,y,z,deck)
+    marker=geo1.get(x,y,z)
+    if marker=="minecraft:lapis_block" or (marker!="minecraft:lapis_ore" and (x,y,z) not in taken):
+        geo.fill(x,y+1,z,x,y+2,z,deck)
+        for i in range(-7,8):
+            for j in range(-7,8):
+                if i*i+j*j<57:
+                    for h in range(-2,3):
+                        taken[(x+i,y+h,z+j)]=1
+    else:
+        geo.fill(x,y+1,z,x,y+2,z,"minecraft:iron_bars["+",".join(sides)+"]")
+if viaduct or routes.has_paint:
+    stairs={}
+    full=False
+    reverse={"east":"west","west":"east","north":"south","south":"north"}
+    # Trim inside the existing deck envelope. Face the thick half inwards.
+    for x,y,z in fences:
+        best=0
+        inward=""
+        for u,v,d in dirs:
+            score=0
+            for i in [1,2,3,4]:
+                a=x+i*u
+                b=z+i*v
+                if geo1.has(a,y,b) or geo1.has(a,y-1,b):
+                    score+=1
+                if geo1.get(a,y,b) in [road,paint,"minecraft:gold_block"]:
+                    score+=2
+            if not geo1.has(x-u,y,z-v) and not geo1.has(x-u,y-1,z-v):
+                score+=4
+            if score>best:
+                best=score
+                inward=d
+        if inward!="" and geo.get(x,y-1,z)==deck:
+            stairs[(x,y-1,z)]=(inward,"top")
+    # At diagonal steps two consecutive inverted stairs can face the
+    # same way. Their lower quarters then leave a notch in the soffit.
+    # Give the outer stair a solid return inside the existing deck.
+    backing={}
+    for x,y,z in stairs:
+        for u,v,d in dirs:
+            if stairs[(x,y,z)][0]==d:
+                q=(x+u,y,z+v)
+                if q in stairs:
+                    backing[q]=True
+                elif geo.get(x+u,y,z+v) not in [deck,edge]:
+                    backing[(x,y,z)]=True
+    for x,y,z in backing:
+        stairs.pop((x,y,z))
+        geo.set(x,y,z,"minecraft:cobblestone")
+    # Resolve each row independently against the final neighbouring blocks.
+    for x,y,z in fences:
+        for dy in [1,2]:
+            m=geo.get(x,y+dy,z)
+            if m is None or "iron_bars" not in m:
+                continue
+            sides=[]
+            for u,v,d in dirs:
+                other=geo.get(x+u,y+dy,z+v)
+                if other==deck or (other is not None and "iron_bars" in other):
+                    sides.append(d+"=true")
+            if len(sides)>0:
+                geo.set(x,y+dy,z,"minecraft:iron_bars["+",".join(sides)+"]")
+            else:
+                geo.set(x,y+dy,z,deck)
+
+    left={"east":"north","north":"west","west":"south","south":"east"}
+    vector={"east":(1,0),"west":(-1,0),"north":(0,-1),"south":(0,1)}
+    if not full:
+        # Include adjoining outdoor gutters in the same vanilla neighbour pass.
+        for x,y,z,m in geo.blocks():
+            if "stone_brick_stairs[" in m and (x,y,z) not in stairs:
+                stairs[(x,y,z)]=(m.split("facing=")[1].split(",")[0],"bottom")
+    for x,y,z in stairs:
+        d,half=stairs[(x,y,z)]
+        u,v=vector[d]
+        shape="straight"
+        for sign in [1,-1]:
+            other=stairs.get((x+sign*u,y,z+sign*v))
+            if other is None or other[1]!=half:
+                continue
+            turn=other[0]
+            if turn==d or turn==reverse[d]:
+                continue
+            a,b=vector[turn]
+            if stairs.get((x-sign*a,y,z-sign*b))==(d,half):
+                continue
+            shape=("outer_" if sign==1 else "inner_")+("left" if turn==left[d] else "right")
+            break
+        material="stone_brick_stairs" if half=="bottom" else "cobblestone_stairs"
+        geo.set(x,y,z,"minecraft:"+material+"[facing="+d+",half="+half+",shape="+shape+"]")
+>>>
+set barriers lower=in_lower upper=in_upper viaduct=in_viaduct geometry=bank
+lights = python name="lights"
+code lights <<<
+# @param lower int "A8_Lanes" 2 2 4
+# @param upper int "A93_Lanes" 2 2 4
+# @param viaduct int "Elevated_Mode" 0 0 1
+# @param trench int "Trench" 1 0 1
+# @param cutheight int "Fallback_Surface_Y" 0 -2 64
+# @param earthworks int "Heavymatics" 1 0 1
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=40+dz
+E=308
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+
+# Edge and median lighting plus pads in hollow approach interiors.
+torch="minecraft:torch"
+for x,y,z,m in geo1.blocks():
+    if m==paint and not geo1.has(x,y+1,z):
+        border=False
+        for u,v,d in dirs:
+            block=geo1.get(x+u,y,z+v)
+            if block is not None and ("stairs" in block or block==deck):
+                border=True
+        axis=x if abs(x)>abs(z) else z
+        if abs(x)<=11 and abs(z)<=26+dz:
+            axis=z if y==10 else x
+        if axis%7==0 or (abs(axis)>=220 and axis%6==0) or (border and abs(x)>11 and abs(z)>26+dz and (x+z)%11==0):
+            geo.set(x,y+1,z,torch)
+    if m==dirt and not geo1.has(x,y+1,z) and ((x+3*z)%29==0 or (y>0 and (x+3*z)%17==0)):
+        geo.set(x,y+1,z,torch)
+    if not viaduct and not routes.has_paint and y>=1 and (m==edge or m==dirt or m==deck) and (x+3*z)%23==0 and not geo1.has(x,0,z) and not geo1.has(x,-1,z):
+        ground=routes.fallback_y(cutheight)
+        if terrain.has_data and terrain.loaded(x,z):
+            actual=terrain.solid_y(x,z)
+            if actual is not None:
+                ground=actual
+        if not earthworks or not trench or ground<0:
+            geo.set(x,-1,z,edge)
+            geo.set(x,0,z,torch)
+    if not viaduct and not routes.has_paint and m==deck and y>=2 and not geo1.has(x,y+1,z) and not geo1.has(x,y+2,z):
+        if (abs(x)>2 or (x==1 and z%9==0)) and geo1.get(x,y-1,z)==deck and geo1.get(x,y-2,z)==deck:
+            geo.set(x,y+1,z,torch)
+>>>
+set lights lower=in_lower upper=in_upper viaduct=in_viaduct trench=in_trench cutheight=in_cutheight earthworks=in_earthworks geometry=barriers
+preview = switch name="View"
+set preview index=in_draft in0=lights in1=join_A8
+earthwork_regions = python name="earthwork_regions"
+code earthwork_regions <<<
+# @param lower int "A8_Lanes" 2 2 4
+# @param upper int "A93_Lanes" 2 2 4
+# @param viaduct int "Elevated_Mode" 0 0 1
+# @param mergegap int "Tunnel_Merge_Distance" 16 0 48
+# @param deepdepth int "Deep_Tunnel_Depth" 25 11 64
+# @param tunneldepth int "Tunnel_Depth" 17 11 64
+# @param trench int "Trench" 1 0 1
+# @param bench int "Trench_Bench" 2 1 6
+# @param cutheight int "Fallback_Surface_Y" 0 -2 64
+# @param earthworks int "Heavymatics" 1 0 1
+# @param clearance int "Clearance" 7 1 7
+# @param canopy int "Tree_Clearance" 40 0 96
+# @param cutmin int "Minimum_Cut_Height" 0 0 48
+# @param draft int "Layout_Only" 0 0 1
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=40+dz
+E=308
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+routes.declare_channel("structure_mode","Structure Mode","ENUM",min=0.0,max=7.0,default=0.0,values=CF_MODES,blend="CONFIDENCE")
+routes.declare_channel("grade_offset","Grade Offset","NUMERIC_TARGET",units="blocks",min=-16.0,max=16.0,default=0.0,blend="ADD")
+routes.declare_channel("embankment_depth","Embankment Extra Depth","NUMERIC_TARGET",units="blocks",min=0.0,max=48.0,default=0.0,blend="REPLACE")
+routes.declare_channel("embankment_slope","Embankment Slope","SCALAR",units="H:V",min=0.5,max=4.0,default=1.0,blend="REPLACE")
+routes.declare_channel("portal_mask","Portal Mask","MASK",min=0.0,max=1.0,default=0.0,blend="MAX")
+# Resolve once per route metre, before generating median markers or solids.
+cf_cache={}
+def cf_raw(rid,s):
+    key=(rid,s)
+    if key not in cf_cache:
+        mode=routes.mode(rid,s,"AUTO")
+        if routes.value(rid,"portal_mask",s,0.0)>=0.5:
+            mode="OPEN_CUTTING"
+        cf_cache[key]=mode
+    return cf_cache[key]
+def cf_resolve(rid,s):
+    s=int(round(s))
+    mode=cf_raw(rid,s)
+    # Reserve the upper span including the two outer support frames.
+    if rid[:3]=="A99" and abs(s-E-dz)<=B+16 and mode in ["EMBANKMENT","AT_GRADE","RETAINED_TRENCH","OPEN_CUTTING"]:
+        return "BRIDGE" if viaduct else "AUTO"
+    if mode=="AUTO" and mergegap>0:
+        # Heal only small unassigned gaps between two painted bores.
+        ends=[]
+        for sign in [-1,1]:
+            for i in range(1,mergegap+1):
+                m=cf_raw(rid,s+i*sign)
+                if m!="AUTO":
+                    if m in ["LOW_TUNNEL","DEEP_TUNNEL"]:
+                        ends.append((i,m))
+                    break
+        if len(ends)==2 and ends[0][0]+ends[1][0]<=mergegap+1:
+            return ends[0][1] if ends[0][0]<=ends[1][0] else ends[1][1]
+    return mode
+# Sample the route once per station. Carry the label out to the verge
+# without letting the upper crossing steal the road below it.
+cf_index={}
+cf_profiles={}
+cf_stations={}
+cf_mixed=False
+if routes.has_paint:
+    for name in geo2.groups():
+        if name[:3]!="CF/":
+            continue
+        parts=name.split("/")
+        rid=parts[1]
+        st=int(parts[2])
+        mode=cf_resolve(rid,st)
+        if mode=="AUTO" and viaduct:
+            mode="BRIDGE"
+        cf_stations[(rid,st)]=mode
+        cf_profiles[name]=(rid,st,mode)
+        for x,y,z in geo2.group(name):
+            layer=1 if abs(x)<=14 and abs(z)<B and y>=6 else 0
+            if layer==1 and mode in ["EMBANKMENT","OPEN_CUTTING","RETAINED_TRENCH","AT_GRADE"]:
+                protected=name+"/crossing"
+                cf_profiles[protected]=(rid,st,"BRIDGE" if viaduct else "AUTO")
+                cf_index[(x,z,layer)]=(protected,y)
+                continue
+            key=(x,z,layer)
+            if key not in cf_index or rid[:1]=="A":
+                cf_index[key]=(name,y)
+    cf_mixed=len(cf_index)>0
+    if not cf_mixed:
+        validation.error("paint_routes","Missing road station groups")
+    def cf_join():
+        # At a fork the centreline changes owner. Close short unpainted
+        # pockets between adjacent bore footprints and their verges.
+        joins={}
+        for x,z,layer in cf_index:
+            name,h=cf_index[(x,z,layer)]
+            rid,st,mode=cf_profiles[name]
+            if mode not in ["LOW_TUNNEL","DEEP_TUNNEL"]:
+                continue
+            for u,v in [(1,0),(0,1),(1,1),(1,-1)]:
+                gap=[]
+                for i in range(1,min(mergegap,16)+2):
+                    q=(x+i*u,z+i*v,layer)
+                    if q not in cf_index:
+                        break
+                    n,H=cf_index[q]
+                    R,S,M=cf_profiles[n]
+                    if abs(H-h)>2:
+                        break
+                    if M in ["LOW_TUNNEL","DEEP_TUNNEL"]:
+                        for j in range(len(gap)):
+                            t=gap[j]
+                            joins[t]=(name if 2*j<len(gap) else n,cf_index[t][1])
+                        break
+                    if cf_raw(R,S)!="AUTO":
+                        break
+                    gap.append(q)
+        for k in joins:
+            cf_index[k]=joins[k]
+    front=cf_index
+    for step in range(4):
+        nxt={}
+        for x,z,layer in front:
+            for u,v in around:
+                k=(x+u,z+v,layer)
+                if k not in cf_index and k not in nxt:
+                    nxt[k]=front[(x,z,layer)]
+        for k in nxt:
+            cf_index[k]=nxt[k]
+        front=nxt
+    # The fork sill can belong to a different route from its lanes.
+    # Heal its short gaps after the verge expansion as well.
+    if mergegap>0:
+        cf_join()
+def cf_key(x,z,y):
+    layer=1 if abs(x)<=14 and abs(z)<B and y>=6 else 0
+    return (x,z,layer)
+def cf_pick(x,z,y):
+    k=cf_key(x,z,y)
+    if k in cf_index:
+        return cf_profiles[cf_index[k][0]]
+    return ("",0,"BRIDGE" if viaduct else "AUTO")
+def cf_mode(x,z,y):
+    return cf_pick(x,z,y)[2]
+# Integer X runs, then coalesce identical runs across adjacent Z rows.
+# No terrain writes. Regions are linked to the instance transform in SceneOutput.
+if draft and (viaduct or cf_mixed):
+    geo.clear()
+    for x,y,z,m in geo1.blocks():
+        if m!="minecraft:emerald_block":
+            geo.set(x,y,z,deck if m=="minecraft:diamond_block" else m)
+if earthworks and not draft:
+    rows={}
+    floors={}
+    tops={}
+    for x,y,z,m in geo1.blocks():
+        col=(x,z)
+        if m!="minecraft:torch":
+            floors[col]=min(floors.get(col,y),y)
+        if m==road or m==paint:
+            tops[col]=max(tops.get(col,y),y)
+    # Before final material grouping only the actual bank skin carries this tag.
+    dam={}
+    for x,y,z in geo1.group("Earthworks/dirt"):
+        dam[(x,z)]=y
+    # A buried bank can share a column with a separate deck.
+    # Excavate from the road backing instead of the bottom of the fill.
+    for k in tops:
+        x,z=k
+        if k in dam:
+            dam.pop(k)
+        if abs(x)<=14 and abs(z)<=25+dz and geo1.get(x,0,z) in [road,paint]:
+            floors[k]=-1
+        else:
+            floors[k]=tops[k]-1
+    # Bundesstrasse low and deep cross sections, widened to the finished pavement.
+    # Respects painted structure_mode per route station and world-space fallback surface Y.
+    covered={}
+    under={}
+    portalCuts={}
+    apron={}
+    wing={}
+    jambs={}
+    deepJambs={}
+    full=False
+    eff_cut=routes.fallback_y(cutheight)
+    has_paint=routes.has_paint
+    if not draft and (terrain.has_data or eff_cut>=tunneldepth or has_paint):
+        w=14
+        r=25+dz
+        grades={}
+        deep={}
+        forced_open=False
+        for k in floors:
+            x,z=k
+            if k in dam and not (abs(x)<=w and abs(z)<B):
+                continue
+            h=10 if abs(x)<=w and abs(z)<=B else tops.get(k,floors[k]+1)
+            g=eff_cut
+            if terrain.has_data and terrain.loaded(x,z):
+                actual=terrain.solid_y(x,z)
+                if actual is not None:
+                    g=actual
+            pm=cf_mode(x,z,h) if has_paint else "AUTO"
+            if pm in ["AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH"]:
+                forced_open=True
+                continue
+            if pm=="LOW_TUNNEL":
+                grades[k]=h
+                deep[k]=False
+            elif pm=="DEEP_TUNNEL":
+                grades[k]=h
+                deep[k]=True
+            # Give the first ramp lift a cut-and-cover throat when the
+            # lower motorway is buried. Keep the mouth clear of the shared fork.
+            elif h==1 and abs(x)>w and abs(z)>=r and g>=tunneldepth and g-h<tunneldepth:
+                grades[k]=h
+                deep[k]=False
+            elif g-h>=tunneldepth:
+                grades[k]=h
+                deep[k]=g-h>=deepdepth
+        # Resolve cover separately at the two stacked road surfaces.
+        # An open upper carriageway may run over a completely enclosed lower one.
+        for x in range(-w,w+1):
+            for z in range(-r,r+1):
+                k=(x,z)
+                ground=eff_cut
+                if terrain.has_data and terrain.loaded(x,z):
+                    actual=terrain.solid_y(x,z)
+                    if actual is not None:
+                        ground=actual
+                pm=cf_mode(x,z,0) if has_paint else "AUTO"
+                if pm in ["LOW_TUNNEL","DEEP_TUNNEL"] or (pm=="AUTO" and ground>=tunneldepth):
+                    under[k]=pm=="DEEP_TUNNEL" or (pm=="AUTO" and ground>=deepdepth)
+        for k in under:
+            if tops.get(k,10)<9:
+                tops.pop(k)
+        full=not forced_open
+        for key in floors:
+            if key not in grades and key not in dam:
+                full=False
+                break
+        if len(grades)>0 or len(under)>0:
+            buried_crossing=len(under)==(2*w+1)*(2*r+1)
+            if buried_crossing and not full:
+                for x in range(-w,w+1):
+                    for z in range(1-B,B):
+                        if (x,z) not in grades:
+                            floors[(x,z)]=9
+                            if (x,z) in dam:
+                                dam.pop((x,z))
+            # Keep the original open-air asset only outside the roof footprint.
+            geo.clear()
+            for x,y,z,m in geo1.blocks():
+                if cf_mixed and (x,z) in grades and abs(x)<=w and abs(z)<=r and (x,z) not in under and y<8:
+                    geo.set(x,y,z,m)
+                    continue
+                if (x,z) not in grades and (x,z) in under and y<9:
+                    continue
+                if buried_crossing and abs(x)<=w and abs(z)<B and y<9:
+                    continue
+                if (x,z) not in grades and ((x,z) not in dam or not full):
+                    if buried_crossing and abs(x)<=w and abs(z)<B:
+                        if y==9:
+                            m=edge
+                        elif y==10 and m==deck and abs(x)<w:
+                            m=dirt
+                    geo.set(x,y,z,m)
+            slab="minecraft:smooth_stone_slab[type=top]"
+            reverse={"east":"west","west":"east","north":"south","south":"north"}
+            # Duplicate the collector median instead of taking width out of lanes.
+            # The two extra stations on each approach keep every existing curve sample.
+            source={}
+            stairs={}
+            for bottompass in [False,True]:
+                cells={}
+                lanes={}
+                gutters={}
+                shoulders={}
+                walls={}
+                modes=under if bottompass and not full else deep
+                for k in under if bottompass and not full else grades:
+                    x,z=k
+                    if bottompass and (abs(x)>w or abs(z)>r):
+                        continue
+                    h=0 if bottompass else grades[k]
+                    cells[k]=h
+                    X,Z=source.get(k,k)
+                    m=geo1.get(X,h,Z)
+                    if m==road or m==paint:
+                        lanes[k]=m
+                    if not bottompass:
+                        covered[k]=-100
+                # Infer the high side from all adjoining pavement, including bends.
+                for k in cells:
+                    if k in lanes:
+                        continue
+                    x,z=k
+                    h=cells[k]
+                    candidates=[]
+                    for u,v,d in dirs:
+                        p=(x-u,z-v)
+                        if p in lanes and abs(cells[p]-h)<=1:
+                            candidates.append(d)
+                    if len(candidates)>0:
+                        gutters[k]=candidates[0]
+                for k in cells:
+                    if k in lanes or k in gutters:
+                        continue
+                    x,z=k
+                    for u,v,d in dirs:
+                        p=(x-u,z-v)
+                        if p in gutters and abs(cells[p]-cells[k])<=1:
+                            shoulders[k]=d
+                            break
+                for k in cells:
+                    if k in lanes or k in gutters or k in shoulders:
+                        continue
+                    x,z=k
+                    for u,v in around:
+                        p=(x+u,z+v)
+                        if (p in shoulders or p in gutters) and abs(cells[p]-cells[k])<=1:
+                            walls[k]=True
+                            break
+                # Partial tunnels retain the original three-wide median at collectors.
+                if not full:
+                    for k in list(shoulders):
+                        x,z=k
+                        if ((x-1,z) in gutters and (x+1,z) in gutters) or ((x,z-1) in gutters and (x,z+1) in gutters):
+                            shoulders.pop(k)
+                            walls[k]=True
+                # Keep only walls joined to a longer run. A taper can leave
+                # two or three cells between gutters without a supporting wall.
+                visited={}
+                for seed in list(walls):
+                    if seed in visited:
+                        continue
+                    run=[seed]
+                    visited[seed]=True
+                    idx=0
+                    while idx<len(run):
+                        x,z=run[idx]
+                        idx=idx+1
+                        for u,v,d in dirs:
+                            p=(x+u,z+v)
+                            if p in walls and p not in visited and abs(cells[p]-cells[(x,z)])<=1:
+                                run.append(p)
+                                visited[p]=True
+                    if len(run)<5:
+                        for p in run:
+                            walls.pop(p)
+                            shoulders[p]="north"
+                # Find mouths from continuing pavement. A side verge or an assembly
+                # boundary is not a portal. Keep the two elevations disjoint.
+                mouth={}
+                if not full:
+                    front={}
+                    owners={}
+                    if cf_mixed:
+                        for x,z in cells:
+                            owners[(x,z)]=cf_pick(x,z,cells[(x,z)])[0]
+                    for k in lanes:
+                        x,z=k
+                        h=cells[k]
+                        for u,v,d in dirs:
+                            p=(x+u,z+v)
+                            if p in cells or (p in under and h<5) or (p in grades and bottompass):
+                                continue
+                            if p in tops and abs(tops[p]-h)<=1:
+                                if cf_mixed and owners[k]!=cf_pick(p[0],p[1],h)[0]:
+                                    continue
+                                front[k]=True
+                                mouth[k]=0
+                                # Carry the fascia across the gutters and jambs at the same station.
+                                for side in [-1,1]:
+                                    for i in range(1,5):
+                                        q=(x+i*v*side,z+i*u*side)
+                                        if q not in cells or cells[q]!=h or (q[0]+u,q[1]+v) in cells:
+                                            break
+                                        if cf_mixed and owners[q]!=owners[k]:
+                                            break
+                                        front[q]=True
+                                        mouth[q]=0
+                                break
+                    # Propagate along the actual bore, including curved outside corners.
+                    for step in range(1,17):
+                        if not front:
+                            break
+                        nxt={}
+                        for x,z in front:
+                            for u,v in around:
+                                p=(x+u,z+v)
+                                if p in cells and p not in mouth and abs(cells[p]-cells[(x,z)])<=1:
+                                    if cf_mixed and owners[p]!=owners[(x,z)]:
+                                        continue
+                                    mouth[p]=step
+                                    nxt[p]=True
+                        front=nxt
+                    # Trace the outside sill on the daylight side for paired tapered wings.
+                    front={}
+                    for k in mouth:
+                        if mouth[k]<=5 and k in walls:
+                            jambs[k]=cells[k]
+                            if modes[source.get(k,k)]:
+                                deepJambs[k]=cells[k]
+                            x,z=k
+                            for u,v in around:
+                                p=(x+u,z+v)
+                                if p not in grades and p not in under and p in floors and p not in dam and p not in tops and abs(floors[p]+1-cells[k])<=1:
+                                    front[p]=True
+                    for step in range(14):
+                        if not front:
+                            break
+                        nxt={}
+                        for x,z in front:
+                            k=(x,z)
+                            if step>=wing.get(k,100):
+                                continue
+                            wing[k]=step
+                            for u,v in around:
+                                p=(x+u,z+v)
+                                if p not in grades and p not in under and p in floors and p not in dam and p not in tops and abs(floors[p]-floors[k])<=1:
+                                    nxt[p]=True
+                        front=nxt
+                # Close narrow median slots between paired portal jambs.
+                for k in mouth:
+                    if mouth[k]<=4 and k not in lanes and k not in gutters and k not in shoulders:
+                        x,z=k
+                        if ((x-1,z) in walls and (x+1,z) in walls) or ((x,z-1) in walls and (x,z+1) in walls):
+                            walls[k]=True
+                # Cover narrow, unused slivers between adjacent linings.
+                if cf_mixed:
+                    for k in cells:
+                        if k in lanes or k in walls or k in gutters or k in shoulders:
+                            continue
+                        x,z=k
+                        for u,v in [(1,0),(0,1)]:
+                            if (x-u,z-v) in walls and (x+u,z+v) in walls:
+                                walls[k]=True
+                unused={}
+                for k in cells:
+                    if k not in lanes and k not in walls and k not in gutters and k not in shoulders:
+                        unused[k]=True
+                for k in list(unused):
+                    if k not in unused:
+                        continue
+                    pocket=[k]
+                    unused.pop(k)
+                    exposed=False
+                    for X,Z in pocket:
+                        for u,v,d in dirs:
+                            p=(X+u,Z+v)
+                            if p not in cells:
+                                exposed=True
+                            elif p in unused:
+                                unused.pop(p)
+                                pocket.append(p)
+                    if not exposed:
+                        for p in pocket:
+                            shoulders[p]="north"
+                # Measure from the lining, never the roadside markings. Where a
+                # wall stops the soffit rises smoothly into the shared chamber.
+                bands={}
+                faces={}
+                front=walls
+                for n in range(1,6):
+                    nxt={}
+                    for X,Z in front:
+                        for u,v,d in dirs:
+                            p=(X-u,Z-v)
+                            if p in cells and p not in walls and p not in bands and abs(cells[p]-cells[(X,Z)])<=1:
+                                if p in lanes or p in gutters or p in shoulders:
+                                    bands[p]=n
+                                    faces[p]=d
+                                    nxt[p]=True
+                    front=nxt
+                # Bridge diagonal pairs on the chamber side. At a wall nose
+                # this forms a continuous U instead of an isolated tip block.
+                for tier in [1,2,5]:
+                    elbows={}
+                    for x,z in cells:
+                        k=(x,z)
+                        if k in walls or (tier==1 and k in lanes):
+                            continue
+                        if bands.get(k,6)!=tier+1 and not (tier==2 and bands.get(k,6)==4):
+                            continue
+                        if k not in lanes and k not in shoulders and k not in gutters:
+                            continue
+                        adjacent=[]
+                        for u,v,d in dirs:
+                            p=(x+u,z+v)
+                            if bands.get(p,0)==tier and cells[p]==cells[k]:
+                                adjacent.append((d,faces[p]))
+                        if len(adjacent)==2 and adjacent[0][0]!=reverse[adjacent[1][0]]:
+                            a,b=adjacent[0]
+                            c,f=adjacent[1]
+                            if b==c or f==a:
+                                elbows[k]=a if b==c else c
+                    for k in elbows:
+                        bands[k]=tier
+                        faces[k]=elbows[k]
+                        if tier==1:
+                            x,z=k
+                            for u,v,d in dirs:
+                                p=(x-u,z-v)
+                                if bands.get(p,0)==3 and cells[p]==cells[k]:
+                                    bands[p]=2
+                                    faces[p]=d
+                daylight={}
+                # Monotone underside in half blocks. No full block projects
+                # below the thin edge of a stair. Keep the highest tier flat.
+                opening={}
+                for k in cells:
+                    if k in lanes or k in gutters or k in shoulders:
+                        rise=6
+                        if modes[source.get(k,k)]:
+                            n=bands.get(k,6)
+                            # A single spring line avoids a shelf at the collar seam.
+                            rise=4 if n==1 else 5 if n==2 else 6 if n<=4 else 7
+                            if k in lanes:
+                                rise=max(6,rise)
+                        opening[k]=cells[k]+rise
+                for k in cells:
+                    x,z=k
+                    h=cells[k]
+                    if k not in opening and k not in walls:
+                        # Step back native ground on the unused strip beside a jamb.
+                        if k in mouth and k not in under and mouth[k]<=12:
+                            apron[k]=h+min(8,1+mouth[k]//2)
+                        continue
+                    isdeep=modes[source.get(k,k)]
+                    roof=h+7
+                    if isdeep:
+                        roof=h+(5 if k in walls else 8 if bands.get(k,6)>=4 else 7)
+                        if k in opening:
+                            roof=opening[k]+1
+                        for u,v in around:
+                            p=(x+u,z+v)
+                            if p in opening and abs(cells[p]-h)<=2:
+                                roof=max(roof,opening[p]+1)
+                    if k in walls:
+                        geo.fill(x,h,z,x,roof,z,deck if isdeep else edge)
+                    else:
+                        if k in gutters:
+                            stairs[(x,h,z)]=(gutters[k],"bottom")
+                        else:
+                            geo.set(x,h,z,lanes.get(k,deck))
+                        if isdeep:
+                            spring=opening[k]
+                            n=bands.get(k,6)
+                            # Keep a full backing above every half-block. At bends
+                            # only place a stair with a real neighbour on its thick side.
+                            aligned=False
+                            if n in [1,2,5]:
+                                for u,v,d in dirs:
+                                    if d==faces[k]:
+                                        p=(x+u,z+v)
+                                        aligned=p in walls or (p in opening and opening[p]<spring)
+                            if aligned:
+                                stairs[(x,spring,z)]=(faces[k],"top")
+                            else:
+                                geo.set(x,spring,z,slab)
+                            geo.fill(x,spring+1,z,x,roof,z,deck)
+                        else:
+                            geo.set(x,roof,z,deck)
+                            if k in shoulders:
+                                geo.set(x,h+6,z,slab)
+                    # Bundesstrasse low 01/02: recessed stair soffit, projecting stone
+                    # headband and slab coping. The deep variant keeps the arched opening.
+                    if k in mouth and k not in under and not (abs(x)<=w and abs(z)<B):
+                        distance=mouth[k]
+                        # A skewed ramp needs extra return length to enclose the diagonal
+                        # steps of the opening. The straight headwall only needs two courses.
+                        skew=abs(x)>w and abs(z)>r
+                        if isdeep:
+                            # Cross the carriageway with a single crown. Only the jambs and
+                            # haunches project beyond this plane, never isolated roof strips.
+                            if cf_mixed:
+                                route,station,kind=cf_pick(x,z,h)
+                                if kind=="DEEP_TUNNEL":
+                                    for delta in range(1,18):
+                                        before=cf_stations.get((route,station-delta),kind)
+                                        after=cf_stations.get((route,station+delta),kind)
+                                        if before not in ["LOW_TUNNEL","DEEP_TUNNEL"] or after not in ["LOW_TUNNEL","DEEP_TUNNEL"]:
+                                            distance=delta-1
+                                            break
+                            band=0 if k in walls else bands.get(k,6)
+                            onset=0 if band==0 else 7 if band==1 and k not in lanes else 10 if band==2 and k not in lanes else 12
+                            if distance<onset:
+                                # Leave the approach clear all the way to daylight.
+                                for yy in range(h+1,roof+1):
+                                    if (x,yy,z) in stairs:
+                                        stairs.pop((x,yy,z))
+                                    geo.remove(x,yy,z)
+                                roof=h
+                                daylight[k]=True
+                            elif distance<=14:
+                                cap=h+min(8,1+distance//2)
+                                if k not in walls:
+                                    cap=max(cap,opening[k]+1)
+                                for yy in range(cap+1,roof+1):
+                                    geo.remove(x,yy,z)
+                                if cap>roof:
+                                    geo.fill(x,roof+1,z,x,cap,z,deck)
+                                roof=cap
+                                if distance%2==1 and distance<12:
+                                    geo.set(x,roof+1,z,"minecraft:smooth_stone_slab[type=bottom]")
+                                    roof=roof+1
+                        elif distance<=(3 if skew else 1):
+                            if k in walls:
+                                geo.fill(x,h+1,z,x,roof,z,deck)
+                                if distance>0:
+                                    geo.fill(x,h+1,z,x,h+3,z,edge)
+                            else:
+                                n=bands.get(k,6)
+                                if n==1:
+                                    stairs[(x,h+6,z)]=(faces[k],"top")
+                                elif n<=3:
+                                    geo.set(x,h+6,z,slab)
+                            cap=h+8
+                            if cap>roof:
+                                geo.fill(x,roof+1,z,x,cap,z,deck)
+                            roof=max(roof,cap)
+                            if distance==0:
+                                geo.set(x,roof+1,z,"minecraft:smooth_stone_slab[type=bottom]")
+                                roof=roof+1
+                        # The upper dig must start immediately above the final masonry.
+                        # Otherwise a native sandstone layer remains suspended in the opening.
+                        if distance<=(14 if isdeep else 2):
+                            apron[k]=roof
+                    # Native rock supports the deep floor. Retain the backing
+                    # beneath gravity-affected white concrete powder.
+                    base=h
+                    if not full or not isdeep or lanes.get(k)==paint:
+                        base=h-1
+                        geo.set(x,base,z,edge)
+                    if not bottompass or full:
+                        covered[k]=max(covered[k],roof)
+                    if full or bottompass:
+                        # Independent bores leave natural rock between the decks.
+                        for role,lo,hi in [("DIG",base,h),("CLEAR",h+1,roof)]:
+                            key=(role,lo,hi,z)
+                            if key not in rows:
+                                rows[key]=[]
+                            rows[key].append(x)
+    
+                    else:
+                        floors[k]=h-1
+                # A bend can quantise one station back across the rim. Seal
+                # enclosed notches with the same soffit and backing as the bore.
+                if not bottompass:
+                    for k in daylight:
+                        x,z=k
+                        h=cells[k]
+                        if k not in lanes and k not in gutters and k not in shoulders:
+                            continue
+                        sides=0
+                        for u,v,d in dirs:
+                            p=(x+u,z+v)
+                            if p in opening and p not in daylight and abs(cells[p]-h)<=1:
+                                sides=sides+1
+                        # A second covered run on the far side is a join, not a portal.
+                        if sides>=3 or (mergegap>0 and ((x-1,z) in opening and (x+1,z) in opening and (x-1,z) not in daylight and (x+1,z) not in daylight or (x,z-1) in opening and (x,z+1) in opening and (x,z-1) not in daylight and (x,z+1) not in daylight)):
+                            spring=opening[k]
+                            geo.set(x,spring,z,slab)
+                            geo.fill(x,spring+1,z,x,spring+2,z,deck)
+                            covered[k]=spring+2
+                            apron[k]=spring+2
+                # Standing torches on paint. Flood along the actual road surface,
+                # then fill isolated shadows at broad merges from the road itself.
+                light={}
+                front={}
+                for k in lanes:
+                    x,z=k
+                    if lanes[k]==paint and (x%9==0 or z%9==0):
+                        for u,v,d in dirs:
+                            if (x+u,z+v) in gutters and (x*v+z*u)%9==0:
+                                front[k]=True
+                                break
+                for k in front:
+                    x,z=k
+                    geo.set(x,cells[k]+1,z,"minecraft:torch")
+                    light[k]=14
+                for step in range(13):
+                    nxt={}
+                    for x,z in front:
+                        for u,v,d in dirs:
+                            p=(x+u,z+v)
+                            if p in lanes or p in shoulders or p in gutters:
+                                value=light[(x,z)]-1-abs(cells[(x,z)]-cells[p])
+                                if value>light.get(p,0):
+                                    light[p]=value
+                                    nxt[p]=True
+                    front=nxt
+                for candidates in [lanes,shoulders]:
+                    for k in sorted(candidates):
+                        if k in light:
+                            continue
+                        x,z=k
+                        if k in shoulders:
+                            for u,v in around:
+                                q=(x+u,z+v)
+                                if q in lanes and abs(cells[q]-cells[k])<=1:
+                                    k=q
+                                    x,z=q
+                                    break
+                        geo.set(x,cells[k]+1,z,"minecraft:torch")
+                        light[k]=14
+                        front={k:True}
+                        for step in range(13):
+                            nxt={}
+                            for X,Z in front:
+                                for u,v,d in dirs:
+                                    p=(X+u,Z+v)
+                                    if p in lanes or p in shoulders or p in gutters:
+                                        value=light[(X,Z)]-1-abs(cells[(X,Z)]-cells[p])
+                                        if value>light.get(p,0):
+                                            light[p]=value
+                                            nxt[p]=True
+                            front=nxt
+    
+            # Resolve vanilla stair shapes after both levels have been placed.
+            # Front perpendicular stair -> outer, rear -> inner, subject to
+            # the parallel-neighbor guard on the opposite side of the turn.
+            left={"east":"north","north":"west","west":"south","south":"east"}
+            vector={"east":(1,0),"west":(-1,0),"north":(0,-1),"south":(0,1)}
+            if not full:
+                # Include adjoining outdoor gutters in the same vanilla neighbour pass.
+                for x,y,z,m in geo.blocks():
+                    if "stone_brick_stairs[" in m and (x,y,z) not in stairs:
+                        stairs[(x,y,z)]=(m.split("facing=")[1].split(",")[0],"bottom")
+            for x,y,z in stairs:
+                d,half=stairs[(x,y,z)]
+                u,v=vector[d]
+                shape="straight"
+                for sign in [1,-1]:
+                    other=stairs.get((x+sign*u,y,z+sign*v))
+                    if other is None or other[1]!=half:
+                        continue
+                    turn=other[0]
+                    if turn==d or turn==reverse[d]:
+                        continue
+                    a,b=vector[turn]
+                    if stairs.get((x-sign*a,y,z-sign*b))==(d,half):
+                        continue
+                    shape=("outer_" if sign==1 else "inner_")+("left" if turn==left[d] else "right")
+                    break
+                material="stone_brick_stairs" if half=="bottom" else "cobblestone_stairs"
+                geo.set(x,y,z,"minecraft:"+material+"[facing="+d+",half="+half+",shape="+shape+"]")
+    cuts={}
+    openTop={}
+    # Use the fence sill as the footprint, never the driving surface.
+    sills={}
+    for k in wing:
+        x,z=k
+        y=floors[k]+1
+        backing=geo1.get(x,y-1,z)
+        if geo1.get(x,y,z)==deck and (backing==edge or (cf_mixed and (backing==deck or (backing is not None and "cobblestone_stairs" in backing)))):
+            block=geo1.get(x,y+1,z)
+            if block is not None and ("iron_bars" in block or block==deck):
+                sills[k]=y
+    # Connect the nearest end of each sill to a structural jamb across
+    # missing verge blocks. Use face neighbours and stay outside gutters.
+    parents={}
+    front={}
+    for k in jambs:
+        front[k]=k
+        parents[k]=k
+    links={}
+    for step in range(7):
+        nxt={}
+        for x,z in front:
+            origin=front[(x,z)]
+            for u,v,d in dirs:
+                p=(x+u,z+v)
+                if p in parents or p in covered or p in under or p in tops:
+                    continue
+                if p in sills:
+                    if abs(sills[p]-jambs[origin])<=2 and wing[p]<=5:
+                        closer=False
+                        for a,b in around:
+                            t=(p[0]+a,p[1]+b)
+                            if t in sills and wing[t]<wing[p]:
+                                closer=True
+                        if closer:
+                            continue
+                        q=(x,z)
+                        while q!=origin:
+                            links[q]=jambs[origin]
+                            q=parents[q]
+                    continue
+                if p not in wing and p not in dam and p in floors:
+                    continue
+                if p in floors and p not in dam:
+                    base=floors[p]+1
+                    if geo1.get(p[0],base+1,p[1]) not in [None,"minecraft:torch"]:
+                        continue
+                parents[p]=(x,z)
+                nxt[p]=origin
+        front=nxt
+    for k in [] if cf_mixed else links:
+        x,z=k
+        y=links[k]
+        if k in dam:
+            dam.pop(k)
+        floors[k]=min(y-1,floors.get(k,y-1))
+        geo.fill(x,floors[k],z,x,y,z,edge)
+        sills[k]=y
+        wing[k]=0
+    # Only grow wings from a face-connected jamb. On elevated roads
+    # follow the actual low bore edge instead of the remote fence line.
+    returns={}
+    def besideRoad(a,b,y):
+        for u,v,d in dirs:
+            if abs(tops.get((a+2*u,b+2*v),-100)-y)<=1 or abs(tops.get((a+u,b+v),-100)-y)<=1:
+                return True
+        return False
+    if cf_mixed:
+        sills={}
+        front={}
+        for k in jambs:
+            if k not in deepJambs and geo.get(k[0],jambs[k]+3,k[1]) in [deck,edge]:
+                front[k]=jambs[k]
+        for i in range(1,12):
+            nxt={}
+            for x,z in front:
+                h=front[(x,z)]
+                for u,v,d in dirs:
+                    q=(x+u,z+v)
+                    if q in sills or q in covered or q in under or q in tops or q in dam or q not in floors:
+                        continue
+                    a,b=q
+                    y=floors[q]+1
+                    if abs(y-h)>1 or not geo1.has(a,y,b):
+                        continue
+                    if not besideRoad(a,b,y):
+                        continue
+                    if geo1.get(a,y+1,b) is not None:
+                        continue
+                    sills[q]=y
+                    returns[q]=i
+                    nxt[q]=y
+            front=nxt
+    for k in sills:
+        x,z=k
+        y=sills[k]
+        height=max(3,8-wing.get(k,0)//2)
+        if k in links:
+            height=8
+        material=edge
+        if k in returns:
+            height=max(2,8-(returns[k]-1)//2)
+            material=deck
+        geo.fill(x,y+1,z,x,y+height-1,z,material)
+        geo.fill(x,y+height-1,z,x,y+height,z,deck)
+        geo.set(x,y+height+1,z,"minecraft:smooth_stone_slab[type=bottom]")
+        portalCuts[k]=y+height+1
+    for k in apron:
+        cuts[k]=apron[k]
+    if trench and not full:
+        # Seed the cut from the fence sill at actual road grade, never the bank toe.
+        front={}
+        eff_cut_t=routes.fallback_y(cutheight)
+        for x,y,z,m in geo1.blocks():
+            if (x,z) not in covered and (x,z) not in under and m==deck and geo1.get(x,y-1,z) in [edge,deck]:
+                if cf_mixed and cf_mode(x,z,y) not in ["AUTO","OPEN_CUTTING"]:
+                    continue
+                cap=geo1.get(x,y+1,z)
+                if cap is not None and ("iron_bars" in cap or cap==deck):
+                    front[(x,z)]=y
+        # A retaining wing holds terrain at coping height. Starting a
+        # second trench from the buried fence footing exposes its back.
+        for k in portalCuts:
+            front[k]=portalCuts[k]-1
+        # Propagate from the daylight apron and both edges of an open upper deck.
+        for k in apron:
+            front[k]=apron[k]
+        if under:
+            for sign in [-1,1]:
+                for z in range(1-B,B):
+                    k=(sign*(14),z)
+                    if k not in covered and floors.get(k,0)>=8:
+                        front[k]=10
+        # Allow a two-block landing after each eight lifts on deep cuts.
+        limit=64 if terrain.has_data else max(1,eff_cut_t,cutmin)
+        for step in range(1,limit+2*(limit//8)+bench+2):
+            if len(front)==0:
+                break
+            nxt={}
+            for col in front:
+                x,z=col
+                h=front[col]
+                if step>bench and (step-bench-1)%10<8:
+                    h=h+1
+                for u,v in around:
+                    X=x+u
+                    Z=z+v
+                    k=(X,Z)
+                    if k in under:
+                        continue
+                    if abs(X)>E+dx or abs(Z)>E+dz or h>=cuts.get(k,1000):
+                        continue
+                    # A suspended deck can have a lower road trench beneath it.
+                    if k not in covered and k in floors and k not in dam and not (not under and abs(X)<=14 and abs(Z)<B and floors[k]>=8):
+                        continue
+                    # Narrow vertical retaining walls when RETAINED_TRENCH is painted.
+                    if routes.has_paint and step>2 and cf_mode(X,Z,h)=="RETAINED_TRENCH":
+                        continue
+                    g=eff_cut_t
+                    if terrain.has_data and terrain.loaded(X,Z):
+                        actual=terrain.solid_y(X,Z)
+                        if actual is not None:
+                            g=actual
+                    # Carry a continuous grade over the lining, even over
+                    # unbuilt verge columns inside the tunnel footprint.
+                    level=max(h,covered.get(k,-100))
+                    g=max(g,cutmin)
+                    if level<g and level<cuts.get(k,1000):
+                        cuts[k]=level
+                        nxt[k]=level
+            front=nxt
+    # Explicit open cuts need daylight even without a captured terrain swath.
+    if not full and (not viaduct or cf_mixed):
+        rim={}
+        for k in floors:
+            x,z=k
+            y=tops.get(k,floors[k]+1)
+            mode=cf_mode(x,z,y)
+            crossing=abs(x)<=14 and abs(z)<B
+            if k in dam or k in covered or k in under:
+                continue
+            if not crossing and mode not in ["OPEN_CUTTING","AT_GRADE"] and k not in wing:
+                continue
+            top=y+max(16,cutmin,clearance)
+            if terrain.has_data and terrain.loaded(x,z):
+                actual=terrain.surface_y(x,z)
+                if actual is not None:
+                    top=max(actual,y+cutmin,y+clearance)
+            openTop[k]=top
+            for u,v in around:
+                if (x+u,z+v) not in floors or (x+u,z+v) in dam:
+                    rim[k]=y
+                    break
+        visited={}
+        for step in range(1,84+bench):
+            if not rim:
+                break
+            nxt={}
+            for x,z in rim:
+                h=rim[(x,z)]
+                if step>bench and (step-bench-1)%10<8:
+                    h+=1
+                for u,v in around:
+                    X=x+u
+                    Z=z+v
+                    k=(X,Z)
+                    if (k in floors and k not in dam) or k in covered or k in under or k in portalCuts or dam.get(k,-100)>h or h>=visited.get(k,1000):
+                        continue
+                    if cf_mode(X,Z,h) not in ["AUTO","OPEN_CUTTING","AT_GRADE","EMBANKMENT"]:
+                        continue
+                    top=openTop[(x,z)]
+                    if terrain.has_data and terrain.loaded(X,Z):
+                        actual=terrain.surface_y(X,Z)
+                        if actual is not None:
+                            top=max(actual,cutmin)
+                    if top<=h:
+                        continue
+                    visited[k]=h
+                    openTop[k]=top
+                    cuts[k]=min(h,cuts.get(k,1000))
+                    nxt[k]=h
+            rim=nxt
+    for k in cuts:
+        if k in covered:
+            x,z=k
+            surface=eff_cut
+            if terrain.has_data and terrain.loaded(x,z):
+                actual=terrain.solid_y(x,z)
+                if actual is not None:
+                    surface=actual
+            lo=covered[k]+1 if k in apron and covered[k]!=-100 else max(cuts[k],covered[k])+1
+            if k in apron:
+                surface=max(surface,lo+canopy)
+            if lo<=surface:
+                key=("DIG",lo,surface,z)
+                if key not in rows:
+                    rows[key]=[]
+                rows[key].append(x)
+        elif k not in dam:
+            floors[k]=cuts[k]+1
+    # The lower road needs continuous open bays, including between H-frame legs.
+    for x in range(-29-dx,30+dx):
+        for sign in [-1,1]:
+            for a in range(26+dz,B-7):
+                k=(x,sign*a)
+                if k not in covered and not under and not cf_mixed:
+                    floors[k]=min(1,floors.get(k,1))
+    # Flare the exposed end faces into the adjoining trench, one step per block.
+    if trench and not full and not under and not cf_mixed:
+        for sx in [-1,1]:
+            for sz in [-1,1]:
+                for i in range(1,9):
+                    for a in range(26+dz,B):
+                        k=(sx*(14+i),sz*a)
+                        h=i+max(0,a-B+8)
+                        if k in covered:
+                            continue
+                        if k in dam:
+                            cuts[k]=min(cuts.get(k,1000),h)
+                        elif k not in floors or k in cuts:
+                            floors[k]=min(floors.get(k,1000),h+1)
+    for col in [] if full else floors:
+        x,z=col
+        if covered.get(col,0)==-100:
+            continue
+        bottom=floors[col]
+        if col in dam and col not in covered:
+            # A buried batter is not a wall. Remove only native terrain above
+            # the higher of the bank skin and the incoming road cut.
+            if abs(z)<B and abs(x)<=14:
+                bottom=dam[col]
+            elif col in cuts:
+                bottom=max(dam[col],cuts[col]+1)
+            else:
+                continue
+        ground=routes.fallback_y(cutheight)
+        if terrain.has_data and terrain.loaded(x,z):
+            actual=terrain.surface_y(x,z)
+            if actual is not None:
+                ground=actual
+        # Dig through the bank and verge footprint. No blanket cuts in loop interiors.
+        if col in covered:
+            ground=covered[col]
+        if col in portalCuts:
+            ground=max(ground,portalCuts[col])
+        if col not in covered and abs(x)<=14 and 25+dz<abs(z)<B:
+            bottom=max(0,abs(z)-B+8)
+            ground=max(ground,10+canopy)
+        if col not in covered and (col not in dam or col in cuts or col in portalCuts):
+            ground=max(ground,tops.get(col,bottom)+canopy)
+        ground=max(ground,openTop.get(col,ground))
+        if col not in covered and col not in dam and col not in portalCuts:
+            if col not in cuts:
+                ground=max(ground,bottom+1+clearance,bottom+1+cutmin)
+            elif cutmin>0:
+                ground=max(ground,cutmin)
+        top=tops.get(col,ground)
+        if bottom<=min(top,ground):
+            key=("DIG",bottom,min(top,ground),z)
+            if key not in rows:
+                rows[key]=[]
+            rows[key].append(x)
+        if col in tops and (col not in covered or ground>top):
+            key=("CLEAR",top+1,ground if col in covered else max(top+clearance,ground),z)
+            if key not in rows:
+                rows[key]=[]
+            rows[key].append(x)
+    spans={}
+    for key in sorted(rows):
+        role,lo,hi,z=key
+        xs=sorted(rows[key])
+        start=xs[0]
+        last=start
+        for x in xs+[xs[-1]+2]:
+            if x>last+1:
+                k=(role,lo,hi,start,last)
+                if k in spans:
+                    first,end=spans[k]
+                    if end+1==z:
+                        spans[k]=(first,z)
+                    else:
+                        geo.role_box(start,lo,first,last,hi,end,role,"Earthworks/"+role)
+                        spans[k]=(z,z)
+                else:
+                    spans[k]=(z,z)
+                start=x
+            last=x
+    for k in spans:
+        role,lo,hi,start,last=k
+        first,end=spans[k]
+        geo.role_box(start,lo,first,last,hi,end,role,"Earthworks/"+role)
+>>>
+set earthwork_regions lower=in_lower upper=in_upper viaduct=in_viaduct mergegap=in_mergegap deepdepth=in_deepdepth tunneldepth=in_tunneldepth trench=in_trench bench=in_bench cutheight=in_cutheight earthworks=in_earthworks clearance=in_clearance canopy=in_canopy cutmin=in_cutmin geometry=preview draft=in_draft geometry2=join_A8
+groups = python name="groups"
+code groups <<<
+# @param lower int "A8_Lanes" 2 2 4
+# @param upper int "A93_Lanes" 2 2 4
+# @param railturn int "Railing_Quarter_Turns" 0 0 3
+import math
+dx=(upper-2)*4
+dz=(lower-2)*4
+B=40+dz
+E=308
+road="minecraft:basalt[axis=y]"
+paint="minecraft:white_concrete_powder"
+edge="minecraft:stone_bricks"
+dirt="minecraft:dirt"
+deck="minecraft:smooth_stone"
+dirs=[(1,0,"east"),(-1,0,"west"),(0,1,"south"),(0,-1,"north")]
+around=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]
+CF_MODES=["AUTO","AT_GRADE","EMBANKMENT","BRIDGE","OPEN_CUTTING","RETAINED_TRENCH","LOW_TUNNEL","DEEP_TUNNEL"]
+
+# Resolve the final visible neighbours after trimming, tunnel and portal passes.
+geo.clear()
+cardinal=["east","south","west","north"]
+for x,y,z,m in geo1.blocks():
+    wall=m[:26]=="minecraft:stone_brick_wall"
+    if wall or m[:19]=="minecraft:iron_bars":
+        sides=[]
+        links=[]
+        for u,v,d in dirs:
+            neighbour=geo1.get(x+u,y,z+v)
+            connected=False
+            if neighbour is not None:
+                if wall:
+                    connected=neighbour[:26]=="minecraft:stone_brick_wall" or neighbour==edge
+                else:
+                    connected=neighbour[:19]=="minecraft:iron_bars" or neighbour==deck
+            links.append(connected)
+            face=cardinal[(cardinal.index(d)+railturn)%4]
+            if wall:
+                sides.append(face+("=low" if connected else "=none"))
+            else:
+                sides.append(face+("=true" if connected else "=false"))
+        if wall:
+            straight=links==[True,True,False,False] or links==[False,False,True,True]
+            sides.append("up=false" if straight else "up=true")
+        m=("minecraft:stone_brick_wall[" if wall else "minecraft:iron_bars[")+",".join(sides)+"]"
+    geo.set(x,y,z,m)
+
+torch="minecraft:torch"
+# Each block has exactly one component path. Preserve directional states.
+paths={}
+for x,y,z,m in geo.blocks():
+    if m not in paths:
+        kind=m.split("[")[0].split(":")[-1]
+        category="Structure"
+        if m==road or m==paint:
+            category="Roadway"
+        elif m==dirt or m==edge:
+            category="Earthworks"
+        elif kind in ["iron_bars","stone_brick_wall","stone_brick_stairs"]:
+            category="Barriers"
+        elif m==torch or kind=="wall_torch":
+            category="Lighting"
+        paths[m]=category+"/"+kind
+    geo.add_to_group(paths[m],x,y,z)
+>>>
+set groups lower=in_lower upper=in_upper railturn=in_railturn geometry=earthwork_regions
+output groups
+arrange
+leave
+connect top_lower -> hda.A8_Lanes
+connect top_upper -> hda.A93_Lanes
+connect top_viaduct -> hda.Elevated_Mode
+connect top_pierdepth -> hda.Pier_Depth
+connect top_pierspan -> hda.Pier_Spacing
+connect top_mergegap -> hda.Tunnel_Merge_Distance
+connect top_deepdepth -> hda.Deep_Tunnel_Depth
+connect top_tunneldepth -> hda.Tunnel_Depth
+connect top_trench -> hda.Trench
+connect top_bench -> hda.Trench_Bench
+connect top_cutheight -> hda.Fallback_Surface_Y
+connect top_earthworks -> hda.Heavymatics
+connect top_clearance -> hda.Clearance
+connect top_canopy -> hda.Tree_Clearance
+connect top_railturn -> hda.Railing_Quarter_Turns
+connect top_bankdepth -> hda.Embankment_Depth
+connect top_piermin -> hda.Minimum_Pier_Depth
+connect top_cutmin -> hda.Minimum_Cut_Height
+connect top_loopfork -> hda.Loop_A8_Join
+connect top_westfork -> hda.West_A8_Join
+connect top_southfork -> hda.South_A8_Join
+connect top_eastfork -> hda.East_A8_Join
+connect top_draft -> hda.Layout_Only
+connect top_A8 -> hda.A8
+connect top_A93 -> hda.A93
+connect top_Loop -> hda.Loop
+connect top_West -> hda.West
+connect top_South -> hda.South
+connect top_East -> hda.East
+output hda
+display hda
+arrange
