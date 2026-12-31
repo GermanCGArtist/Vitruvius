@@ -1,0 +1,4 @@
+548 14 431 Compound({'z': Int(0), 'x': Int(0), 'y': Int(0)})
+['air', 'stone_bricks', 'dirt', 'smooth_stone', 'stone_brick_stairs', 'stone_brick_wall', 'basalt', 'white_concrete_powder', 'stone_brick_stairs', 'stone_brick_wall', 'stone_brick_wall', 'stone_brick_wall', 'stone_brick_wall', 'stone_brick_wall', 'stone_brick_wall', 'stone_brick_wall', 'stone_brick_wall', 'stone_brick_wall', 'stone_brick_stairs', 'stone_brick_wall', 'stone_brick_stairs', 'stone_brick_wall', 'stone_brick_wall', 'iron_bars', 'stone_brick_wall', 'cobblestone_stairs', 'cobblestone_stairs', 'torch', 'stone_brick_wall', 'iron_bars', 'iron_bars', 'iron_bars', 'iron_bars', 'iron_bars']
+differences 0
+Live Minecraft cache matches all 158836 blocks and air. Ramp groups total 4121 blocks.

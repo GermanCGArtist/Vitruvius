@@ -1,0 +1,21 @@
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_roadway_hda.vgs (141 lines)
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_trench_hda.vgs (126 lines)
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_tunnel_hda.vgs (101 lines)
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_bridge_hda.vgs (132 lines)
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_overfly_hda.vgs (148 lines)
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_ramp_hda.vgs (125 lines)
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_alignment_hda.vgs (291 lines)
+158836 Counter({'A8': 57396, 'Banks': 41523, 'A93': 16370, 'West': 11145, 'Loop': 9276, 'South': 7940, 'East': 7940, 'Flyover': 7246})
+Matched 158836 blocks across all eight components
+Loop 427 stations 0 blocked []
+West 466 stations 0 blocked []
+South 205 stations 0 blocked []
+East 205 stations 0 blocked []
+15 curve passed
+45 curve passed
+90 curve passed
+180 curve passed
+S curve passed
+A93 lanes, guardrail neighbors, seven-block clearance and 1:1 bank toes passed
+Checked 3255 perimeter and outer span panels. Only the six motorway boundary ends are open.
+Verified unit rise and run on 2984 exposed bank columns

@@ -1,0 +1,94 @@
+# The A93 continues straight across the A8. Only the two direct ramps
+# peel away from the outer lanes. Dimensions are in local blocks.
+X0,X1,FORK,END=-292,255,158,308
+tapers=[(-1,-172,-1),(-1,-55,1),(1,-143,-1),(1,143,1)]
+palette.update(rail='stone_brick_wall',edge='stone_bricks',light='torch',post='smooth_stone')
+for face in ('north','south','west','east'):
+    palette['curb_'+face]='stone_brick_stairs[facing='+face+',half=bottom,shape=straight]'
+    palette['lip_'+face]='cobblestone_stairs[facing='+face+',half=top,shape=straight]'
+for axis,sides in [('x','east=true,west=true'),('z','north=true,south=true')]:
+    palette['bars_'+axis]='iron_bars['+sides+']'
+
+def main():
+    for part,lo,hi in [('A8',X0,X1),('A93',FORK,END)]:
+        for i in range(lo,hi+1):
+            for j in range(width_for('AT_GRADE')):
+                d=j-25
+                x,z=(i,d) if part=='A8' else (-d,i)
+                kind=classify_column(j,50,'AT_GRADE')[0]
+                m={'curb':'edge','edge':'stripe','dash':'stripe' if i%8<4 else 'road','verge':'earth','fence':'post'}.get(kind,'road')
+                r=abs(d)
+                if part=='A8':
+                    for sign,start,step in tapers:
+                        s=(i-start)*step
+                        if -41<=s<=90 and d*sign>=12:
+                            w=16+round(6*min(1,(90-s)/32,(41+s)/21))
+                            m='earth' if r>w else 'edge' if r==w else 'stripe' if r==w-1 or (r==12 and (s<0 or i%8<4)) else 'road'
+                            if s<0 and 14<=r<w-1 and (r==14 or (i+sign*d)%6<2):m='stripe'
+                    # Keep fence ends and concrete supports outside the ramps.
+                    if m=='post' and (abs(i)<13 or any(sign*d>0 and -65<=(i-start)*step<=92 for sign,start,step in tapers)):m='earth'
+                elif i<FORK+60 and r<=20:
+                    q=(i-FORK)/60
+                    mid=round(10-2*q)
+                    inner=round(1+2*q)
+                    outer=round(19-3*q)
+                    m='earth' if r<inner or r>outer else 'road'
+                    if r in (inner,outer):m='edge'
+                    elif r in (inner+1,round(18-6*q)) or (r==mid and i%8<4):m='stripe'
+                    if r==20 and i>=FORK+32:m='post'
+                surface(part,x,z,0,m)
+                if m=='post':
+                    for y in (1,2):put(part,x,y,z,'post' if i%8==0 else 'bars_'+('x' if part=='A8' else 'z'))
+main()
+paths={
+'Loop':[(-55,-18),(-114,-18),(-116,-102),(-55,-102),(-26,-102),(-5,-81),(-5,-51),(-5,9),(-5,98),(-5,FORK-1)],
+'West':[(-172,-18),(-131,-18),(-125,-114),(-55,-114),(-18,-114),(5,-88),(5,-51),(5,9),(5,98),(5,FORK-1)],
+'South':[(-143,18),(-70,18),(-15,76),(-15,FORK-1)],
+'East':[(143,18),(70,18),(15,76),(15,FORK-1)]}
+def ramp(name,path):
+    elevated=name in ('Loop','West')
+    frames,pixels=sweep(cubic(path),5)
+    cross=min(range(len(frames)),key=lambda i:abs(frames[i][2]))
+    heights=[max(0,10-max(0,abs(i-cross)-50)//10) if elevated else 0 for i in range(len(frames))]
+    routes[name]=[(round(x),heights[i],round(z)) for i,(x,y,z,dx,dz) in enumerate(frames)]
+    for (x,z),(_,i,d) in pixels.items():
+        y=heights[i]
+        deck=elevated and abs(i-cross)<=49
+        part='Flyover' if deck else name
+        if abs(d)>4:continue
+        if not deck:
+            for yy in range(-1,4):cells.pop((x,yy,z),None)
+            for yy in range(-1,y-1):
+                put('Banks',x,yy,z,'deck' if abs(i-cross)==50 else 'earth')
+        m='edge' if abs(d)==4 else 'stripe' if abs(d)==3 else 'road'
+        if i<55 and abs(d)==4 and abs(z)<21:m='stripe'
+        if i<55 and abs(z)<17 and abs(d)==4:m='road'
+        surface(part,x,z,y,m,deck)
+        if deck:
+            if abs(d)<=3:put(part,x,8,z,'deck')
+            if abs(d)==3 and z%4==0:put(part,x,11,z,'light')
+            if abs(x)==9:
+                side=1 if x>0 else -1
+                put(part,x+side,10,z,'deck')
+                put(part,x+side,9,z,'lip_'+('west' if x>0 else 'east'))
+            if abs(d)==2:put(part,x,7,z,'deck')
+            if abs(z)==48:put(part,x,7,z,'deck')
+for name,path in paths.items():ramp(name,path)
+
+# Build one continuous fill envelope beneath both ramps. A 1:3.5
+# side slope meets a 1:3 toe under the extended spans, clear of the A8.
+heightmap={}
+for name in ('Loop','West'):
+    for x,y,z in routes[name]:
+        if not y or abs(z)<45:continue
+        for dx in range(-38,39):
+            for dz in range(-38,39):
+                u,v=x+dx,z+dz
+                if abs(v)<=25 or v>=FORK:continue
+                h=min(y-1,int(y-(math.hypot(dx,dz)-4)/3.5),(abs(v)-26)//3)
+                if h>=0:heightmap[u,v]=max(h,heightmap.get((u,v),-1))
+for (x,z),h in heightmap.items():
+    if (x,0,z) in cells:continue
+    if abs(z)<50 and abs(x)<=11:h=min(h,6)
+    for yy in range(-1,h+1):
+        if (x,yy,z) not in cells:put('Banks',x,yy,z,'grass' if yy==h else 'earth')

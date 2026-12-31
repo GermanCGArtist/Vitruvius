@@ -1,0 +1,2 @@
+1436 torches, 100655 surface and cavity positions checked, minimum light 1
+201298 Counter({'A94': 58372, 'A99': 48066, 'Direct': 36934, 'Loops': 24904, 'Banks': 19942, 'Flyover': 13080})

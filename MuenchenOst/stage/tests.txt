@@ -1,0 +1,4 @@
+Component match 201298
+Collectors and both bridge bearings passed
+iron_bars 0 []
+stone_brick_wall 0 []

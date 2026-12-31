@@ -1,0 +1,35 @@
+# Spread the raised roadbed into stepped dirt terraces. Reserve the complete
+# lower ramp corridor, including its verge, before adding any fill.
+steps=[(1,0),(-1,0),(0,1),(0,-1)]
+around=steps+[(1,1),(1,-1),(-1,1),(-1,-1)]
+def distances(seeds,limit):
+    result={k:0 for k in seeds}
+    queue=collections.deque(result)
+    while queue:
+        x,z=queue.popleft()
+        d=result[x,z]+1
+        if d<=limit:
+            for dx,dz in around:
+                k=x+dx,z+dz
+                if k not in result:
+                    result[k]=d
+                    queue.append(k)
+    return result
+clearance=distances([(x,z) for (x,y,z),(p,m) in cells.items() if p in ('South','East') and y==0],29)
+heightmap={}
+for name in ('Loop','West'):
+    for x,y,z in routes[name]:
+        if not y or abs(z)<48:continue
+        reach=8+y*2
+        for dx in range(-reach,reach+1):
+            for dz in range(-reach,reach+1):
+                u,v=x+dx,z+dz
+                if abs(v)<=25 or v>=FORK:continue
+                dist=math.hypot(dx,dz)
+                h=min(y-1,math.floor(y-1-max(0,dist-8)/2),(abs(v)-26)//3,(clearance.get((u,v),30)-5)//2)
+                if h>=0:heightmap[u,v]=max(h,heightmap.get((u,v),-1))
+for (x,z),h in heightmap.items():
+    if (x,0,z) in cells:continue
+    if abs(z)<50 and abs(x)<=12:h=min(h,7)
+    for yy in range(-1,h+1):
+        if (x,yy,z) not in cells:put('Banks',x,yy,z,'earth')

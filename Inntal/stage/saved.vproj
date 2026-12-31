@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "id": "9b009b93-e9f2-47b6-bc3e-edb5597c8a76",
+  "name": "Inntal validation",
+  "world": "sp:New World",
+  "dim": "minecraft:overworld",
+  "origin": [-414, 108, -423],
+  "sync": "local",
+  "hidden": false,
+  "nodes": [
+    {
+      "id": "a0f5f804-df2f-42fb-b0cb-7e7c9df6666f",
+      "type": "assembly",
+      "name": "Inntal",
+      "hidden": false,
+      "transform": {
+        "pos": [-414, 108, -690],
+        "rot": 0,
+        "mirror": "none"
+      },
+      "front": 1,
+      "mods": [],
+      "source": {
+        "type": "link",
+        "path": "Inntal.lasm"
+      }
+    },
+    {
+      "id": "37ee7bad-e26a-472e-9412-fbde16c9e9ca",
+      "type": "assembly",
+      "name": "QA_curve",
+      "hidden": false,
+      "transform": {
+        "pos": [-360, 108, -450],
+        "rot": 0,
+        "mirror": "none"
+      },
+      "front": 1,
+      "mods": [],
+      "source": {
+        "type": "link",
+        "path": "QA_curve.lasm"
+      }
+    }
+  ]
+}

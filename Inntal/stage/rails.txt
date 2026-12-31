@@ -1,0 +1,26 @@
+# Connect voxel stair steps in the guardrails on the outside of each bend.
+directions=[(1,0,'east'),(-1,0,'west'),(0,1,'south'),(0,-1,'north')]
+rails={(x,z):(y,p) for (x,y,z),(p,m) in cells.items() if m=='rail'}
+for (x,z),(y,p) in list(rails.items()):
+    for dz in (-1,1):
+        if (x+1,z+dz) not in rails or (x+1,z) in rails or (x,z+dz) in rails:continue
+        for u,v in [(x+1,z),(x,z+dz)]:
+            if cells.get((u,y-1,v),('',''))[1] in ('road','stripe','deck'):continue
+            if (u,y,v) in cells:continue
+            surface(p,u,v,y-1,'edge')
+            rails[u,v]=(y,p)
+            break
+for (x,z),(y,p) in rails.items():
+    sides=[]
+    face=None
+    for dx,dz,k in directions:
+        other=rails.get((x+dx,z+dz))
+        if other and abs(other[0]-y)<=1:
+            sides.append(k)
+            if other[0]>y:put(p,x,y+1,z,'rail')
+        if cells.get((x-dx,y-1,z-dz),('',''))[1] in ('road','stripe'):face=k
+    if face:put(p,x,y-1,z,'curb_'+face)
+    post=set(sides) not in ({'east','west'},{'north','south'})
+    key='rail_'+'_'.join(sides)
+    palette[key]='stone_brick_wall['+','.join([k+'=low' for k in sides]+['up='+str(post).lower()])+']'
+    put(p,x,y,z,key)

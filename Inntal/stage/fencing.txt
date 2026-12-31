@@ -1,0 +1,50 @@
+# Derive fences from the combined road boundaries so junctions stay open.
+# Sweep a three-block verge beyond curbs, including the inside of the loop.
+footprint={}
+for (x,y,z),(p,m) in cells.items():
+    if p in ('Flyover','Banks'):continue
+    if m in ('edge','road','stripe') or m.startswith('curb_'):
+        footprint[x,z]=(y,p)
+for x in range(X0,X1+1):
+    for z in range(-4,5):footprint[x,z]=(0,'A8')
+for z in range(FORK,END+1):
+    for x in range(-4,5):footprint[x,z]=(0,'A93')
+for z in range(-FORK,FORK):
+    if 39<=abs(z)<=51:
+        for x in range(-9,10):footprint[x,z]=(10,'Flyover' if abs(z)<=49 else ('West' if x>=0 else 'Loop'))
+    if 52<=z<FORK:footprint[0,z]=(max(0,10-(z-50)//10),'West')
+envelope=footprint.copy()
+for iteration in range(3):
+    expanded=envelope.copy()
+    for (x,z),value in envelope.items():
+        for dx,dz in around:
+            expanded.setdefault((x+dx,z+dz),value)
+    envelope=expanded
+fences={}
+for (x,z),(y,p) in envelope.items():
+    if x<X0 or x>X1 or z>END:continue
+    if abs(z)<=49 and y>0:continue
+    if (x,z) not in footprint:
+        for yy in range(-1,y+1):
+            if (x,yy,z) not in cells:put(p if y==0 else 'Banks',x,yy,z,'earth' if yy>=0 else 'base')
+    if any((x+dx,z+dz) not in envelope for dx,dz in around):
+        fences[x,z]=(y,p)
+for side in (-1,1):
+    for z in range(-49,50):
+        fences[side*12,z]=(10,'Flyover')
+# Connect panels explicitly so they render in the schematic viewer before
+# Minecraft issues block updates. Posts take up changes in grade.
+def panel(x,y,z,p,sides,post):
+    key='panel_'+'_'.join(sides)
+    palette[key]='iron_bars['+','.join(k+'=true' for k in sides)+']'
+    for level in range(y,y+3):
+        put(p,x,level,z,'post' if level==y or post else key)
+for (x,z),(y,p) in fences.items():
+    neighbors=[(side,fences[x+dx,z+dz][0]) for dx,dz,side in directions if (x+dx,z+dz) in fences]
+    sides=[side for side,h in neighbors if abs(h-y)<=1]
+    post=len(sides)!=2 or (x+z)%8==0 or any(h!=y for side,h in neighbors)
+    panel(x,y,z,p,sides,post)
+# Add inside bridge parapets above the inner curbs.
+for x in (-1,1):
+    for z in range(-49,50):
+        panel(x,10,z,'Flyover',['south','north'],z%8==0 or abs(z)==49)

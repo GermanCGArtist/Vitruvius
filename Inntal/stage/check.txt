@@ -1,0 +1,18 @@
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_roadway_hda.vgs (141 lines)
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_trench_hda.vgs (126 lines)
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_tunnel_hda.vgs (101 lines)
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_bridge_hda.vgs (132 lines)
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_overfly_hda.vgs (148 lines)
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_ramp_hda.vgs (125 lines)
+Wrote F:\workflow\Vitruvius\Inntal\highway\highway_alignment_hda.vgs (291 lines)
+207807 Counter({'A8': 87540, 'Banks': 60666, 'A93': 15600, 'West': 13027, 'Loop': 12529, 'East': 8271, 'South': 6763, 'Flyover': 3411})
+Matched 207807 blocks across all eight components
+Loop 688 stations 0 blocked []
+West 739 stations 0 blocked []
+South 340 stations 0 blocked []
+East 417 stations 0 blocked []
+15 curve passed
+45 curve passed
+90 curve passed
+180 curve passed
+S curve passed

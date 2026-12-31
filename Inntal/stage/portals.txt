@@ -1,0 +1,27 @@
+# Two independent portal frames per bearing line. Leave daylight
+# between the smooth soffits. The outer toes sit beyond the A8 verges.
+for center in (-6,6):
+    for station in (-27,0,27):
+        for y in range(1,9):
+            for x,z in np.argwhere(mask[18 if y==8 else 0]):
+                put('Flyover',center+int(x)-5,y,station+int(z)-1,'deck')
+        for foot in (center-4,center+4):
+            for x in range(foot-1,foot+2):
+                for z in range(station-1,station+2):
+                    put('Flyover',x,1,z,'base')
+                    if (x,0,z) not in cells:put('Banks',x,0,z,'earth')
+    for z in range(-49,50):
+        side=1 if center>0 else -1
+        for a in range(1,13):
+            x=a*side
+            put('Flyover',x,9,z,'deck')
+            if a>=10:put('Flyover',x,10,z,'deck')
+            if a in (1,12):
+                put('Flyover',x,8,z,'lip_'+('east' if (a==1)==(side>0) else 'west'))
+            elif a in (2,11):put('Flyover',x,8,z,'deck')
+        if z%4==0:
+            for a in (2,8):put('Flyover',a*side,11,z,'light')
+for x in range(X0,X1+1,4):
+    for z in (-12,-4,4,12):
+        if cells.get((x,0,z),('',''))[1]=='stripe' and (x,1,z) not in cells:
+            put('A8',x,1,z,'light')

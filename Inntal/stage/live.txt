@@ -1,0 +1,4 @@
+871 13 595 Compound({'z': Int(0), 'x': Int(0), 'y': Int(0)})
+['air', 'stone_bricks', 'grass_block', 'polished_andesite', 'polished_andesite_wall', 'basalt', 'white_concrete_powder', 'dirt', 'smooth_stone']
+differences 0
+Live Minecraft cache matches all 207807 blocks and air. Ramp groups total 4121 blocks.

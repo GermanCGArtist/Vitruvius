@@ -1,0 +1,16 @@
+Highway Alignment HDA blocks=1168, bounds_min=[0,-2,-8], bounds_max=[31,1,8], size=[32,4,17], regions=1
+Highway Bridge HDA blocks=1302, bounds_min=[-1,-18,-6], bounds_max=[31,1,6], size=[33,20,13], regions=4
+Highway Overfly HDA blocks=1436, bounds_min=[0,-12,-9], bounds_max=[31,3,8], size=[32,16,18], regions=26
+Highway Ramp HDA blocks=2818, bounds_min=[-4,-4,-11], bounds_max=[67,1,11], size=[72,6,23], regions=8
+Highway Roadway HDA blocks=1168, bounds_min=[0,-1,-8], bounds_max=[31,1,8], size=[32,3,17]
+Highway Trench HDA blocks=416, bounds_min=[0,-3,-23], bounds_max=[31,14,23], size=[32,18,47], regions=32
+Highway Tunnel HDA blocks=1700, bounds_min=[-7,-1,-7], bounds_max=[38,8,7], size=[46,10,15], regions=1
+Dreieck Inntal blocks=207807, bounds_min=[-465,-1,-149], bounds_max=[405,11,445], size=[871,13,595]
+Dreieck Inntal A8 blocks=87540, bounds_min=[-465,-1,-25], bounds_max=[405,1,24], size=[871,3,50]
+Dreieck Inntal A93 blocks=15600, bounds_min=[-84,-1,296], bounds_max=[-35,1,445], size=[50,3,150]
+Dreieck Inntal Banks blocks=60666, bounds_min=[-86,-1,-145], bounds_max=[29,9,168], size=[116,11,314]
+Dreieck Inntal East blocks=8271, bounds_min=[-49,-1,14], bounds_max=[199,1,295], size=[249,3,282]
+Dreieck Inntal Flyover blocks=3411, bounds_min=[-9,1,-30], bounds_max=[9,11,30], size=[19,11,61]
+Dreieck Inntal Loop blocks=12529, bounds_min=[-167,-1,-136], bounds_max=[-1,11,295], size=[167,13,432]
+Dreieck Inntal South blocks=6763, bounds_min=[-202,-1,14], bounds_max=[-71,1,295], size=[132,3,282]
+Dreieck Inntal West blocks=13027, bounds_min=[-278,-1,-149], bounds_max=[9,11,295], size=[288,13,445]

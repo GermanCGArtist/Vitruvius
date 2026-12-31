@@ -1,0 +1,4 @@
+Decks 77063 overlapping projections Counter({1: 71910, 2: 2053, 3: 349})
+Supports 160
+1698 torches, 77815 surface and cavity positions checked, minimum light 1
+230222 Counter({'LBJ': 51340, 'Central': 48824, 'Piers': 32420, 'Sky30': 30314, 'Sweeps': 30272, 'Sky40': 15433, 'Sky20': 14901, 'Banks': 6718})

@@ -1,0 +1,7 @@
+MuenchenOst blocks=216470, bounds_min=[-274,-1,-274], bounds_max=[274,12,274], size=[549,14,549]
+MuenchenOst_A94 blocks=65832, bounds_min=[-274,-1,-29], bounds_max=[274,2,29], size=[549,4,59]
+MuenchenOst_A99 blocks=55778, bounds_min=[-29,-1,-274], bounds_max=[29,12,274], size=[59,14,549]
+MuenchenOst_Banks blocks=19942, bounds_min=[-112,-1,-155], bounds_max=[112,9,156], size=[225,11,312]
+MuenchenOst_Direct blocks=36934, bounds_min=[-191,-1,-191], bounds_max=[191,2,191], size=[383,4,383]
+MuenchenOst_Flyover blocks=13080, bounds_min=[-29,-1,-42], bounds_max=[29,12,42], size=[59,14,85]
+MuenchenOst_Loops blocks=24904, bounds_min=[-109,-1,-109], bounds_max=[109,12,109], size=[219,14,219]
