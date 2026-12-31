@@ -440,9 +440,18 @@ public final class BlockSelector {
     private void drawBrowserPopup(String popup, String state, Options options, Consumer<String> choose) {
         float sc = Ui.s();
         var vp = ImGui.getMainViewport();
-        ImGui.setNextWindowSize(Math.min(540 * sc, vp.getSizeX() * .94f),
-                Math.min(540 * sc, vp.getSizeY() * .9f), ImGuiCond.Appearing);
-        if (!ImGui.beginPopup(popup)) return;
+        float popupW = Math.min(540 * sc, vp.getSizeX() * .94f);
+        float popupH = Math.min(540 * sc, vp.getSizeY() * .85f);
+        ImGui.setNextWindowSize(popupW, popupH, ImGuiCond.Appearing);
+        ImGui.setNextWindowSizeConstraints(Math.min(360 * sc, popupW), Math.min(320 * sc, popupH),
+                vp.getSizeX() * .96f, vp.getSizeY() * .92f);
+        ImGui.pushStyleColor(ImGuiCol.PopupBg, Ui.c(MubTheme.PANEL, 1f));
+        ImGui.pushStyleColor(ImGuiCol.Border, Ui.c(MubTheme.BORDER_HI));
+        boolean open = ImGui.beginPopup(popup, ImGuiWindowFlags.NoSavedSettings);
+        if (!open) {
+            ImGui.popStyleColor(2);
+            return;
+        }
         if (ImGui.isWindowAppearing()) {
             ImGui.setKeyboardFocusHere();
             lastFilterKey = null;
@@ -486,12 +495,16 @@ public final class BlockSelector {
             ImGui.separator();
         }
 
-        // Results area (reserve space for properties panel at bottom if enabled)
+        // Results area (explicit positive height so ImGui's AlwaysAutoResize popup cannot collapse it)
         float bottomReserve = options.showProperties() && popupState != null && !popupState.getProperties().isEmpty()
                 ? 112 * sc : 26 * sc;
+        float padX = ImGui.getStyle().getWindowPaddingX();
+        float padY = ImGui.getStyle().getWindowPaddingY();
+        float resultsW = Math.max(260 * sc, popupW - 2 * padX);
+        float resultsH = Math.max(180 * sc, popupH - ImGui.getCursorPosY() - bottomReserve - padY);
         String selectedBase = BlockCatalog.baseBlockId(state);
 
-        ImGui.beginChild("##block-results", 0, -bottomReserve, true);
+        ImGui.beginChild("##block-results", resultsW, resultsH, true);
         if (refilter) ImGui.setScrollY(0);
         if (matches.isEmpty()) {
             ImGui.textDisabled("No blocks match. Try a name, #logs, or *_stairs.");
@@ -531,13 +544,14 @@ public final class BlockSelector {
             Ui.smallDim(matches.size() + " blocks · Right-click a block to star favorite");
         }
         ImGui.endPopup();
+        ImGui.popStyleColor(2);
     }
 
     private void drawQuickStrip(String label, List<String> ids, boolean isFav, Consumer<String> choose, Options options, float sc) {
         if (ids.isEmpty()) return;
         float tile = 26 * sc;
         ImGui.alignTextToFramePadding();
-        Ui.smallDim(isFav ? "★" : "↻");
+        Ui.smallDim(label);
         ImGui.sameLine(0, 4 * sc);
         var draw = ImGui.getWindowDrawList();
         for (int i = 0; i < ids.size(); i++) {
@@ -631,9 +645,13 @@ public final class BlockSelector {
                     savePrefs();
                 }
                 icons.draw(draw, entry.id(), x + 3, y + 3, rowHeight - 6);
-                String name = (isFav ? "★ " : "") + entry.name();
-                draw.addText(x + rowHeight + 6, y + (rowHeight - ImGui.getTextLineHeight()) / 2,
-                        ImGui.getColorU32(ImGuiCol.Text), name);
+                float textX = x + rowHeight + 6;
+                if (isFav) {
+                    draw.addCircleFilled(textX + 3 * sc, y + rowHeight * 0.5f, 3 * sc, Ui.c(0xF5C542));
+                    textX += 10 * sc;
+                }
+                draw.addText(textX, y + (rowHeight - ImGui.getTextLineHeight()) / 2,
+                        ImGui.getColorU32(ImGuiCol.Text), entry.name());
                 if (ImGui.isItemHovered()) {
                     ImGui.setTooltip(entry.name() + "\n" + entry.id() + "\nRight-click to " + (isFav ? "unstar" : "star"));
                 }
