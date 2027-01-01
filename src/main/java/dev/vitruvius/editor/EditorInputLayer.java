@@ -110,7 +110,7 @@ public final class EditorInputLayer implements UiLayer {
 
         // viewport right click: a short RMB press opens the menu for what is under the pointer
         EditorCamera cam = EditorCamera.get();
-        if (cam.consumeRightClick() && mc.gui.screen() == null) {
+        if (cam.consumeRightClick() && mc.gui.screen() == null && !s.curveEdit.active()) {
             if (LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_LEFT_SHIFT) || LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_RIGHT_SHIFT)) {
                 s.cursor3d = s.surfaceBlockAtCursor();                  // Shift + right click places the 3D cursor
             } else {
@@ -176,7 +176,7 @@ public final class EditorInputLayer implements UiLayer {
             }
             return;
         }
-        if (EditorCamera.get().isFlying()) return;                        // fly keys only
+        if (EditorCamera.get().isNavigating()) return;                    // camera navigation keys only
         EditorSession s = null;
         try {
             s = EditorSession.get();
@@ -380,6 +380,10 @@ public final class EditorInputLayer implements UiLayer {
         if (LiskovUiHost.imguiWantsMouse()) return;                              // over a window: it scrolls
         Minecraft mc = Minecraft.getInstance();
         if (mc.gui.screen() != null) return;
+        try {
+            EditorSession cs = EditorSession.get();
+            if (dy != 0 && cs != null && cs.curveEdit.onScroll(dy)) return;
+        } catch (Throwable ignored) {}
         if (dy != 0 && (LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_LEFT_CONTROL) || LiskovUiHost.isKeyDown(GLFW.GLFW_KEY_RIGHT_CONTROL))
                 && !EditorCamera.get().isNavigating()) {
             EditorSession s = EditorSession.get();                                // Ctrl + wheel: Litematica's layers

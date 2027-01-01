@@ -10,12 +10,48 @@ import java.util.*;
  * A polyline in block space, the workbench's curve primitive. Smooth curves are tessellated when they are made, so every
  * curve is a list of points; a point at whole coordinates runs through the centre of that block.
  */
-public record Curve(List<Vec3d> points, boolean closed, Control control) {
+public record Curve(List<Vec3d> points, boolean closed, Control control, List<Curve> extraBranches) {
     public static final Curve EMPTY = new Curve(List.of(), false);
     /** Segments per control span of a smoothed curve. */
     static final int SMOOTH_STEPS = 10;
     /** Coarser segments per control span used in interactive draft preview mode. */
     static final int DRAFT_SMOOTH_STEPS = 4;
+
+    /** Bezier handle mode for a curve control vertex. */
+    public enum HandleType { VECTOR, AUTO, ALIGNED, FREE }
+
+    /** Per-vertex Bezier handle metadata relative to the vertex position. */
+    public record HandleData(HandleType type, Vec3d in, Vec3d out) {
+        public static final HandleData VECTOR = new HandleData(HandleType.VECTOR, Vec3d.ZERO, Vec3d.ZERO);
+        public HandleData {
+            type = type == null ? HandleType.VECTOR : type;
+            in = in == null ? Vec3d.ZERO : in;
+            out = out == null ? Vec3d.ZERO : out;
+        }
+        public boolean isDefault() {
+            return type == HandleType.VECTOR && in.length() < 1e-9 && out.length() < 1e-9;
+        }
+    }
+
+    /** Serializable data for a single branch in a curve network. */
+    public record BranchData(List<Vec3d> points, boolean closed, boolean smooth,
+                             List<Double> fillets, List<HandleData> handles) {
+        public BranchData(List<Vec3d> points, boolean closed, boolean smooth) {
+            this(points, closed, smooth, List.of(), List.of());
+        }
+        public BranchData {
+            points = points == null ? List.of() : List.copyOf(points);
+            fillets = fillets == null ? List.of() : List.copyOf(fillets);
+            handles = handles == null ? List.of() : List.copyOf(handles);
+        }
+    }
+
+    /** A shared vertex where 2 or more branches meet. */
+    public record Junction(Vec3d position, List<Integer> branchIndices) {
+        public Junction {
+            branchIndices = List.copyOf(branchIndices);
+        }
+    }
 
     /**
      * The control points a curve was made from, in order, with IDs that stay with a point when others are inserted or
@@ -35,9 +71,65 @@ public record Curve(List<Vec3d> points, boolean closed, Control control) {
         points = List.copyOf(points);
         closed = closed && points.size() > 2;
         if (control != null && control.spans.size() != segments(points.size(), closed)) control = null;
+        extraBranches = extraBranches == null ? List.of() : List.copyOf(extraBranches);
     }
 
-    public Curve(List<Vec3d> points, boolean closed) { this(points, closed, null); }
+    public Curve(List<Vec3d> points, boolean closed) { this(points, closed, null, List.of()); }
+
+    public Curve(List<Vec3d> points, boolean closed, Control control) { this(points, closed, control, List.of()); }
+
+    /** All branches in this curve network (branch 0 is {@code this}). */
+    public List<Curve> allBranches() {
+        if (extraBranches.isEmpty()) return List.of(this);
+        List<Curve> out = new ArrayList<>(1 + extraBranches.size());
+        out.add(this);
+        out.addAll(extraBranches);
+        return out;
+    }
+
+    /** Returns a copy of this curve carrying the given secondary branches (indices 1..N). */
+    public Curve withExtraBranches(List<Curve> extras) {
+        return new Curve(points, closed, control, extras == null ? List.of() : extras);
+    }
+
+    /** Finds every vertex shared by 2 or more branches within {@code eps} blocks. */
+    public List<Junction> junctions(double eps) {
+        List<Curve> all = allBranches();
+        if (all.size() < 2) return List.of();
+        double tol2 = eps * eps;
+        List<Vec3d> anchors = new ArrayList<>();
+        List<List<Integer>> members = new ArrayList<>();
+        for (int bi = 0; bi < all.size(); bi++) {
+            Curve b = all.get(bi);
+            List<Vec3d> verts = b.control != null ? b.control.points : b.points;
+            for (Vec3d v : verts) {
+                int match = -1;
+                for (int j = 0; j < anchors.size(); j++) {
+                    Vec3d a = anchors.get(j);
+                    double dx = a.x() - v.x(), dy = a.y() - v.y(), dz = a.z() - v.z();
+                    if (dx * dx + dy * dy + dz * dz <= tol2) {
+                        match = j;
+                        break;
+                    }
+                }
+                if (match < 0) {
+                    anchors.add(v);
+                    List<Integer> list = new ArrayList<>();
+                    list.add(bi);
+                    members.add(list);
+                } else {
+                    if (!members.get(match).contains(bi)) members.get(match).add(bi);
+                }
+            }
+        }
+        List<Junction> out = new ArrayList<>();
+        for (int j = 0; j < anchors.size(); j++) {
+            if (members.get(j).size() >= 2) {
+                out.add(new Junction(anchors.get(j), members.get(j)));
+            }
+        }
+        return out;
+    }
 
     private static int segments(int points, boolean closed) { return points < 2 ? 0 : closed ? points : points - 1; }
 
@@ -236,18 +328,116 @@ public record Curve(List<Vec3d> points, boolean closed, Control control) {
     }
 
     public static JsonObject toOverrideJson(OverrideData d) {
-        var obj=toOverrideJson(d.points,d.closed,d.smooth);
-        if(d.terrain!=null) obj.add("terrain",d.terrain.toJson());
-        if(d.alignment!=null) obj.add("alignment",new com.google.gson.Gson().toJsonTree(d.alignment));
+        var obj = toOverrideJson(d.points, d.closed, d.smooth);
+        if (d.terrain != null) obj.add("terrain", d.terrain.toJson());
+        if (d.alignment != null) obj.add("alignment", new com.google.gson.Gson().toJsonTree(d.alignment));
+        if (hasNonZeroFillet(d.fillets)) obj.add("fillets", filletsToJson(d.fillets));
+        if (hasNonDefaultHandle(d.handles)) obj.add("handles", handlesToJson(d.handles));
+        if (d.branches != null && d.branches.size() > 1) {
+            JsonArray barr = new JsonArray();
+            for (BranchData b : d.branches) {
+                JsonObject bo = toOverrideJson(b.points(), b.closed(), b.smooth());
+                if (hasNonZeroFillet(b.fillets())) bo.add("fillets", filletsToJson(b.fillets()));
+                if (hasNonDefaultHandle(b.handles())) bo.add("handles", handlesToJson(b.handles()));
+                barr.add(bo);
+            }
+            obj.add("branches", barr);
+        }
         return obj;
     }
 
     public record OverrideData(List<Vec3d> points, boolean closed, boolean smooth,
-                               TerrainProfile terrain, AlignmentData.Settings alignment) {
-        public OverrideData(List<Vec3d> points,boolean closed,boolean smooth){this(points,closed,smooth,null,null);}
+                               TerrainProfile terrain, AlignmentData.Settings alignment,
+                               List<Double> fillets, List<HandleData> handles,
+                               List<BranchData> branches) {
+        public OverrideData(List<Vec3d> points, boolean closed, boolean smooth) {
+            this(points, closed, smooth, null, null, List.of(), List.of(), List.of());
+        }
+        public OverrideData(List<Vec3d> points, boolean closed, boolean smooth,
+                            TerrainProfile terrain, AlignmentData.Settings alignment) {
+            this(points, closed, smooth, terrain, alignment, List.of(), List.of(), List.of());
+        }
         public OverrideData {
             points = points == null ? List.of() : List.copyOf(points);
+            fillets = fillets == null ? List.of() : List.copyOf(fillets);
+            handles = handles == null ? List.of() : List.copyOf(handles);
+            branches = branches == null ? List.of() : List.copyOf(branches);
         }
+        /** Effective list of branches; always contains at least branch 0 mirroring {@code points}. */
+        public List<BranchData> allBranches() {
+            if (!branches.isEmpty()) return branches;
+            return List.of(new BranchData(points, closed, smooth, fillets, handles));
+        }
+    }
+
+    private static boolean hasNonZeroFillet(List<Double> fillets) {
+        if (fillets == null) return false;
+        for (Double r : fillets) if (r != null && r > 1e-6) return true;
+        return false;
+    }
+
+    private static boolean hasNonDefaultHandle(List<HandleData> handles) {
+        if (handles == null) return false;
+        for (HandleData h : handles) if (h != null && !h.isDefault()) return true;
+        return false;
+    }
+
+    private static JsonArray filletsToJson(List<Double> fillets) {
+        JsonArray arr = new JsonArray();
+        for (Double r : fillets) arr.add(r == null || !Double.isFinite(r) ? 0.0 : Math.max(0.0, r));
+        return arr;
+    }
+
+    private static List<Double> parseFillets(JsonElement el) {
+        if (el == null || !el.isJsonArray()) return List.of();
+        List<Double> out = new ArrayList<>();
+        for (JsonElement item : el.getAsJsonArray()) {
+            double v = item.isJsonPrimitive() ? item.getAsDouble() : 0.0;
+            out.add(Double.isFinite(v) && v > 0 ? v : 0.0);
+        }
+        return out;
+    }
+
+    private static JsonArray handlesToJson(List<HandleData> handles) {
+        JsonArray arr = new JsonArray();
+        for (HandleData h : handles) {
+            HandleData safe = h == null ? HandleData.VECTOR : h;
+            JsonObject o = new JsonObject();
+            o.addProperty("type", safe.type().name());
+            JsonArray inArr = new JsonArray();
+            inArr.add(safe.in().x()); inArr.add(safe.in().y()); inArr.add(safe.in().z());
+            o.add("in", inArr);
+            JsonArray outArr = new JsonArray();
+            outArr.add(safe.out().x()); outArr.add(safe.out().y()); outArr.add(safe.out().z());
+            o.add("out", outArr);
+            arr.add(o);
+        }
+        return arr;
+    }
+
+    private static List<HandleData> parseHandles(JsonElement el) {
+        if (el == null || !el.isJsonArray()) return List.of();
+        List<HandleData> out = new ArrayList<>();
+        for (JsonElement item : el.getAsJsonArray()) {
+            if (!item.isJsonObject()) { out.add(HandleData.VECTOR); continue; }
+            JsonObject o = item.getAsJsonObject();
+            HandleType type = HandleType.VECTOR;
+            if (o.has("type") && o.get("type").isJsonPrimitive()) {
+                try { type = HandleType.valueOf(o.get("type").getAsString().toUpperCase(Locale.ROOT)); }
+                catch (IllegalArgumentException ignored) {}
+            }
+            out.add(new HandleData(type, parseVec3(o.get("in")), parseVec3(o.get("out"))));
+        }
+        return out;
+    }
+
+    private static Vec3d parseVec3(JsonElement el) {
+        if (el != null && el.isJsonArray() && el.getAsJsonArray().size() >= 3) {
+            JsonArray a = el.getAsJsonArray();
+            double x = a.get(0).getAsDouble(), y = a.get(1).getAsDouble(), z = a.get(2).getAsDouble();
+            if (Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z)) return new Vec3d(x, y, z);
+        }
+        return Vec3d.ZERO;
     }
 
     /** Serializes control points, closed, and smooth flags to JSON for {@code AssemblyNode.paramOverrides}. */
@@ -267,20 +457,7 @@ public record Curve(List<Vec3d> points, boolean closed, Control control) {
         return obj;
     }
 
-    /** Parses a {@code CURVE_INPUT} override JSON object (or bare array of {@code [x,y,z]} points). */
-    public static OverrideData parseOverride(JsonElement el) {
-        if (el == null || el.isJsonNull()) return new OverrideData(List.of(), false, false);
-        JsonArray pts = null;
-        boolean closed = false;
-        boolean smooth = false;
-        if (el.isJsonArray()) {
-            pts = el.getAsJsonArray();
-        } else if (el.isJsonObject()) {
-            JsonObject obj = el.getAsJsonObject();
-            if (obj.has("points") && obj.get("points").isJsonArray()) pts = obj.getAsJsonArray("points");
-            if (obj.has("closed") && obj.get("closed").isJsonPrimitive()) closed = obj.get("closed").getAsBoolean();
-            if (obj.has("smooth") && obj.get("smooth").isJsonPrimitive()) smooth = obj.get("smooth").getAsBoolean();
-        }
+    private static List<Vec3d> parsePointsArray(JsonArray pts) {
         List<Vec3d> out = new ArrayList<>();
         if (pts != null) {
             for (JsonElement item : pts) {
@@ -297,26 +474,230 @@ public record Curve(List<Vec3d> points, boolean closed, Control control) {
                 }
             }
         }
-        var data=el.isJsonObject()?el.getAsJsonObject():new JsonObject();
-        return new OverrideData(out, closed && out.size() > 2, smooth,
-            TerrainProfile.fromJson(data.getAsJsonObject("terrain")),
-            new com.google.gson.Gson().fromJson(data.get("alignment"),AlignmentData.Settings.class));
+        return out;
     }
 
-    /** Builds a {@link Curve} (optionally Catmull-Rom smoothed) from a {@code paramOverrides} JSON element. */
+    /** Parses a {@code CURVE_INPUT} override JSON object (or bare array of {@code [x,y,z]} points). */
+    public static OverrideData parseOverride(JsonElement el) {
+        if (el == null || el.isJsonNull()) return new OverrideData(List.of(), false, false);
+        JsonArray pts = null;
+        boolean closed = false;
+        boolean smooth = false;
+        if (el.isJsonArray()) {
+            pts = el.getAsJsonArray();
+        } else if (el.isJsonObject()) {
+            JsonObject obj = el.getAsJsonObject();
+            if (obj.has("points") && obj.get("points").isJsonArray()) pts = obj.getAsJsonArray("points");
+            if (obj.has("closed") && obj.get("closed").isJsonPrimitive()) closed = obj.get("closed").getAsBoolean();
+            if (obj.has("smooth") && obj.get("smooth").isJsonPrimitive()) smooth = obj.get("smooth").getAsBoolean();
+        }
+        List<Vec3d> out = parsePointsArray(pts);
+        var data = el.isJsonObject() ? el.getAsJsonObject() : new JsonObject();
+        List<Double> fillets = parseFillets(data.get("fillets"));
+        List<HandleData> handles = parseHandles(data.get("handles"));
+        List<BranchData> branches = List.of();
+        if (data.has("branches") && data.get("branches").isJsonArray()) {
+            List<BranchData> parsed = new ArrayList<>();
+            for (JsonElement be : data.getAsJsonArray("branches")) {
+                if (!be.isJsonObject()) continue;
+                JsonObject bo = be.getAsJsonObject();
+                List<Vec3d> bpts = parsePointsArray(bo.has("points") && bo.get("points").isJsonArray() ? bo.getAsJsonArray("points") : null);
+                boolean bclosed = bo.has("closed") && bo.get("closed").isJsonPrimitive() && bo.get("closed").getAsBoolean();
+                boolean bsmooth = bo.has("smooth") && bo.get("smooth").isJsonPrimitive() && bo.get("smooth").getAsBoolean();
+                List<Double> bfillets = parseFillets(bo.get("fillets"));
+                List<HandleData> bhandles = parseHandles(bo.get("handles"));
+                parsed.add(new BranchData(bpts, bclosed && bpts.size() > 2, bsmooth, bfillets, bhandles));
+            }
+            if (!parsed.isEmpty()) {
+                branches = parsed;
+                if (out.isEmpty()) {
+                    BranchData b0 = parsed.getFirst();
+                    out = b0.points();
+                    closed = b0.closed();
+                    smooth = b0.smooth();
+                    fillets = b0.fillets();
+                    handles = b0.handles();
+                }
+            }
+        }
+        return new OverrideData(out, closed && out.size() > 2, smooth,
+            TerrainProfile.fromJson(data.getAsJsonObject("terrain")),
+            new com.google.gson.Gson().fromJson(data.get("alignment"), AlignmentData.Settings.class),
+            fillets, handles, branches);
+    }
+
+    /**
+     * Computes a 3D fillet/bevel polyline from {@code control} points using per-vertex {@code radii}.
+     * Each corner's tangent distance is clamped to at most 49% of the shorter adjacent segment length.
+     * Works for 90° and arbitrary non-90° turns, including 3D sloped corners.
+     */
+    public static Curve applyFillets(List<Vec3d> control, boolean closed, List<Double> radii) {
+        return applyFillets(control, closed, radii, 0);
+    }
+
+    public static Curve applyFillets(List<Vec3d> control, boolean closed, List<Double> radii, int arcStepsOverride) {
+        int n = control.size();
+        if (n < 3) return new Curve(control, closed);
+        boolean isClosed = closed;
+        List<Vec3d> out = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            double r = (radii != null && i < radii.size() && radii.get(i) != null) ? radii.get(i) : 0.0;
+            boolean interior = isClosed || (i > 0 && i < n - 1);
+            Vec3d p1 = control.get(i);
+            if (!interior || r <= 1e-6) {
+                out.add(p1);
+                continue;
+            }
+            Vec3d p0 = control.get(Math.floorMod(i - 1, n));
+            Vec3d p2 = control.get(Math.floorMod(i + 1, n));
+            Vec3d vIn = p0.sub(p1);
+            Vec3d vOut = p2.sub(p1);
+            double lIn = vIn.length();
+            double lOut = vOut.length();
+            if (lIn < 1e-6 || lOut < 1e-6) {
+                out.add(p1);
+                continue;
+            }
+            Vec3d uIn = vIn.scale(1.0 / lIn);
+            Vec3d uOut = vOut.scale(1.0 / lOut);
+            double dot = Math.clamp(uIn.dot(uOut), -1.0, 1.0);
+            double angle = Math.acos(dot);
+            // Nearly straight or folded back: skip fillet
+            if (angle < 1e-3 || angle > Math.PI - 1e-3) {
+                out.add(p1);
+                continue;
+            }
+            double halfAngle = angle * 0.5;
+            double tanHalf = Math.tan(halfAngle);
+            double maxT = 0.49 * Math.min(lIn, lOut);
+            double t = Math.min(r / tanHalf, maxT);
+            if (t < 1e-6) {
+                out.add(p1);
+                continue;
+            }
+            double effR = t * tanHalf;
+            Vec3d t1 = p1.add(uIn.scale(t));
+            Vec3d t2 = p1.add(uOut.scale(t));
+            Vec3d bis = uIn.add(uOut);
+            double bisLen = bis.length();
+            if (bisLen < 1e-6) {
+                out.add(p1);
+                continue;
+            }
+            bis = bis.scale(1.0 / bisLen);
+            Vec3d center = p1.add(bis.scale(effR / Math.sin(halfAngle)));
+            Vec3d r1 = t1.sub(center);
+            Vec3d r2 = t2.sub(center);
+            double sweep = Math.PI - angle;
+            double arcLen = effR * sweep;
+            int steps = arcStepsOverride > 0
+                    ? Math.clamp(arcStepsOverride, 2, 128)
+                    : Math.clamp((int) Math.ceil(arcLen / 2.5), 3, 64);
+            double r1Len = r1.length();
+            double r2Len = r2.length();
+            double cDot = r1Len > 1e-9 && r2Len > 1e-9 ? Math.clamp(r1.dot(r2) / (r1Len * r2Len), -1.0, 1.0) : 1.0;
+            double omega = Math.acos(cDot);
+            double sinOmega = Math.sin(omega);
+            for (int s = 0; s <= steps; s++) {
+                double f = (double) s / steps;
+                Vec3d pt;
+                if (sinOmega < 1e-6) {
+                    pt = t1.add(t2.sub(t1).scale(f));
+                } else {
+                    double w1 = Math.sin((1.0 - f) * omega) / sinOmega;
+                    double w2 = Math.sin(f * omega) / sinOmega;
+                    pt = center.add(r1.scale(w1)).add(r2.scale(w2));
+                }
+                out.add(pt);
+            }
+        }
+        return new Curve(out, isClosed);
+    }
+
+    /** Resolves effective relative in/out tangent handles for every vertex based on its {@link HandleType}. */
+    public static List<HandleData> resolveHandles(List<Vec3d> control, boolean closed, List<HandleData> handles) {
+        int n = control.size();
+        List<HandleData> resolved = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            HandleData h = (handles != null && i < handles.size() && handles.get(i) != null)
+                    ? handles.get(i) : HandleData.VECTOR;
+            if (h.type() == HandleType.VECTOR) {
+                resolved.add(HandleData.VECTOR);
+            } else if (h.type() == HandleType.AUTO) {
+                Vec3d curr = control.get(i);
+                Vec3d prev = (closed || i > 0) ? control.get(Math.floorMod(i - 1, n)) : null;
+                Vec3d next = (closed || i < n - 1) ? control.get(Math.floorMod(i + 1, n)) : null;
+                Vec3d inV, outV;
+                if (prev != null && next != null) {
+                    Vec3d tangent = next.sub(prev).scale(1.0 / 6.0);
+                    inV = tangent.scale(-1.0);
+                    outV = tangent;
+                } else if (next != null) {
+                    outV = next.sub(curr).scale(1.0 / 3.0);
+                    inV = outV.scale(-1.0);
+                } else if (prev != null) {
+                    inV = prev.sub(curr).scale(1.0 / 3.0);
+                    outV = inV.scale(-1.0);
+                } else {
+                    inV = Vec3d.ZERO;
+                    outV = Vec3d.ZERO;
+                }
+                resolved.add(new HandleData(HandleType.AUTO, inV, outV));
+            } else {
+                resolved.add(h);
+            }
+        }
+        return resolved;
+    }
+
+    /** Tessellates a single {@link BranchData} respecting Bezier handles, fillets, or smooth Catmull-Rom. */
+    public static Curve tessellateBranch(BranchData b, int smoothSteps) {
+        if (b == null || b.points().isEmpty()) return EMPTY;
+        List<Vec3d> pts = b.points();
+        boolean closed = b.closed() && pts.size() > 2;
+        int steps = Math.max(1, smoothSteps);
+        List<Integer> ids = new ArrayList<>(pts.size());
+        for (int i = 0; i < pts.size(); i++) ids.add(i);
+
+        if (hasNonDefaultHandle(b.handles()) && pts.size() >= 2) {
+            List<HandleData> resolved = resolveHandles(pts, closed, b.handles());
+            List<Vec3d> inVecs = new ArrayList<>(pts.size());
+            List<Vec3d> outVecs = new ArrayList<>(pts.size());
+            for (HandleData h : resolved) {
+                inVecs.add(h.in());
+                outVecs.add(h.out());
+            }
+            return bezier(pts, inVecs, outVecs, closed, steps).controlled(pts, ids, steps, null);
+        }
+        if (hasNonZeroFillet(b.fillets()) && pts.size() >= 3) {
+            return applyFillets(pts, closed, b.fillets(), 0);
+        }
+        if (b.smooth() && pts.size() >= 3) {
+            return smooth(pts, closed, steps).controlled(pts, ids, steps, null);
+        }
+        return new Curve(pts, closed).controlled(pts, ids, 1, null);
+    }
+
+    /** Builds a {@link Curve} (including optional extra branches, fillets, Bezier handles, or smoothing) from JSON. */
     public static Curve fromOverrideJson(JsonElement el) {
         return fromOverrideJson(el, SMOOTH_STEPS);
     }
 
     static Curve fromOverrideJson(JsonElement el, int smoothSteps) {
         OverrideData data = parseOverride(el);
-        if (data.points().isEmpty()) return EMPTY;
-        List<Integer> ids = new ArrayList<>(data.points().size());
-        for (int i = 0; i < data.points().size(); i++) ids.add(i);
-        if (data.smooth() && data.points().size() >= 3) {
-            int steps = Math.max(1, smoothSteps);
-            return smooth(data.points(), data.closed(), steps).controlled(data.points(), ids, steps, null);
+        return fromOverrideData(data, smoothSteps);
+    }
+
+    public static Curve fromOverrideData(OverrideData data, int smoothSteps) {
+        if (data == null || data.points().isEmpty()) return EMPTY;
+        List<BranchData> all = data.allBranches();
+        Curve primary = tessellateBranch(all.getFirst(), smoothSteps);
+        if (all.size() <= 1) return primary;
+        List<Curve> extras = new ArrayList<>(all.size() - 1);
+        for (int i = 1; i < all.size(); i++) {
+            BranchData b = all.get(i);
+            if (!b.points().isEmpty()) extras.add(tessellateBranch(b, smoothSteps));
         }
-        return new Curve(data.points(), data.closed()).controlled(data.points(), ids, 1, null);
+        return primary.withExtraBranches(extras);
     }
 }

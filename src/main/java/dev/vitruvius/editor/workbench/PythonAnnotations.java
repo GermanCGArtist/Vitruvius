@@ -124,6 +124,23 @@ final class PythonAnnotations {
         @Override public Object attribute(String name) {
             return switch (name) {
                 case "points" -> new ArrayList<Object>(route().points.stream().map(PythonAnnotations::tuple).toList());
+                case "branches" -> {
+                    List<Object> out = new ArrayList<>();
+                    for (Curve b : curve.allBranches()) {
+                        out.add(new ArrayList<Object>(b.points().stream().map(PythonAnnotations::tuple).toList()));
+                    }
+                    yield out;
+                }
+                case "junctions" -> {
+                    List<Object> out = new ArrayList<>();
+                    for (Curve.Junction j : curve.junctions(1e-4)) {
+                        Vec3d p = j.position();
+                        List<Object> idxList = new ArrayList<>();
+                        for (int bi : j.branchIndices()) idxList.add((long) bi);
+                        out.add(new Tuple(List.of(whole(p.x()), whole(p.y()), whole(p.z()), idxList)));
+                    }
+                    yield out;
+                }
                 case "ids" -> new ArrayList<Object>(route().ids.stream().map(i -> (Object) (long) i).toList());
                 case "path" -> new ArrayList<Object>(curve.points().stream().map(PythonAnnotations::tuple).toList());
                 case "closed" -> curve.closed();
@@ -166,7 +183,7 @@ final class PythonAnnotations {
                 };
                 case "count", "__len__" -> (Builtin) (a, k) -> (long) route().points.size();
                 default -> throw new IllegalArgumentException("Curve has no attribute '" + name
-                        + "'. It has points, ids, segments, cells, owners, distances, repeated, path, length, closed, at(d), trim(start, end), frame(station), attach(...)");
+                        + "'. It has points, branches, junctions, ids, segments, cells, owners, distances, repeated, path, length, closed, at(d), trim(start, end), frame(station), attach(...)");
             };
         }
     }

@@ -137,6 +137,35 @@ class CurveOverrideAndWorldMathTest {
         assertEquals(new Vec3d(4.5, 12.5, -2.5), WorldHandleEditor.handleAnchorCenter(new Vec3d(4, 12, -3)));
     }
 
+    @Test void segmentProjectionAndSlideMathPreserveSlopes() {
+        Vec3d a = new Vec3d(0, 0, 0);
+        Vec3d b = new Vec3d(10, 5, 0);
+        // Ray straight down at x=4, z=0 should hit segment at t=0.4 -> (4, 2, 0)
+        var hit = WorldCurveEditor.closestPointOnSegment(new double[]{4, 20, 0}, new double[]{0, -1, 0}, a, b);
+        assertEquals(0.4, hit.t(), 1e-6);
+        assertEquals(4.0, hit.point().x(), 1e-6);
+        assertEquals(2.0, hit.point().y(), 1e-6);
+        assertEquals(0.0, hit.point().z(), 1e-6);
+
+        // Slide math clamps strictly within [0.01, 0.99] along prev/next segments
+        Vec3d prev = new Vec3d(0, 0, 0);
+        Vec3d curr = new Vec3d(10, 2, 0);
+        Vec3d next = new Vec3d(20, 6, 0);
+        Vec3d slidFwd = WorldCurveEditor.slidePointByFactor(prev, curr, next, 0.5);
+        assertEquals(15.0, slidFwd.x(), 1e-6);
+        assertEquals(4.0, slidFwd.y(), 1e-6);
+        Vec3d slidBack = WorldCurveEditor.slidePointByFactor(prev, curr, next, -0.5);
+        assertEquals(5.0, slidBack.x(), 1e-6);
+        assertEquals(1.0, slidBack.y(), 1e-6);
+        // Extreme factor is clamped at 0.99 (never overshoots next/prev)
+        Vec3d clampedFwd = WorldCurveEditor.slidePointByFactor(prev, curr, next, 5.0);
+        assertEquals(19.9, clampedFwd.x(), 1e-6);
+        assertEquals(5.96, clampedFwd.y(), 1e-6);
+        Vec3d clampedBack = WorldCurveEditor.slidePointByFactor(prev, curr, next, -5.0);
+        assertEquals(0.1, clampedBack.x(), 1e-6);
+        assertEquals(0.02, clampedBack.y(), 1e-6);
+    }
+
     @Test void closedLoopClearanceSkipsWrapAroundCorner() {
         List<Vec3d> loop = List.of(new Vec3d(0, 5, 0), new Vec3d(20, 5, 0), new Vec3d(20, 5, 20), new Vec3d(0, 5, 20));
         var route = dev.vitruvius.editor.workbench.Route.of(new Curve(loop, true));

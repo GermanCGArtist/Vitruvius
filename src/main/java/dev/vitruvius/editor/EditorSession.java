@@ -805,23 +805,52 @@ public final class EditorSession {
         return placed;
     }
 
+    /**
+     * Migrates instance overrides from {@code previous} asset definition to {@code definition}.
+     * Prefers exact {@code (id, op)} match, and falls back to a unique exposed {@code (name, op)} match
+     * when a recompiled asset regenerates input node UUIDs. Always preserves {@link dev.vitruvius.editor.workbench.RouteModel#OVERRIDE_KEY}.
+     */
+    public static java.util.Map<String, com.google.gson.JsonElement> migrateOverrides(
+            dev.vitruvius.editor.io.AssemblyIo.Lasm previous,
+            dev.vitruvius.editor.io.AssemblyIo.Lasm definition,
+            java.util.Map<String, com.google.gson.JsonElement> existing) {
+        var controls = new java.util.LinkedHashMap<String, com.google.gson.JsonElement>();
+        if (existing != null && definition != null && definition.graph != null) {
+            for (var input : definition.graph.nodes) {
+                if (!dev.vitruvius.editor.workbench.ProceduralAssets.exposed(definition, input.id)) continue;
+                var value = existing.get(input.id);
+                if (value != null && previous != null && previous.graph != null
+                        && previous.graph.nodes.stream().anyMatch(old -> old.id.equals(input.id) && old.op == input.op)) {
+                    controls.put(input.id, value.deepCopy());
+                    continue;
+                }
+                if (previous != null && previous.graph != null && input.name != null && !input.name.isBlank()) {
+                    var matches = previous.graph.nodes.stream()
+                            .filter(old -> dev.vitruvius.editor.workbench.ProceduralAssets.exposed(previous, old.id)
+                                    && old.op == input.op
+                                    && java.util.Objects.equals(old.name, input.name))
+                            .toList();
+                    if (matches.size() == 1) {
+                        var migrated = existing.get(matches.getFirst().id);
+                        if (migrated != null) controls.put(input.id, migrated.deepCopy());
+                    }
+                }
+            }
+        }
+        // Route paint is instance data, stored outside the graph's input sockets.
+        var paintKey = dev.vitruvius.editor.workbench.RouteModel.OVERRIDE_KEY;
+        var paint = existing == null ? null : existing.get(paintKey);
+        if (paint != null) controls.put(paintKey, paint.deepCopy());
+        return controls;
+    }
+
     public void updateAsset(AssemblyNode assembly, Path next) {
         try {
             var definition = dev.vitruvius.editor.io.AssemblyIo.read(next);
             var previous = dev.vitruvius.editor.io.AssemblyIo.read(linkTarget(assembly, null));
             Path base = projectDir(scene().projectOf(assembly));
             Path pinned = dev.vitruvius.editor.workbench.ProceduralAssets.pin(next, base);
-            var controls = new java.util.LinkedHashMap<String, com.google.gson.JsonElement>();
-            for (var input : definition.graph.nodes) {
-                if (!dev.vitruvius.editor.workbench.ProceduralAssets.exposed(definition, input.id)) continue;
-                var value = assembly.paramOverrides().get(input.id);
-                if (value != null && previous.graph.nodes.stream().anyMatch(old -> old.id.equals(input.id) && old.op == input.op))
-                    controls.put(input.id, value);
-            }
-            // Route paint is instance data, stored outside the graph's input sockets.
-            var paintKey = dev.vitruvius.editor.workbench.RouteModel.OVERRIDE_KEY;
-            var paint = assembly.paramOverrides().get(paintKey);
-            if (paint != null) controls.put(paintKey, paint.deepCopy());
+            var controls = migrateOverrides(previous, definition, assembly.paramOverrides());
             actions.execute(new dev.vitruvius.editor.ops.EditAssemblyAsset(assembly,
                     new AssemblyNode.Link(LinkPaths.relativeLink(base, pinned)), controls));
         } catch (java.io.IOException | RuntimeException e) {
