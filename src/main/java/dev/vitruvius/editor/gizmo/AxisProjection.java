@@ -18,7 +18,7 @@ public final class AxisProjection {
         for (int i = 0; i < 3; i++) wd += d[i] * (o[i] - p0[i]);
         double w0 = o[axis] - p0[axis];
         double denom = a - b * b;
-        if (denom < 1e-6 * a) return Double.NaN;
+        if (denom < 1e-3 * a) return Double.NaN;
         return (a * w0 - b * wd) / denom;
     }
 
@@ -27,7 +27,7 @@ public final class AxisProjection {
      * coordinates in ascending axis order (for Y: {x, z}), or null when parallel or behind the origin.
      */
     public static double[] planeHit(double[] o, double[] d, double[] p0, int normalAxis) {
-        if (Math.abs(d[normalAxis]) < 1e-9) return null;
+        if (Math.abs(d[normalAxis]) < 1e-3) return null;
         double t = (p0[normalAxis] - o[normalAxis]) / d[normalAxis];
         if (t < 0) return null;
         double[] out = new double[2];

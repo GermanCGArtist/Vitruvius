@@ -203,6 +203,10 @@ public final class Gizmo {
         return new double[] {sw, sh};
     }
 
+    private static double[] rawCursor(Minecraft mc) {
+        return new double[] {dev.liskov.ui.host.LiskovUiHost.cursorX(), dev.liskov.ui.host.LiskovUiHost.cursorY()};
+    }
+
     private static double[] cursor(Minecraft mc) {
         double x = dev.liskov.ui.host.LiskovUiHost.cursorX();
         double y = dev.liskov.ui.host.LiskovUiHost.cursorY();
@@ -421,13 +425,11 @@ public final class Gizmo {
         Vec3i d = delta;
         int q = quarter;
         Mode m = mode;
+        String moveLabel = label("Move");
         cancel();
         if (m == Mode.RING) {
             if (Math.floorMod(q, 4) != 0) s.actions.transaction("Rotate", List.of(new Rotate(ids, gPivot, q)));
         } else if (d.x() != 0 || d.y() != 0 || d.z() != 0) {
-            gIds = ids;
-            String moveLabel = label("Move");
-            gIds = List.of();
             s.actions.transaction(moveLabel, List.of(new Move(ids, d)));
         }
     }
@@ -437,12 +439,13 @@ public final class Gizmo {
     /** A left press on the viewport. Returns true when the gizmo or box select took it (picking must not). */
     public boolean onLeftPress(Minecraft mc) {
         if (s.eyedropping()) {
-            double[] ec = cursor(mc);
+            double[] ec = rawCursor(mc);
             s.eyedropPick(Picking.pickAt(s, mc, ec[0], ec[1]).owner());
             return true;
         }
         if (mode == Mode.TYPED || mode == Mode.MIRROR || mode == Mode.AXIS || mode == Mode.PLANE || mode == Mode.RING) return true;
         double[] c = cursor(mc);
+        double[] rc = rawCursor(mc);
         if (armed) {
             armed = false;
             beginBox(c, false);
@@ -460,7 +463,7 @@ public final class Gizmo {
                 Part p = unlocked(raw);
                 if (p != Part.NONE && !s.selectionLocked() && snapshot(false)) {
                     gAnchor = drawnAnchor != null ? drawnAnchor : gPivot;
-                    if (beginMoveDrag(mc, p, c)) return true;
+                    if (beginMoveDrag(mc, p, rc)) return true;
                 }
                 if (g.covers(c[0], c[1])) {
                     if (s.selectionLocked()) s.toast(ToastQueue.Level.WARN, "Cannot move the selection: " + s.selectionLockReason());
@@ -473,7 +476,7 @@ public final class Gizmo {
                 double rd = ringDistance(dv, g, drawnRingCentre, c);
                 if (rd <= GizmoLayout.RING_HIT * g.sc && !rotLocked && !s.selectionLocked() && snapshot(false)) {
                     gAnchor = gPivot;
-                    if (beginRing(mc, c)) return true;
+                    if (beginRing(mc, rc)) return true;
                 }
                 if (g.coversRing(rd, c[0], c[1])) {
                     if (s.selectionLocked()) s.toast(ToastQueue.Level.WARN, "Cannot move the selection: " + s.selectionLockReason());
@@ -499,7 +502,8 @@ public final class Gizmo {
     /** After a press that picking handled: remember it so a drag from empty space becomes a box select. */
     public void onEmptyPress(Minecraft mc) {
         double[] c = cursor(mc);
-        pending = mode == Mode.IDLE && !armed && Picking.pickAt(s, mc, c[0], c[1]).owner() == null;
+        double[] rc = rawCursor(mc);
+        pending = mode == Mode.IDLE && !armed && Picking.pickAt(s, mc, rc[0], rc[1]).owner() == null;
         bx0 = c[0];
         by0 = c[1];
     }
@@ -521,8 +525,8 @@ public final class Gizmo {
             if (Double.isNaN(t0)) return false;
             mode = Mode.AXIS;
         }
-        pressX = c[0];
-        pressY = c[1];
+        pressX = cursor(mc)[0];
+        pressY = cursor(mc)[1];
         return true;
     }
 
@@ -540,8 +544,8 @@ public final class Gizmo {
     private boolean beginRing(Minecraft mc, double[] c) {
         p0 = centre(gPivot);
         double a = ringAngle(mc, c);
-        pressX = c[0];
-        pressY = c[1];
+        pressX = cursor(mc)[0];
+        pressY = cursor(mc)[1];
         mode = Mode.RING;
         ang0 = angLast = Double.isNaN(a) ? 0 : a;
         angAcc = 0;
@@ -670,7 +674,6 @@ public final class Gizmo {
         List<BoxSelect.Item> items = new ArrayList<>();
         for (WorldBoxes.Owned o : s.boxes().owners().values()) {
             if (!s.inViewportScope(o.owner().id()) || WorldBoxes.pickLocked(o.owner())) continue;
-            if (WorldBoxes.pickLocked(o.owner())) continue;
             double[] c = dev.vitruvius.editor.gizmo.Pivots.centreOf(o.union());
             double[] p = ViewMath.project(v.basis(), v.cam(), v.fov(), v.w(), v.h(), c[0], c[1], c[2]);
             items.add(new BoxSelect.Item(o.owner().id(), p == null ? Double.NaN : p[0], p == null ? Double.NaN : p[1]));
@@ -729,10 +732,11 @@ public final class Gizmo {
         rotLocked = haveSel && Locks.allRotationLocked(s.scene(), s.selection.ids());
         boolean snapOn = s.snap != ctrlHeld(mc);
 
+        double[] rc = rawCursor(mc);
         switch (mode) {
-            case AXIS -> updateAxis(mc, c, snapOn);
-            case PLANE -> updatePlane(mc, c, snapOn);
-            case RING -> updateRing(mc, c);
+            case AXIS -> updateAxis(mc, rc, snapOn);
+            case PLANE -> updatePlane(mc, rc, snapOn);
+            case RING -> updateRing(mc, rc);
             case TYPED -> updateTyped();
             case BOX -> {
                 bx1 = c[0];

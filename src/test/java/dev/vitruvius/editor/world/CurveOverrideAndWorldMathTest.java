@@ -186,4 +186,26 @@ class CurveOverrideAndWorldMathTest {
                 dev.vitruvius.editor.workbench.Route.of(new Curve(pinch, true)), rules, null);
         assertFalse(pinchFindings.isEmpty());
     }
+
+    @Test void gizmoDragDeltaAndNearParallelGuardsPreventJumps() {
+        Vec3d anchor = new Vec3d(10, 64, 20);
+        // Clicking an arrow tip 5 blocks from the anchor with zero mouse movement must not move the point
+        assertEquals(anchor, WorldCurveEditor.applyAxisDragDelta(anchor, 1, 5.2, 5.2));
+        assertEquals(new Vec3d(10, 67, 20), WorldCurveEditor.applyAxisDragDelta(anchor, 1, 5.2, 8.1));
+        assertEquals(anchor, WorldCurveEditor.applyAxisDragDelta(anchor, 1, Double.NaN, 3.0));
+
+        // Near-parallel ray (dot ~ 0.9999) is rejected instead of launching to +/-512
+        double[] almostY = {0.01, 0.99995, 0.0};
+        assertTrue(Double.isNaN(WorldCurveEditor.closestAxisParam(new double[]{10.5, 50.0, 20.5}, almostY, anchor, 1)));
+        assertEquals(anchor, WorldCurveEditor.closestAxisPoint(new double[]{10.5, 50.0, 20.5}, almostY, anchor, 1));
+        assertTrue(Double.isNaN(dev.vitruvius.editor.gizmo.AxisProjection.axisParam(
+                new double[]{10.5, 50.0, 20.5}, almostY, new double[]{10.5, 64.5, 20.5}, 1)));
+
+        // Near-horizontal rays grazing a Y plane are rejected cleanly
+        double[] almostFlat = {0.999999, -0.0005, 0.0};
+        assertNull(WorldCurveEditor.intersectPlaneY(new double[]{0, 20, 0}, almostFlat, 10));
+        assertNull(WorldCurveEditor.intersectAxisPlane(new double[]{0, 20, 0}, almostFlat, anchor, 1));
+        assertNull(dev.vitruvius.editor.gizmo.AxisProjection.planeHit(
+                new double[]{0, 20, 0}, almostFlat, new double[]{10.5, 64.5, 20.5}, 1));
+    }
 }

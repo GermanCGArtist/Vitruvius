@@ -119,6 +119,9 @@ public final class WorldCurveEditor {
     private int dragHandleBranch = -1;
     private int dragHandleIdx = -1;
     private int dragHandleSide = -1;
+    private boolean dragHandleMoved;
+    private Vec3d dragHandleStartTargetW;
+    private Vec3d dragHandleStartRel;
 
     private Vec3d dragOriginalLocal;
     private List<int[]> sharedDragRefs = List.of();
@@ -148,6 +151,7 @@ public final class WorldCurveEditor {
 
     private int selectedIdx = -1;
     private int hoverIdx = -1;
+    private int hoverBranch = -1;
     private int hoverMidIdx = -1;
     private boolean dragging;
     private int pendingDragIdx = -1;
@@ -156,6 +160,9 @@ public final class WorldCurveEditor {
     private Vec3d dragStartHoverWorld;
     private int hoverGizmoAxis = -1; // -1 none, 0 X, 1 Y, 2 Z, 3 XZ plane
     private int gizmoDragAxis = -1;  // -1 none, 0 X, 1 Y, 2 Z, 3 XZ plane
+    private boolean gizmoDragMoved;
+    private double gizmoDragStartT;
+    private Vec3d gizmoDragStartPlane;
     private Vec3d hoverWorldPos;
     private boolean orthogonal;
     private int snapStep=1;
@@ -290,6 +297,7 @@ public final class WorldCurveEditor {
         smooth = false;
         selectedIdx = -1;
         hoverIdx = -1;
+        hoverBranch = -1;
         hoverMidIdx = -1;
         hoverSegBranch = -1;
         hoverSegIdx = -1;
@@ -300,10 +308,16 @@ public final class WorldCurveEditor {
         dragHandleBranch = -1;
         dragHandleIdx = -1;
         dragHandleSide = -1;
+        dragHandleMoved = false;
+        dragHandleStartTargetW = null;
+        dragHandleStartRel = null;
         dragging = false;
         pendingDragIdx = -1;
         hoverGizmoAxis = -1;
         gizmoDragAxis = -1;
+        gizmoDragMoved = false;
+        gizmoDragStartT = Double.NaN;
+        gizmoDragStartPlane = null;
         dragStartHoverWorld = null;
         axisLock = -1;
         modal = Modal.NONE;
@@ -342,6 +356,7 @@ public final class WorldCurveEditor {
         originalSmooth = smooth;
         selectedIdx = points.isEmpty() ? -1 : points.size() - 1;
         hoverIdx = -1;
+        hoverBranch = -1;
         hoverMidIdx = -1;
         hoverSegBranch = -1;
         hoverSegIdx = -1;
@@ -352,10 +367,16 @@ public final class WorldCurveEditor {
         dragHandleBranch = -1;
         dragHandleIdx = -1;
         dragHandleSide = -1;
+        dragHandleMoved = false;
+        dragHandleStartTargetW = null;
+        dragHandleStartRel = null;
         dragging = false;
         pendingDragIdx = -1;
         hoverGizmoAxis = -1;
         gizmoDragAxis = -1;
+        gizmoDragMoved = false;
+        gizmoDragStartT = Double.NaN;
+        gizmoDragStartPlane = null;
         dragStartHoverWorld = null;
         axisLock = -1;
         modal = Modal.NONE;
@@ -457,12 +478,19 @@ public final class WorldCurveEditor {
         pendingDragIdx = -1;
         hoverGizmoAxis = -1;
         gizmoDragAxis = -1;
+        gizmoDragMoved = false;
+        gizmoDragStartT = Double.NaN;
+        gizmoDragStartPlane = null;
         dragHandleBranch = -1;
         dragHandleIdx = -1;
         dragHandleSide = -1;
+        dragHandleMoved = false;
+        dragHandleStartTargetW = null;
+        dragHandleStartRel = null;
         dragStartHoverWorld = null;
         openAssetPicker = false;
         hoverIdx = -1;
+        hoverBranch = -1;
         hoverMidIdx = -1;
         hoverSegBranch = -1;
         hoverSegIdx = -1;
@@ -523,14 +551,14 @@ public final class WorldCurveEditor {
     }
 
     public static Vec3d intersectPlaneY(double[] origin, double[] dir, double planeY) {
-        if (Math.abs(dir[1]) < 1e-6) return null;
+        if (Math.abs(dir[1]) < 1e-3) return null;
         double t = (planeY - origin[1]) / dir[1];
-        if (t <= 0 || t > 512) return null;
+        if (t <= 0 || t > 256) return null;
         return new Vec3d(Math.floor(origin[0] + dir[0] * t), Math.floor(planeY), Math.floor(origin[2] + dir[2] * t));
     }
 
-    /** Closest whole-block point on the world axis line through {@code anchor} to the given ray. */
-    public static Vec3d closestAxisPoint(double[] rayOrigin, double[] rayDir, Vec3d anchor, int axis) {
+    /** Signed parameter along the world axis line through {@code anchor} closest to the ray, or NaN when nearly parallel. */
+    public static double closestAxisParam(double[] rayOrigin, double[] rayDir, Vec3d anchor, int axis) {
         double ux = axis == 0 ? 1.0 : 0.0;
         double uy = axis == 1 ? 1.0 : 0.0;
         double uz = axis == 2 ? 1.0 : 0.0;
@@ -539,22 +567,43 @@ public final class WorldCurveEditor {
         double wz = rayOrigin[2] - (anchor.z() + 0.5);
         double b = rayDir[0] * ux + rayDir[1] * uy + rayDir[2] * uz;
         double denom = 1.0 - b * b;
-        if (denom < 1e-6) return anchor;
+        if (denom < 1e-3) return Double.NaN;
         double d = rayDir[0] * wx + rayDir[1] * wy + rayDir[2] * wz;
         double e = ux * wx + uy * wy + uz * wz;
-        double s = Math.clamp((e - b * d) / denom, -512.0, 512.0);
+        return (e - b * d) / denom;
+    }
+
+    /** Closest whole-block point on the world axis line through {@code anchor} to the given ray. */
+    public static Vec3d closestAxisPoint(double[] rayOrigin, double[] rayDir, Vec3d anchor, int axis) {
+        double sRaw = closestAxisParam(rayOrigin, rayDir, anchor, axis);
+        if (Double.isNaN(sRaw)) return anchor;
+        double ux = axis == 0 ? 1.0 : 0.0;
+        double uy = axis == 1 ? 1.0 : 0.0;
+        double uz = axis == 2 ? 1.0 : 0.0;
+        double s = Math.clamp(sRaw, -256.0, 256.0);
         double rs = Math.rint(s);
         return new Vec3d(anchor.x() + rs * ux, anchor.y() + rs * uy, anchor.z() + rs * uz);
+    }
+
+    /** Moves {@code anchor} along {@code axis} by the rounded delta {@code currentT - startT}. */
+    public static Vec3d applyAxisDragDelta(Vec3d anchor, int axis, double startT, double currentT) {
+        if (anchor == null || Double.isNaN(startT) || Double.isNaN(currentT)) return anchor;
+        double rs = Math.rint(Math.clamp(currentT - startT, -256.0, 256.0));
+        return new Vec3d(
+                anchor.x() + (axis == 0 ? rs : 0.0),
+                anchor.y() + (axis == 1 ? rs : 0.0),
+                anchor.z() + (axis == 2 ? rs : 0.0)
+        );
     }
 
     /** Intersects the given ray with the plane through {@code anchor} perpendicular to {@code normalAxis}. */
     public static Vec3d intersectAxisPlane(double[] rayOrigin, double[] rayDir, Vec3d anchor, int normalAxis) {
         double denom = rayDir[normalAxis];
-        if (Math.abs(denom) < 1e-6) return null;
+        if (Math.abs(denom) < 1e-3) return null;
         double ax = anchor.x() + 0.5, ay = anchor.y() + 0.5, az = anchor.z() + 0.5;
         double planeCoord = normalAxis == 0 ? ax : normalAxis == 1 ? ay : az;
         double t = (planeCoord - rayOrigin[normalAxis]) / denom;
-        if (t <= 0 || t > 512) return null;
+        if (t <= 0 || t > 256) return null;
         double hx = rayOrigin[0] + rayDir[0] * t - 0.5;
         double hy = rayOrigin[1] + rayDir[1] * t - 0.5;
         double hz = rayOrigin[2] + rayDir[2] * t - 0.5;
@@ -694,20 +743,29 @@ public final class WorldCurveEditor {
         if (button == GLFW.GLFW_MOUSE_BUTTON_MIDDLE) return false;
         if (action == GLFW.GLFW_RELEASE && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             if (dragHandleBranch >= 0) {
+                boolean hadHandleDrag = dragHandleMoved;
                 dragHandleBranch = -1;
                 dragHandleIdx = -1;
                 dragHandleSide = -1;
-                if (ownerId != null) dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(ownerId);
-                s.undoStack().breakMerge();
+                dragHandleMoved = false;
+                dragHandleStartTargetW = null;
+                dragHandleStartRel = null;
+                if (hadHandleDrag) {
+                    if (ownerId != null) dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(ownerId);
+                    s.undoStack().breakMerge();
+                }
                 return true;
             }
-            if (gizmoDragAxis >= 0 && selectedIdx >= 0 && selectedIdx < points.size()) {
+            if (gizmoDragAxis >= 0 && gizmoDragMoved && selectedIdx >= 0 && selectedIdx < points.size()) {
                 planeY = worldPt(currentWorldTransform(s), points.get(selectedIdx)).y();
             }
-            boolean hadDrag = dragging || gizmoDragAxis >= 0;
+            boolean hadDrag = dragging || (gizmoDragAxis >= 0 && gizmoDragMoved);
             dragging = false;
             pendingDragIdx = -1;
             gizmoDragAxis = -1;
+            gizmoDragMoved = false;
+            gizmoDragStartT = Double.NaN;
+            gizmoDragStartPlane = null;
             sharedDragRefs = List.of();
             dragOriginalLocal = null;
             dragStartHoverWorld = null;
@@ -726,9 +784,22 @@ public final class WorldCurveEditor {
         if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
             // Cancel active drag/handle drag and revert; otherwise pass through to EditorCamera for RMB fly/look!
             if (dragHandleBranch >= 0) {
+                if (dragHandleMoved && dragHandleStartRel != null && dragHandleBranch < branches.size()) {
+                    BranchState hb = branches.get(dragHandleBranch);
+                    if (dragHandleIdx >= 0 && dragHandleIdx < hb.handles.size()) {
+                        Curve.HandleData hd = hb.handles.get(dragHandleIdx);
+                        hb.handles.set(dragHandleIdx, dragHandleSide == 0
+                                ? new Curve.HandleData(hd.type(), dragHandleStartRel, hd.out())
+                                : new Curve.HandleData(hd.type(), hd.in(), dragHandleStartRel));
+                        if (mode != Mode.CREATE_ASSET) commit(s, true);
+                    }
+                }
                 dragHandleBranch = -1;
                 dragHandleIdx = -1;
                 dragHandleSide = -1;
+                dragHandleMoved = false;
+                dragHandleStartTargetW = null;
+                dragHandleStartRel = null;
                 if (ownerId != null) dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(ownerId);
                 return true;
             }
@@ -740,6 +811,9 @@ public final class WorldCurveEditor {
                 dragging = false;
                 pendingDragIdx = -1;
                 gizmoDragAxis = -1;
+                gizmoDragMoved = false;
+                gizmoDragStartT = Double.NaN;
+                gizmoDragStartPlane = null;
                 sharedDragRefs = List.of();
                 dragOriginalLocal = null;
                 dragStartHoverWorld = null;
@@ -764,18 +838,44 @@ public final class WorldCurveEditor {
             dragHandleBranch = hoverHandleBranch;
             dragHandleIdx = hoverHandleIdx;
             dragHandleSide = hoverHandleSide;
-            if (ownerId != null && mode != Mode.CREATE_ASSET) dev.vitruvius.editor.mc.LasmCache.shared().beginInteractive(ownerId);
+            dragHandleMoved = false;
+            pressCursorX = LiskovUiHost.cursorX();
+            pressCursorY = LiskovUiHost.cursorY();
+            BranchState hb = branches.get(dragHandleBranch);
+            hb.syncSizes();
+            Curve.HandleData hd = hb.handles.get(dragHandleIdx);
+            dragHandleStartRel = dragHandleSide == 0 ? hd.in() : hd.out();
+            Vec3d anchorW = worldPt(world, hb.points.get(dragHandleIdx));
+            double[] hRay = Picking.rayAt(mc, pressCursorX, pressCursorY);
+            dragHandleStartTargetW = axisLock >= 0
+                    ? closestAxisPoint(new double[]{hRay[0], hRay[1], hRay[2]}, new double[]{hRay[3], hRay[4], hRay[5]}, anchorW, axisLock)
+                    : (hoverWorldPos != null ? hoverWorldPos : intersectAxisPlane(new double[]{hRay[0], hRay[1], hRay[2]}, new double[]{hRay[3], hRay[4], hRay[5]}, anchorW, 1));
             return true;
         }
         // Selected-point 3-axis gizmo takes priority in both DRAW and EDIT modes
         if (hoverGizmoAxis >= 0 && selectedIdx >= 0 && selectedIdx < points.size()) {
+            pressCursorX = LiskovUiHost.cursorX();
+            pressCursorY = LiskovUiHost.cursorY();
+            Vec3d anchorW = worldPt(world, points.get(selectedIdx));
+            double[] gRay = Picking.rayAt(mc, pressCursorX, pressCursorY);
+            double[] ro = {gRay[0], gRay[1], gRay[2]};
+            double[] rd = {gRay[3], gRay[4], gRay[5]};
+            if (hoverGizmoAxis == 3) {
+                gizmoDragStartPlane = intersectAxisPlane(ro, rd, anchorW, 1);
+                if (gizmoDragStartPlane == null) return true;
+                gizmoDragStartT = Double.NaN;
+            } else {
+                gizmoDragStartT = closestAxisParam(ro, rd, anchorW, hoverGizmoAxis);
+                if (Double.isNaN(gizmoDragStartT)) return true;
+                gizmoDragStartPlane = null;
+            }
             gizmoDragAxis = hoverGizmoAxis;
+            gizmoDragMoved = false;
             dragOriginalLocal = points.get(selectedIdx);
             sharedDragRefs = collectSharedVertexRefs(dragOriginalLocal);
-            dragAnchorWorld = worldPt(world, dragOriginalLocal);
+            dragAnchorWorld = anchorW;
             dragStartHoverWorld = hoverWorldPos;
             planeY = dragAnchorWorld.y();
-            if (ownerId != null && mode != Mode.CREATE_ASSET) dev.vitruvius.editor.mc.LasmCache.shared().beginInteractive(ownerId);
             return true;
         }
         if (mode == Mode.DRAW || mode == Mode.CREATE_ASSET) {
@@ -794,8 +894,12 @@ public final class WorldCurveEditor {
         }
         // EDIT mode: clicking selects only (and switches active branch); dragging requires passing the pixel threshold
         if (hoverIdx >= 0) {
-            selectedIdx = hoverIdx;
-            pendingDragIdx = hoverIdx;
+            if (hoverBranch >= 0 && hoverBranch != activeBranch && hoverBranch < branches.size()) {
+                activeBranch = hoverBranch;
+                syncActiveBranchRef();
+            }
+            selectedIdx = Math.min(hoverIdx, Math.max(0, points.size() - 1));
+            pendingDragIdx = selectedIdx;
             pressCursorX = LiskovUiHost.cursorX();
             pressCursorY = LiskovUiHost.cursorY();
             dragOriginalLocal = points.get(selectedIdx);
@@ -1413,49 +1517,80 @@ public final class WorldCurveEditor {
                 }
             }
         } else if (dragHandleBranch >= 0 && dragHandleIdx >= 0) {
-            BranchState hb = branches.get(dragHandleBranch);
-            hb.syncSizes();
-            Vec3d anchorW = worldPt(world, hb.points.get(dragHandleIdx));
-            double[] ray = Picking.rayAt(mc, LiskovUiHost.cursorX(), LiskovUiHost.cursorY());
-            Vec3d targetW = axisLock >= 0
-                    ? closestAxisPoint(new double[]{ray[0], ray[1], ray[2]}, new double[]{ray[3], ray[4], ray[5]}, anchorW, axisLock)
-                    : (hoverWorldPos != null ? hoverWorldPos : intersectAxisPlane(new double[]{ray[0], ray[1], ray[2]}, new double[]{ray[3], ray[4], ray[5]}, anchorW, 1));
-            if (targetW != null) {
-                Vec3d targetL = mode == Mode.CREATE_ASSET ? targetW : worldToLocal(world, targetW);
-                Vec3d rel = targetL.sub(hb.points.get(dragHandleIdx));
-                Curve.HandleData hd = hb.handles.get(dragHandleIdx);
-                Vec3d inV = hd.in(), outV = hd.out();
-                if (dragHandleSide == 0) {
-                    inV = rel;
-                    if (hd.type() == Curve.HandleType.ALIGNED && rel.length() > 1e-6) {
-                        double oppLen = outV.length() > 1e-6 ? outV.length() : rel.length();
-                        outV = rel.scale(-oppLen / rel.length());
-                    }
-                } else {
-                    outV = rel;
-                    if (hd.type() == Curve.HandleType.ALIGNED && rel.length() > 1e-6) {
-                        double oppLen = inV.length() > 1e-6 ? inV.length() : rel.length();
-                        inV = rel.scale(-oppLen / rel.length());
-                    }
+            double cx = LiskovUiHost.cursorX(), cy = LiskovUiHost.cursorY();
+            if (!dragHandleMoved) {
+                double sc = LiskovUiHost.scale();
+                if (dragThresholdExceeded(pressCursorX, pressCursorY, cx, cy, DRAG_THRESHOLD_PX * sc)) {
+                    dragHandleMoved = true;
+                    if (ownerId != null && mode != Mode.CREATE_ASSET) dev.vitruvius.editor.mc.LasmCache.shared().beginInteractive(ownerId);
                 }
-                hb.handles.set(dragHandleIdx, new Curve.HandleData(hd.type(), inV, outV));
-                if (mode != Mode.CREATE_ASSET) commit(s, false);
+            }
+            if (dragHandleMoved) {
+                BranchState hb = branches.get(dragHandleBranch);
+                hb.syncSizes();
+                Vec3d anchorW = worldPt(world, hb.points.get(dragHandleIdx));
+                double[] ray = Picking.rayAt(mc, cx, cy);
+                Vec3d targetW = axisLock >= 0
+                        ? closestAxisPoint(new double[]{ray[0], ray[1], ray[2]}, new double[]{ray[3], ray[4], ray[5]}, anchorW, axisLock)
+                        : (hoverWorldPos != null ? hoverWorldPos : intersectAxisPlane(new double[]{ray[0], ray[1], ray[2]}, new double[]{ray[3], ray[4], ray[5]}, anchorW, 1));
+                if (targetW != null) {
+                    Vec3d deltaW = dragHandleStartTargetW != null ? targetW.sub(dragHandleStartTargetW) : Vec3d.ZERO;
+                    Vec3d startTipW = worldPt(world, hb.points.get(dragHandleIdx).add(dragHandleStartRel == null ? Vec3d.ZERO : dragHandleStartRel));
+                    Vec3d newTipW = dragHandleStartTargetW != null ? startTipW.add(deltaW) : targetW;
+                    Vec3d targetL = mode == Mode.CREATE_ASSET ? newTipW : worldToLocal(world, newTipW);
+                    Vec3d rel = targetL.sub(hb.points.get(dragHandleIdx));
+                    Curve.HandleData hd = hb.handles.get(dragHandleIdx);
+                    Vec3d inV = hd.in(), outV = hd.out();
+                    if (dragHandleSide == 0) {
+                        inV = rel;
+                        if (hd.type() == Curve.HandleType.ALIGNED && rel.length() > 1e-6) {
+                            double oppLen = outV.length() > 1e-6 ? outV.length() : rel.length();
+                            outV = rel.scale(-oppLen / rel.length());
+                        }
+                    } else {
+                        outV = rel;
+                        if (hd.type() == Curve.HandleType.ALIGNED && rel.length() > 1e-6) {
+                            double oppLen = inV.length() > 1e-6 ? inV.length() : rel.length();
+                            inV = rel.scale(-oppLen / rel.length());
+                        }
+                    }
+                    hb.handles.set(dragHandleIdx, new Curve.HandleData(hd.type(), inV, outV));
+                    if (mode != Mode.CREATE_ASSET) commit(s, false);
+                }
             }
         } else if (gizmoDragAxis >= 0 && selectedIdx >= 0 && selectedIdx < points.size()) {
             double cx = LiskovUiHost.cursorX(), cy = LiskovUiHost.cursorY();
-            double[] ray = Picking.rayAt(mc, cx, cy);
-            double[] ro = {ray[0], ray[1], ray[2]};
-            double[] rd = {ray[3], ray[4], ray[5]};
-            Vec3d nextW = gizmoDragAxis == 3
-                    ? intersectAxisPlane(ro, rd, dragAnchorWorld, 1)
-                    : closestAxisPoint(ro, rd, dragAnchorWorld, gizmoDragAxis);
-            if (nextW != null) {
-                Vec3d stored = constrain(selectedIdx, mode == Mode.CREATE_ASSET ? nextW : worldToLocal(world, nextW));
-                if (!stored.equals(points.get(selectedIdx))) {
-                    if (!sharedDragRefs.isEmpty()) moveVertexAndShared(sharedDragRefs, stored);
-                    else points.set(selectedIdx, stored);
-                    planeY = nextW.y();
-                    if (mode != Mode.CREATE_ASSET) commit(s, false);
+            if (!gizmoDragMoved) {
+                double sc = LiskovUiHost.scale();
+                if (dragThresholdExceeded(pressCursorX, pressCursorY, cx, cy, DRAG_THRESHOLD_PX * sc)) {
+                    gizmoDragMoved = true;
+                    if (ownerId != null && mode != Mode.CREATE_ASSET) dev.vitruvius.editor.mc.LasmCache.shared().beginInteractive(ownerId);
+                }
+            }
+            if (gizmoDragMoved) {
+                double[] ray = Picking.rayAt(mc, cx, cy);
+                double[] ro = {ray[0], ray[1], ray[2]};
+                double[] rd = {ray[3], ray[4], ray[5]};
+                Vec3d nextW = null;
+                if (gizmoDragAxis == 3) {
+                    Vec3d curPlane = intersectAxisPlane(ro, rd, dragAnchorWorld, 1);
+                    if (curPlane != null && gizmoDragStartPlane != null) {
+                        nextW = applyDeltaDrag(dragAnchorWorld, gizmoDragStartPlane, curPlane);
+                    }
+                } else {
+                    double curT = closestAxisParam(ro, rd, dragAnchorWorld, gizmoDragAxis);
+                    if (!Double.isNaN(curT) && !Double.isNaN(gizmoDragStartT)) {
+                        nextW = applyAxisDragDelta(dragAnchorWorld, gizmoDragAxis, gizmoDragStartT, curT);
+                    }
+                }
+                if (nextW != null) {
+                    Vec3d stored = constrain(selectedIdx, mode == Mode.CREATE_ASSET ? nextW : worldToLocal(world, nextW));
+                    if (!stored.equals(points.get(selectedIdx))) {
+                        if (!sharedDragRefs.isEmpty()) moveVertexAndShared(sharedDragRefs, stored);
+                        else points.set(selectedIdx, stored);
+                        planeY = nextW.y();
+                        if (mode != Mode.CREATE_ASSET) commit(s, false);
+                    }
                 }
             }
         } else {
@@ -1646,12 +1781,24 @@ public final class WorldCurveEditor {
         if (openAssetPicker) drawAssetPickerModal(s);
     }
 
+    private static double[] displaySize(Minecraft mc) {
+        double sw = Math.max(1, mc.getWindow().getScreenWidth());
+        double sh = Math.max(1, mc.getWindow().getScreenHeight());
+        if (LiskovUiHost.isInitialized()) {
+            float dw = ImGui.getIO().getDisplaySizeX();
+            float dh = ImGui.getIO().getDisplaySizeY();
+            if (dw > 1f && dh > 1f) return new double[]{dw, dh};
+        }
+        return new double[]{sw, sh};
+    }
+
     private void drawPointLabels(EditorSession s) {
         Minecraft mc = Minecraft.getInstance();
         EditorCamera cam = EditorCamera.get();
         if (mc == null || cam.isNavigating()) return;
         Transform world = currentWorldTransform(s);
-        double w = Math.max(1, mc.getWindow().getScreenWidth()), h = Math.max(1, mc.getWindow().getScreenHeight());
+        double[] disp = displaySize(mc);
+        double w = disp[0], h = disp[1];
         ViewMath.Basis basis = ViewMath.Basis.of(cam.yaw(), cam.pitch());
         Vec3 cp = cam.position();
         double[] c = {cp.x, cp.y, cp.z};
@@ -1998,6 +2145,7 @@ public final class WorldCurveEditor {
 
         // Screen-space gizmo, handle, point & segment hit tests
         hoverIdx = -1;
+        hoverBranch = -1;
         hoverMidIdx = -1;
         hoverGizmoAxis = -1;
         hoverSegBranch = -1;
@@ -2060,10 +2208,7 @@ public final class WorldCurveEditor {
                     if (d < best) {
                         best = d;
                         hoverIdx = i;
-                        if (bi != activeBranch) {
-                            activeBranch = bi;
-                            syncActiveBranchRef();
-                        }
+                        hoverBranch = bi;
                     }
                 }
             }

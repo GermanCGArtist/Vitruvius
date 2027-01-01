@@ -190,4 +190,27 @@ class PickTest {
         // Exact voxel owner overload picks the actual owner of the hit voxel even with higher FrontOrder (5).
         assertEquals(rearOrderVoxelOwner, PickMath.choose(all, new Vec3i(2, 2, 0), rearOrderVoxelOwner, o, d, 100));
     }
+
+    @Test
+    void staleOrExcludedHitOwnerFallsBackToBlockContainment() {
+        UUID a = new UUID(0, 1);
+        UUID stale = new UUID(0, 999);
+        List<PickMath.Candidate> all = List.of(
+                new PickMath.Candidate(a, 1, List.of(box(0, 0, 0, 4, 4, 4))));
+        // Ray misses the box visually, or hits a block inside it; stale owner is not in candidates
+        double[] o = {1.5, 1.5, -5}, d = {0, 0, 1};
+        assertEquals(a, PickMath.choose(all, new Vec3i(1, 1, 1), stale, o, d, 100));
+        // Even when ray points away from box, containment still finds the owning candidate for hitBlock
+        assertEquals(a, PickMath.choose(all, new Vec3i(1, 1, 1), stale, new double[] {20, 20, 20}, new double[] {0, 1, 0}, 100));
+    }
+
+    @Test
+    void toDisplayRoundTripsBetweenScreenAndImGuiSpace() {
+        double[] disp = ViewMath.toDisplay(960, 540, 1920, 1080, 1280, 720);
+        assertEquals(640.0, disp[0], 1e-6);
+        assertEquals(360.0, disp[1], 1e-6);
+        double[] back = ViewMath.toDisplay(disp[0], disp[1], 1280, 720, 1920, 1080);
+        assertEquals(960.0, back[0], 1e-6);
+        assertEquals(540.0, back[1], 1e-6);
+    }
 }

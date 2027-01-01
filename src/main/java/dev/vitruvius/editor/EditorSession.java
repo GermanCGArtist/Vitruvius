@@ -302,15 +302,16 @@ public final class EditorSession {
     public Vec3i pivotOf(List<UUID> ids) {
         WorldBoxes wb = boxes();
         Scene sc = scene();
-        ids = dev.vitruvius.editor.ops.Locks.editableTransforms(sc, ids);
+        List<UUID> editable = dev.vitruvius.editor.ops.Locks.editableTransforms(sc, ids);
+        List<UUID> use = editable.isEmpty() ? ids : editable;
         List<Box> boxes = new ArrayList<>();
-        for (UUID id : ids) {
+        for (UUID id : use) {
             Box b = wb.unionOf(sc, List.of(id));
             if (b != null) boxes.add(b);
         }
         if (boxes.isEmpty()) return null;
         UUID a = selection.active();
-        Box active = a == null || !ids.contains(a) ? null : wb.unionOf(sc, List.of(a));
+        Box active = a == null || !use.contains(a) ? null : wb.unionOf(sc, List.of(a));
         if (pivotMode == Pivots.Mode.CURSOR && cursor3d != null) return cursor3d;
         return Pivots.compute(pivotMode == Pivots.Mode.CURSOR ? Pivots.Mode.AUTO : pivotMode, boxes, active);
     }

@@ -145,7 +145,7 @@ public final class PickMath {
                 if (c.id().equals(hitOwner)) return hitOwner;
             }
         }
-        if (hitBlock != null && hitOwner == null) {
+        if (hitBlock != null) {
             Candidate best = null;
             for (Candidate c : all) {
                 boolean in = false;
