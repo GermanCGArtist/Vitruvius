@@ -27,6 +27,12 @@ jobs:
         run: bash ./gradlew :liskov-core:publishToMavenLocal :liskov-net:publishToMavenLocal :liskov-ui:publishToMavenLocal --stacktrace
       - name: Build and test Vitruvius
         run: bash ./gradlew build --stacktrace
+      - name: Validate highway VGS graphs
+        run: |
+          for f in highway/*.vgs; do
+            echo "Validating $f"
+            bash ./gradlew -q workbenchCli -x compileJava -x processResources --args="validate $f"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: vitruvius-${{ github.sha }}

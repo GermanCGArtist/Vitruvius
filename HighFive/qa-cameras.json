@@ -1,0 +1,7 @@
+{
+  "cameras": [
+    { "name": "top_plan", "mode": "workbench", "pos": [0, 260, 0], "yaw": 0, "pitch": 90, "fov": 70, "time_of_day": 6000, "size": 768, "note": "Top-down plan view" },
+    { "name": "stack_iso", "mode": "world", "pos": [-140, 120, 140], "yaw": -135, "pitch": 25, "fov": 70, "time_of_day": 6000, "size": 768, "note": "Multi-level stack decks & piers" },
+    { "name": "night_lighting", "mode": "world", "pos": [-140, 120, 140], "yaw": -135, "pitch": 25, "fov": 70, "time_of_day": 18000, "size": 768, "note": "Night lighting coverage check" }
+  ]
+}

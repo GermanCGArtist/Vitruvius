@@ -137,6 +137,11 @@ public final class LiveAssetWatcher implements AutoCloseable {
 
     /** Immediately evaluates a {@code .vgs} or {@code .lasm} file synchronously and notifies the listener. */
     public ReloadResult reloadFile(String placementId, Path file, Map<String, JsonElement> overrides) {
+        return reloadFile(placementId, file, overrides, false);
+    }
+
+    /** Immediately evaluates a {@code .vgs} or {@code .lasm} file synchronously with optional structural checks. */
+    public ReloadResult reloadFile(String placementId, Path file, Map<String, JsonElement> overrides, boolean includeStructural) {
         Path abs = file.toAbsolutePath().normalize();
         long start = System.nanoTime();
         try {
@@ -161,7 +166,7 @@ public final class LiveAssetWatcher implements AutoCloseable {
             if (!(val instanceof GraphEvaluator.Geometry geo)) {
                 throw new IllegalArgumentException("Assembly output is not geometry");
             }
-            AssetQaLinter.Report lint = AssetQaLinter.lint(geo);
+            AssetQaLinter.Report lint = AssetQaLinter.lint(geo, new Origin(List.of(), graph.output), includeStructural);
             long ms = (System.nanoTime() - start) / 1_000_000L;
             ReloadResult res = new ReloadResult(placementId, abs, geo, lint, ms, null);
             listener.onReload(res);

@@ -67,4 +67,20 @@ class WorkbenchCliTest {
         String out = runCli("", 0, "eval", file.toString());
         assertTrue(out.contains("handles"), out);
     }
+
+    @Test void validateVgsStrictEvaluatesAndFailsOnBlockingDiagnostic(@TempDir Path dir) throws Exception {
+        Path vgs = dir.resolve("bad.vgs");
+        Files.writeString(vgs, """
+                p = python name="Fail"
+                code p <<<
+                geo.set(0, 0, 0, "minecraft:stone")
+                validation.error("bad-span", "Bad span", "Forced blocking error")
+                >>>
+                output p
+                """, StandardCharsets.UTF_8);
+        // Without --strict, parse/graph validation passes
+        runCli("", 0, "validate", vgs.toString());
+        // With --strict, evaluation runs and fails with exit code 3
+        runCli("", 3, "validate", vgs.toString(), "--strict");
+    }
 }

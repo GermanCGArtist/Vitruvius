@@ -147,19 +147,20 @@ public final class MatrixRunner {
                 }
                 AssetQaLinter.Report lint = AssetQaLinter.lint(geo, null, includeStructural);
                 String thumbName = null;
+                String thumbError = null;
                 if (!geo.blocks.isEmpty() && geo.blocks.size() <= 400_000) {
                     try {
                         byte[] png = PreviewImage.render(geo, PreviewImage.View.ISO_SE, size);
                         thumbName = "thumb_" + sanitize(preset.name()) + ".png";
                         Files.write(absOut.resolve(thumbName), png);
-                    } catch (Throwable ignored) {
-                        // Thumbnail generation is best-effort for oversized/headless edge cases.
+                    } catch (Throwable ex) {
+                        thumbError = "thumbnail failed: " + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
                     }
                 }
                 results.add(new PresetResult(
                         preset.name(), true, ms, lint.blockCount(), lint.volume(),
                         lint.overVolumeLimit(), geo.overlaps, lint.errors(), lint.warnings(),
-                        lint.countsByKind(), thumbName, null));
+                        lint.countsByKind(), thumbName, thumbError));
             } catch (Throwable ex) {
                 long ms = (System.nanoTime() - start) / 1_000_000L;
                 String msg = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();

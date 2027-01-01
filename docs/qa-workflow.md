@@ -24,10 +24,10 @@ Examples (`DiamondFlex`):
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `reload_asset` | `{ path, placement_id? }` | Re-evaluates a `.vgs`/`.lasm` off-thread via `LiveAssetWatcher`, runs `AssetQaLinter`, and returns `{ ok, elapsed_ms, blocks, lint, error? }`. |
-| `qa_lint` | `{ path, structural?: bool }` | Runs `AssetQaLinter` on a `.vgs`/`.lasm` and returns structured JSON diagnostics with coordinates. |
+| `reload_asset` | `{ path, placement_id?, overrides?, structural? }` | Re-evaluates a `.vgs`/`.lasm` off-thread via `LiveAssetWatcher`, runs `AssetQaLinter` (merging eval diagnostics), and returns `{ ok, elapsed_ms, blocks, lint, error? }`. |
+| `qa_lint` | `{ path, overrides?, structural?: bool }` | Runs `AssetQaLinter` on a `.vgs`/`.lasm` (including evaluator `validation.*` diagnostics) and returns structured JSON diagnostics with coordinates. |
 | `feedback_latest` | `{ include_image?: bool }` | Reads the latest annotated screenshot bundle from `<vitruvius config>/feedback/latest.txt`, returning `prompt`, `meta`, and optionally `annotated.png`. |
-| `camera_rig` | `{ action: "list"\|"init"\|"diff", rig_path?, before_png?, after_png?, diff_out? }` | Manages named `qa-cameras.json` bookmarks and computes before/after pixel-diff heatmaps. |
+| `camera_rig` | `{ action: "list"\|"init"\|"capture"\|"diff", rig_path?, bookmark?, asset?, out_png?, before_png?, after_png?, diff_out? }` | Manages named `qa-cameras.json` bookmarks, renders headless bookmark captures, and computes before/after pixel-diff heatmaps. |
 | `qa_overlays` | `{ light?, clearance?, lint?, min_clearance?, slice_enabled?, slice_axis?, slice_at? }` | Toggles live QA overlays (block-light heatmap, clearance envelope, lint markers) and interactive X/Y/Z slice clipping plane. |
 | `run_matrix` | `{ asset, config_path?, out_dir?, size?, structural? }` | Runs parameter preset sweep and returns summary JSON + paths to `report.html` and `report.md`. |
 
@@ -47,3 +47,7 @@ Each capture saved from `FeedbackWindow` creates `<vitruvius config>/feedback/<t
 Starter configs for `DiamondFlex`:
 - `DiamondFlex/qa-cameras.json` — named bookmarks (`top_plan`, `under_bridge`, `gore_closeup`, `retaining_wall`, `pier_detail`, `night_lighting`)
 - `DiamondFlex/qa-matrix.json` — parameter presets (`default_3_2_1_urban`, `compact_2_1_1`, `wide_4_2_2`, `sloped_embankment`, `layout_only_draft`)
+
+## 5. Shared Python Asset Pipeline
+
+Shared build, CLI, lint, stamping, and install helpers live in `tools-dev/asset_pipeline.py` and `tools-dev/verify_assets.py`. Configure local overrides with `VITRUVIUS_JAVA`, `VITRUVIUS_PROFILE_DIR`, or `VITRUVIUS_SCHEMATICS_DIR` instead of hardcoding launcher paths.

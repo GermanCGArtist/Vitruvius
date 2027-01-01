@@ -97,8 +97,22 @@ public final class AssetQaLinter {
      * also merges {@link StructuralValidator#floatingBlocks} and {@link StructuralValidator#mergeOverlaps}.
      */
     public static Report lint(Geometry geometry, Origin source, boolean includeStructural) {
-        if (geometry == null || geometry.blocks.isEmpty()) {
+        if (geometry == null) {
             return new Report(List.of(), Map.of(), 0, 0, 0L, 0);
+        }
+        if (geometry.blocks.isEmpty()) {
+            if (geometry.notes == null || geometry.notes.diagnostics.isEmpty()) {
+                return new Report(List.of(), Map.of(), 0, 0, 0L, 0);
+            }
+            List<Diagnostic> evalOnly = List.copyOf(geometry.notes.diagnostics);
+            Map<String, Integer> evalCounts = new LinkedHashMap<>();
+            int errs = 0, warns = 0;
+            for (Diagnostic d : evalOnly) {
+                evalCounts.merge("eval:" + d.id(), Math.max(1, d.positions().size()), Integer::sum);
+                if (d.severity() == Severity.ERROR) errs++;
+                else if (d.severity() == Severity.WARNING) warns++;
+            }
+            return new Report(evalOnly, Collections.unmodifiableMap(evalCounts), errs, warns, 0L, 0);
         }
 
         Box bounds = geometry.bounds();
@@ -149,6 +163,17 @@ public final class AssetQaLinter {
 
         List<Diagnostic> out = new ArrayList<>();
         Map<String, Integer> counts = new LinkedHashMap<>();
+
+        // Include Python/node validation diagnostics emitted during graph evaluation.
+        Set<Diagnostic.Key> seenKeys = new HashSet<>();
+        if (geometry.notes != null && !geometry.notes.diagnostics.isEmpty()) {
+            for (Diagnostic d : geometry.notes.diagnostics) {
+                if (seenKeys.add(d.key())) {
+                    out.add(d);
+                    counts.merge("eval:" + d.id(), Math.max(1, d.positions().size()), Integer::sum);
+                }
+            }
+        }
 
         addList(out, counts, source, "bare-wall", Severity.WARNING,
                 "Bare unconnected wall state",

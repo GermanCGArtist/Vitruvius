@@ -1,0 +1,7 @@
+{
+  "cameras": [
+    { "name": "top_plan", "mode": "workbench", "pos": [0, 240, 0], "yaw": 0, "pitch": 90, "fov": 70, "time_of_day": 6000, "size": 768, "note": "Top-down plan view" },
+    { "name": "interchange_iso", "mode": "world", "pos": [-120, 100, 120], "yaw": -135, "pitch": 24, "fov": 70, "time_of_day": 6000, "size": 768, "note": "Overall interchange geometry" },
+    { "name": "night_lighting", "mode": "world", "pos": [-120, 100, 120], "yaw": -135, "pitch": 24, "fov": 70, "time_of_day": 18000, "size": 768, "note": "Night lighting coverage check" }
+  ]
+}

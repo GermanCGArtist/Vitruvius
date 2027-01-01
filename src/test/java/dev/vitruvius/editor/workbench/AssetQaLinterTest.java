@@ -71,4 +71,20 @@ class AssetQaLinterTest {
         assertTrue(json.has("counts_by_kind"));
         assertTrue(json.getAsJsonArray("diagnostics").size() >= 1);
     }
+
+    @Test
+    void mergesEvaluatorDiagnosticsFromGeometryNotes() {
+        Geometry g = new Geometry();
+        put(g, 0, 0, 0, "minecraft:stone");
+        g.notes.diagnostics.add(new Diagnostic(
+                "py-check", Diagnostic.Severity.ERROR, "Bad span", "Span exceeds limit",
+                new Origin(java.util.List.of(), "n1"), null,
+                java.util.List.of(), java.util.List.of(), java.util.List.of(),
+                java.util.List.of(Vec3d.of(new Vec3i(0, 0, 0))), null,
+                "Shorten the span.", java.util.List.of(), true, Placement.IDENTITY));
+
+        AssetQaLinter.Report r = AssetQaLinter.lint(g);
+        assertEquals(1, r.errors());
+        assertEquals(1, r.countsByKind().get("eval:py-check"));
+    }
 }

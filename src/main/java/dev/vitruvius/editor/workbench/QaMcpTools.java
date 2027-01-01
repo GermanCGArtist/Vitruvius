@@ -33,14 +33,17 @@ public final class QaMcpTools {
                 "Headlessly re-evaluate a linked .vgs/.lasm file off-thread, run AssetQaLinter, and trigger live preview reload. See docs/qa-workflow.md.",
                 schema(
                         str("path", "Path to .vgs or .lasm file", true),
-                        str("placement_id", "Optional LiveScene placement ID", false)),
+                        str("placement_id", "Optional LiveScene placement ID", false),
+                        obj("overrides", "Optional parameter override map (JSON object)"),
+                        bool("structural", "Include floating blocks and merge overlap checks; default false")),
                 this::reloadAsset));
 
         server.add(new Tool(
                 "qa_lint",
-                "Run state & connection linter (bare walls/bars/fences, isolated walls, torches on railings, unpaired rails, 16M volume limit) on a .vgs/.lasm file.",
+                "Run state & connection linter (bare walls/bars/fences, isolated walls, torches on railings, unpaired rails, 16M volume limit, and eval diagnostics) on a .vgs/.lasm file.",
                 schema(
                         str("path", "Path to .vgs or .lasm file", true),
+                        obj("overrides", "Optional parameter override map (JSON object)"),
                         bool("structural", "Include floating blocks and merge overlap checks; default false")),
                 this::qaLint));
 
@@ -52,10 +55,13 @@ public final class QaMcpTools {
 
         server.add(new Tool(
                 "camera_rig",
-                "Manage named qa-cameras.json bookmarks and diff before/after PNGs (actions: list, init, diff).",
+                "Manage named qa-cameras.json bookmarks, capture headless renders, and diff before/after PNGs (actions: list, init, capture, diff).",
                 schema(
-                        str("action", "list, init, or diff", true),
+                        str("action", "list, init, capture, or diff", true),
                         str("rig_path", "Path to qa-cameras.json", false),
+                        str("bookmark", "Bookmark name (for capture)", false),
+                        str("asset", "Path to .vgs or .lasm file (for capture)", false),
+                        str("out_png", "Optional output PNG path (for capture)", false),
                         str("before_png", "Before PNG path (for diff)", false),
                         str("after_png", "After PNG path (for diff)", false),
                         str("diff_out", "Optional output path for diff heatmap PNG", false)),
@@ -95,7 +101,9 @@ public final class QaMcpTools {
             return Result.fail("File not found: " + file);
         }
         String placementId = args.has("placement_id") ? args.get("placement_id").getAsString() : null;
-        LiveAssetWatcher.ReloadResult res = watcher.reloadFile(placementId, file, Map.of());
+        boolean structural = args.has("structural") && args.get("structural").getAsBoolean();
+        Map<String, JsonElement> overrides = parseOverrides(args);
+        LiveAssetWatcher.ReloadResult res = watcher.reloadFile(placementId, file, overrides, structural);
         return res.ok() ? Result.ok(res.toJson()) : Result.fail(res.toJson().toString());
     }
 
@@ -108,18 +116,22 @@ public final class QaMcpTools {
             return Result.fail("File not found: " + file);
         }
         boolean structural = args.has("structural") && args.get("structural").getAsBoolean();
+        Map<String, JsonElement> overrides = parseOverrides(args);
         try {
             AssemblyGraph graph = VgsReload.isVgs(file)
                     ? VgsReload.load(file).graph()
                     : dev.vitruvius.editor.io.AssemblyIo.read(file).graph;
             if (graph == null) return Result.fail("No procedural workbench graph in " + file.getFileName());
             graph.validate();
-            GraphEvaluator eval = new GraphEvaluator(graph, new WorkbenchCli.HeadlessSources(file.getParent()), null);
+            GraphEvaluator eval = new GraphEvaluator(
+                    graph,
+                    new WorkbenchCli.HeadlessSources(file.getParent()),
+                    overrides.isEmpty() ? null : overrides);
             Object val = eval.evaluate(graph.output);
             if (!(val instanceof GraphEvaluator.Geometry geo)) {
                 return Result.fail("Assembly output is not geometry");
             }
-            AssetQaLinter.Report report = AssetQaLinter.lint(geo, null, structural);
+            AssetQaLinter.Report report = AssetQaLinter.lint(geo, new Origin(List.of(), graph.output), structural);
             return Result.ok(report.toJson());
         } catch (Exception ex) {
             return Result.fail(ex.getClass().getSimpleName() + ": " + ex.getMessage());
@@ -157,6 +169,48 @@ public final class QaMcpTools {
                     CameraRig rig = CameraRig.defaultHighwayRig(0, 56, 0);
                     rig.save(p);
                     yield Result.ok(rig.toJson());
+                }
+                case "capture" -> {
+                    if (!args.has("asset") || args.get("asset").getAsString().isBlank()) {
+                        yield Result.fail("capture requires asset (.vgs or .lasm)");
+                    }
+                    Path asset = Path.of(args.get("asset").getAsString()).toAbsolutePath().normalize();
+                    if (!Files.isRegularFile(asset)) {
+                        yield Result.fail("Asset not found: " + asset);
+                    }
+                    Path rigPath = Path.of(args.has("rig_path") ? args.get("rig_path").getAsString() : CameraRig.DEFAULT_FILENAME);
+                    CameraRig rig = CameraRig.load(rigPath);
+                    String bmName = args.has("bookmark") ? args.get("bookmark").getAsString() : "top_plan";
+                    CameraRig.Bookmark bm = rig.get(bmName);
+                    if (bm == null) {
+                        yield Result.fail("Unknown bookmark: " + bmName + " (available: " + rig.list().stream().map(CameraRig.Bookmark::name).toList() + ")");
+                    }
+                    AssemblyGraph graph = VgsReload.isVgs(asset)
+                            ? VgsReload.load(asset).graph()
+                            : dev.vitruvius.editor.io.AssemblyIo.read(asset).graph;
+                    if (graph == null) yield Result.fail("No procedural workbench graph in " + asset.getFileName());
+                    graph.validate();
+                    GraphEvaluator eval = new GraphEvaluator(graph, new WorkbenchCli.HeadlessSources(asset.getParent()), null);
+                    Object val = eval.evaluate(graph.output);
+                    if (!(val instanceof GraphEvaluator.Geometry geo)) {
+                        yield Result.fail("Assembly output is not geometry");
+                    }
+                    PreviewImage.View view = bm.pitch() >= 75f ? PreviewImage.View.TOP
+                            : bm.pitch() <= -75f ? PreviewImage.View.BOTTOM
+                            : PreviewImage.View.ISO_SE;
+                    byte[] png = PreviewImage.render(geo, view, bm.size());
+                    if (args.has("out_png")) {
+                        Path out = Path.of(args.get("out_png").getAsString()).toAbsolutePath().normalize();
+                        if (out.getParent() != null) Files.createDirectories(out.getParent());
+                        Files.write(out, png);
+                    }
+                    JsonObject meta = new JsonObject();
+                    meta.addProperty("bookmark", bm.name());
+                    meta.addProperty("view", view.name());
+                    meta.addProperty("size", bm.size());
+                    meta.addProperty("blocks", geo.blocks.size());
+                    meta.add("camera", bm.toJson());
+                    yield Result.withImages(meta, List.of(png));
                 }
                 case "diff" -> {
                     if (!args.has("before_png") || !args.has("after_png")) {
@@ -204,8 +258,10 @@ public final class QaMcpTools {
                 ? Path.of(args.get("config_path").getAsString())
                 : (asset.getParent() != null ? asset.getParent().resolve(MatrixRunner.DEFAULT_CONFIG) : Path.of(MatrixRunner.DEFAULT_CONFIG));
         Path outDir = args.has("out_dir")
-                ? Path.of(args.get("out_dir").getAsString())
-                : Path.of("tmp/qa-matrix").resolve(VgsReload.stripExtension(asset.getFileName().toString()));
+                ? Path.of(args.get("out_dir").getAsString()).toAbsolutePath().normalize()
+                : (asset.getParent() != null
+                        ? asset.getParent().resolve("qa-matrix").resolve(VgsReload.stripExtension(asset.getFileName().toString()))
+                        : Path.of("tmp/qa-matrix").resolve(VgsReload.stripExtension(asset.getFileName().toString())).toAbsolutePath().normalize());
         int size = args.has("size") ? args.get("size").getAsInt() : 256;
         boolean structural = !args.has("structural") || args.get("structural").getAsBoolean();
         try {
@@ -234,8 +290,18 @@ public final class QaMcpTools {
         return root;
     }
 
+    private static Map<String, JsonElement> parseOverrides(JsonObject args) {
+        if (!args.has("overrides") || !args.get("overrides").isJsonObject()) return Map.of();
+        Map<String, JsonElement> map = new java.util.LinkedHashMap<>();
+        for (var e : args.getAsJsonObject("overrides").entrySet()) {
+            map.put(e.getKey(), e.getValue().deepCopy());
+        }
+        return map;
+    }
+
     private record Prop(String name, String type, String description, boolean required) {}
     private static Prop str(String n, String d, boolean r) { return new Prop(n, "string", d, r); }
     private static Prop bool(String n, String d) { return new Prop(n, "boolean", d, false); }
     private static Prop num(String n, String d) { return new Prop(n, "number", d, false); }
+    private static Prop obj(String n, String d) { return new Prop(n, "object", d, false); }
 }

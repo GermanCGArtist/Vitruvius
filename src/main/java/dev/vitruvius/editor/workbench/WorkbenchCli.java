@@ -102,7 +102,9 @@ public final class WorkbenchCli {
             if (file.toString().endsWith(".vgs")) {
                 var graph = VgsReload.load(file).graph();
                 graph.validate();
-                if (reportArg != null) writeReport(reportArg, EvaluationReport.fromError("OK", null).toJson(), out);
+                if (strict || reportArg != null) {
+                    return evaluateAndPrint(graph, file.toAbsolutePath().normalize().getParent(), null, false, null, null, Map.of(), strict, reportArg, out);
+                }
                 out.println("OK: " + file + " (" + graph.nodes.size() + " nodes)");
                 return 0;
             }

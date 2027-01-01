@@ -1,0 +1,7 @@
+{
+  "cameras": [
+    { "name": "top_plan", "mode": "workbench", "pos": [-2240, 220, -690], "yaw": 0, "pitch": 90, "fov": 70, "time_of_day": 6000, "size": 768, "note": "Top-down plan view" },
+    { "name": "under_bridge", "mode": "world", "pos": [-2268, 59, -678], "yaw": -65, "pitch": -5, "fov": 70, "time_of_day": 6000, "size": 768, "note": "Under-bridge clearance & bearings" },
+    { "name": "night_lighting", "mode": "world", "pos": [-2330, 90, -620], "yaw": -130, "pitch": 26, "fov": 70, "time_of_day": 18000, "size": 768, "note": "Night lighting coverage check" }
+  ]
+}

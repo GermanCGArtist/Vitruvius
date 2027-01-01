@@ -13,5 +13,7 @@ __pycache__/
 *.pyc
 .inn-backup/
 .inn-deps/
-CloverFlex/backup/
-CloverFlex/stage/
+*/backup/
+*/stage/
+*/release/
+tmp/qa-matrix/

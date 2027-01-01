@@ -1,0 +1,8 @@
+{
+  "cameras": [
+    { "name": "top_plan", "mode": "workbench", "pos": [0, 220, 0], "yaw": 0, "pitch": 90, "fov": 70, "time_of_day": 6000, "size": 768, "note": "Top-down plan view" },
+    { "name": "under_bridge", "mode": "world", "pos": [-28, 59, 12], "yaw": -65, "pitch": -5, "fov": 70, "time_of_day": 6000, "size": 768, "note": "Under-bridge clearance & bearings" },
+    { "name": "gore_closeup", "mode": "world", "pos": [-110, 72, 38], "yaw": -140, "pitch": 22, "fov": 65, "time_of_day": 6000, "size": 768, "note": "Ramp gore taper & retaining wall" },
+    { "name": "night_lighting", "mode": "world", "pos": [-90, 90, 70], "yaw": -130, "pitch": 26, "fov": 70, "time_of_day": 18000, "size": 768, "note": "Night lighting coverage check" }
+  ]
+}
