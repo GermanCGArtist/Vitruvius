@@ -42,4 +42,21 @@ class AxisProjectionTest {
         assertEquals(-3, AxisProjection.blocks(-3.4));
         assertEquals(0, AxisProjection.blocks(-0.4));
     }
+
+    @Test
+    void planeHitRejectsGrazingHitsBeyondMaxRayDist() {
+        // Grazing ray at -0.002 Y hits plane Y=0 at t=5000, beyond maxRayDist=1000
+        double[] d = {Math.sqrt(1.0 - 0.002 * 0.002), -0.002, 0.0};
+        assertNull(AxisProjection.planeHit(new double[] {0, 10, 0}, d, new double[] {0, 0, 0}, 1, 1000.0));
+        assertTrue(AxisProjection.planeHit(new double[] {0, 10, 0}, d, new double[] {0, 0, 0}, 1, 10000.0) != null);
+    }
+
+    @Test
+    void blocksClampedGuardsSpikesAndNonFinite() {
+        assertEquals(4096, AxisProjection.blocksClamped(100_000.0, 4096));
+        assertEquals(-4096, AxisProjection.blocksClamped(-100_000.0, 4096));
+        assertEquals(0, AxisProjection.blocksClamped(Double.NaN, 4096));
+        assertEquals(0, AxisProjection.blocksClamped(Double.POSITIVE_INFINITY, 4096));
+        assertEquals(12, AxisProjection.blocksClamped(12.2, 4096));
+    }
 }

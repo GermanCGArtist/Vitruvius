@@ -159,4 +159,69 @@ class WorldBoxesAssemblyTest {
         proj.addChild(a);
         assertNull(new WorldBoxes(scene, o -> SIZE).ownerBoxes(a.id()));
     }
+
+    @Test
+    void inMemoryProceduralPartsUseEmbeddedSizeWithoutDiskFiles() {
+        ObjectNode part = new ObjectNode("road", ".cache/assemblies/inmem.litematic");
+        part.setTransform(at(3, 1, 2));
+        part.setEmbeddedSize(new Vec3i(10, 4, 6));
+        part.extra().addProperty("inMemory", true);
+        linkedParts = List.of(part);
+
+        AssemblyNode a = new AssemblyNode("SimpleRoad");
+        a.setSource(new AssemblyNode.Link("files/road.lasm"));
+        a.setTransform(at(100, 64, -20));
+        proj.addChild(a);
+
+        AssemblyBounds.Env diskOnlyEnv = new AssemblyBounds.Env() {
+            @Override public Vec3i size(ObjectNode o, Path base) { return null; }
+            @Override public AssemblyBounds.Linked linked(AssemblyNode asm, Path base) {
+                return new AssemblyBounds.Linked(linkedParts, Path.of("base"));
+            }
+        };
+        WorldBoxes wb = new WorldBoxes(scene, o -> null, diskOnlyEnv);
+        WorldBoxes.Owned owned = wb.ownerBoxes(a.id());
+        assertEquals(new Box(new Vec3i(103, 65, -18), new Vec3i(113, 69, -12)), owned.union());
+        double[] o = {108.0, 75.0, -15.0}, d = {0.0, -1.0, 0.0};
+        assertEquals(a.id(), PickMath.choose(wb.candidates(), null, null, o, d, 200.0));
+    }
+
+    @Test
+    void linkedAssemblyUnderTransformedEmptyGetsWorldBoxesAndCellBoxes() {
+        ObjectNode part = new ObjectNode("part", "part.litematic");
+        part.setTransform(at(0, 0, 0));
+        linkedParts = List.of(part);
+
+        dev.vitruvius.editor.core.EmptyNode empty = new dev.vitruvius.editor.core.EmptyNode("rig");
+        empty.setTransform(at(50, 20, -30));
+        AssemblyNode a = new AssemblyNode("linked");
+        a.setSource(new AssemblyNode.Link("files/x.lasm"));
+        a.setTransform(at(10, 0, 0));
+        a.mods().add(array(2));
+        empty.addChild(a);
+        proj.addChild(empty);
+
+        WorldBoxes wb = boxes();
+        assertEquals(new Box(new Vec3i(60, 20, -30), new Vec3i(68, 23, -28)), wb.ownerBoxes(a.id()).union());
+        assertEquals(2, wb.cellBoxes(a.id()).size());
+        assertEquals(new Vec3i(60, 20, -30), wb.cellBoxes(a.id()).get(0).min());
+        assertEquals(new Vec3i(64, 20, -30), wb.cellBoxes(a.id()).get(1).min());
+    }
+
+    @Test
+    void localAssemblyContainingLinkedAssemblyGetsMeasured() {
+        ObjectNode part = new ObjectNode("part", "part.litematic");
+        linkedParts = List.of(part);
+
+        AssemblyNode outer = new AssemblyNode("outer");
+        outer.setTransform(at(5, 0, 0));
+        AssemblyNode inner = new AssemblyNode("inner");
+        inner.setSource(new AssemblyNode.Link("files/x.lasm"));
+        inner.setTransform(at(10, 0, 0));
+        outer.addChild(inner);
+        proj.addChild(outer);
+
+        WorldBoxes wb = boxes();
+        assertEquals(new Box(new Vec3i(15, 0, 0), new Vec3i(19, 3, 2)), wb.ownerBoxes(outer.id()).union());
+    }
 }

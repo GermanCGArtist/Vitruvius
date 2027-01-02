@@ -565,7 +565,13 @@ public final class EditorActions {
             }
             case "frame": {
                 Box b = host.boxOf(ids());
-                if (b == null && nodes.isEmpty()) b = null;
+                if (b == null && !nodes.isEmpty()) {
+                    for (Node n : nodes) {
+                        Vec3i p = scene.worldTransform(n).pos();
+                        Box nb = new Box(p, p.add(new Vec3i(1, 1, 1)));
+                        b = b == null ? nb : b.union(nb);
+                    }
+                }
                 host.frame(b);
                 return true;
             }

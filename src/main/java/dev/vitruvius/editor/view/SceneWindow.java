@@ -264,7 +264,8 @@ public final class SceneWindow {
         }
         ImGui.endChild();
         boolean focused = ImGui.isWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
-        if (focused && renaming == null && !ImGui.getIO().getWantTextInput() && !s.popupOpen) treeKeys(s, tree, rows, order);
+        if (focused && renaming == null && !ImGui.getIO().getWantTextInput() && !s.popupOpen
+                && !s.gizmo.modal() && !s.boxEdit.active() && !s.curveEdit.active()) treeKeys(s, tree, rows, order);
 
         // ---- footer
         ImDrawList dl = ImGui.getWindowDrawList();

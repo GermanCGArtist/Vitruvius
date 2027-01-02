@@ -140,6 +140,9 @@ public final class WorldCurveEditor {
     private Vec3d modalAnchorWorld = Vec3d.ZERO;
     private Vec3d modalOriginalLocal = Vec3d.ZERO;
     private Vec3d modalLastDirWorld = new Vec3d(1, 0, 0);
+    private Vec3d modalMoveStartHoverW;
+    private double modalMoveStartAxisT = Double.NaN;
+    private Vec3d modalMoveStartPlaneW;
     private final StringBuilder typed = new StringBuilder();
 
     private UUID ownerId;
@@ -325,6 +328,9 @@ public final class WorldCurveEditor {
         modalBranch = -1;
         modalForkedBranch = false;
         modalPlaneLock = false;
+        modalMoveStartHoverW = null;
+        modalMoveStartAxisT = Double.NaN;
+        modalMoveStartPlaneW = null;
         filletSteps = 0;
         typed.setLength(0);
         if (!surfaceOffsetCustom) surfaceOffset = 1;
@@ -384,6 +390,9 @@ public final class WorldCurveEditor {
         modalBranch = -1;
         modalForkedBranch = false;
         modalPlaneLock = false;
+        modalMoveStartHoverW = null;
+        modalMoveStartAxisT = Double.NaN;
+        modalMoveStartPlaneW = null;
         filletSteps = 0;
         typed.setLength(0);
         if (!surfaceOffsetCustom) surfaceOffset = defaultElevationFor(s, assembly);
@@ -505,6 +514,9 @@ public final class WorldCurveEditor {
         modalBranch = -1;
         modalForkedBranch = false;
         modalPlaneLock = false;
+        modalMoveStartHoverW = null;
+        modalMoveStartAxisT = Double.NaN;
+        modalMoveStartPlaneW = null;
         filletSteps = 0;
         typed.setLength(0);
     }
@@ -1150,6 +1162,9 @@ public final class WorldCurveEditor {
                 axisLock = ax;
                 modalPlaneLock = shift;
             }
+            modalMoveStartHoverW = null;
+            modalMoveStartAxisT = Double.NaN;
+            modalMoveStartPlaneW = null;
             applyTypedToModal(s);
             return true;
         }
@@ -1267,6 +1282,9 @@ public final class WorldCurveEditor {
         modal = Modal.MOVE;
         axisLock = -1;
         modalPlaneLock = false;
+        modalMoveStartHoverW = hoverWorldPos;
+        modalMoveStartAxisT = Double.NaN;
+        modalMoveStartPlaneW = null;
         typed.setLength(0);
         if (ownerId != null && mode != Mode.CREATE_ASSET) dev.vitruvius.editor.mc.LasmCache.shared().beginInteractive(ownerId);
     }
@@ -1389,6 +1407,9 @@ public final class WorldCurveEditor {
         modalForkedBranch = false;
         axisLock = -1;
         modalPlaneLock = false;
+        modalMoveStartHoverW = null;
+        modalMoveStartAxisT = Double.NaN;
+        modalMoveStartPlaneW = null;
         sharedDragRefs = List.of();
         typed.setLength(0);
         if (ownerId != null) dev.vitruvius.editor.mc.LasmCache.shared().endInteractive(ownerId);
@@ -1428,6 +1449,9 @@ public final class WorldCurveEditor {
         modalForkedBranch = false;
         axisLock = -1;
         modalPlaneLock = false;
+        modalMoveStartHoverW = null;
+        modalMoveStartAxisT = Double.NaN;
+        modalMoveStartPlaneW = null;
         sharedDragRefs = List.of();
         typed.setLength(0);
     }
@@ -1496,12 +1520,31 @@ public final class WorldCurveEditor {
                     }
                 } else {
                     Vec3d nextW = null;
-                    if (axisLock >= 0 && !modalPlaneLock) {
-                        nextW = closestAxisPoint(ro, rd, modalAnchorWorld, axisLock);
-                    } else if (axisLock >= 0) {
-                        nextW = intersectAxisPlane(ro, rd, modalAnchorWorld, axisLock);
+                    if (modal == Modal.MOVE) {
+                        if (axisLock >= 0 && !modalPlaneLock) {
+                            double curT = closestAxisParam(ro, rd, modalAnchorWorld, axisLock);
+                            if (!Double.isNaN(curT)) {
+                                if (Double.isNaN(modalMoveStartAxisT)) modalMoveStartAxisT = curT;
+                                nextW = applyAxisDragDelta(modalAnchorWorld, axisLock, modalMoveStartAxisT, curT);
+                            }
+                        } else if (axisLock >= 0) {
+                            Vec3d curPlane = intersectAxisPlane(ro, rd, modalAnchorWorld, axisLock);
+                            if (curPlane != null) {
+                                if (modalMoveStartPlaneW == null) modalMoveStartPlaneW = curPlane;
+                                nextW = applyDeltaDrag(modalAnchorWorld, modalMoveStartPlaneW, curPlane);
+                            }
+                        } else if (hoverWorldPos != null) {
+                            if (modalMoveStartHoverW == null) modalMoveStartHoverW = hoverWorldPos;
+                            nextW = applyDeltaDrag(modalAnchorWorld, modalMoveStartHoverW, hoverWorldPos);
+                        }
                     } else {
-                        nextW = hoverWorldPos;
+                        if (axisLock >= 0 && !modalPlaneLock) {
+                            nextW = closestAxisPoint(ro, rd, modalAnchorWorld, axisLock);
+                        } else if (axisLock >= 0) {
+                            nextW = intersectAxisPlane(ro, rd, modalAnchorWorld, axisLock);
+                        } else {
+                            nextW = hoverWorldPos;
+                        }
                     }
                     if (nextW != null) {
                         Vec3d delta = nextW.sub(modalAnchorWorld);
@@ -1802,7 +1845,7 @@ public final class WorldCurveEditor {
         ViewMath.Basis basis = ViewMath.Basis.of(cam.yaw(), cam.pitch());
         Vec3 cp = cam.position();
         double[] c = {cp.x, cp.y, cp.z};
-        double fov = mc.options.fov().get();
+        double fov = Picking.fovDegrees(mc);
         float sc = LiskovUiHost.scale();
         ImDrawList dl = ImGui.getBackgroundDrawList();
         MubTheme.push(MubTheme.monoS());
@@ -1844,7 +1887,7 @@ public final class WorldCurveEditor {
         var layout = pointGizmoLayout(mc, pt);
         if (layout == null) return;
         double h = Math.max(1, mc.getWindow().getScreenHeight());
-        double fov = mc.options.fov().get();
+        double fov = Picking.fovDegrees(mc);
         double shaftStart = dev.vitruvius.editor.gizmo.GizmoLayout.worldLen(dev.vitruvius.editor.gizmo.GizmoLayout.SHAFT_FROM, layout.dist, fov, h);
         double shaftEnd = dev.vitruvius.editor.gizmo.GizmoLayout.worldLen(dev.vitruvius.editor.gizmo.GizmoLayout.SHAFT_TO, layout.dist, fov, h);
         double headLen = dev.vitruvius.editor.gizmo.GizmoLayout.worldLen(dev.vitruvius.editor.gizmo.GizmoLayout.HEAD_LEN, layout.dist, fov, h);
@@ -1888,7 +1931,7 @@ public final class WorldCurveEditor {
         double w = Math.max(1, mc.getWindow().getScreenWidth()), h = Math.max(1, mc.getWindow().getScreenHeight());
         ViewMath.Basis basis = ViewMath.Basis.of(cam.yaw(), cam.pitch());
         Vec3 cp = cam.position();
-        return dev.vitruvius.editor.gizmo.GizmoLayout.of(basis, new double[]{cp.x, cp.y, cp.z}, mc.options.fov().get(), w, h,
+        return dev.vitruvius.editor.gizmo.GizmoLayout.of(basis, new double[]{cp.x, cp.y, cp.z}, Picking.fovDegrees(mc), w, h,
                 new double[]{pt.x() + 0.5, pt.y() + 0.5, pt.z() + 0.5}, LiskovUiHost.scale());
     }
 
@@ -2141,7 +2184,7 @@ public final class WorldCurveEditor {
         ViewMath.Basis basis = ViewMath.Basis.of(cam.yaw(), cam.pitch());
         Vec3 cp = cam.position();
         double[] c = {cp.x, cp.y, cp.z};
-        double fov = mc.options.fov().get();
+        double fov = Picking.fovDegrees(mc);
 
         // Screen-space gizmo, handle, point & segment hit tests
         hoverIdx = -1;

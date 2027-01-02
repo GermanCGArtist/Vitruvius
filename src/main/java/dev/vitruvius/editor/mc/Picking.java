@@ -54,13 +54,22 @@ public final class Picking {
 
     // ------------------------------------------------------------------ ray
 
+    /** Actual rendered vertical FOV in degrees (includes dynamic/fly/sprint FOV), falling back to the option. */
+    public static double fovDegrees(Minecraft mc) {
+        if (mc != null && mc.gameRenderer != null && mc.gameRenderer.mainCamera() != null) {
+            float actual = mc.gameRenderer.mainCamera().getFov();
+            if (Float.isFinite(actual) && actual > 1f && actual < 179f) return actual;
+        }
+        return mc != null && mc.options != null ? mc.options.fov().get() : 70.0;
+    }
+
     /** The world ray under a window position (screen coordinates): {origin xyz, direction xyz}. */
     public static double[] rayAt(Minecraft mc, double sx, double sy) {
         EditorCamera cam = EditorCamera.get();
         Vec3 p = cam.position();
         ViewMath.Basis b = ViewMath.Basis.of(cam.yaw(), cam.pitch());
         double w = Math.max(1, mc.getWindow().getScreenWidth()), h = Math.max(1, mc.getWindow().getScreenHeight());
-        double[] d = ViewMath.ray(b, mc.options.fov().get(), w, h, sx, sy);
+        double[] d = ViewMath.ray(b, fovDegrees(mc), w, h, sx, sy);
         double[] o = ViewMath.rayOrigin(b, new double[] {p.x, p.y, p.z}, w, h, sx, sy);
         if (ViewMath.ortho()) {                       // start well behind the view plane, so nothing near it is missed
             o = new double[] {o[0] - d[0] * MAX_DIST * 0.5, o[1] - d[1] * MAX_DIST * 0.5, o[2] - d[2] * MAX_DIST * 0.5};
@@ -76,15 +85,25 @@ public final class Picking {
      * Placement can query all visible surfaces while selection can disregard voxels belonging to inactive projects.
      */
     public static SurfaceHit schematicSurfaceHit(Vec3 from, Vec3 to, boolean foregroundOnly) {
+        return schematicSurfaceHit(from, to, foregroundOnly, null);
+    }
+
+    /**
+     * First composed schematic voxel along the ray belonging to {@code allowedOwners} (when non-null), so pick-locked
+     * or out-of-scope foreground voxels never block clicks on pickable objects behind them.
+     */
+    public static SurfaceHit schematicSurfaceHit(Vec3 from, Vec3 to, boolean foregroundOnly, java.util.Set<UUID> allowedOwners) {
         LiveScene live = LiveScene.shared();
         if (!live.isRenderingEnabled() || live.populatedSections().isEmpty()) return null;
         return BlockGetter.traverseBlocks(from, to, live, (scene, pos) -> {
             int x = pos.getX(), y = pos.getY(), z = pos.getZ();
             if (foregroundOnly && scene.dimmedAt(x, y, z)) return null;
             if (BlockPaletteGrid.isAir(scene.blockStateAt(x, y, z))) return null;
+            UUID ownerId = scene.ownerIdAt(x, y, z);
+            if (allowedOwners != null && ownerId != null && !allowedOwners.contains(ownerId)) return null;
             BlockHitResult hit = Shapes.block().clip(from, to, pos);
             if (hit == null) return null;
-            return new SurfaceHit(hit, scene.ownerIdAt(x, y, z));
+            return new SurfaceHit(hit, ownerId);
         }, scene -> null);
     }
 
@@ -109,12 +128,14 @@ public final class Picking {
         double maxDist = PickMath.maxPickDistance(all, o);
         double[] span = PickMath.raySpan(all, o, d, maxDist);
         if (span == null) return new Result(null, List.of());
+        java.util.Set<UUID> allowed = new java.util.HashSet<>(all.size() * 2);
+        for (PickMath.Candidate c : all) allowed.add(c.id());
         // Traverse voxels only within the entry/exit interval of candidate boxes so long rays stay fast.
         double t0 = Math.max(0.0, span[0] - 0.5);
         double t1 = Math.min(maxDist, span[1] + 0.5);
         Vec3 from = new Vec3(o[0] + d[0] * t0, o[1] + d[1] * t0, o[2] + d[2] * t0);
         Vec3 to = new Vec3(o[0] + d[0] * t1, o[1] + d[1] * t1, o[2] + d[2] * t1);
-        SurfaceHit surface = schematicSurfaceHit(from, to, true);
+        SurfaceHit surface = schematicSurfaceHit(from, to, true, allowed);
         var hit = surface == null ? null : surface.hit().getBlockPos();
         Vec3i block = hit == null ? null : new Vec3i(hit.getX(), hit.getY(), hit.getZ());
         UUID owner = surface == null ? null : surface.ownerId();

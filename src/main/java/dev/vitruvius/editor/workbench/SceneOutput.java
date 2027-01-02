@@ -457,6 +457,7 @@ public final class SceneOutput {
                         if (!m.path().isEmpty()) part.setComponent(m.path(), m.blockCount());
                         if (output != null && base != null) part.setFile(base.relativize(output).toString().replace('\\', '/'));
                         part.setTransform(Transform.IDENTITY.withPos(m.bounds().min()));
+                        part.setEmbeddedSize(m.bounds().size());
                         part.extra().addProperty("fingerprint", m.fingerprint());
                         if (isDraft) part.extra().addProperty("draft", true);
                         if (!writeDisk) part.extra().addProperty("inMemory", true);
@@ -508,6 +509,7 @@ public final class SceneOutput {
             if (!path.isEmpty()) part.setComponent(path, geo.blocks.size());
             if (output != null && base != null) part.setFile(base.relativize(output).toString().replace('\\', '/'));
             part.setTransform(Transform.IDENTITY.withPos(origin));
+            part.setEmbeddedSize(bounds.size());
             part.extra().addProperty("fingerprint", fp);
             if (isDraft) part.extra().addProperty("draft", true);
             if (!writeDisk) part.extra().addProperty("inMemory", true);

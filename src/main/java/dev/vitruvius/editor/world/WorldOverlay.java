@@ -251,7 +251,7 @@ public final class WorldOverlay {
         ViewMath.Basis basis = ViewMath.Basis.of(cam.yaw(), cam.pitch());
         Vec3 cp = cam.position();
         double[] c = {cp.x, cp.y, cp.z};
-        double fov = mc.options.fov().get();
+        double fov = Picking.fovDegrees(mc);
         float sc = LiskovUiHost.scale();
         ImDrawList dl = ImGui.getBackgroundDrawList();
         MubTheme.push(MubTheme.monoS());
@@ -490,7 +490,7 @@ public final class WorldOverlay {
         ViewMath.Basis basis = ViewMath.Basis.of(cam.yaw(), cam.pitch());
         Vec3 cp = cam.position();
         double[] c = {cp.x, cp.y, cp.z};
-        double fov = mc.options.fov().get();
+        double fov = Picking.fovDegrees(mc);
         float sc = LiskovUiHost.scale();
 
         // up to 8 tags; with more, only the active one, with "+n"

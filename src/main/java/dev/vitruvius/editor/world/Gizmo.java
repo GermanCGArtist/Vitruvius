@@ -222,7 +222,7 @@ public final class Gizmo {
         EditorCamera cam = EditorCamera.get();
         var p = cam.position();
         double[] disp = displaySize(mc);
-        return new View(ViewMath.Basis.of(cam.yaw(), cam.pitch()), new double[] {p.x, p.y, p.z}, mc.options.fov().get(),
+        return new View(ViewMath.Basis.of(cam.yaw(), cam.pitch()), new double[] {p.x, p.y, p.z}, Picking.fovDegrees(mc),
                 disp[0], disp[1]);
     }
 
@@ -443,7 +443,19 @@ public final class Gizmo {
             s.eyedropPick(Picking.pickAt(s, mc, ec[0], ec[1]).owner());
             return true;
         }
-        if (mode == Mode.TYPED || mode == Mode.MIRROR || mode == Mode.AXIS || mode == Mode.PLANE || mode == Mode.RING) return true;
+        if (mode == Mode.AXIS || mode == Mode.PLANE || mode == Mode.RING) return true;
+        if (mode == Mode.MIRROR) {
+            commit();
+            return true;
+        }
+        if (mode == Mode.TYPED) {
+            if ((typed != null && typed.hasInput()) || typedMirror != Mirror.NONE) {
+                commit();
+                return true;
+            }
+            // Empty typed modal (e.g. accidental G/R press): cancel and let normal gizmo/picking handle the click.
+            cancel();
+        }
         double[] c = cursor(mc);
         double[] rc = rawCursor(mc);
         if (armed) {
@@ -788,10 +800,12 @@ public final class Gizmo {
 
     // ------------------------------------------------------------------ drags
 
+    private static final int MAX_DRAG_BLOCKS = 4096;
+
     private void updateAxis(Minecraft mc, double[] c, boolean snapOn) {
         double[] ray = Picking.rayAt(mc, c[0], c[1]);
         double t = AxisProjection.axisParam(new double[] {ray[0], ray[1], ray[2]}, new double[] {ray[3], ray[4], ray[5]}, p0, axis);
-        int blocks = Double.isNaN(t) ? deltaOn(axis) : AxisProjection.blocks(t - t0);
+        int blocks = Double.isNaN(t) ? deltaOn(axis) : AxisProjection.blocksClamped(t - t0, MAX_DRAG_BLOCKS);
         snapX = null;
         if (snapOn) {
             FaceSnap.Result r = FaceSnap.solve(gUnion, axis, blocks, gTargets);
@@ -809,9 +823,10 @@ public final class Gizmo {
 
     private void updatePlane(Minecraft mc, double[] c, boolean snapOn) {
         double[] ray = Picking.rayAt(mc, c[0], c[1]);
-        double[] h = AxisProjection.planeHit(new double[] {ray[0], ray[1], ray[2]}, new double[] {ray[3], ray[4], ray[5]}, p0, 1);
-        int dx = h == null ? delta.x() : AxisProjection.blocks(h[0] - plane0[0]);
-        int dz = h == null ? delta.z() : AxisProjection.blocks(h[1] - plane0[1]);
+        double maxRay = Math.max(MAX_DRAG_BLOCKS, EditorCamera.get().distance() * 8.0);
+        double[] h = AxisProjection.planeHit(new double[] {ray[0], ray[1], ray[2]}, new double[] {ray[3], ray[4], ray[5]}, p0, 1, maxRay);
+        int dx = h == null ? delta.x() : AxisProjection.blocksClamped(h[0] - plane0[0], MAX_DRAG_BLOCKS);
+        int dz = h == null ? delta.z() : AxisProjection.blocksClamped(h[1] - plane0[1], MAX_DRAG_BLOCKS);
         snapX = snapZ = null;
         if (snapOn) {
             FaceSnap.PlaneResult r = FaceSnap.solvePlane(gUnion, dx, dz, gTargets);

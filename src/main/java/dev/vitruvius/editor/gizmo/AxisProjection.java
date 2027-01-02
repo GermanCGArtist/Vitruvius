@@ -27,15 +27,30 @@ public final class AxisProjection {
      * coordinates in ascending axis order (for Y: {x, z}), or null when parallel or behind the origin.
      */
     public static double[] planeHit(double[] o, double[] d, double[] p0, int normalAxis) {
+        return planeHit(o, d, p0, normalAxis, Double.POSITIVE_INFINITY);
+    }
+
+    /**
+     * Like {@link #planeHit(double[], double[], double[], int)} but also rejects grazing-angle intersections farther
+     * than {@code maxRayDist} from the ray origin.
+     */
+    public static double[] planeHit(double[] o, double[] d, double[] p0, int normalAxis, double maxRayDist) {
         if (Math.abs(d[normalAxis]) < 1e-3) return null;
         double t = (p0[normalAxis] - o[normalAxis]) / d[normalAxis];
-        if (t < 0) return null;
+        if (t < 0 || !Double.isFinite(t) || t > maxRayDist) return null;
         double[] out = new double[2];
         int k = 0;
         for (int i = 0; i < 3; i++) {
             if (i != normalAxis) out[k++] = o[i] + t * d[i];
         }
         return out;
+    }
+
+    /** Whole blocks (rounds half up), clamped to {@code [-maxAbs, maxAbs]} to guard against grazing-ray spikes. */
+    public static int blocksClamped(double v, int maxAbs) {
+        if (!Double.isFinite(v)) return 0;
+        double clamped = Math.max(-maxAbs, Math.min(maxAbs, v));
+        return blocks(clamped);
     }
 
     /** Whole blocks (rounds half up). */

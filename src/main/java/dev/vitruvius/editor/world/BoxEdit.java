@@ -516,7 +516,7 @@ public final class BoxEdit {
         var p = cam.position();
         ViewMath.Basis basis = ViewMath.Basis.of(cam.yaw(), cam.pitch());
         double[] cp = {p.x, p.y, p.z};
-        double fov = mc.options.fov().get();
+        double fov = Picking.fovDegrees(mc);
         double w = Math.max(1, mc.getWindow().getScreenWidth()), h = Math.max(1, mc.getWindow().getScreenHeight());
         float sc = LiskovUiHost.scale();
         ImDrawList dl = ImGui.getBackgroundDrawList();

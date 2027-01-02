@@ -98,12 +98,16 @@ public final class EditorCamera {
     }
 
     public void restore(View view) {
+        if (view == null || !Double.isFinite(view.x()) || !Double.isFinite(view.y()) || !Double.isFinite(view.z())
+                || !Float.isFinite(view.distance()) || !Float.isFinite(view.yaw()) || !Float.isFinite(view.pitch())) return;
+        float clampedDist = Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE, view.distance()));
+        float clampedPitch = clampPitch(view.pitch());
         sx = tx = view.x();
         sy = ty = view.y();
         sz = tz = view.z();
-        sDist = dist = view.distance();
+        sDist = dist = clampedDist;
         sYaw = yaw = view.yaw();
-        sPitch = pitch = view.pitch();
+        sPitch = pitch = clampedPitch;
         setOrtho(view.ortho());
     }
 
@@ -228,7 +232,9 @@ public final class EditorCamera {
         if (box == null) return;
         Minecraft mc = Minecraft.getInstance();
         Vec3 c = box.getCenter();
-        double r = 0.5 * Math.sqrt(box.getXsize() * box.getXsize() + box.getYsize() * box.getYsize() + box.getZsize() * box.getZsize());
+        double dx = box.getXsize(), dy = box.getYsize(), dz = box.getZsize();
+        double r = 0.5 * Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (!Double.isFinite(c.x) || !Double.isFinite(c.y) || !Double.isFinite(c.z) || !Double.isFinite(r)) return;
         double halfV = Math.toRadians(fovDegrees(mc) * 0.5);
         double halfH = Math.atan(Math.tan(halfV) * aspect(mc));
         double half = Math.max(0.2, Math.min(halfV, halfH));
@@ -389,6 +395,8 @@ public final class EditorCamera {
         sz += (tz - sz) * km;
         sYaw += (yaw - sYaw) * kt;
         sPitch += (pitch - sPitch) * kt;
+        dist = Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE, Float.isFinite(dist) ? dist : DEFAULT_DISTANCE));
+        sDist = Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE, Float.isFinite(sDist) ? sDist : dist));
         sDist = (float) Math.exp(Math.log(sDist) + (Math.log(dist) - Math.log(sDist)) * km);
         dev.vitruvius.editor.pick.ViewMath.setOrtho(ortho ? orthoHalfHeight(mc) : 0);
     }
@@ -435,7 +443,7 @@ public final class EditorCamera {
     }
 
     private static double fovDegrees(Minecraft mc) {
-        return mc.options.fov().get();
+        return dev.vitruvius.editor.mc.Picking.fovDegrees(mc);
     }
 
     private static double aspect(Minecraft mc) {

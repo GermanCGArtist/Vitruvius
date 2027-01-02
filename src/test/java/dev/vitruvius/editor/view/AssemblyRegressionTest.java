@@ -15,6 +15,9 @@ import dev.vitruvius.heavymatica.core.HeavymaticJson;
 import dev.vitruvius.heavymatica.core.RegionRole;
 import dev.vitruvius.heavymatica.place.CutawayMode;
 import dev.vitruvius.heavymatica.place.PlacementStore;
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.*;
@@ -22,6 +25,11 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AssemblyRegressionTest {
+    @BeforeAll static void boot() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
     @TempDir Path root;
 
     @Test void earthworksFollowGeometryExactlyOnce() throws Exception {
@@ -131,6 +139,8 @@ class AssemblyRegressionTest {
                 assertNotNull(parts,cache.problem(file,node));
                 var part = (ObjectNode)parts.getFirst();
                 assertEquals(x,part.transform().pos().x());
+                assertEquals(new Vec3i(1,1,1),part.embeddedSize(),
+                        "In-memory preview part must expose embedded bounds for picking");
                 assertTrue(part.extra().has("inMemory") && part.extra().get("inMemory").getAsBoolean(),
                         "Live LasmCache preview must stay in memory");
                 assertNotNull(cache.schematic(file,node,""), "In-memory schematic must be present for latest revision");

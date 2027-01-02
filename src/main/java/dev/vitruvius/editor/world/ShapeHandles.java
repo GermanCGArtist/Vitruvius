@@ -215,7 +215,7 @@ public final class ShapeHandles {
         var p = cam.position();
         ViewMath.Basis basis = ViewMath.Basis.of(cam.yaw(), cam.pitch());
         double[] cp = {p.x, p.y, p.z};
-        double fov = mc.options.fov().get(), w = Math.max(1, mc.getWindow().getScreenWidth()), h = Math.max(1, mc.getWindow().getScreenHeight());
+        double fov = Picking.fovDegrees(mc), w = Math.max(1, mc.getWindow().getScreenWidth()), h = Math.max(1, mc.getWindow().getScreenHeight());
         double mx = LiskovUiHost.cursorX(), my = LiskovUiHost.cursorY();
         float sc = LiskovUiHost.scale();
 

@@ -479,6 +479,8 @@ public final class ReconcileCore {
 
         @Override
         public Vec3i size(ObjectNode o, Path base) {
+            Vec3i embedded = o.embeddedSize();
+            if (embedded != null) return embedded;
             Path f = base != null ? inside(base, o.file()) : resolve(scene.projectOf(o), o.file());
             return f == null ? null : sizes.size(f);
         }

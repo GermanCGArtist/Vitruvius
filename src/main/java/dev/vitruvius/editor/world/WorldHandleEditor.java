@@ -248,7 +248,7 @@ public final class WorldHandleEditor {
         double w = Math.max(1, mc.getWindow().getScreenWidth()), h = Math.max(1, mc.getWindow().getScreenHeight());
         ViewMath.Basis basis = ViewMath.Basis.of(cam.yaw(), cam.pitch());
         Vec3 cp = cam.position();
-        double[] p = ViewMath.project(basis, new double[]{cp.x, cp.y, cp.z}, mc.options.fov().get(), w, h,
+        double[] p = ViewMath.project(basis, new double[]{cp.x, cp.y, cp.z}, Picking.fovDegrees(mc), w, h,
                 ah.worldPos().x() + 0.5, ah.worldPos().y() + 1.0, ah.worldPos().z() + 0.5);
         if (p == null) return;
         String text = (ah.handle().label.isBlank() ? ah.handle().id : ah.handle().label)
@@ -272,7 +272,7 @@ public final class WorldHandleEditor {
         ViewMath.Basis basis = ViewMath.Basis.of(cam.yaw(), cam.pitch());
         Vec3 cp = cam.position();
         double[] c = {cp.x, cp.y, cp.z};
-        double fov = mc.options.fov().get();
+        double fov = Picking.fovDegrees(mc);
         float best = 20f * LiskovUiHost.scale();
         for (int i = 0; i < visible.size(); i++) {
             ActiveHandle ah = visible.get(i);

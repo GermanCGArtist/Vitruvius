@@ -110,12 +110,15 @@ public final class WorldBoxes {
         if (env != null) {
             for (Node n : scene.allNodes()) {
                 if (!(n instanceof AssemblyNode a) || scene.ownerOf(a) != a || TreeModel.effectivelyHidden(a) || !needsBounds(a)) continue;
+                Transform pw = a.parent() == null ? Transform.IDENTITY : scene.worldTransform(a.parent());
+                Transform aw = scene.worldTransform(a);
                 AssemblyBounds.Frame f = AssemblyBounds.frame(a, null, env);
-                List<Box> all = AssemblyBounds.boxesIn(a, null, env);
+                List<Box> raw = AssemblyBounds.boxesIn(a, null, env);
+                List<Box> all = pw.equals(Transform.IDENTITY) ? raw : raw.stream().map(b -> b.transformed(pw)).toList();
                 Box u = AssemblyBounds.union(all);
                 if (u == null) continue;
                 owners.put(a.id(), new Owned(a, all, u));
-                cells.put(a.id(), AssemblyBounds.cellUnions(f, a.transform()));
+                cells.put(a.id(), AssemblyBounds.cellUnions(f, aw));
             }
         }
     }
@@ -134,10 +137,10 @@ public final class WorldBoxes {
         return out;
     }
 
-    /** An assembly needs the full measuring when it is linked, or it or something inside it has an array. */
+    /** An assembly needs the full measuring when it is linked, or it or something inside it is linked or has an array. */
     private static boolean needsBounds(AssemblyNode a) {
         if (a.isLinked()) return true;
-        for (Node x : a.subtree()) if (x instanceof AssemblyNode y && AssemblyBounds.hasEnabledArray(y)) return true;
+        for (Node x : a.subtree()) if (x instanceof AssemblyNode y && (y.isLinked() || AssemblyBounds.hasEnabledArray(y))) return true;
         return false;
     }
 

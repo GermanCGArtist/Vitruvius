@@ -376,6 +376,19 @@ class UiLogicTest {
         assertNull(fx.frameBox);
     }
 
+    @Test
+    void frameWithSelectedNodeMissingBoundsFramesNodeOriginNotWorld() {
+        UiFx fx = new UiFx();
+        AssemblyNode unloaded = fx.asm(fx.metro, "UnloadedHda", 42, 70, -15);
+        unloaded.setSource(new AssemblyNode.Link("files/hda.lasm"));
+        fx.sel.set(unloaded.id());
+        assertTrue(fx.actions.run("frame"));
+        assertTrue(fx.framed);
+        assertNotNull(fx.frameBox, "must not fall back to frame-all (null) when a node is selected");
+        assertEquals(new Vec3i(42, 70, -15), fx.frameBox.min());
+        assertEquals(new Vec3i(43, 71, -14), fx.frameBox.maxExclusive());
+    }
+
     // ------------------------------------------------------------------ toasts
 
     @Test

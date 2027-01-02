@@ -87,7 +87,8 @@ public final class AssemblyBounds {
 
     private static void boxesIn(Node n, Path base, Env env, int depth, List<Box> out) {
         if (n instanceof ObjectNode o) {
-            Vec3i size = env == null ? null : env.size(o, base);
+            Vec3i size = env == null ? o.embeddedSize() : env.size(o, base);
+            if (size == null) size = o.embeddedSize();
             if (size == null || size.x() <= 0 || size.y() <= 0 || size.z() <= 0) return;
             Transform t = o.transform();
             Box box = Box.ofSize(size);

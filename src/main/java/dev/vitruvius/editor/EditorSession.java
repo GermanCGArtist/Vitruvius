@@ -554,6 +554,8 @@ public final class EditorSession {
         }
         @Override
         public Vec3i size(ObjectNode o, Path base) {
+            Vec3i embedded = o.embeddedSize();
+            if (embedded != null) return embedded;
             Path f = fileOf(o, base);
             return f == null ? null : sizeOfFile(f);
         }
@@ -1061,6 +1063,8 @@ public final class EditorSession {
 
     /** The enclosing size of an object's schematic, or null when it cannot be read. */
     public Vec3i sizeOf(ObjectNode o) {
+        Vec3i embedded = o.embeddedSize();
+        if (embedded != null) return embedded;
         Path f = fileOf(o);
         return f == null ? null : sizeOfFile(f);
     }
@@ -1082,11 +1086,15 @@ public final class EditorSession {
     }
 
     private long boxesLinkRevision;
-    /** Refresh on edits, completed background evaluations and periodic file checks. */
+    private long boxesSceneVersion;
+    /** Refresh on edits, completed background evaluations, live scene updates and periodic file checks. */
     public WorldBoxes boxes() {
         long now = System.nanoTime();
-        if (boxes == null || boxesAt == 0 || boxesLinkRevision != lasms.revision() || now - boxesAt > 500_000_000L) {
+        long liveVer = dev.vitruvius.scene.LiveScene.shared().version();
+        if (boxes == null || boxesAt == 0 || boxesLinkRevision != lasms.revision()
+                || boxesSceneVersion != liveVer || now - boxesAt > 500_000_000L) {
             boxesLinkRevision = lasms.revision();        // edits and drift reset boxesAt
+            boxesSceneVersion = liveVer;
             Scene sc = scene();
             boxes = new WorldBoxes(sc, o -> visibleInLocalView(o) ? sizeOf(o) : null, boundsEnv);
             boxesAt = now;
@@ -1568,7 +1576,13 @@ public final class EditorSession {
         public void frame(Box box) {
             Box b = box;
             if (b == null) {
-                for (WorldBoxes.Owned o : boxes().owners().values()) b = b == null ? o.union() : b.union(o.union());
+                for (WorldBoxes.Owned o : boxes().owners().values()) {
+                    if (!inViewportScope(o.owner().id())) continue;
+                    b = b == null ? o.union() : b.union(o.union());
+                }
+                if (b == null) {
+                    for (WorldBoxes.Owned o : boxes().owners().values()) b = b == null ? o.union() : b.union(o.union());
+                }
             }
             if (b == null) return;
             EditorCamera.get().frame(new AABB(b.min().x(), b.min().y(), b.min().z(), b.maxExclusive().x(), b.maxExclusive().y(), b.maxExclusive().z()));

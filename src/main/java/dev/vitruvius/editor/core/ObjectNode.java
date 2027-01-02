@@ -50,6 +50,35 @@ public final class ObjectNode extends Node implements HasFront {
         if(rules.isEmpty()) extra().remove("componentRules");
         else extra().add("componentRules",COMPONENT_JSON.toJsonTree(rules));
     }
+
+    /** Enclosing voxel size stored in runtime metadata (e.g. in-memory procedural parts), or null when unset. */
+    public Vec3i embeddedSize() {
+        var ex = extra();
+        if (!ex.has("sizeX") || !ex.has("sizeY") || !ex.has("sizeZ")) return null;
+        try {
+            int sx = ex.get("sizeX").getAsInt();
+            int sy = ex.get("sizeY").getAsInt();
+            int sz = ex.get("sizeZ").getAsInt();
+            return sx > 0 && sy > 0 && sz > 0 ? new Vec3i(sx, sy, sz) : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Stores or clears runtime enclosing voxel size metadata for parts evaluated in memory. */
+    public void setEmbeddedSize(Vec3i size) {
+        var ex = extra();
+        if (size == null || size.x() <= 0 || size.y() <= 0 || size.z() <= 0) {
+            ex.remove("sizeX");
+            ex.remove("sizeY");
+            ex.remove("sizeZ");
+        } else {
+            ex.addProperty("sizeX", size.x());
+            ex.addProperty("sizeY", size.y());
+            ex.addProperty("sizeZ", size.z());
+        }
+    }
+
     public String file() {
         return file;
     }
